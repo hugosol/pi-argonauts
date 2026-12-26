@@ -21,6 +21,7 @@ import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompati
 import { fetchDocks, type DockRegistration } from '../controllers/dockController'
 import { NierButton } from '../app/NierButton'
 import { useGroupRefresh } from '../app/entityGroups'
+import { observeVisualViewport, useIsMobile } from '../app/viewport'
 import { AgentComposer, AgentPrompt, agentTaskSelection } from './AgentLaunchFields'
 import { DelegationActions, type DelegationReview } from './DelegationReview'
 import { LaunchPicker, rememberLaunch } from './LaunchPicker'
@@ -152,27 +153,33 @@ export function AgentLaunchDialog({
     return () => element.close()
   }, [active])
 
+  useLayoutEffect(() => {
+    if (!active || typeof ResizeObserver === 'undefined') return
+    const panel = body.current!
+    const observer = new ResizeObserver(() => {
+      const field = document.activeElement
+      if (!field || field === panel || !panel.contains(field)) return
+      const bounds = panel.getBoundingClientRect()
+      const rect = field.getBoundingClientRect()
+      if (rect.top < bounds.top && rect.bottom < bounds.bottom) {
+        panel.scrollTop -= Math.min(bounds.top - rect.top, bounds.bottom - rect.bottom)
+      } else if (rect.bottom > bounds.bottom && rect.top > bounds.top) {
+        panel.scrollTop += Math.min(rect.bottom - bounds.bottom, rect.top - bounds.top)
+      }
+    })
+    observer.observe(panel)
+    observer.observe(fields.current!)
+    return () => observer.disconnect()
+  }, [active])
+
+  const mobile = useIsMobile()
+  const [keyboardOpen, setKeyboardOpen] = useState(false)
   useEffect(() => {
     if (!active) return
-    const viewport = window.visualViewport
-    const element = dialog.current!
-    if (!viewport) return
-    const fitKeyboard = () => {
-      if (viewport.scale !== 1) return
-      element.style.setProperty('--agent-height', viewport.height + 'px')
-      element.style.setProperty('--agent-top', viewport.offsetTop + 'px')
-      const focused = document.activeElement
-      if (focused && body.current?.contains(focused) && focused !== body.current) {
-        focused.scrollIntoView({ block: 'nearest' })
-      }
-    }
-    fitKeyboard()
-    viewport.addEventListener('resize', fitKeyboard)
-    viewport.addEventListener('scroll', fitKeyboard)
-    return () => {
-      viewport.removeEventListener('resize', fitKeyboard)
-      viewport.removeEventListener('scroll', fitKeyboard)
-    }
+    return observeVisualViewport(dialog.current!, 'agent', height => {
+      // A docked keyboard takes substantially more space than browser chrome.
+      setKeyboardOpen(window.innerHeight - height >= 120)
+    })
   }, [active])
 
   useEffect(() => {
@@ -575,7 +582,7 @@ export function AgentLaunchDialog({
                   onChange={() => setSendInitialMessage(false)} />仅启动</label>
               </div>
             </>}
-            {sendInitialMessage ? <AgentComposer id="agent-input" value={input} disabled={disabled} onChange={setInput}
+            {sendInitialMessage ? <AgentComposer id="agent-input" value={input} disabled={disabled} onChange={setInput} keyboardOpen={mobile && keyboardOpen}
               label={review ? '本次要求' : retroSelector ? '补充复盘要求（可为空）' : '补充说明'} />
               : <p className="dock-dialog__hint">仅启动会话并加载环境，等待用户输入。</p>}
 

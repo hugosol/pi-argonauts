@@ -119,6 +119,58 @@ function mockLaunchFailure(failed: Record<string, unknown>) {
   })
 }
 
+it('手机软键盘临时展开补充说明，完成不发起，手动专注不随键盘退出', async () => {
+  const viewport = Object.assign(new EventTarget(), { height: 844, offsetTop: 0, scale: 1 })
+  vi.stubGlobal('innerHeight', 844)
+  vi.stubGlobal('visualViewport', viewport)
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }))
+  const { calls } = mockLaunchFailure(launch('failed'))
+  const user = userEvent.setup()
+  render(<AgentLaunchDialog dock="test/alpha" onClose={vi.fn()} />)
+  const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '补充说明' })
+  await user.type(field, '保留这段草稿')
+  field.setSelectionRange(2, 4)
+  const manual = () => screen.getByRole('button', { name: '专注编辑' })
+  const done = () => screen.getByRole('button', { name: '完成' })
+  vi.useFakeTimers()
+  function resize(height: number, scale = 1) {
+    act(() => {
+      Object.assign(viewport, { height, scale })
+      viewport.dispatchEvent(new Event('resize'))
+      vi.advanceTimersToNextFrame()
+    })
+  }
+  try {
+    // Focus alone, browser chrome and pinch zoom are not a keyboard.
+    expect(manual()).toBeInTheDocument()
+    resize(780)
+    resize(390, 2)
+    expect(manual()).toBeInTheDocument()
+    resize(350)
+    expect(done()).toBeInTheDocument()
+    expect(field).toHaveFocus()
+    resize(844)
+    expect(manual()).toBeInTheDocument()
+    expect(field).toHaveFocus()
+    expect([field.selectionStart, field.selectionEnd]).toEqual([2, 4])
+    resize(320)
+    act(() => done().click())
+    expect(field).not.toHaveFocus()
+    expect(manual()).toBeInTheDocument()
+    resize(844)
+    act(() => manual().click())
+    resize(340)
+    resize(844)
+    const exit = screen.getByRole('button', { name: '退出专注编辑' })
+    act(() => exit.click())
+    expect(manual()).toBeInTheDocument()
+    expect(field).toHaveValue('保留这段草稿')
+    expect(calls.some(call => call.url === '/api/agents')).toBe(false)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 async function submitLaunch(user: UserEvent) {
   const dialog = await openDialog(user, 0)
   await vi.waitFor(() =>

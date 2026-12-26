@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type TouchEvent as ReactTouchEvent } from 'react'
 import './navigation.css'
-import { useIsMobile } from './viewport'
+import { observeVisualViewport, useIsMobile } from './viewport'
 import { ENTITY_ICON_PATHS } from './EntityLinkLabel'
 import { NierButton } from './NierButton'
 import { NierTitleText } from './NierTitleText'
@@ -129,57 +129,13 @@ export default function App({
   const conversationVisible = consoleActive && consoleView === 'conversation' && !serverOpen
 
   useEffect(() => {
-    const viewport = window.visualViewport
     const element = appLayout.current
-    if (!conversationVisible || !viewport || !element) return
-    let frame: number | undefined
-    let settled: number | undefined
-    let height = 0
-    let top = 0
-    const update = () => {
-      frame = undefined
-      // Zoom must magnify the existing layout, not reflow it to the zoomed viewport.
-      if (viewport.scale !== 1 || viewport.height <= 0) return
-      const resized = height !== viewport.height
-      if (resized) {
-        height = viewport.height
-        element.style.setProperty('--conversation-height', height + 'px')
-      }
-      if (top !== viewport.offsetTop) {
-        top = viewport.offsetTop
-        element.style.setProperty('--conversation-top', top + 'px')
-      }
-      if (resized && document.activeElement?.matches('.console-composer textarea')) {
+    if (!conversationVisible || !element) return
+    return observeVisualViewport(element, 'conversation', () => {
+      if (document.activeElement?.matches('.console-composer textarea')) {
         document.activeElement.scrollIntoView?.({ block: 'nearest' })
       }
-    }
-    const schedule = () => { frame ??= requestAnimationFrame(update) }
-    const keyboardChanged = (event: FocusEvent) => {
-      if (!(event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement)) return
-      // WebKit may finish updating the viewport after the last keyboard event.
-      schedule()
-      window.clearTimeout(settled)
-      settled = window.setTimeout(schedule, 500)
-    }
-    update()
-    viewport.addEventListener('resize', schedule)
-    viewport.addEventListener('scroll', schedule)
-    window.addEventListener('resize', schedule)
-    window.addEventListener('pageshow', schedule)
-    element.addEventListener('focusin', keyboardChanged)
-    element.addEventListener('focusout', keyboardChanged)
-    return () => {
-      viewport.removeEventListener('resize', schedule)
-      viewport.removeEventListener('scroll', schedule)
-      window.removeEventListener('resize', schedule)
-      window.removeEventListener('pageshow', schedule)
-      element.removeEventListener('focusin', keyboardChanged)
-      element.removeEventListener('focusout', keyboardChanged)
-      if (frame !== undefined) cancelAnimationFrame(frame)
-      window.clearTimeout(settled)
-      element.style.removeProperty('--conversation-height')
-      element.style.removeProperty('--conversation-top')
-    }
+    })
   }, [conversationVisible])
 
   useLayoutEffect(() => {
