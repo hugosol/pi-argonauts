@@ -672,6 +672,7 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 | `codebase-exploration-omp` | OMP | 探索技能集合、扩展、四语言 LSP 与包内 MCP |
 | `codebase-exploration-pi` | Pi | 逐技能探索、扩展、包内 MCP，codemode 为 on |
 | `code-implementation-omp` | OMP | 实现技能集合、扩展、四语言 LSP 与包内 MCP |
+| [`auto-research`](../suites/auto-research/setup.md) | Pi | 网页搜索、自主优化实验、Browse 浏览器操作、ok-use 桌面操作和需求访谈，codemode 为 on |
 | `web-access-pi` | Pi | 独立网页访问扩展，codemode 为 on |
 | `scrapling-pi` | Pi | 官方 Scrapling MCP，codemode 为 on |
 | `browse-pi` | Pi | 通过 Browse MCP 操作真实 Chrome，codemode 为 only，Browse 提供 plain 工具 |

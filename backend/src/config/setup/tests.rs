@@ -100,6 +100,7 @@ fn shipped_suites_resolve_from_their_own_declarations_and_share_local_choices() 
     for id in [
         "rust-omp",
         "pstack-grilling-suite-omp",
+        "auto-research",
         "browse-pi",
         "code-implementation-omp",
         "codebase-exploration-omp",

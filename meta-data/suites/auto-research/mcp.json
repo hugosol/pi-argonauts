@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "browse": {
+      "command": "${environment.features.browse}",
+      "args": ["mcp", "--tools", "plain"]
+    },
+    "ok-use": {
+      "command": "${environment.features.ok-use.python}",
+      "args": ["-m", "ok_use"]
+    }
+  }
+}
