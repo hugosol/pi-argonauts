@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
 import { startServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 
 const AGENTS = '/api/agents/console'
 const agentId = 'phase-agent'
@@ -89,7 +90,7 @@ test('console:phase locates the first failed branch only on request and keeps a 
       messages: [{ entryId: 2, role: 'assistant', text: '构建检查已刷新。' }] }))
     const { focusBodies } = await routeAgent(page, agent, () => frames.shift() ?? refresh)
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'console', exact: true }).click()
+    await clickMainTab(page, 'console')
     const tree = page.getByRole('region', { name: '会话树' })
     const toggle = page.getByRole('button', { name: '会话树', exact: true })
     const badge = page.getByRole('button', { name: '2 失败', exact: true })
@@ -157,7 +158,7 @@ test('console:phase conversation edges animate only while generating or using to
   try {
     const { focusBodies, abortRequests } = await routeAgent(page, initial.agent, () => snapshot)
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'console', exact: true }).click()
+    await clickMainTab(page, 'console')
     const tree = page.getByRole('region', { name: '会话树' })
     const root = tree.getByRole('button', { name: 'conversation', exact: true })
     const running = tree.getByRole('button', { name: 'Map manager 运行流程' })

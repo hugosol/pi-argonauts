@@ -57,14 +57,15 @@ describe('断线降级与重连', () => {
     const { feed, push } = liveFeed(sessions)
     const user = await showSessions(feed)
 
-    // 先切到控制面板再断线：降级只属于会话列表，这里不呈现。
-    await user.click(screen.getByTestId('server-button'))
+    // 先切到 Service 再断线：降级只属于会话列表，这里不呈现。
+    await user.click(screen.getByRole('button', { name: '展开更多入口' }))
+    await user.click(screen.getByTestId('tab-service'))
     await push(sessions, 'interrupted')
     const banner = screen.getByTestId('connection-banner')
     expect(banner).not.toBeVisible()
-    expect(within(screen.getByTestId('server-page')).queryByTestId('connection-banner')).toBeNull()
+    expect(within(screen.getByTestId('panel-service')).queryByTestId('connection-banner')).toBeNull()
 
-    await user.click(screen.getByTestId('server-back'))
+    await user.click(screen.getByTestId('tab-agent'))
     expect(screen.getByTestId('connection-banner')).toBeVisible()
     expect(screen.getByTestId('connection-banner')).toHaveTextContent('可能已经过期')
 

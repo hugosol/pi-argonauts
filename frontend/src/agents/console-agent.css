@@ -7,13 +7,32 @@
 .panel--console #panel-console, #console-panel-conversation:not([hidden]) { display: flex; flex-direction: column; min-height: 0; height: 100%; }
 #panel-console { color: var(--nier-ink); }
 #panel-console button, #panel-console textarea, #panel-console select { font-family: inherit; }
-.console-page-heading { display: flex; align-items: center; gap: 24px; min-height: 48px; margin-bottom: 8px; flex: none; }
+.console-page-heading { position: relative; display: flex; align-items: center; gap: 24px; min-height: 48px; margin-bottom: 8px; flex: none; }
 .panel--console .console-page-heading h1 { margin: 0; white-space: nowrap; font-size: 24px; letter-spacing: .04em; text-shadow: none; }
 .app-layout[data-layout="compact"]:has(.panel--console) :is(.layout-nav-viewport, .layout-nav-item[aria-selected="true"]) { box-shadow: none; }
 #panel-console .console-view-tabs { display: flex; margin: 0; gap: 4px; flex-wrap: nowrap; }
 #panel-console .console-view-tabs button { min-width: 56px; min-height: 44px; margin: 0; padding: 8px 12px; font-size: 14px; border: 0; background: transparent; color: var(--nier-muted); }
 #panel-console .console-view-tabs [aria-selected="true"] { color: var(--nier-ink); border-bottom: 2px solid var(--nier-ink); }
-#panel-console .console-launch { margin-left: auto; }
+.console-chief { margin-left: auto; white-space: nowrap; }
+.console-chief svg { width: 20px; height: 20px; fill: var(--nier-ground); stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+.console-chief[aria-busy='true'] { cursor: progress; }
+.chief-entry-feedback {
+  position: absolute;
+  z-index: 20;
+  top: 100%;
+  right: 0;
+  margin: 0;
+  max-width: min(440px, calc(100vw - 40px));
+  padding: 12px;
+  background: var(--nier-raised);
+  border: var(--nier-control-edge);
+  border-radius: var(--nier-control-radius);
+}
+@media (max-width: 600px) {
+  #panel-console .console-chief { min-width: 44px; flex: none; padding: 0; }
+  .console-chief span { display: none; }
+  #panel-console .console-page-heading { gap: 4px; }
+}
 #panel-console :is(button, summary, textarea, select, [tabindex="0"]):focus-visible { outline: 2px solid var(--nier-info); outline-offset: 3px; }
 #panel-console button:disabled { opacity: 1; color: var(--nier-muted); background: var(--nier-surface); cursor: not-allowed; }
 #panel-console button:not(:disabled, .nier-button):hover { filter: none; }
@@ -48,7 +67,8 @@
 .console-conversation-heading { display: flex; flex: 1 1 160px; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; }
 .console-conversation-heading h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; font-size: 17px; line-height: 1.5; font-weight: 600; }
 .console-conversation-heading p { margin: 0; font-size: 12px; color: var(--nier-muted); }
-.console-model-settings { display: flex; flex: 1 0 100%; gap: 10px; min-width: 0; }
+.console-model-context { display: flex; align-items: center; flex-wrap: wrap; flex: 1 0 100%; gap: 0 16px; min-width: 0; }
+.console-model-settings { display: flex; gap: 10px; min-width: 0; max-width: 100%; }
 .console-model-settings span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .console-model-settings span:last-child { flex: none; }
 .console-agent-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; margin-left: auto; }
@@ -299,8 +319,9 @@
     position: sticky; top: 48px; z-index: 2; display: block; background: var(--nier-raised);
     padding: 6px 12px 0; border-bottom: 1px solid var(--nier-line);
   }
-  .console-conversation-heading { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; margin: 0; }
-  .console-conversation-heading h2 { flex: 1 1 112px; font-size: 14px; }
+  .console-conversation-heading { align-items: center; gap: 0 6px; margin: 0; }
+  .console-conversation-heading h2 { flex: 1 1 0; font-size: 14px; }
+  .console-model-context { display: contents; }
   .console-conversation-heading p:not(.console-model-settings) { flex: none; }
   .console-conversation-heading .console-model-settings { flex: 0 1 auto; max-width: 60%; justify-content: end; gap: 6px; }
   .console-agent-actions { gap: 0; margin: 0; }
@@ -330,7 +351,7 @@
   #panel-console .console-launch { padding-inline: 4px; }
 }
 @container console-viewport (max-height: 600px) and (max-width: 700px) {
-  .panel--console .console-page-heading { position: static; }
+  .panel--console .console-page-heading { position: relative; }
   .console-conversation-header { top: 0; }
   .console-transcript { padding-block: 8px; }
 }

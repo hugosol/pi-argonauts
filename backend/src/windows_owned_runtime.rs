@@ -1,4 +1,4 @@
-//! Windows process ownership for one Agent runtime. No HTTP or CLI entry point.
+//! Windows process ownership for native Agent runtimes and Service commands.
 
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
@@ -16,15 +16,16 @@ use windows_sys::Win32::Foundation::{
     ERROR_INVALID_PARAMETER, ERROR_MORE_DATA, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::System::JobObjects::{
-    CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    CreateJobObjectW, IsProcessInJob, JOBOBJECT_ASSOCIATE_COMPLETION_PORT,
+    JobObjectAssociateCompletionPortInformation, JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_BASIC_PROCESS_ID_LIST, JobObjectBasicProcessIdList,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation,
     JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
     TerminateJobObject,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_SUSPENDED, CreateProcessW, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetProcessId, InitializeProcThreadAttributeList,
+    CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
+    EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess, GetProcessId, InitializeProcThreadAttributeList,
     OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
     LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
     PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW,
@@ -72,46 +73,111 @@ impl StorageLease {
     }
 }
 
+/// Sorted UTF-16 environment for one CreateProcessW call. Never change the
+/// backend environment: other Services and Agents can launch concurrently.
+pub(crate) struct ChildEnvironment(Vec<u16>);
+
+impl ChildEnvironment {
+    pub(crate) fn with_overrides(overrides: &[(&str, &OsStr)]) -> Self {
+        let mut env: Vec<_> = std::env::vars_os()
+            .filter(|(key, _)| !overrides.iter().any(|&(name, _)| key.eq_ignore_ascii_case(name)))
+            .collect();
+        env.extend(overrides.iter().map(|&(key, value)| (key.into(), value.to_owned())));
+        env.sort_by_cached_key(|(key, _)| key.to_ascii_uppercase());
+        let mut block = Vec::new();
+        for (name, value) in env {
+            block.extend(name.encode_wide());
+            block.push(b'=' as u16);
+            block.extend(value.encode_wide());
+            block.push(0);
+        }
+        block.push(0);
+        Self(block)
+    }
+
+    pub(crate) fn as_ptr(&self) -> *const std::ffi::c_void {
+        self.0.as_ptr().cast()
+    }
+}
+
+enum Launch<'a> {
+    Native { executable: &'a Path, args: &'a [&'a OsStr], lease: Option<StorageLease> },
+    Cmd { command: &'a str, port: &'a OwnedHandle, environment: Option<&'a ChildEnvironment> },
+}
+
 impl WindowsOwnedRuntime {
     /// Launch a configured native executable directly, with piped stdio and the
     /// backend environment. Both paths must be absolute; no shell or PATH lookup.
     pub fn spawn(executable: &Path, cwd: &Path, args: &[&OsStr]) -> io::Result<Self> {
-        Self::spawn_with(executable, cwd, args, None)
+        Self::spawn_with(cwd, Launch::Native { executable, args, lease: None })
     }
 
     pub(crate) fn spawn_claimed(executable: &Path, cwd: &Path, args: &[&OsStr], lease: StorageLease) -> io::Result<Self> {
-        Self::spawn_with(executable, cwd, args, Some(lease))
+        Self::spawn_with(cwd, Launch::Native { executable, args, lease: Some(lease) })
     }
 
-    fn spawn_with(executable: &Path, cwd: &Path, args: &[&OsStr], lease: Option<StorageLease>) -> io::Result<Self> {
-        if !executable.is_absolute() || !cwd.is_absolute() {
+    pub(crate) fn spawn_cmd(command: &str, cwd: &Path, port: &OwnedHandle, environment: Option<&ChildEnvironment>) -> io::Result<Self> {
+        Self::spawn_with(cwd, Launch::Cmd { command, port, environment })
+    }
+
+    fn spawn_with(cwd: &Path, launch: Launch<'_>) -> io::Result<Self> {
+        if !cwd.is_absolute() || matches!(&launch, Launch::Native { executable, .. } if !executable.is_absolute()) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "需要绝对的可执行文件及工作目录路径"));
         }
-        let executable = wide_z(executable.as_os_str())?;
+        let (executable, environment) = match &launch {
+            Launch::Native { executable, .. } => (wide_z(executable.as_os_str())?, None),
+            Launch::Cmd { environment, .. } => (system_cmd()?, *environment),
+        };
         let cwd = wide_z(cwd.as_os_str())?;
         let mut command_line = vec![b'"' as u16];
         command_line.extend_from_slice(&executable[..executable.len() - 1]);
         command_line.push(b'"' as u16);
-        for arg in args {
-            push_arg(&mut command_line, arg)?;
-        }
-        command_line.push(0);
-
         let job = create_job()?;
-        let (child_in, stdin) = io::pipe()?;
+        let (lease, child_in, stdin) = match launch {
+            Launch::Native { args, lease, .. } => {
+                for arg in args {
+                    push_arg(&mut command_line, arg)?;
+                }
+                let (reader, writer) = io::pipe()?;
+                (lease, Some(reader), Some(writer))
+            }
+            Launch::Cmd { command, port, .. } => {
+                if command.contains('\0') { return Err(nul_error()); }
+                // /S strips just the outer pair. The configured tail is CMD syntax, not CRT argv.
+                command_line.extend(" /D /S /C \"".encode_utf16());
+                command_line.extend(command.encode_utf16());
+                command_line.push(b'"' as u16);
+                let association = JOBOBJECT_ASSOCIATE_COMPLETION_PORT {
+                    CompletionKey: null_mut(), CompletionPort: port.as_raw_handle(),
+                };
+                // SAFETY: Both handles are live. Associate before even the first process joins.
+                win32(unsafe {
+                    SetInformationJobObject(job.as_raw_handle(), JobObjectAssociateCompletionPortInformation,
+                        (&association as *const JOBOBJECT_ASSOCIATE_COMPLETION_PORT).cast(), size_of_val(&association) as u32)
+                })?;
+                // A null hStdInput lets CMD use its hidden console. A closed pipe
+                // makes TIMEOUT /NOBREAK fail even when no keystrokes are needed.
+                (None, None, None)
+            }
+        };
+        command_line.push(0);
         let (stdout, child_out) = io::pipe()?;
         let (stderr, child_err) = io::pipe()?;
-        let handles = [child_in.as_raw_handle(), child_out.as_raw_handle(), child_err.as_raw_handle()];
+        let handles = [
+            child_in.as_ref().map_or(null_mut(), AsRawHandle::as_raw_handle),
+            child_out.as_raw_handle(), child_err.as_raw_handle(),
+        ];
         let mut startup = STARTUPINFOEXW::default();
         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
         startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         [startup.StartupInfo.hStdInput, startup.StartupInfo.hStdOutput, startup.StartupInfo.hStdError] = handles;
         let jobs = [job.as_raw_handle()];
-        for handle in handles {
+        let inherited = if child_in.is_some() { &handles[..] } else { &handles[1..] };
+        for &handle in inherited {
             // SAFETY: Each handle is a live, uniquely owned child pipe endpoint.
             win32(unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) })?;
         }
-        let attributes = Attributes::new(&handles, &jobs)?;
+        let attributes = Attributes::new(inherited, &jobs)?;
         startup.lpAttributeList = attributes.raw;
         let mut process = PROCESS_INFORMATION::default();
         // The kernel binds the new process to the Job as part of creation.
@@ -122,8 +188,8 @@ impl WindowsOwnedRuntime {
         win32(unsafe {
             CreateProcessW(
                 executable.as_ptr(), command_line.as_mut_ptr(), null(), null(), 1,
-                CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
-                null(), cwd.as_ptr(), &startup.StartupInfo, &mut process,
+                CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                environment.map_or(null(), ChildEnvironment::as_ptr), cwd.as_ptr(), &startup.StartupInfo, &mut process,
             )
         })?;
         // SAFETY: Success returns two new owned handles.
@@ -132,7 +198,7 @@ impl WindowsOwnedRuntime {
         drop((attributes, child_in, child_out, child_err));
         let runtime = Self {
             job, process, _lease: lease, releasing: Mutex::new(None),
-            stdin: Some(stdin), stdout: Some(stdout), stderr: Some(stderr),
+            stdin, stdout: Some(stdout), stderr: Some(stderr),
         };
         if let Some(lease) = runtime._lease.as_ref() {
             // The writer must keep the share denial after backend death. Do
@@ -165,7 +231,28 @@ impl WindowsOwnedRuntime {
         Ok(runtime)
     }
 
-    /// End this Agent's tree and confirm it is empty within `timeout`.
+    pub(crate) fn active(&self) -> io::Result<bool> {
+        let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        // SAFETY: The output buffer matches this information class and size.
+        win32(unsafe {
+            QueryInformationJobObject(
+                self.job.as_raw_handle(), JobObjectBasicAccountingInformation,
+                (&mut info as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+                size_of_val(&info) as u32, null_mut(),
+            )
+        })?;
+        Ok(info.ActiveProcesses != 0)
+    }
+
+    pub(crate) fn wait_root(&self, timeout: Duration) -> io::Result<Option<u32>> {
+        if !signaled(&self.process, timeout)? { return Ok(None); }
+        // SAFETY: The process handle is live and signaled. Even 259 is now a valid exit code.
+        let mut code = 0;
+        win32(unsafe { GetExitCodeProcess(self.process.as_raw_handle(), &mut code) })?;
+        Ok(Some(code))
+    }
+
+    /// End this tree and confirm it is empty within `timeout`.
     /// An error does not confirm release; the caller can retain ownership.
     pub fn release(&self, timeout: Duration) -> io::Result<()> {
         let started = Instant::now();
@@ -180,17 +267,9 @@ impl WindowsOwnedRuntime {
         // SAFETY: The private, live Job identifies only this runtime's tree.
         win32(unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) })?;
         loop {
-            let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
-            // SAFETY: The output buffer matches this information class and size.
-            win32(unsafe {
-                QueryInformationJobObject(
-                    self.job.as_raw_handle(), JobObjectBasicAccountingInformation,
-                    (&mut info as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
-                    size_of_val(&info) as u32, null_mut(),
-                )
-            })?;
+            let active = self.active()?;
             let remaining = timeout.saturating_sub(started.elapsed());
-            if info.ActiveProcesses == 0 {
+            if !active {
                 wait_for_exit(&self.process, remaining)?;
                 for child in releasing.as_ref().unwrap() {
                     wait_for_exit(child, timeout.saturating_sub(started.elapsed()))?;
@@ -291,7 +370,7 @@ struct Attributes<'a> {
 }
 
 impl<'a> Attributes<'a> {
-    fn new(stdio: &'a [HANDLE; 3], jobs: &'a [HANDLE; 1]) -> io::Result<Self> {
+    fn new(stdio: &'a [HANDLE], jobs: &'a [HANDLE; 1]) -> io::Result<Self> {
         let mut bytes = 0;
         // SAFETY: A null buffer asks Windows for the backing allocation size.
         unsafe { InitializeProcThreadAttributeList(null_mut(), 2, 0, &mut bytes) };
@@ -305,7 +384,7 @@ impl<'a> Attributes<'a> {
         win32(unsafe { InitializeProcThreadAttributeList(raw, 2, 0, &mut bytes) })?;
         let attributes = Self { _storage: storage, raw, _handles: std::marker::PhantomData };
         for (key, handles) in [
-            (PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &stdio[..]),
+            (PROC_THREAD_ATTRIBUTE_HANDLE_LIST, stdio),
             (PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs[..]),
         ] {
             // SAFETY: Both values are read-only handle arrays that outlive
@@ -324,13 +403,37 @@ impl Drop for Attributes<'_> {
     }
 }
 
-fn wait_for_exit(process: &OwnedHandle, timeout: Duration) -> io::Result<()> {
+fn system_cmd() -> io::Result<Vec<u16>> {
+    use windows_sys::Win32::Foundation::MAX_PATH;
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+
+    let mut path = vec![0u16; MAX_PATH as usize];
+    loop {
+        // SAFETY: The writable buffer holds exactly the supplied number of UTF-16 units.
+        let len = unsafe { GetSystemDirectoryW(path.as_mut_ptr(), path.len() as u32) } as usize;
+        if len == 0 { return Err(io::Error::last_os_error()); }
+        if len < path.len() {
+            path.truncate(len);
+            if path.last() != Some(&(b'\\' as u16)) { path.push(b'\\' as u16); }
+            path.extend("cmd.exe\0".encode_utf16());
+            return Ok(path);
+        }
+        path.resize(len + 1, 0);
+    }
+}
+
+fn signaled(process: &OwnedHandle, timeout: Duration) -> io::Result<bool> {
     // SAFETY: `process` remains live and non-pseudo throughout the wait.
     match unsafe { WaitForSingleObject(process.as_raw_handle(), timeout.as_millis().min(u32::MAX as u128 - 1) as u32) } {
-        WAIT_OBJECT_0 => Ok(()),
-        WAIT_TIMEOUT => Err(io::Error::new(io::ErrorKind::TimedOut, "未确认 Agent 进程退出")),
+        WAIT_OBJECT_0 => Ok(true),
+        WAIT_TIMEOUT => Ok(false),
         _ => Err(io::Error::last_os_error()),
     }
+}
+
+fn wait_for_exit(process: &OwnedHandle, timeout: Duration) -> io::Result<()> {
+    if signaled(process, timeout)? { Ok(()) }
+    else { Err(io::Error::new(io::ErrorKind::TimedOut, "未确认 Agent 进程退出")) }
 }
 
 fn win32(ok: i32) -> io::Result<()> {

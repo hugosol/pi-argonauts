@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { DelegationReview } from '../../src/agents/DelegationReview'
 import type { WorkflowMap } from '../../src/controllers/schedulerController'
-import type { Task } from '../../src/controllers/taskController'
+import type { Task, TaskOptions } from '../../src/controllers/taskController'
 import { RunLaunchForm } from '../../src/workflow/launch/RunLaunchForm'
 
 const options = { harnesses: ['omp', 'pi', 'pi-durable'], models: ['default'], thinking: {}, skills: [], suites: [] }
@@ -35,11 +35,11 @@ const preview = `/api/scheduler/maps/${file}/launch-preview`
 const commit = '/api/workflow/launches/owned-preview/commit'
 const approved = { previewId: 'owned-preview', title: '确认 Map 发起', message: '参数预览', expiresAt: null }
 
-function serve(current = map, rejected?: { code: string; message: string; issues: object[] }) {
+function serve(current = map, rejected?: { code: string; message: string; issues: object[] }, cutover?: TaskOptions['cutover']) {
   const calls: { url: string; body: unknown }[] = []
   vi.stubGlobal('fetch', async (request: RequestInfo | URL, init?: RequestInit) => {
     const url = String(request)
-    if (url === '/api/tasks') return Response.json({ tasks, options })
+    if (url === '/api/tasks') return Response.json({ tasks, options: { ...options, cutover } })
     if (url === '/api/docks') return Response.json({ docks })
     if (url === `/api/scheduler/maps/${file}/inputs`) {
       const { variables, inputs, default_manager_task_id, default_dock } = current
@@ -237,6 +237,37 @@ it('locates a rejected default file by variable and never commits the invalid co
   expect(await screen.findByRole('alert')).toHaveTextContent('默认文件不可读')
   expect(textbox('文件输入 brief')).toHaveFocus()
   expect(calls.map(call => call.url)).toEqual([preview])
+})
+
+it('shows Cutover for the manager but sends the saved Task for the preview check', async () => {
+  const user = userEvent.setup()
+  const current = { ...map, variables: [], inputs: {} }
+  const calls = serve(current, undefined, { enabled: true, model: 'shared', thinking: 'high' })
+  render(<RunLaunchForm {...props} />)
+  await ready()
+  expect(screen.getByText('管理者 Task · pi-durable-manager · Cutover · shared · high')).toBeVisible()
+  await user.click(button('确认发起'))
+  await waitFor(() => expect(window.location.hash).toBe('#workflow/github-run'))
+  expect(calls[0]).toEqual({ url: preview, body: {
+    expectedMapSource: JSON.stringify(current), managerTaskId: 'pi-durable-manager', dock: 'test/work', userInput: '',
+    expectedManagerTask: expect.objectContaining({ id: 'pi-durable-manager', model: 'default', thinking: 'default' }),
+  } })
+})
+
+it('blocks Map launch on invalid Cutover until refreshed, without losing input', async () => {
+  const user = userEvent.setup()
+  const cutover = { enabled: true, model: 'shared', thinking: 'high', error: 'OMP 不支持 high' }
+  const calls = serve(map, undefined, cutover)
+  render(<RunLaunchForm {...props} />)
+  expect(await screen.findByRole('alert')).toHaveTextContent('OMP 不支持 high')
+  expect(button('确认发起')).toBeDisabled()
+  await user.type(textbox('本次要求'), '保留草稿')
+  cutover.enabled = false
+  await user.click(button('刷新选项'))
+  await ready()
+  expect(screen.getByText('管理者 Task · pi-durable-manager · default · default')).toBeVisible()
+  expect(textbox('本次要求')).toHaveValue('保留草稿')
+  expect(calls).toEqual([])
 })
 
 it('AH19 lists only pi-durable manager Tasks and submits the selected manager unchanged', async () => {

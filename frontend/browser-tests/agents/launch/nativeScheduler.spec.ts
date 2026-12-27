@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type TestInfo } from '@playwright/test'
 import { fixtureAgentId, postWorkflowFixture, startLoopbackHttpServer, startServer, testWorkflowModule, writeSuite, type E2EServer } from '../../support/support'
-import { jsonPost } from '../../support/ui'
+import { clickMainTab, jsonPost } from '../../support/ui'
 import { installCreateBot, mapFile, release, stages } from '../../scheduler/bots/createBot'
 
 const rootMap = 'scheduler-root.json'
@@ -151,7 +151,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     writeMap(childMap, 'Native scheduler child', 'worker', 'Prepare file', 'scheduler-external', 'External scheduler leaf input.')
 
     await page.goto(endpoint)
-    await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
+    await clickMainTab(page, 'scheduler')
     await page.getByRole('button', { name: mapTitle, exact: true }).click()
     await page.getByRole('button', { name: '发起 Map', exact: true }).click()
     await page.getByRole('combobox', { name: '管理者 Task' }).selectOption(manager)
@@ -474,7 +474,7 @@ test('无关联 Bot previews and commits edited Map parameters to the native sch
       await jsonPost(endpoint, '/api/docks', { id, path: dock })
     }
     await page.goto(endpoint)
-    await page.getByTestId('tab-scheduler').click()
+    await clickMainTab(page, 'scheduler')
     await page.getByRole('button', { name: '创建task-V2', exact: true }).click()
     await page.getByRole('region', { name: 'Map 预览', exact: true }).getByRole('button', { name: '无关联 Bot', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '发起 Map · 创建bot-V2', exact: true })

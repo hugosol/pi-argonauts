@@ -1,6 +1,6 @@
 //! The backend, not the private Worker Job, creates independent consoles.
 use std::{
-    ffi::OsStr, io, mem::size_of, os::windows::{ffi::OsStrExt, io::{AsRawHandle, FromRawHandle, OwnedHandle}},
+    ffi::OsStr, io, mem::size_of, os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::PathBuf, ptr::null,
 };
 use futures_util::future::BoxFuture;
@@ -11,7 +11,7 @@ use windows_sys::Win32::{Foundation::WAIT_TIMEOUT, System::Threading::{
 use crate::{
     agent_host::{HostError, NativeSession, host::{LaunchProof, LaunchVerificationError, OwnerEvidence},
         launch::{Bootstrap, CONNECT_ARGO_ENTRYPOINT_ENV, LAUNCH_ID_ENV}},
-    windows_owned_runtime::{push_arg, wide_z},
+    windows_owned_runtime::{ChildEnvironment, push_arg, wide_z},
 };
 
 #[derive(serde::Deserialize)]
@@ -53,21 +53,10 @@ impl Terminal {
         let startup = STARTUPINFOW {
             cb: size_of::<STARTUPINFOW>() as u32, lpTitle: title.as_mut_ptr(), ..Default::default()
         };
-        let mut env = std::env::vars_os().collect::<Vec<_>>();
-        for (name, value) in [(LAUNCH_ID_ENV, bootstrap.launch_id),
-            (CONNECT_ARGO_ENTRYPOINT_ENV, bootstrap.connect_argo_entrypoint)] {
-            env.retain(|(key, _)| !key.eq_ignore_ascii_case(name));
-            env.push((name.into(), value.into()));
-        }
-        env.sort_by_cached_key(|(key, _)| key.to_ascii_uppercase());
-        let mut block = Vec::new();
-        for (name, value) in env {
-            block.extend(name.encode_wide());
-            block.push(b'=' as u16);
-            block.extend(value.encode_wide());
-            block.push(0);
-        }
-        block.push(0);
+        let block = ChildEnvironment::with_overrides(&[
+            (LAUNCH_ID_ENV, OsStr::new(bootstrap.launch_id)),
+            (CONNECT_ARGO_ENTRYPOINT_ENV, OsStr::new(bootstrap.connect_argo_entrypoint)),
+        ]);
         let supervisor = self.executable.file_name()
             .filter(|name| name.eq_ignore_ascii_case("bun.exe"))
             .map(|_| Supervisor { issued: std::time::SystemTime::now(), child: Default::default() });
@@ -75,7 +64,7 @@ impl Terminal {
         // SAFETY: buffers are NUL-terminated and live through the call. No
         // backend pipes or Job handles are inherited as console I/O.
         if unsafe { CreateProcessW(executable.as_ptr(), line.as_mut_ptr(), null(), null(), 0,
-            CREATE_NEW_CONSOLE | CREATE_UNICODE_ENVIRONMENT, block.as_ptr().cast(),
+            CREATE_NEW_CONSOLE | CREATE_UNICODE_ENVIRONMENT, block.as_ptr(),
             cwd.as_ref().map_or(null(), |path| path.as_ptr()), &startup, &mut process) } == 0 {
             return Err(io::Error::last_os_error());
         }

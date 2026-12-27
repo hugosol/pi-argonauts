@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { GroupOptions, useGroupRefresh } from '../../app/entityGroups'
 import type { MapFileInput } from '../../controllers/schedulerController'
-import { fetchTasks, type Task } from '../../controllers/taskController'
+import { fetchTasks, type Task, type TaskOptions } from '../../controllers/taskController'
 import type { RunPreflightInput } from '../../controllers/workflowController'
 import { fetchDocks, type DockRegistration } from '../../controllers/dockController'
 import { MapInputRequirements } from '../../scheduler/maps/MapInputRequirements'
@@ -10,7 +10,7 @@ import { DockFilePicker } from './DockFilePicker'
 
 export function useRunLaunchCatalog(active: boolean, revision: number) {
   const groups = useGroupRefresh()
-  const [catalog, setCatalog] = useState<{ tasks: Task[]; docks: DockRegistration[]; loading: boolean; error: string | null }>({ tasks: [], docks: [], loading: true, error: null })
+  const [catalog, setCatalog] = useState<{ tasks: Task[]; cutover?: TaskOptions['cutover']; docks: DockRegistration[]; loading: boolean; error: string | null }>({ tasks: [], docks: [], loading: true, error: null })
   useEffect(() => {
     if (!active) return
     let valid = true
@@ -20,6 +20,7 @@ export function useRunLaunchCatalog(active: boolean, revision: number) {
       const message = [tasks, docks].flatMap(result => result.kind === 'ok' ? [] : [result.kind === 'rejected' ? result.message : '启动选项读取失败。'])
       setCatalog({
         tasks: tasks.kind === 'ok' ? tasks.tasks.filter(task => task.taskType === 'manager' && task.harness === 'pi-durable') : [],
+        cutover: tasks.kind === 'ok' && tasks.options.cutover?.enabled ? tasks.options.cutover : undefined,
         docks: docks.kind === 'ok' ? docks.docks : [],
         loading: false, error: message.length ? message.join('；') : null,
       })

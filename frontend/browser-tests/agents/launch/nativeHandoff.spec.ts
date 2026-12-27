@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { startLoopbackHttpServer, startServer, testWorkflowModule } from '../../support/support'
 import { registerMapWorker } from './nativeMapWorker'
-import { activate, expectDialogInsideViewport, scrollToDialogAction, selectAgentOption } from '../../support/ui'
+import { activate, clickMainTab, expectDialogInsideViewport, scrollToDialogAction, selectAgentOption } from '../../support/ui'
 
 type Observation = {
   pid: number
@@ -197,6 +197,7 @@ export function createNativeWorkflow(sdk, context, options) {
     } })
     expect(task.ok(), await task.text()).toBe(true)
     await page.goto(server.baseURL)
+    await clickMainTab(page, 'console', touch)
     await activate(page.getByRole('button', { name: 'chief bot', exact: true }), touch)
     const dialog = page.getByTestId('agent-launch-dialog')
     const chiefTask = (await task.json()).tasks.find((item: { name: string }) => item.name === 'Native handoff chief')
@@ -295,7 +296,7 @@ export function createNativeWorkflow(sdk, context, options) {
     await expect(retry).toBeEnabled()
     expect(lostStatus).toBe(200)
     await page.reload()
-    await activate(page.getByRole('tab', { name: 'console', exact: true }), touch)
+    await clickMainTab(page, 'console', touch)
     await activate(retry, touch)
     await expect(retry).toHaveCount(0)
     expect(answers).toHaveLength(2)

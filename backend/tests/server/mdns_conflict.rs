@@ -89,8 +89,6 @@ impl Panel {
             &config_path,
             format!(
                 "core.server.listen_addr = \"0.0.0.0:0\"\n\n\
-                 [operations.start]\nscript = 'C:\\missing\\start.bat'\nworking_directory = 'C:\\missing'\n\n\
-                 [operations.stop]\nscript = 'C:\\missing\\stop.bat'\nworking_directory = 'C:\\missing'\n\n\
                  [mdns]\naddress = \"{address}\"\n\n\
                  [tasks]\nmetadata_file = '{metadata}'\n\n\
                  [core.roots]\nproject = '{project}'\n",
@@ -102,7 +100,7 @@ impl Panel {
 
         let mut command = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"));
         command
-            .current_dir(common::repo_fixtures_dir().parent().unwrap())
+            .current_dir(common::repo_root())
             .arg("--config")
             .arg(&config_path)
             .stdin(Stdio::null())

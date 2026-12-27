@@ -86,7 +86,7 @@ afterEach(() => {
 })
 
 describe('跨流程回归：文件功能不改变既有行为', () => {
-  it('全局关机提醒在 Console、会话列表、文件与控制面板都可见，切 tab 不取消安排', async () => {
+  it('全局关机提醒在 Console、会话列表、文件和 Service 都可见，切 tab 不取消安排', async () => {
     const sessions: SessionView[] = [
       {
         agentId: 'agent-one-id',
@@ -110,6 +110,7 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
     const user = userEvent.setup()
     render(<App sessionFeed={feed} />)
 
+    await user.click(screen.getByRole('button', { name: '展开更多入口' }))
     await user.click(screen.getByTestId('tab-console'))
     expect(screen.getByTestId('tab-console')).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('shutdown-countdown')).toBeVisible()
@@ -125,11 +126,10 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
     expect(screen.getByTestId('shutdown-countdown')).toBeVisible()
     expect(screen.getByTestId('shutdown-takeover')).toBeVisible()
 
-    await user.click(screen.getByTestId('server-button'))
+    await user.click(screen.getByTestId('tab-service'))
     expect(screen.getByTestId('shutdown-countdown')).toBeVisible()
     expect(screen.getByTestId('shutdown-takeover')).toBeVisible()
 
-    await user.click(screen.getByTestId('server-back'))
     await user.click(screen.getByTestId('tab-agent'))
     expect(screen.getByText('session-one')).toBeVisible()
     expect(screen.getByTestId('shutdown-countdown')).toBeVisible()
@@ -140,7 +140,8 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
     ).toBe(false)
   })
 
-  it('文件功能存在时固定操作仍按原有方式执行', async () => {
+  it('从文件切换到 Service 后能启动指定服务，托管中禁用启动按钮', async () => {
+    let managed = false
     const { feed } = sessionFeed([], {
       phase: 'none',
       serverTime: SERVER_TIME,
@@ -156,14 +157,15 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
           docks: [{ path: DOCK, repository: false, conflict: false }],
         })
       }
-      if (url.pathname === '/api/operations/start' && method === 'POST') {
-        return jsonResponse(200, {
-          operation: 'start',
-          ended: true,
-          started: true,
-          exitCode: 0,
-          outcome: 'completed',
-        })
+      if (url.pathname === '/api/services' && method === 'GET') {
+        return jsonResponse(200, { services: [{
+          id: 'local', name: '本地预览', description: '', workingDirectory: DOCK, useProxy: false, startCommand: 'preview.cmd',
+          stopCommand: '', urlMode: 'none', urls: [], urlCommand: '', urlPattern: '', managed, busy: false, canOpen: false,
+        }] })
+      }
+      if (url.pathname === '/api/services/local/start' && method === 'POST') {
+        managed = true
+        return jsonResponse(200, {})
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
     })
@@ -172,14 +174,12 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
 
     await user.click(screen.getByTestId('tab-files'))
     await screen.findByTestId('dock-list')
-    await user.click(screen.getByTestId('server-button'))
-    await user.click(screen.getByTestId('start-button'))
-    await waitFor(() =>
-      expect(screen.getByTestId('operation-result')).toHaveTextContent(
-        '启动脚本调用已结束：脚本执行完成（退出码 0）。',
-      ),
-    )
-    expect(calls.some((call) => call.url.pathname === '/api/operations/start')).toBe(true)
+    await user.click(screen.getByRole('button', { name: '展开更多入口' }))
+    await user.click(screen.getByTestId('tab-service'))
+    await user.click(await screen.findByRole('button', { name: '启动' }))
+    await waitFor(() => expect(screen.getByText('托管中')).toBeVisible())
+    expect(screen.getByRole('button', { name: '启动' })).toBeDisabled()
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(1)
   })
 
 })

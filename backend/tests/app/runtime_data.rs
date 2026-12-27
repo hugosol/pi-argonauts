@@ -122,20 +122,11 @@ impl Drop for Panel {
 }
 
 fn configure(root: &Path, herdr: &HerdrFixture, storage: Option<&str>) {
-    let fixtures = common::repo_fixtures_dir();
-    let script = fixtures.join("operations/success.bat");
-    let operations = fixtures.join("operations");
     let mut config = format!(
         "core.server.listen_addr = '127.0.0.1:0'\n\n\
-         [operations.start]\nscript = '{}'\nworking_directory = '{}'\n\n\
-         [operations.stop]\nscript = '{}'\nworking_directory = '{}'\n\n\
          [mdns]\nenabled = false\n\n\
          [core.agent_host]\nactive = 'tui'\nimplementations.tui.entry = '{}'\nimplementations.tui.config = {{ workspace_name = 'bot-playground', executable = '{}' }}\n",
-        script.display(),
-        operations.display(),
-        script.display(),
-        operations.display(),
-        fixtures.parent().unwrap().join("agent-host/herdr-tui/index.mts").display(),
+        common::repo_root().join("agent-host/herdr-tui/index.mts").display(),
         herdr.executable().display(),
     );
     if let Some(storage) = storage {
@@ -153,7 +144,8 @@ fn configure_delivery(root: &Path, herdr: &HerdrFixture) {
         ("data".into(), toml::Value::String("${core.roots.project}/.data".into())),
         ("dock_parent".into(), toml::Value::try_from(root).unwrap()),
     ]);
-    let mut config: toml::Value = toml::from_str(include_str!("../../../pi-argonauts.toml")).unwrap();
+    let delivered = include_str!("../../../pi-argonauts.toml");
+    let config: toml::Value = toml::from_str(delivered).unwrap();
     let local = json!({
         "core": {
             "server": {"listen_addr": "127.0.0.1:0"},
@@ -163,22 +155,7 @@ fn configure_delivery(root: &Path, herdr: &HerdrFixture) {
         "mdns": {"enabled": false},
     });
     fs::write(root.join(config["local_file"].as_str().unwrap()), toml::to_string(&local).unwrap()).unwrap();
-    let operations = common::repo_fixtures_dir().join("operations");
-    for name in ["start", "stop"] {
-        config["operations"][name]["script"] = toml::Value::String(
-            operations
-                .join("success.bat")
-                .to_string_lossy()
-                .into_owned(),
-        );
-        config["operations"][name]["working_directory"] =
-            toml::Value::String(operations.to_string_lossy().into_owned());
-    }
-    fs::write(
-        root.join("pi-argonauts.toml"),
-        toml::to_string(&config).unwrap(),
-    )
-    .unwrap();
+    fs::write(root.join("pi-argonauts.toml"), delivered).unwrap();
 }
 
 fn body(response: HttpResponse) -> Value {
@@ -474,7 +451,10 @@ async fn missing_database_starts_empty_without_importing_or_restoring_history() 
         assert_eq!(common::history_snapshot(&data), json!({"version":1,"agents":[],"sessions":[]}));
         let db = rusqlite::Connection::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-        assert_eq!(version, 5);
+        assert_eq!(version, 8);
+        assert_eq!(body(get_over_tcp(panel.addr, "/api/services").await), json!({"services":[]}));
+        let settings: i64 = db.query_row("SELECT count(*) FROM settings", [], |row| row.get(0)).unwrap();
+        assert_eq!(settings, 0);
         drop(db);
         common::AgentCredentials::register(panel.addr, "new-native", json!({"harness":"pi", "cwd":root.path()})).await;
         panel.finish();
@@ -530,13 +510,18 @@ fn startup_rejects_damaged_or_incompatible_database_without_replacing_it() {
     rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", 1).unwrap();
     let diagnostic = rejected();
     assert!(diagnostic.contains("数据库结构版本 1"), "{diagnostic}");
-    fs::remove_file(&database).unwrap();
-    common::seed_history(&data, json!({
-        "agents":[{"agentId":"preserve","firstRecordedAt":123}], "sessions":[]
-    }));
-    for version in [2, 3, 4, 6] {
-        rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", version).unwrap();
+    for damage in ["DROP TABLE settings", "DROP TABLE services", "ALTER TABLE services DROP COLUMN use_proxy"] {
+        fs::remove_file(&database).unwrap();
+        common::seed_history(&data, json!({
+            "agents":[{"agentId":"preserve","firstRecordedAt":123}], "sessions":[]
+        }));
+        rusqlite::Connection::open(&database).unwrap().execute_batch(damage).unwrap();
         rejected();
+    }
+    for version in [2, 3, 4, 5, 6, 7, 9] {
+        rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", version).unwrap();
+        let diagnostic = rejected();
+        assert!(diagnostic.contains(&format!("数据库结构版本 {version}")), "{diagnostic}");
     }
 }
 

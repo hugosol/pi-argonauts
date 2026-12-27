@@ -12,16 +12,14 @@ use std::process::Command;
 use std::time::Duration;
 
 use common::{
-    FixtureTree, HttpResponse, OpenJsonRequest, TempDir, TestServer, get_over_tcp,
-    post_json_over_tcp, post_over_tcp, wait_until,
+    HttpResponse, OpenJsonRequest, TempDir, TestServer, get_over_tcp,
+    post_json_over_tcp, wait_until,
 };
 use serde_json::{Value, json};
 
 /// 与交付配置同形，但把 Dock 登记文件放到隔离临时目录。
 fn config_with_registry(registry: &Path) -> pi_argonauts::Config {
-    let fixtures = common::repo_fixtures_dir();
-    let script = fixtures.join("operations").join("success.bat");
-    let mut config = common::config(&script, registry.parent().unwrap());
+    let mut config = common::config(registry.parent().unwrap());
     config.docks.registry_file = registry.to_path_buf();
     config
 }
@@ -1309,52 +1307,6 @@ async fn external_branch_switch_is_reflected_and_sync_targets_the_current_branch
         git_stdout(&root, &["symbolic-ref", "--short", "HEAD"]).trim(),
         "feature"
     );
-}
-
-#[tokio::test]
-async fn dock_git_qualification_does_not_mix_with_fixed_operation_execution() {
-    let fixtures = FixtureTree::new("dock sync independent qualification");
-    let script = fixtures.script("long-running.bat");
-    let mut config = common::config(&script, &fixtures.operations());
-    let registry = fixtures.root().join("docks.json");
-    config.docks.registry_file = registry;
-    let root = fixtures.root().join("repository");
-    let remote = init_with_remote(&root, "upstream", "feature");
-    write(&root, "local.txt", "pending while script runs\n");
-    git_ok(&root, &["add", "local.txt"]);
-    git_ok(
-        &root,
-        &["commit", "--quiet", "-m", "pending while script runs"],
-    );
-
-    let server = TestServer::start(&config).await;
-    register(&server, &root).await;
-
-    let fixed = tokio::spawn({
-        let addr = server.addr();
-        async move { post_over_tcp(addr, "/api/operations/start").await }
-    });
-    assert!(
-        wait_until(Duration::from_secs(10), || {
-            fixtures
-                .records()
-                .iter()
-                .any(|record| record.stage == "invoke")
-        })
-        .await,
-        "固定操作必须真正开始执行"
-    );
-
-    let response = submit_sync(&server, &root).await;
-    assert_eq!(
-        response.status, 200,
-        "dock Git 资格不能与固定操作的执行资格混同：{}",
-        response.body
-    );
-    assert_eq!(remote_head(&remote, "feature"), head_oid(&root));
-
-    fixtures.stop_fixtures();
-    let _ = fixed.await;
 }
 
 #[tokio::test]

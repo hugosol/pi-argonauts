@@ -46,67 +46,89 @@ export function AgentInputField({ id, value, disabled, onChange, label = '初始
 }
 
 /** Keep the same textarea (and its undo stack) in both writing layouts. */
-export function AgentComposer({ id, value, disabled, onChange, label }: TextField & { label: string }) {
+export function AgentComposer({ id, value, disabled, onChange, label, keyboardOpen }: TextField & { label: string; keyboardOpen: boolean }) {
   const input = useRef<HTMLTextAreaElement>(null)
-  const [focused, setFocused] = useState(false)
+  const [manual, setManual] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const focused = manual || (keyboardOpen && editing)
   const scroll = useRef<{ editor: number; panel: number; expanded?: number } | null>(null)
+  function rememberPosition() {
+    const field = input.current!
+    scroll.current = { editor: field.scrollTop, panel: field.closest('.agent-dialog__scroll')!.scrollTop }
+  }
   function toggle() {
     const field = input.current!
-    if (!focused) {
-      scroll.current = { editor: field.scrollTop, panel: field.closest('.agent-dialog__scroll')!.scrollTop }
-    } else if (scroll.current && field.scrollTop !== scroll.current.expanded) {
-      // The taller viewport may clamp scrollTop. Only replace the saved position if the writer moved.
+    if (!focused) rememberPosition()
+    else if (scroll.current && field.scrollTop !== scroll.current.expanded) {
       const atEnd = field.scrollTop + field.clientHeight >= field.scrollHeight - 1
       scroll.current.editor = atEnd ? field.scrollHeight : field.scrollTop
+      scroll.current.expanded = field.scrollTop
     }
-    setFocused(!focused)
+    if (focused && keyboardOpen) {
+      setEditing(false)
+      field.blur()
+    } else {
+      field.focus({ preventScroll: true })
+    }
+    setManual(!focused)
   }
   useLayoutEffect(() => {
     const field = input.current!
     const saved = scroll.current
     if (!saved) return
-    field.focus({ preventScroll: true })
-    field.scrollTop = saved.editor
-    if (focused) saved.expanded = field.scrollTop
-    else field.closest('.agent-dialog__scroll')!.scrollTop = saved.panel
+    if (focused) {
+      field.scrollTop = saved.editor
+      saved.expanded = field.scrollTop
+    } else {
+      field.closest('.agent-dialog__scroll')!.scrollTop = saved.panel
+      // A taller editor can clamp scrollTop without the writer scrolling.
+      if (field.scrollTop === saved.expanded) field.scrollTop = saved.editor
+    }
   }, [focused])
   useLayoutEffect(() => {
-    if (typeof ResizeObserver === 'undefined') return
+    if (focused || typeof ResizeObserver === 'undefined' || CSS.supports('field-sizing', 'content')) return
     const field = input.current!
-    const nativeSizing = CSS.supports('field-sizing', 'content')
-    let width = 0
+    let width = field.offsetWidth
     function fit() {
       field.style.height = 'auto'
       field.style.height = (field.scrollHeight + field.offsetHeight - field.clientHeight) + 'px'
     }
     const observer = new ResizeObserver(() => {
-      if (!nativeSizing && width !== field.offsetWidth) {
+      if (width !== field.offsetWidth) {
         width = field.offsetWidth
         fit()
       }
-      if (document.activeElement === field) field.scrollIntoView({ block: 'nearest' })
     })
+    fit()
     observer.observe(field)
-    if (!nativeSizing) field.addEventListener('input', fit)
+    field.addEventListener('input', fit)
     return () => {
       observer.disconnect()
       field.removeEventListener('input', fit)
+      field.style.removeProperty('height')
     }
-  }, [])
-  return <div className="agent-composer" data-focused={focused || undefined} onKeyDown={event => {
+  }, [focused])
+  return <div className="agent-composer" data-focused={focused || undefined} onBlur={event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) setEditing(false)
+  }} onKeyDown={event => {
     if (focused && event.key === 'Escape' && !event.nativeEvent.isComposing) {
       event.preventDefault()
       toggle()
     }
   }}>
     <label className="dock-form__label" htmlFor={id}>{label}</label>
-    <button type="button" disabled={disabled} aria-pressed={focused} onClick={toggle}>
+    {focused && !manual ? <button key="done" type="button" onMouseDown={event => event.preventDefault()} onClick={toggle}>完成</button> :
+    <button type="button" disabled={disabled} aria-pressed={manual} onClick={toggle}>
       <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
         <path d={focused ? 'M1 5h4V1m6 0v4h4M1 11h4v4m6 0v-4h4' : 'M2 6V2h4m4 0h4v4M2 10v4h4m4 0h4v-4'} />
       </svg>
       {focused ? '退出专注编辑' : '专注编辑'}
-    </button>
+    </button>}
     <textarea ref={input} id={id} className="dock-form__input agent-input" data-testid={id} rows={5} value={value}
+      onFocus={() => {
+        if (!manual) rememberPosition()
+        setEditing(true)
+      }}
       placeholder="输入本次 Agent 的补充说明…" onChange={event => onChange(event.target.value)} disabled={disabled} spellCheck={false} />
   </div>
 }

@@ -509,15 +509,22 @@ async fn validate_request(state: &AppState, request: &mut DispatchRequest) -> Re
     Ok(Target { bot, task_id, map_file, cwd, materials })
 }
 
-async fn task_preset(state: &AppState, task_id: &str) -> Result<(Task, ResolvedPreset), Error> {
+async fn task_target(state: &AppState, task_id: &str) -> Result<Task, Error> {
     let task = state.tasks.get(task_id).await.map_err(Error::Task)?;
     task.harness.require_herdr().map_err(Error::Task)?;
     if task.task_type != TaskType::Normal {
         return Err(rejected("delegation-task-role", "Task 型 Bot 必须使用普通 Task。"));
     }
+    Ok(task)
+}
+
+async fn task_preset(state: &AppState, task_id: &str) -> Result<(Task, ResolvedPreset), Error> {
+    let mut task = task_target(state, task_id).await?;
     state.tasks.validate_suite(&task).map_err(Error::Task)?;
-    let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve_for_scope(&task,
-        ExtensionScope::from(ExecutionRole::Standalone).with_single_delivery())).map_err(Error::Task)?;
+    let catalog = state.tasks.catalog().map_err(Error::Task)?;
+    state.cutover.apply(&mut task, &catalog).map_err(Error::Task)?;
+    let mut preset = catalog.resolve_for_scope(&task,
+        ExtensionScope::from(ExecutionRole::Standalone).with_single_delivery()).map_err(Error::Task)?;
     crate::agent_host::native_status::select_host(&state.agent_host, &mut preset.env);
     preset.env.check_entrypoints().map_err(|error| rejected("extension-entrypoint-invalid", error))?;
     Ok((task, preset))
@@ -657,7 +664,7 @@ async fn commit_owned(state: AppState, input: CommitRequest) -> Result<Outcome, 
             "目标、Task、dock、材料地址或完整输入已变化；本次未发起，请重新预览并确认。",
         ));
     }
-    let started_at = std::time::Instant::now();
+    let started_at = state.sessions.clock().now();
     fresh.preset.env.suite_args = state.tasks.prepare_environment(&fresh.facts.task, fresh.facts.cwd.as_ref()).map_err(Error::Task)?;
     let view = AgentLaunch::starting(
         input.preview_id.clone(),
@@ -676,6 +683,7 @@ async fn commit_owned(state: AppState, input: CommitRequest) -> Result<Outcome, 
         }).map_err(Error::Chief)?.map_err(Error::Storage)?;
     }
     let selection = agents::AgentLaunchSelection {
+        manual: false,
         send_initial_message: true,
         dock_id: fresh.facts.request.dock_id,
         quick_title: None,
@@ -796,14 +804,14 @@ pub(crate) async fn prepare_native(state: &AppState, agent_id: &str, mut args: N
             manager_task_id: target.task_id, dock: request.dock_id, user_input: request.input,
             file_inputs: Vec::new(), parameters,
         };
-        let checked = crate::runs::launch::inspect(state, &file, None, &options, Some(target.materials), &request.output_rule)
+        let checked = crate::runs::launch::inspect(state, &file, None, &options, Some(target.materials), &request.output_rule, crate::runs::launch::ManagerUse::Launch)
             .await.map_err(Error::Preflight)?;
         review::map_plan(&target.bot, &options, checked, &request.output_rule, Some(&request.materials), manager_source, dock_source)
     } else {
         let title = "确认 Bot 委派启动";
         let bot = escaped(&target.bot.name);
         let location = escaped(&format!("{} ({})", request.dock_id, target.cwd));
-        let (task, _) = task_preset(state, &target.task_id).await?;
+        let task = task_target(state, &target.task_id).await?;
         let business = BusinessInputs {
             user_input: request.input, parameters: serde_json::Map::new(),
             materials: request.materials, output_rule: request.output_rule,

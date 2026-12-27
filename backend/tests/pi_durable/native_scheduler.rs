@@ -227,6 +227,42 @@ async fn native_scheduler_previews_wait_for_approval_but_not_across_restarts() {
 }
 
 #[tokio::test]
+async fn cutover_binds_manager_approval_to_effective_options_not_the_saved_task() {
+    let setup = SchedulerFixture::new();
+    fs::write(&setup.map, setup.definition("Inspect").to_string()).unwrap();
+    let server = setup.start().await;
+    let addr = server.addr();
+    let task = json!({"name":"Manager","taskType":"manager","harness":"pi-durable",
+        "model":"gpt-6.1-sol","thinking":"low","prompt":INSTRUCTIONS});
+    body(crate::common::request_json_over_tcp(addr, "PUT", "/api/tasks/manager", Some(&task.to_string())).await, 200);
+    let saved = body(get_over_tcp(addr, "/api/tasks/manager").await, 200);
+    let mut form = options(REQUEST);
+    form["expectedManagerTask"] = saved["task"].clone();
+    let old = launch_commit_path(&post_json_over_tcp(addr, PREVIEW, &form.to_string()).await);
+    let selection = json!({"enabled":true,"model":"gpt-6.2-sol","thinking":"high"});
+    body(crate::common::request_json_over_tcp(addr, "PUT", "/api/settings/model-cutover", Some(&selection.to_string())).await, 200);
+    let rejected = body(post_json_over_tcp(addr, &old, r#"{"approved":true}"#).await, 409);
+    assert_eq!(rejected["code"], "launch-preview-stale");
+    assert_empty_history(addr).await;
+
+    let commit = launch_commit_path(&post_json_over_tcp(addr, PREVIEW, &form.to_string()).await);
+    let result = approve(&server, &commit).await;
+    let manager = &result["agent"];
+    let process = OwnedNode::open(manager);
+    assert_eq!(manager["model"], "fixture/mechanical");
+    assert_eq!(manager["thinking"], "high");
+    let id = manager["agentId"].as_str().unwrap();
+    body(post_json_over_tcp(addr, &format!("{CREATE}/{id}/release"), &json!({"runId":manager["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    let detail = body(get_over_tcp(addr, &format!("{CREATE}/history/{id}")).await, 200);
+    assert_eq!(detail["launchOptions"]["model"], "gpt-6.2-sol");
+    assert_eq!(detail["launchOptions"]["thinking"], "high");
+    assert_eq!(body(get_over_tcp(addr, "/api/tasks/manager").await, 200)["task"], saved["task"]);
+    drop(server);
+    setup.fixture.close().await;
+}
+
+#[tokio::test]
 async fn native_scheduler_quick_title_names_the_manager_without_changing_map_input() {
     let setup = SchedulerFixture::new();
     let mut map = setup.definition("Inspect the request");
@@ -1003,6 +1039,45 @@ for await (const line of lines) {
 "#;
 
 #[tokio::test]
+async fn cutover_overrides_durable_trigger_choices_without_changing_its_prompt() {
+    use crate::common::{request_json_over_tcp, wait_until};
+    let setup = SchedulerFixture::with_driver(TRIGGER_PEER);
+    let editor = setup.start().await;
+    fs::write(setup.fixture.path("dock/trigger-ready"), "").unwrap();
+    let task = json!({"name":"Worker","taskType":"normal","harness":"pi-durable",
+        "model":"gpt-6.1-sol","thinking":"low","prompt":"Task default"});
+    body(request_json_over_tcp(editor.addr(), "PUT", "/api/tasks/worker", Some(&task.to_string())).await, 200);
+    let rule = json!({"id":"boot-durable","enabled":true,"condition":{"type":"startup"},"action":{
+        "type":"call_bot","bot_id":"worker","snapshot":{
+            "type":"task","task_id":"worker","dock_id":"runtime-dock","input":"","file_inputs":[],
+            "launch":{"harness":"pi-durable","model":"gpt-6.3-astra","thinking":"xhigh",
+                "prompt":"Saved instructions","sendInitialMessage":false}
+        }
+    }});
+    body(save_trigger(editor.addr(), &rule, None).await, 200);
+    let choice = json!({"enabled":true,"model":"gpt-6.2-sol","thinking":"high"});
+    body(request_json_over_tcp(editor.addr(), "PUT", "/api/settings/model-cutover", Some(&choice.to_string())).await, 200);
+    drop(editor);
+    let server = Backend::start(&setup.fixture, &setup.source).await;
+    let log = setup.fixture.path(&format!("backend-{}.log", server.addr().port()));
+    let diagnostics = || fs::read_to_string(&log).unwrap_or_default();
+    assert!(wait_until(WAIT, || diagnostics().contains("outcome=agent-launch-confirmed")).await, "{}", diagnostics());
+    let list = body(get_over_tcp(server.addr(), CREATE).await, 200);
+    let id = list["agents"][0]["agentId"].as_str().unwrap();
+    let view = body(get_over_tcp(server.addr(), &format!("{CREATE}/{id}")).await, 200);
+    let process = OwnedNode::open(&view);
+    assert_eq!(view["launchOptions"]["model"], "gpt-6.2-sol");
+    assert_eq!(view["launchOptions"]["thinking"], "high");
+    assert_eq!(view["launchOptions"]["prompt"], "Saved instructions");
+    assert_eq!(view["launchOptions"]["sendInitialMessage"], false);
+    assert_eq!(body(get_over_tcp(server.addr(), "/api/triggers").await, 200)["items"][0]["definition"], rule);
+    body(post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/release"), &json!({"runId":view["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    drop(server);
+    setup.fixture.close().await;
+}
+
+#[tokio::test]
 async fn durable_trigger_startup_uses_current_task_role_and_saved_launch_mode() {
     use crate::common::{read_json_lines, request_json_over_tcp, wait_until};
 
@@ -1340,8 +1415,15 @@ if (process.argv.includes('--history')) {
     await send({ type:'error', code:'storage-incomplete' });
     process.exit(1);
   }
-  await send({ type:'conversation', conversationId:target, messages:conversations.get(target), tools:[], streamingText:'', working:false });
-  await send({ type:'historyEnd', conversationId:target });
+  assert.equal(init.authFile, undefined);
+  if (init.contextOnly === true) {
+    await send({ type:'historyEnd', conversationId:target, contextInfo:{ model:`fixture/${target}`, tokens:0 } });
+  } else {
+    assert.equal(init.contextOnly, undefined);
+    assert.equal(init.modelsPath, undefined);
+    await send({ type:'conversation', conversationId:target, messages:conversations.get(target), tools:[], streamingText:'', working:false });
+    await send({ type:'historyEnd', conversationId:target });
+  }
 } else {
   assert.ok(nativeMap);
   if (init.conversationId === undefined) {
@@ -1357,7 +1439,8 @@ if (process.argv.includes('--history')) {
     { conversationId:17, phase:'generating' },
     { conversationId:23, phase:'tools' },
   ] });
-  await send({ type:'conversation', conversationId:17, messages:conversations.get(17), tools:[], streamingText:'', working:false });
+  await send({ type:'conversation', conversationId:17, messages:conversations.get(17), tools:[], streamingText:'', working:false,
+    contextInfo:{ model:'fixture/root', tokens:100 } });
   const commands = [];
   for await (const line of lines) {
     const frame = JSON.parse(line);
@@ -1366,12 +1449,15 @@ if (process.argv.includes('--history')) {
     if (frame.type === 'focus') {
       if (frame.conversationId === 17 || frame.conversationId === 23) {
         await send({ type:'focusApplied', commandId:frame.commandId, applied:true, conversationId:frame.conversationId });
+        await send({ type:'conversation', conversationId:frame.conversationId, messages:conversations.get(frame.conversationId), tools:[], streamingText:'', working:false,
+          contextInfo:frame.conversationId === 23 ? { model:'fixture/child', thinking:'high', tokens:123, contextWindow:2048,
+            compaction:{ enabled:true, reserveTokens:64, keepRecentTokens:128, backgroundTokens:0 }, compression:'blocking' } : undefined });
         if (frame.conversationId === 23) {
+          await send({ type:'conversation', conversationId:23, messages:[], tools:[], streamingText:'Partial', working:true });
           // A delayed frame from the conversation that was focused before the switch.
           await send({ type:'conversation', conversationId:17, messages:[{ entryId:999, role:'assistant', text:'Late root frame' }],
-            tools:[], streamingText:'', working:false });
+            tools:[], streamingText:'', working:false, contextInfo:{ model:'fixture/root', tokens:999 } });
         }
-        await send({ type:'conversation', conversationId:frame.conversationId, messages:conversations.get(frame.conversationId), tools:[], streamingText:'', working:false });
         if (frame.conversationId === 23) await send({ type:'nativeProjection', confirmations:[], calls, phases:[
           { conversationId:11, phase:'idle' },
           { conversationId:17, phase:'waiting' },
@@ -1426,7 +1512,9 @@ async fn native_scheduler_focus_switches_one_conversation_watch_and_reads_only_i
     let url = format!("{CREATE}/{id}");
     let run_id = manager["runId"].as_str().unwrap();
     let ready = wait_for_view(&server, id, |view| view["workflow"]["calls"].as_array().is_some_and(|calls| calls.len() == 2)
-        && view["phases"].as_array().is_some_and(|phases| phases.len() == 3)).await;
+        && view["phases"].as_array().is_some_and(|phases| phases.len() == 3)
+        && view["messages"].as_array().is_some_and(|messages| !messages.is_empty())).await;
+    assert_eq!(ready["contextInfo"]["model"], "fixture/root");
     assert_eq!(ready["conversationId"], 17);
     assert_eq!(ready["focusedConversationId"], 17);
     assert_eq!(message_texts(&ready), ["Root manager question", "Root manager answer"]);
@@ -1445,6 +1533,12 @@ async fn native_scheduler_focus_switches_one_conversation_watch_and_reads_only_i
         view["phases"].as_array().is_some_and(|phases| phases[1]["phase"] == "waiting")).await;
     assert_eq!(message_texts(&child), ["Child manager question", "Child manager answer"],
         "a delayed frame for the old focus must not enter the new body");
+    assert_eq!(child["streamingText"], "Partial");
+    assert_eq!(child["contextInfo"], json!({
+        "model":"fixture/child", "thinking":"high", "tokens":123, "contextWindow":2048,
+        "compaction":{"enabled":true, "reserveTokens":64, "keepRecentTokens":128, "backgroundTokens":0},
+        "compression":"blocking",
+    }));
     assert_eq!(child["phases"], json!([
         {"conversationId":11,"phase":"idle"},
         {"conversationId":17,"phase":"waiting"},
@@ -1473,6 +1567,10 @@ async fn native_scheduler_focus_switches_one_conversation_watch_and_reads_only_i
     let history = body(get_over_tcp(server.addr(), &format!("{CREATE}/history/{id}?conversationId=23")).await, 200);
     assert_eq!(history["transcriptConversationId"], 23);
     assert_eq!(message_texts(&history), ["Child manager question", "Child manager answer"]);
+    let details = body(get_over_tcp(server.addr(), &format!("{CREATE}/history/{id}?conversationId=23&contextOnly=true")).await, 200);
+    assert_eq!(details["transcriptConversationId"], 23);
+    assert_eq!(details["contextInfo"], json!({"model":"fixture/23", "tokens":0}));
+    assert_eq!(details["messages"], json!([]));
 
     let unknown = post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":run_id,"conversationId":999}).to_string()).await;
     let unknown = body(unknown, 400);
@@ -1487,6 +1585,7 @@ async fn native_scheduler_focus_switches_one_conversation_watch_and_reads_only_i
     let root = wait_for_view(&server, id, |view| view["focusedConversationId"] == 17 &&
         view["messages"].as_array().is_some_and(|messages| !messages.is_empty())).await;
     assert_eq!(message_texts(&root), ["Root manager question", "Root manager answer"]);
+    assert!(root.get("contextInfo").is_none(), "the child context must not survive a switch");
 
     let child = post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":run_id,"conversationId":23}).to_string()).await;
     assert_eq!(body(child, 200)["conversationId"], 23);
@@ -1561,7 +1660,8 @@ async fn native_scheduler_input_forwards_an_optional_conversation_target_inside_
     let id = manager["agentId"].as_str().unwrap();
     let url = format!("{CREATE}/{id}");
     let run_id = manager["runId"].as_str().unwrap();
-    let ready = wait_for_view(&server, id, |view| view["workflow"]["calls"].as_array().is_some_and(|calls| calls.len() == 2)).await;
+    let ready = wait_for_view(&server, id, |view| view["workflow"]["calls"].as_array().is_some_and(|calls| calls.len() == 2)
+        && view["messages"].as_array().is_some_and(|messages| !messages.is_empty())).await;
     assert_eq!(ready["focusedConversationId"], 17);
     assert_eq!(message_texts(&ready), ["Root manager question", "Root manager answer"]);
     let pid = ready["pid"].clone();

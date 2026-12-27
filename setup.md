@@ -59,9 +59,8 @@ command = 'node-dev'
 
 | 配置键 | 填写内容 |
 | --- | --- |
-| `core.operations.streaming` | 仅填写可信的 streaming 项目目录。启动与停止按钮分别执行其中的 `start-all.bat` 和 `shutdown-all.bat`。 |
 | `core.roots.dock_parent` | 新建 Dock 的父目录，必须已经存在。浏览和登记已有 Dock 不需要它。 |
 | `core.agent.pi-durable.native_workflow.module` | 使用原生 chief 或 Map 时，在 Pi-Babel 运行 `bun run build:native-workflow -- --outfile D:/Tools/native/durable-workflow.mjs`，填入产物的完整路径。 |
-| `core.server.proxy` | 不用代理就保留占位符。使用时填写带端口、无凭据的代理地址，例如 `http://127.0.0.1:10808`。pi-durable 只支持 HTTP 代理。 |
+| `core.server.proxy` | 不用代理就保留占位符。使用时填写带端口、无凭据的代理地址，例如 `http://127.0.0.1:10808`。pi-durable 和勾选「使用代理」的 Service 只支持 HTTP 代理。 |
 
 各 Suite 所需的工具、路径及安装说明见对应包的 `setup.md`。启动不会安装工具，也不会批量执行声明中的探测命令。

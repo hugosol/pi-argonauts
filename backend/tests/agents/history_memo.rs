@@ -4,14 +4,14 @@ mod common;
 use axum::{body::{Body, to_bytes}, extract::connect_info::MockConnectInfo, http::Request};
 use common::{HerdrFixture, TempDir, TestServer, get_over_tcp, request_json_over_tcp};
 use serde_json::{Value, json};
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 use tower::ServiceExt;
 struct NeverPowerOff;
 impl pi_argonauts::PowerOff for NeverPowerOff {
     fn power_off(&self) -> Result<(), pi_argonauts::PowerOffFailure> { panic!("memo never powers off") }
 }
 fn config(root: &TempDir, herdr: &HerdrFixture) -> pi_argonauts::Config {
-    let mut config = common::config(Path::new("unused.bat"), root.path());
+    let mut config = common::config(root.path());
     config.agent_host = crate::common::tui(herdr.executable());
     common::seed_history(&config.data_directory, json!({"version":1,
         "agents":[{"agentId":"agent-one","firstRecordedAt":1}, {"agentId":"agent-two","firstRecordedAt":2}],

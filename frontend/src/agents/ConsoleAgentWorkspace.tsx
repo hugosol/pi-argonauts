@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ConsoleContextMeter } from './ConsoleContextMeter'
 import { ConsoleMarkdown } from './ConsoleMarkdown'
 import { NierButton } from '../app/NierButton'
 import { useIsMobile } from '../app/viewport'
@@ -203,10 +204,11 @@ function mergeMessages(left: ConsoleTranscript['messages'], right: ConsoleTransc
 }
 
 function mergeTranscript(older: ConsoleTranscript | undefined, newer: ConsoleTranscript): ConsoleTranscript {
-  if (!older) return { messages: newer.messages, tools: newer.tools }
+  const { contextInfo } = newer
+  if (!older) return { messages: newer.messages, tools: newer.tools, contextInfo }
   const messages = mergeMessages(older.messages, newer.messages)
-  if (!older.tools?.length) return { messages, tools: newer.tools }
-  if (!newer.tools?.length) return { messages, tools: older.tools }
+  if (!older.tools?.length) return { messages, tools: newer.tools, contextInfo }
+  if (!newer.tools?.length) return { messages, tools: older.tools, contextInfo }
   const identity = (row: ToolSummary) => `${row.conversationId}:${row.entryId}:${row.callId}`
   const tools = new Map(older.tools.map(row => [identity(row), row]))
   for (const row of newer.tools) {
@@ -217,7 +219,7 @@ function mergeTranscript(older: ConsoleTranscript | undefined, newer: ConsoleTra
     if (previous?.status === 'done' && (row.status !== 'done' || (previous.isError !== undefined && row.isError === undefined))) continue
     tools.set(key, row)
   }
-  return { messages, tools: [...tools.values()].sort((left, right) => left.entryId - right.entryId) }
+  return { messages, contextInfo, tools: [...tools.values()].sort((left, right) => left.entryId - right.entryId) }
 }
 
 type PendingInput = { requestId: string; text: string }
@@ -552,14 +554,16 @@ export function ConsoleAgentWorkspace({ agents, selectedId, active = true, onSel
     setViews(current => {
       const currentView = current[agent.runId]
       if (!currentView) return current
-      const sameConversation = currentView.transcriptConversationId === conversationId
+      // The new focus can reach the event stream before the HTTP receipt.
+      const transcript = currentView.snapshot !== view?.snapshot && currentView.snapshot?.focusedConversationId === conversationId
+        ? mergeTranscript(undefined, currentView.snapshot) : undefined
       return { ...current, [agent.runId]: {
         ...currentView, focusPending: false, focusError: undefined, focusConfirmed: selection,
         inspectedCallId: undefined, location: undefined,
         tasks: (currentView.focusedConversationId ?? agent.conversationId) === agent.conversationId
           ? directTasks(currentView.transcript?.tools, agent.conversationId) : currentView.tasks,
         focusedConversationId: conversationId, transcriptConversationId: conversationId,
-        transcript: sameConversation ? currentView.transcript : undefined, historyError: undefined,
+        transcript, historyError: undefined,
       } }
     })
     const history = await fetchConsoleTranscript(agent.agentId, conversationId === agent.conversationId ? undefined : conversationId)
@@ -577,7 +581,7 @@ export function ConsoleAgentWorkspace({ agents, selectedId, active = true, onSel
     setViews(current => {
       const currentView = current[agent.runId]
       if (currentView?.focusConfirmed !== selection) return current
-      const transcript = currentView.transcript ? mergeTranscript(currentView.transcript, history.value) : history.value
+      const transcript = currentView.transcript ? mergeTranscript(history.value, currentView.transcript) : history.value
       return { ...current, [agent.runId]: { ...currentView, transcript, historyError: undefined } }
     })
   }
@@ -626,9 +630,7 @@ export function ConsoleAgentWorkspace({ agents, selectedId, active = true, onSel
         const sameConversation = owner === conversationId
         return { ...current, [runId]: {
           ...view, snapshot, focusedConversationId: conversationId,
-          transcript: sameConversation && view?.transcript
-            ? mergeTranscript(view.transcript, snapshot)
-            : { messages: snapshot.messages, tools: snapshot.tools },
+          transcript: mergeTranscript(sameConversation ? view?.transcript : undefined, snapshot),
           transcriptConversationId: conversationId,
           ...(sameConversation ? {} : { historyError: undefined }),
         } }
@@ -706,6 +708,7 @@ export function ConsoleAgentWorkspace({ agents, selectedId, active = true, onSel
       const calls = snapshot?.workflow?.calls ?? []
       const root = calls.find(call => call.conversationId === agent.conversationId)
       const atRoot = focusedConversationId === agent.conversationId
+      const settings = transcript?.contextInfo ?? (atRoot ? agent : undefined)
       const selectedCall = atRoot ? root : calls.find(call => call.conversationId === focusedConversationId)
       const tasks = atRoot ? directTasks(transcript?.tools, agent.conversationId) : view.tasks
       const showTree = calls.length > (root ? 1 : 0) || Boolean(tasks?.size)
@@ -779,7 +782,13 @@ export function ConsoleAgentWorkspace({ agents, selectedId, active = true, onSel
           <div className="console-conversation-heading">
             <h2 title={conversationTitle}>{conversationTitle}</h2>
             <p data-kind={feedback?.kind}>{feedback?.text ?? (snapshot ? '等待输入' : '正在连接…')}</p>
-            <p className="console-model-settings"><span>{!mobile && '模型：'}{agent.model}</span><span>{mobile ? '思考 ' : '思考强度：'}{agent.thinking}</span></p>
+            <div className="console-model-context">
+              <p className="console-model-settings">
+                <span title={settings?.model}>{!mobile && '模型：'}{settings?.model ?? '未知'}</span>
+                <span>{mobile ? '思考 ' : '思考强度：'}{settings?.thinking ?? '未知'}</span>
+              </p>
+              {isSelected && <ConsoleContextMeter key={focusedConversationId} info={transcript?.contextInfo} />}
+            </div>
           </div>
           <div className="console-agent-actions">
             <button type="button" aria-label={listLabel} title={listLabel} aria-controls={mobile ? panelId : 'console-agent-list'}

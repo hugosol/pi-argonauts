@@ -15,9 +15,7 @@ use common::{HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp
 use serde_json::{Value, json};
 
 fn config_with_registry_and_limit(registry: &Path, preview_limit: u64) -> pi_argonauts::Config {
-    let fixtures = common::repo_fixtures_dir();
-    let script = fixtures.join("operations").join("success.bat");
-    let mut config = common::config(&script, registry.parent().unwrap());
+    let mut config = common::config(registry.parent().unwrap());
     config.docks.registry_file = registry.to_path_buf();
     config.docks.preview_limit_bytes =
         pi_argonauts::config::PreviewLimitBytes::new(preview_limit).expect("测试上限必须合法");

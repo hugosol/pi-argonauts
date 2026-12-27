@@ -156,7 +156,7 @@ for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 })
     await page.goto(server.baseURL)
     const consoleTab = page.getByRole('tab', { name: 'console', exact: true })
-    await consoleTab.click()
+    await clickMainTab(page, 'console')
     await expect(consoleTab).toHaveAttribute('aria-selected', 'true')
     await page.getByRole('tab', { name: '历史', exact: true }).click()
     const history = page.getByRole('region', { name: 'Console 历史' })
@@ -187,7 +187,10 @@ for (const width of [1280, 390]) {
       await expect.poll(fullyWrapped).toBe(true)
       await search.hover()
       await expect.poll(fullyWrapped).toBe(false)
-      await rows.nth(1).getByRole('button', { name: '新增备注' }).focus()
+      const nextRow = rows.nth(1)
+      await nextRow.getByRole('button', { name: '新增备注' }).focus()
+      await page.keyboard.press('Shift+Tab')
+      await expect(nextRow.getByRole('button', { name: /^查看上下文 / })).toBeFocused()
       await page.keyboard.press('Shift+Tab')
       await expect(resume).toBeFocused()
     }
@@ -291,8 +294,8 @@ test('history follows membership changes without polling and reopens with fresh 
   await page.reload()
   await expect(page.getByRole('tab', { name: 'task', exact: true })).toHaveAttribute('aria-selected', 'true')
   await page.getByRole('tab', { name: 'agent', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '当前会话', exact: true })).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Agent 历史' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Agent 历史', exact: true })).toBeVisible()
+  await names(page, ['Added after exit', 'New independent arrival', ...range(123, 76)])
 })
 
 // P13 boundary UI: exact content, no phantom next page for empty/full data,

@@ -2,8 +2,8 @@ use super::*;
 use pi_argonauts::clock::ManualClock;
 use std::sync::Arc;
 
-const INPUT: &str = "Only this initial instruction";
-const SESSION: &str = "launch-native-session";
+pub(super) const INPUT: &str = "Only this initial instruction";
+pub(super) const SESSION: &str = "launch-native-session";
 
 struct NoPowerOff;
 impl pi_argonauts::PowerOff for NoPowerOff {
@@ -12,17 +12,18 @@ impl pi_argonauts::PowerOff for NoPowerOff {
     }
 }
 
-struct LaunchFixture {
-    server: TestServer,
-    host: HerdrFixture,
+pub(super) struct LaunchFixture {
+    pub(super) server: TestServer,
+    pub(super) host: HerdrFixture,
+    pub(super) clock: Arc<ManualClock>,
     _storage: TempDir,
-    id: String,
-    report: Value,
-    app: bool,
+    pub(super) id: String,
+    pub(super) report: Value,
+    pub(super) app: bool,
 }
 
 impl LaunchFixture {
-    async fn start(app: bool, harness: &str, mut behavior: Value) -> Self {
+    pub(super) async fn start(app: bool, harness: &str, mut behavior: Value) -> Self {
         let host = HerdrFixture::new("initial-input");
         let storage = TempDir::new("initial-input-storage");
         behavior["manual_launch_events"] = json!(true);
@@ -57,20 +58,20 @@ impl LaunchFixture {
         let report = json!({"sessionId": SESSION, "data": {
             "launchId": launch, "harness": harness, "cwd": cwd, "pid": pid,
         }});
-        Self { server, host, _storage: storage, id, report, app }
+        Self { server, host, clock, _storage: storage, id, report, app }
     }
 
-    async fn event(&self, kind: &str) -> u16 {
+    pub(super) async fn event(&self, kind: &str) -> u16 {
         let mut report = self.report.clone();
         report["kind"] = json!(kind);
         self.send_event(report).await
     }
 
-    async fn send_event(&self, report: Value) -> u16 {
+    pub(super) async fn send_event(&self, report: Value) -> u16 {
         post_json_over_tcp(self.server.addr(), "/api/sessions/events", &report.to_string()).await.status
     }
 
-    async fn ready(&self, port: u16) -> AgentCredentials {
+    pub(super) async fn ready(&self, port: u16) -> AgentCredentials {
         assert_eq!(self.event("launch_identity").await, 200);
         let data = &self.report["data"];
         let credentials = AgentCredentials::register(self.server.addr(), SESSION, json!({
@@ -82,11 +83,11 @@ impl LaunchFixture {
         credentials
     }
 
-    async fn stage(&self, key: &str) -> Value {
+    pub(super) async fn stage(&self, key: &str) -> Value {
         wait_stage(&self.server, &self.id, key).await
     }
 
-    fn assert_one_launch(&self) {
+    pub(super) fn assert_one_launch(&self) {
         if self.app {
             assert_eq!(common::read_json_lines(&self.host.path().join("app-tabs.jsonl")).len(), 1);
             assert!(calls_of_kind(&self.host, "agent_start").is_empty());
@@ -96,6 +97,107 @@ impl LaunchFixture {
             assert_eq!(calls_of_kind(&self.host, "agent_start").len(), 1);
         }
     }
+}
+
+async fn waiting_to_retry(f: &LaunchFixture) {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let view = launch_view(&f.server, &f.id).await;
+            assert_eq!(view["stage"], "submitting", "{view}");
+            if view["progress"]["retryCount"] == 1 {
+                assert!(view["progress"]["lastError"].as_str().is_some_and(|s| !s.is_empty()));
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+    }).await.expect("no retry status for an explicitly transient refusal");
+}
+
+const BUSY: &[u8] = br#"{"status":"rejected","reason":"not ready","retryable":true}"#;
+
+#[tokio::test]
+async fn transient_refusal_retries_on_the_original_registration_after_half_a_second() {
+    let f = LaunchFixture::start(false, "pi", json!({})).await;
+    let mut receiver = input_receiver::Receiver::start().await;
+    let agent = f.ready(receiver.port()).await;
+    let first = receiver.next().await.respond(&agent, BUSY);
+    waiting_to_retry(&f).await;
+    f.clock.advance(Duration::from_millis(499));
+    assert_eq!(launch_view(&f.server, &f.id).await["stage"], "submitting");
+    receiver.assert_empty();
+    f.clock.advance(Duration::from_millis(1));
+    assert_eq!(receiver.next().await.accept(&agent), first);
+    assert_eq!(f.stage("succeeded").await["inputSubmitted"], true);
+    receiver.assert_empty();
+    f.assert_one_launch();
+}
+
+#[tokio::test]
+async fn startup_and_input_share_one_deadline_then_resend_is_a_separate_action() {
+    let f = LaunchFixture::start(true, "pi", json!({})).await;
+    let mut receiver = input_receiver::Receiver::start().await;
+    f.clock.advance(Duration::from_millis(29_750));
+    let agent = f.ready(receiver.port()).await;
+    let original = receiver.next().await.respond(&agent, BUSY);
+    waiting_to_retry(&f).await;
+    f.clock.advance(Duration::from_millis(250));
+    let failed = wait_stage_within(&f.server, &f.id, "failed", Duration::from_secs(2)).await;
+    assert_eq!(failed["inputOutcome"], "rejected");
+    assert_eq!(failed["canResend"], true);
+    assert!(!failed.to_string().contains(INPUT));
+    receiver.assert_empty();
+    let path = format!("/api/agents/{}/resend", f.id);
+    let (result, sent) = tokio::join!(common::post_over_tcp(f.server.addr(), &path), async { receiver.next().await.accept(&agent) });
+    assert_eq!(sent, original);
+    assert_eq!(result.status, 200);
+    assert_eq!(serde_json::from_str::<Value>(&result.body).unwrap()["status"], "submitted");
+    assert_eq!(launch_view(&f.server, &f.id).await["stage"], "failed");
+    assert_ne!(common::post_over_tcp(f.server.addr(), &path).await.status, 200);
+    receiver.assert_empty();
+    f.assert_one_launch();
+}
+
+#[tokio::test]
+async fn manual_resend_cannot_follow_a_replacement_registration_or_overlap_a_click() {
+    let f = LaunchFixture::start(false, "omp", json!({})).await;
+    let mut receiver = input_receiver::Receiver::start().await;
+    let agent = f.ready(receiver.port()).await;
+    let refusal = br#"{"status":"rejected","reason":"Missing Skill authorization"}"#;
+    receiver.next().await.respond(&agent, refusal);
+    assert_eq!(f.stage("failed").await["canResend"], true);
+    let addr = f.server.addr();
+    let path = format!("/api/agents/{}/resend", f.id);
+    let (first, ()) = tokio::join!(common::post_over_tcp(addr, &path), async {
+        let request = receiver.next().await;
+        assert_eq!(common::post_over_tcp(addr, &path).await.status, 409);
+        request.respond(&agent, refusal);
+    });
+    assert_eq!(first.status, 200);
+    assert_eq!(agent.event(addr, "unregister", None).await.status, 200);
+    let replacement = AgentCredentials::register(addr, SESSION, json!({
+        "cwd":f.report["data"]["cwd"],"harness":"omp","inputPort":receiver.port()
+    })).await;
+    assert_eq!(replacement.agent_id, agent.agent_id);
+    assert_eq!(common::post_over_tcp(addr, &path).await.status, 409);
+    receiver.assert_empty();
+    f.assert_one_launch();
+}
+
+#[tokio::test]
+async fn delayed_receipt_at_deadline_is_unknown_and_never_auto_replayed() {
+    let f = LaunchFixture::start(false, "omp", json!({})).await;
+    let mut receiver = input_receiver::Receiver::start().await;
+    f.clock.advance(Duration::from_secs(29));
+    let _agent = f.ready(receiver.port()).await;
+    let pending = receiver.next().await;
+    f.clock.advance(Duration::from_secs(1));
+    let failed = wait_stage_within(&f.server, &f.id, "failed", Duration::from_secs(2)).await;
+    assert_eq!(failed["inputOutcome"], "unknown");
+    assert_eq!(failed["inputSubmitted"], false);
+    drop(pending);
+    f.clock.advance(Duration::from_secs(5));
+    assert_eq!(launch_view(&f.server, &f.id).await, failed);
+    receiver.assert_empty();
 }
 
 // P21 (S2/S3, controlled App/core): a live launcher and the right launch

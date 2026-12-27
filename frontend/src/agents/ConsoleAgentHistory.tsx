@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
 import { HistoryPagination, HistoryToolbar } from './HistoryToolbar'
 import { HistoryMemo } from './HistoryMemo'
-import { fetchConsoleHistory, resumeConsoleAgent, type ConsoleAgent,
+import { ConsoleContextMeter } from './ConsoleContextMeter'
+import { fetchConsoleHistory, fetchConsoleTranscript, resumeConsoleAgent, type ConsoleAgent, type ConsoleContextInfo,
   type ConsoleHistoryItem, type ConsoleHistoryPage, type ConsoleHistoryQuery } from '../controllers/agentController'
 import './console-history.css'
 
@@ -40,6 +41,44 @@ function groupByDay({ agents, editing }: ConsoleHistoryPage & { editing: Console
     group.rows.push({ item, at })
   }
   return groups
+}
+
+type HistoryContext = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'loaded'; info?: ConsoleContextInfo }
+
+function HistoryMetadata({ item }: { item: ConsoleHistoryItem }) {
+  const [context, setContext] = useState<HistoryContext>()
+  const settings = context?.kind === 'loaded' && context.info ? context.info : item
+  useEffect(() => {
+    if (context?.kind !== 'loading') return
+    const controller = new AbortController()
+    void fetchConsoleTranscript(item.agentId, 'contextOnly', controller.signal).then(result => {
+      if (controller.signal.aborted) return
+      if (result.kind === 'ok' && (result.value.transcriptConversationId ?? result.value.conversationId) === item.conversationId) {
+        setContext({ kind: 'loaded', info: result.value.contextInfo })
+      } else {
+        setContext({ kind: 'error', message: result.kind === 'rejected' ? result.message : '无法读取上下文。' })
+      }
+    })
+    return () => controller.abort()
+  }, [context?.kind, item.agentId, item.conversationId])
+
+  return <>
+    <div className="console-history-meta">
+      <span title={item.dockId}>{item.dockId}</span>
+      <span title={settings.model}>{settings.model ?? '未知'}</span>
+      <span>· {settings.thinking ?? '未知'}</span>
+      <button type="button" aria-label={`查看上下文 ${item.name}`} aria-expanded={!!context}
+        onClick={() => setContext(context ? undefined : { kind: 'loading' })}>上下文</button>
+    </div>
+    {context && <div className="console-history-context">
+      {context.kind === 'loading' && <span role="status">正在读取上下文…</span>}
+      {context.kind === 'error' && <span role="alert">{context.message}</span>}
+      {context.kind === 'loaded' && <>
+        <ConsoleContextMeter info={context.info} history />
+        <span>按当前模型配置估算</span>
+      </>}
+    </div>}
+  </>
 }
 
 export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onResume: (agent: ConsoleAgent) => void }) {
@@ -150,11 +189,7 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
                   {item.status !== 'released' && <span className="console-history-status" data-status={item.status}
                     title={STATUS[item.status]}>{STATUS[item.status]}</span>}
                 </div>
-                <div className="console-history-meta">
-                  <span title={item.dockId}>{item.dockId}</span>
-                  <span title={item.model}>{item.model}</span>
-                  <span>· {item.thinking}</span>
-                </div>
+                <HistoryMetadata item={item} />
                 <HistoryMemo directory="console" agentId={item.agentId} title={item.name} memo={item.memo}
                   onEdit={() => setResult(previous => previous?.kind === 'loaded' ? { ...previous, editing: [...previous.editing, item] } : previous)}
                   onClose={editor && (saved => closeEditor(editor, saved))} />

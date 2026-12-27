@@ -28,7 +28,7 @@
 
 以下 PowerShell 从**仓库根目录**执行；先按根 [README](../../README.cn.md#构建与运行) 安装依赖。所有可变数据均写入新建临时目录，不使用用户的 Task、Dock、Map 或 Bot。不将样例自动安装到用户数据。
 
-先构建页面和现有安全关机壳；它与交付程序使用同一应用及读取接口，但不会真的关机。固定操作使用已有无害夹具。此页面仅供本机预览。不要点击固定操作、发起 Agent 或用于 LAN／mDNS 验收。
+先构建页面和现有安全关机壳；它与交付程序使用同一应用及读取接口，但不会真的关机。此页面仅供本机预览。不要启动 Service、发起 Agent 或用于 LAN／mDNS 验收。
 
 ```powershell
 npm --prefix frontend run build
@@ -55,12 +55,6 @@ core.server.listen_addr = '127.0.0.1:0'
 static_directory = '$repo/backend/static'
 [mdns]
 enabled = false
-[operations.start]
-script = '$repo/fixtures/operations/success.bat'
-working_directory = '$repo/fixtures/operations'
-[operations.stop]
-script = '$repo/fixtures/operations/success.bat'
-working_directory = '$repo/fixtures/operations'
 [core.roots]
 project = '$repo'
 data = '.data'
@@ -84,7 +78,7 @@ try {
 
 ### 依次操作
 
-1. 从第一组进入 **scheduler**。目录只有两张 Map，不包含 Bot 文件。选 **出行准备核对（人工示例）**（`trip-readiness.json`），在常驻依赖图中核对 A → C、B → C 和独立的 D。逐项选择节点，对照上表的 ID、输入和依赖。图可选中节点，不能拖动节点改定义或创建连线。
+1. 从[主导航](../usage.md#页面导航)第二组进入 **scheduler**。目录只有两张 Map，不包含 Bot 文件。选 **出行准备核对（人工示例）**（`trip-readiness.json`），在常驻依赖图中核对 A → C、B → C 和独立的 D。逐项选择节点，对照上表的 ID、输入和依赖。图可选中节点，不能拖动节点改定义或创建连线。
 2. 从外侧 **bot** 入口选择 `destination-weather`。按任意顺序阅读 `when`、`description`、`input_rule`、`output_rule`，在 `json` 查看原始定义。它们是说明，不是工作结果。回到 **scheduler** 打开另一张 Map，核对 E 仍引用同一个 ID。在隔离 `capabilities` 目录改天气 Bot 的文件名，回到 **scheduler** 点 **刷新全部**，核对关联不变。
 3. 在 **bot** 里修改天气 Bot 的 `description` 并显式保存。已有 ID 只读，内容 JSON 不含顶层 `id`。A、B、E 仍引用同一份定义。Bot 页 **refresh** 重读 Bot；Map 页 **刷新全部** 重读目录、当前 Map 与 Bot，并保留仍存在的节点选择。
 4. 回到 `trip-readiness.json`，选 **新增 node**，在独立 ID 控件填 `manual-node`。设为固定 Dock `example/travel`，在独立的成果批准设置选自动，保持自动关闭和结束节点未勾选。切到 **JSON 编辑**，填入下面的内容并保存。再次打开节点，核对设置和文字；A、B、C、D 的定义和依赖不变，也不应启动 Agent。
@@ -109,7 +103,7 @@ A、B、D、E 使用自动成果批准，C 使用人工成果批准。浏览预�
 
 ## 定义管理体验验收（P36）
 
-只用本轮独占 `$demo` 的副本，不发起 Agent、不点击固定操作。以[定义保存与校验](../../meta-data/docs/scheduler.md#保存与校验边界)作为独立预期：
+只用本轮独占 `$demo` 的副本，不发起 Agent、不启动 Service。以[定义保存与校验](../../meta-data/docs/scheduler.md#保存与校验边界)作为独立预期：
 
 1. 编辑 `manual-node`，输入无效 JSON 后保存。错误应可读，ID 和原始草稿应保留。改回合法草稿，尝试离开或刷新，取消放弃后继续编辑；再次操作并确认后才离开。
 2. 保留一份合法草稿，在隔离的 `plans` 目录单独修改该 Map 的 `description`。外部编辑结束后再保存页面草稿。旧草稿应因版本冲突保留，原文件不应被覆盖。先复制要留的草稿，再放弃并重新加载，不自动合并。

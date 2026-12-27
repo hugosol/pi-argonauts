@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { startServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 
 // P40/P41, S1/S2/S4. Selecting a Map from another release, silently restoring
 // file inputs, losing the public identity output, or launching during inspection would
@@ -33,7 +34,7 @@ test('selected creation Map is visible with only a textual business request', as
     expect(definition.nodes.optimize_map.blocked_by).toEqual(['generate_map'])
 
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
+    await clickMainTab(page, 'scheduler')
     await page.getByRole('button', { name: '创建map', exact: true }).click()
     for (const title of ['概要规划与用户确认', '概要方案转换为业务 Map', 'prompt优化者——Map维度']) {
       await expect(page.getByRole('button', { name: new RegExp(title) }).first()).toBeVisible()

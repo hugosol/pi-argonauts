@@ -68,7 +68,7 @@ entry = './hosts/local.mts'
 config = { profile = 'work' }
 ```
 
-使用支持原生 TypeScript 类型擦除的 Node.js，推荐使用 LTS 版本。运行时不锁定补丁版本。低于 `toolchain.node.minimum_version` 时服务会警告并继续尝试运行，缺少所需能力时按报错升级。每个实现独立声明 `entry` 与可选的私有 `config` 表。入口默认导出带 `launch(request, config)` 的对象，可提供 `validateConfig(config)` 在启动时检查配置，拒绝时抛出异常或返回 `false`。`request` 包含 `harness`、`args`、`env`、`cwd` 和 `title`；返回的 `effect` 区分 `started`、`not_started` 与 `unknown`。启动回执不等于会话已接入。
+使用支持原生 TypeScript 类型擦除的 Node.js。运行时不锁定补丁版本。低于 `toolchain.node.minimum_version` 时服务会警告并继续尝试运行，缺少所需能力时按报错升级。每个实现独立声明 `entry` 与可选的私有 `config` 表。入口默认导出带 `launch(request, config)` 的对象，可提供 `validateConfig(config)` 在启动时检查配置，拒绝时抛出异常或返回 `false`。`request` 包含 `harness`、`args`、`env`、`cwd` 和 `title`；返回的 `effect` 区分 `started`、`not_started` 与 `unknown`。启动回执不等于会话已接入。
 
 服务监听前只加载 `active` 指定的实现，后续发起复用同一个 Worker；修改配置后需重启。选中项无效时服务拒绝启动，不自动改用其他实现。**仅加载可信本机代码**：Worker 以服务账户运行，不是安全沙箱。使用 AgentHost 不需要 pi-durable 的认证文件或数据目录。
 
@@ -141,7 +141,7 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 
 调用 Bot 的规则保留 Bot ID，并把实际执行目标和发起参数（包括输入）一起保存为发起配置快照。再次编辑时回填保存值。改名、修改触发时间或切换启停不会更新快照。关联的 Bot 必须存在，[仍被引用的 Bot 不能删除](scheduler.md#安全删除与并发)，停用规则也不解除引用。
 
-例如，规则原来用 Bot 调用 Task A。即使后来把该 Bot 改绑到 Task B 或改为脚本，规则仍调用 A，使用原先保存的 Dock、模型和输入。要改用新目标，重置动作、重选 Bot 并保存。快照只固定引用和发起参数，不复制 Task、Map、Suite、脚本、Dock 目录或文件的内容。执行时仍要读取对应资源；资源缺失时不会改用 Bot 的新目标或默认 Dock。
+例如，规则原来用 Bot 调用 Task A。即使后来把该 Bot 改绑到 Task B 或改为脚本，规则仍调用 A，使用原先保存的 Dock、模型和输入。仅在 [Cutover](#cutover-全局模型切换) 开启时，本次执行的模型与思考级别由 Cutover 指定，编辑规则时仍显示快照值。要改用新目标，重置动作、重选 Bot 并保存。快照只固定引用和发起参数，不复制 Task、Map、Suite、脚本、Dock 目录或文件的内容。执行时仍要读取对应资源；资源缺失时不会改用 Bot 的新目标或默认 Dock。
 
 要删除规则，打开详情，点击**删除规则**。核对名称和 ID 后确认。删除成功后，后端不再调度该规则，已经发起的执行会继续。若其余规则未通过校验，后端不会删除规则。
 
@@ -245,7 +245,7 @@ Pi 和 OMP 的 `launch` 是发起 ID，用 `GET /api/agents/{launchId}` 查看�
 
 `input` 是本次要求，不是节点的 `input_message`。按 Map 公开输入名填写各项。`file_inputs` 在每项指定的 Dock 下解析相对文件路径。`parameters` 的每个值是一段原文，不接受嵌套对象。未提供和填写空文本不同。无文件时使用 `[]`，没有文本输入时省略 `parameters`。编辑和保存只更新规则。触发时重新检查实际定义，正式接受后才生成文本文件。需要补交材料时见[管理者输入准备](workflow-runtime.md#管理者输入准备)。
 
-服务须配置可加载的 pi-durable 原生 workflow 模块，不回退到 Pi 或 OMP。发起沿用所选管理者的模型、思考级别与固定指示，不改变 Map 或 Task 定义。
+服务须配置可加载的 pi-durable 原生 workflow 模块，不回退到 Pi 或 OMP。发起沿用管理者的固定指示，模型与思考级别优先使用已开启的 [Cutover](#cutover-全局模型切换)，否则沿用管理者 Task。发起不改变 Map 或 Task 定义。
 
 旧 `/api/workflow/runs*` 管理者详情已退役；当前 Map 由 pi-durable 原生流程执行，发起结果从 `/api/agents/console/{id}` 读取。日志中的发起成功不代表业务已经完成；启动或投递结果未知时不能当作未发生。
 
@@ -304,7 +304,7 @@ Pi 和 OMP 的 `launch` 是发起 ID，用 `GET /api/agents/{launchId}` 查看�
 
 ## 动态 TypeScript 脚本
 
-脚本功能要求后端进程的 PATH 中已有 Bun；不下载、不安装、不捆绑运行时。脚本放在配置 Bot 目录的同级 scripts 目录，默认是 meta-data/scripts。用户手工编辑文件和 Bot 的 script 字段，不新增脚本管理 UI。
+脚本型 Bot 使用 `core.bun` 指定的 Bun，默认从服务的 PATH 查找。服务不下载、不安装、不捆绑运行时。脚本放在配置 Bot 目录的同级 scripts 目录，默认是 meta-data/scripts。用户手工编辑文件和 Bot 的 script 字段，不新增脚本管理 UI。
 
 例如，把下面的脚本保存为 `meta-data/scripts/export-result.ts`。它按节点本地名打开输入文件，把检查结果写到本次执行的材料目录，不覆盖原稿：
 
@@ -603,6 +603,15 @@ OMP 按服务名合并配置。项目 `.omp/lsp.json` 中的同名字段优先�
 
 Suite 不复制、重定向或刷新 `auth.json`，也不迁移模型、设置或会话历史。使用同一原生 agent 目录的 Pi 会话共用该目录的认证，由 Pi 负责协调写入和 OAuth 刷新。不同用户或不同 agent 目录不一定共享认证。原生配置中的 `headers`、`env` 和 URL 仍可能携带密钥，不要写入待分享的包。
 
+### Cutover 全局模型切换
+
+在 **Task** 页点 **Cutover**，选择 Pi、OMP 和 pi-durable 都支持的模型和思考级别，点 **开启 Cutover**。两项都要明确选择，不能用 `default`。同一后端的所有设备共享这项设置，重启后仍然生效。再次点 **Cutover** 可以修改或关闭。关闭后保留上次选择。
+
+- **可改选的发起窗口**用 Cutover 预填模型与思考级别，包括 Console、chief 的 Task 委派审核和 Rerun。你可以只为本次改选。切换 Task 会重新预填。其他设备修改 Cutover 不会改动已打开的草稿。
+- **不能改选模型的发起操作**强制使用当时的 Cutover，包括 Trigger、Map 管理者、子 Map 和节点。即使 Map 已开始，后续派发或重新执行的节点也使用派发时的设置。已运行的 Agent 和 Resume 不受影响。
+
+Cutover 不改写 Task、Trigger 快照或历史。卡片和编辑器仍显示原配置。模型 ID 按当前[选项目录](../task-options.toml)解析。如果模型被移除，或任一宿主不再支持所选级别，自动发起会报错，不会改用其他模型。手动发起时可另选有效组合，也可回到 **Task** 页修改或关闭 Cutover。
+
 ### Task 卡片和列表
 
 进入 **task** 默认按组显示卡片。点击卡片打开 **发起 Agent**，确认后才启动。鼠标悬停或在触屏上点右上角的翻转按钮，可查看模型和思考强度，调整分组、编辑或删除 Task。暗色且没有流光的卡片不能发起 Agent，仍可翻转和管理。
@@ -672,9 +681,11 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 | `codebase-exploration-omp` | OMP | 探索技能集合、扩展、四语言 LSP 与包内 MCP |
 | `codebase-exploration-pi` | Pi | 逐技能探索、扩展、包内 MCP，codemode 为 on |
 | `code-implementation-omp` | OMP | 实现技能集合、扩展、四语言 LSP 与包内 MCP |
+| [`auto-research`](../suites/auto-research/setup.md) | Pi | 网页搜索、自主优化实验、Browse 浏览器操作、ok-use 桌面操作和需求访谈，codemode 为 on |
 | `web-access-pi` | Pi | 独立网页访问扩展，codemode 为 on |
 | `scrapling-pi` | Pi | 官方 Scrapling MCP，codemode 为 on |
 | `browse-pi` | Pi | 通过 Browse MCP 操作真实 Chrome，codemode 为 only，Browse 提供 plain 工具 |
+| [`daily-work-omp`](../suites/daily-work-omp/setup.md) | OMP | 日常工作：双语对照翻译、PDF 书籍翻译和 `grill-me` 访谈，不附带 Task |
 | `pstack-grilling-suite-omp` | OMP | pstack 生成技能集合、持续模式入口及 persona 生成目录 |
 | [`rust-omp`](#rust-omp) | OMP | Rust mode、固定技能、项目技能、原生子代理、codebase-tools、代码图谱与 Actionbook MCP、Rust LSP 和 CodeLLDB 调试 |
 | `pi-codemode-pi` | Pi | codemode only |
@@ -713,7 +724,7 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 
 Task 页以紧凑清单展示名称、用途、Harness、模型／思考级别与 Suite。搜索支持名称、Harness、类型、模型、Skill 和 Suite 名称／ID，可与 Harness 筛选组合；计数显示当前匹配数与总数，清除筛选不会修改任何 Task。展开“查看配置与提示词”可读取Task 设置与完整 prompt；固定扩展统一在 Suite 页面查看，失效 Suite 的错误不必展开即可看到。
 
-新增与编辑仍经过“Task 预设 → 扩展配置 → 确认保存”三步，只有明确保存并收到后端成功响应才更新共享定义。编辑器自动聚焦显示名、限制键盘焦点在弹窗内，按 Escape 不关闭弹窗，点击“取消”放弃修改，关闭后焦点回到原入口；保存期间不能取消。底部操作保持可达。Task、Suite 与其他入口共用[主界面导航](../../docs/usage.md#页面导航)。桌面布局可直接在侧栏选择；手机布局下 Task 在第一组，Suite 在第二组，可在导航条内左右滑动切组，或从左上角菜单选择。
+新增与编辑仍经过“Task 预设 → 扩展配置 → 确认保存”三步，只有明确保存并收到后端成功响应才更新共享定义。编辑器自动聚焦显示名、限制键盘焦点在弹窗内，按 Escape 不关闭弹窗，点击“取消”放弃修改，关闭后焦点回到原入口；保存期间不能取消。底部操作保持可达。Task、Suite 与其他入口共用[主界面导航](../../docs/usage.md#页面导航)。Task 和 Suite 均在第一组。
 
 模型和可用思考级别以当前 [Task 选项目录](../task-options.toml)为准。`task-options.toml` 不在 Config 页面展示。`default` 沿用 Harness 默认值，不显式指定思考级别。修改选项目录后，下次打开编辑、保存或发起 Agent 时重新读取，无需重启。
 删除 Task 时先询问是否删除，取消不发出删除请求；删除不影响已经发起的 Agent。
@@ -722,7 +733,7 @@ Task 页以紧凑清单展示名称、用途、Harness、模型／思考级别�
 
 将普通 Task 的 `harness` 设为 `pi-durable`，或使用交付的 `pi-durable-test`。从 Task、Dock 或顶层 `Console` 入口点击「发起 Agent」，选择已登记的 Dock 和明确的模型；可调整本次的标题、补充说明、模型和思考级别，固定指示只读，不改写 Task。确认初始化后才新增并自动选中该 Agent 的 tab；初始输入投递未确认时会提示，不会自动重发。
 
-Console 中的普通裸连 Agent 当前使用 pi-durable，不使用 Herdr，不兼容 Pi Suite、可选扩展或初始 Skill；普通裸连 Agent 不承担 chief 或 Map 管理职责。也可通过 [Trigger 调用 Task 型 Bot](#启动时发起普通对话)发起。已有的不兼容选择需显式移除。`Console` 入口位于 `agent` 前。`agent` 列表不展示 Console Agent。chief 与 Map 的发起方式见[chief bot 入口](#chief-bot-入口)及 [scheduler 使用与参考](scheduler.md#从选中-map-校验启动配置)。
+Console 中的普通裸连 Agent 当前使用 pi-durable，不使用 Herdr，不兼容 Pi Suite、可选扩展或初始 Skill；普通裸连 Agent 不承担 chief 或 Map 管理职责。也可通过 [Trigger 调用 Task 型 Bot](#启动时发起普通对话)发起。已有的不兼容选择需显式移除。`Console` 位于第二组。`agent` 列表不展示 Console Agent。chief 与 Map 的发起方式见[chief bot 入口](#chief-bot-入口)及 [scheduler 使用与参考](scheduler.md#从选中-map-校验启动配置)。
 
 对话标题下显示该 Agent 的模型（provider/model）和思考强度；切换、刷新或 Resume 后仍对应所选 Agent，不跟随 Task 后续修改。
 
@@ -770,13 +781,17 @@ Dock 行与 Task 行的“发起 Agent”打开同一个弹窗，Dock 与 Task �
 
 首次选择和每次切换 Task 都将 Harness、Suite、model、thinking 和初始 Skill 刷新为该 Task 的设置，之后仍可手动修改。发起弹窗与 Task 编辑器共用选项联动和兼容性校验：切换 Harness 将 model、thinking 重置为“沿用 Harness 默认值”，保留 Suite 和 Skill；不兼容的选择须显式修正。切换模型保留兼容的思考级别，不兼容则重置并提示。
 
-弹窗顶部实时预览发起名称。提交前可在底部操作栏填写 **快捷标题**，窄屏时输入框位于按钮上方。按 Enter 只结束编辑，不会发起 Agent。标题为单行纯文本，忽略首尾空白，允许重名，清空后恢复显示编号。切换 Task 和 Dock 不清空快捷标题。补充说明随内容伸缩，达到可视区域高度的一半（手机为 40%）后可在框内滚动，不截断输入。长文可切换到 **专注编辑**，点击退出或按 Escape 回到表单。只切换 Dock 不重置 harness、Suite、model、thinking、Skill 或补充说明。重复选择当前 Task 或 Dock 不会清除已有名称预览。后端先合并 Task 默认值与本次覆盖值，再校验实际选项；覆盖后有效的选择无需先修改 Task。所有修改仅用于本次 Agent，不回写 Task；关闭后重新打开不保留临时修改。点击发起或仅启动后，Pi 和 OMP 的发起弹窗保留表单，并在下方显示只读进度。终端启动后，**初始化 Harness** 会显示正在等待 Pi 或 OMP 初始化。后端确认原生会话身份时，这一项显示已完成。Agent 接入和输入就绪分别显示，确认顺序不限。关闭弹窗不取消发起。
+弹窗顶部实时预览发起名称。提交前可在底部操作栏填写 **快捷标题**，窄屏时输入框位于按钮上方。按 Enter 只结束编辑，不会发起 Agent。标题为单行纯文本，忽略首尾空白，允许重名，清空后恢复显示编号。切换 Task 和 Dock 不清空快捷标题。补充说明随内容伸缩，达到可视区域高度的一半（手机为 40%）后可在框内滚动，不截断输入。手机上编辑补充说明时，软键盘挤占可视区域后会暂时隐藏其他字段和底部操作栏；点击 **完成** 或收起键盘即可回到表单，不会发起 Agent。长文也可手动开启 **专注编辑**，收起键盘后仍保持专注，点击退出或按 Escape 回到表单。只切换 Dock 不重置 harness、Suite、model、thinking、Skill 或补充说明。重复选择当前 Task 或 Dock 不会清除已有名称预览。后端先合并 Task 默认值与本次覆盖值，再校验实际选项；覆盖后有效的选择无需先修改 Task。所有修改仅用于本次 Agent，不回写 Task；关闭后重新打开不保留临时修改。点击发起或仅启动后，Pi 和 OMP 的发起弹窗保留表单，并在下方显示只读进度。终端启动后，**初始化 Harness** 会显示正在等待 Pi 或 OMP 初始化。后端确认原生会话身份时，这一项显示已完成。Agent 接入和输入就绪分别显示，确认顺序不限。关闭弹窗不取消发起。
 
 名称预览与发起请求均接受可选 `harness` 和 `suite`。省略时沿用 Task，`suite: null` 表示本次不选 Suite。发起请求还接受本次固定指示 `prompt`，省略时沿用 Task，空字符串表示本次不提交固定指示；不修改保存的 Task。手动发起可提交可选的 `quickTitle`，`expectedName` 应为替换后的完整预览名称。自动发起的 node、manager 和 chief 委派仍使用其 Task 配置，不继承其他手动 Agent 的覆盖值。
 
-手动发起、Rerun、Trigger 与委派只指定 Dock，不选择 Herdr 的展示位置。App 和 TUI 按工作目录末级名称匹配唯一容器；无法取名或确认同名容器不存在时使用 所选实现的 `config.workspace_name` 配置的唯一默认容器。目标歧义、畸形清单或查询失败不会触发兜底。实际位置请在所选宿主中查看。Pi 和 OMP 发起时均须确认原生身份、接入和输入就绪，包括“仅启动”和没有初始指示的情况。仅在需要发送时，后端才向本次会话的 connect-argo 提交一次初始指示，不操作终端。显式选择的初始 Skill 交由宿主按用户输入解析，即使它未列在模型的技能清单中。普通文本即使以斜杠开头也不作为命令执行。投递结果不代表 Skill 执行结果。`inputSubmitted: true` 只表示已发起原生调用，不表示模型已读或完成；初始化也不改变会话的在线状态或关机监听。
+手动发起、Rerun、Trigger 与委派只指定 Dock，不选择 Herdr 的展示位置。App 和 TUI 按工作目录末级名称匹配唯一容器；无法取名或确认同名容器不存在时使用 所选实现的 `config.workspace_name` 配置的唯一默认容器。目标歧义、畸形清单或查询失败不会触发兜底。实际位置请在所选宿主中查看。Pi 和 OMP 发起时均须确认原生身份、接入和输入就绪，包括“仅启动”和没有初始指示的情况。需要发送时，后端向本次会话的 connect-argo 投递初始指示，不操作终端。显式选择的初始 Skill 交由宿主按用户输入解析，即使它未列在模型的技能清单中。普通文本即使以斜杠开头也不作为命令执行。投递结果不代表 Skill 执行结果。`inputSubmitted: true` 只表示已发起原生调用，不表示模型已读或完成；初始化也不改变会话的在线状态或关机监听。
 
-排查发起耗时可在后端标准错误中按 `launchId` 查找 `event` 为 `agent_launch` 的 JSON 行。`ms` 中的各项是从本次发起开始算起的毫秒数，不能相加。`prepare`、`hostLaunch`、`nativeIdentity`、`registration`、`admission` 和 `inputReady` 分别记录准备完成、宿主返回、原生身份确认、登记、接入确认和输入就绪。`submissionStart` 到 `submission` 是提交耗时，`total` 是本次发起总耗时，不含模型作答。未观察到或跳过的事件为 `null`。可按 Harness、Suite、发起模式和结果分别比较。
+Pi 和 OMP 从准备环境到投递初始指示共用 30 秒。遇到临时上报故障、输入连接未建立或接收端明确表示尚未提交且可以重试时，系统等待 500 毫秒再试。重试不重启进程，也不延长时限。发起窗口显示当前阶段的重试次数和最近原因。超过时限后，本次结果不再改变。
+
+初始指示投递失败时，可在本次发起窗口向原会话手动重新投递。若投递结果未知，请先检查原生终端，避免重复执行。手动投递不改变原发起结果。关闭窗口或刷新页面不会补发，历史记录也不提供补发入口。
+
+排查发起耗时可在后端标准错误中按 `launchId` 查找 `event` 为 `agent_launch` 的 JSON 行。`ms` 中的各项是从本次发起开始算起的毫秒数，不能相加。`prepare`、`hostLaunch`、`nativeIdentity`、`registration`、`admission` 和 `inputReady` 分别记录准备完成、宿主返回、原生身份确认、登记、接入确认和输入就绪。`submissionStart` 到 `submission` 是提交耗时，`total` 是本次发起总耗时，不含模型作答。未观察到或跳过的事件为 `null`。`failedAt` 指出失败的步骤，`inputOutcome` 区分未提交、被拒绝和结果未知。`reportRetries` 和 `inputRetries` 分别记录上报和投递的重试次数。`lastReportError` 和 `lastInputError` 只记录已知错误类别。上报从未到达时，后端无法取得扩展侧的错误原因。
 
 发起结果中的 `harnessStartOutcome` 只表示 Harness 进程的启动结果。Agent 接入和初始指示投递分别显示。Trigger 的发起情况见[查看执行结果](#查看执行结果)。Resume 在所选历史记录旁显示启动和接入情况，不重发初始指示。
 
@@ -788,7 +803,7 @@ App 的已保留启动归属用于核实当前定位目标；它不再作为 Res
 
 ## chief bot 入口
 
-页头 `server` 左侧的 `chief bot` 按钮每次点击都读取后端当前 chief，不使用浏览器本地选择。有当前 chief 时，通过 `POST /api/chief/locate` 只定位当前登记的原生目标，不自动恢复；需要恢复时进入该 Agent 历史并选择具体记录。仍在启动、结果不确定或查询失败时显示反馈，不另建 Agent。
+Console 中的 `chief bot` 按钮每次点击都读取后端当前 chief，不使用浏览器本地选择。有当前 chief 时，通过 `POST /api/chief/locate` 只定位当前登记的原生目标，不自动恢复；需要恢复时进入该 Agent 历史并选择具体记录。仍在启动、结果不确定或查询失败时显示反馈，不另建 Agent。
 
 后端没有当前 chief 时，打开既有 Agent 发起窗口，只列出 `harness=pi-durable` 的 chief Task。初始选择为 `durable-chief-bot`、`default/bot-playground`，预览名称为 `Chief · 显示编号`，填写快捷标题后为 `Chief · 快捷标题`。可以改选其他 pi-durable chief Task、已登记 Dock、模型、思考级别及本次名称，修改仅用于本次启动，不保存 Task。pi/omp chief Task 不再可选。
 

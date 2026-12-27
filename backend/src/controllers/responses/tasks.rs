@@ -19,6 +19,7 @@ impl IntoResponse for TaskErrorContext<'_> {
             TaskError::Unreadable(_)
             | TaskError::Metadata(_)
             | TaskError::Corrupt(_)
+            | TaskError::CutoverWriteFailed(_)
             | TaskError::WriteFailed(_) => StatusCode::INTERNAL_SERVER_ERROR,
             TaskError::InvalidGroup
             | TaskError::NameRequired
@@ -33,6 +34,7 @@ impl IntoResponse for TaskErrorContext<'_> {
             | TaskError::RoleRetired
             | TaskError::DurableOptionsUnsupported
             | TaskError::DurableExecutionUnsupported
+            | TaskError::InvalidCutover(_)
             | TaskError::InvalidSuite(_) => StatusCode::BAD_REQUEST,
         };
         crate::controllers::rejected_owned(status, error.code(), format!("{}{context}", error.message()))

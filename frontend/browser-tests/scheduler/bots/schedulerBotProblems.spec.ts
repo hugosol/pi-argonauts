@@ -3,6 +3,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { expect, test, type Page } from '@playwright/test'
 import { startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -27,7 +28,7 @@ async function prepare() {
 
 async function openPlan(page: Page) {
   await page.goto(server!.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: plan.title, exact: true }).click()
 }
 

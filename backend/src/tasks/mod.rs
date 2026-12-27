@@ -10,6 +10,7 @@
 //! 持久文件只保留稳定标识，不保存映射副本；读取不因单个选择失效而丢弃其他 Task。
 
 pub mod catalog;
+pub(crate) mod cutover;
 mod sources;
 pub use sources::{Issue, Origin, TaskList};
 pub(crate) use sources::Snapshot;
@@ -262,6 +263,8 @@ pub enum TaskError {
     DurableOptionsUnsupported,
     DurableExecutionUnsupported,
     InvalidSuite(String),
+    InvalidCutover(String),
+    CutoverWriteFailed(String),
     Metadata(String),
     NotFound,
     Conflict(String),
@@ -288,6 +291,8 @@ impl TaskError {
             Self::DurableOptionsUnsupported => "durable-options-unsupported",
             Self::DurableExecutionUnsupported => "durable-execution-unsupported",
             Self::InvalidSuite(_) => "task-suite-invalid",
+            Self::InvalidCutover(_) => "cutover-invalid",
+            Self::CutoverWriteFailed(_) => "cutover-write-failed",
             Self::Metadata(_) => "metadata-invalid",
             Self::NotFound => "task-not-found",
             Self::Conflict(_) => "task-id-conflict",
@@ -347,7 +352,8 @@ impl TaskError {
             Self::RoleRetired => "pi/omp 的 chief 与 manager Task 已退役；请改选 normal，或使用 pi-durable。".into(),
             Self::DurableOptionsUnsupported => "pi-durable 不支持 Suite、扩展或初始 Skill。".into(),
             Self::DurableExecutionUnsupported => "pi-durable 不支持此操作。发起普通 Agent 或 chief 请使用 Console 或 Trigger 的「调用 Bot」。".into(),
-            Self::InvalidSuite(detail) | Self::Conflict(detail) => detail.clone(),
+            Self::InvalidSuite(detail) | Self::InvalidCutover(detail) | Self::Conflict(detail) => detail.clone(),
+            Self::CutoverWriteFailed(detail) => format!("保存 Cutover 设置失败：{detail}"),
             Self::Metadata(detail) => detail.clone(),
             Self::NotFound => "目标Task不存在：可能已被删除。".to_string(),
             Self::Unreadable(error) => {
@@ -587,6 +593,8 @@ pub(crate) struct TaskListResponse {
 struct TaskOptionsResponse {
     #[serde(flatten)]
     catalog: catalog::TaskOptions,
+    #[serde(flatten)]
+    cutover: cutover::Options,
     suites: Vec<crate::suites::Suite>,
 }
 
@@ -594,15 +602,16 @@ struct TaskOptionsResponse {
 pub(crate) enum CatalogError { Task(TaskError), Suite(crate::suites::SuiteError) }
 
 impl Tasks {
-    pub(crate) fn catalog_result(&self, result: Result<TaskList, TaskError>) -> Result<TaskListResponse, CatalogError> {
+    pub(crate) fn catalog_result(&self, result: Result<TaskList, TaskError>, current: Option<cutover::Selection>) -> Result<TaskListResponse, CatalogError> {
         let list = result.map_err(CatalogError::Task)?;
         let catalog = self.catalog().map_err(CatalogError::Task)?;
         let suites = self.suites.list().map_err(CatalogError::Suite)?;
-        Ok(TaskListResponse { list, options: TaskOptionsResponse { catalog: catalog.options(), suites } })
+        let cutover = cutover::Options::new(&catalog, current);
+        Ok(TaskListResponse { list, options: TaskOptionsResponse { catalog: catalog.options(), cutover, suites } })
     }
-    pub(crate) async fn list_catalog(self: &std::sync::Arc<Self>) -> Result<TaskListResponse, CatalogError> {
-        let tasks = std::sync::Arc::clone(self);
-        tokio::task::spawn_blocking(move || tasks.catalog_result(tasks.snapshot().map(Snapshot::into_list)))
+    pub(crate) async fn list_catalog(self: &Arc<Self>, current: Option<cutover::Selection>) -> Result<TaskListResponse, CatalogError> {
+        let tasks = Arc::clone(self);
+        tokio::task::spawn_blocking(move || tasks.catalog_result(tasks.snapshot().map(Snapshot::into_list), current))
             .await.map_err(|error| CatalogError::Task(TaskError::Unreadable(std::io::Error::other(error))))?
     }
     pub(crate) async fn get_validated(&self, id: &str) -> Result<Task, TaskError> {

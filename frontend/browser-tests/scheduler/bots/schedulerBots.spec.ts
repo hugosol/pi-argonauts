@@ -3,6 +3,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { expect, test } from '@playwright/test'
 import { configureScheduler, startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -29,7 +30,7 @@ test('P2 P3 catalog previews match exact shared identities referenced by nodes',
   } })
   fs.writeFileSync(path.join(maps, 'work.json'), mapBytes)
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByTestId('tab-bot').click()
   const listing = page.getByRole('region', { name: '共享 Bot 列表', exact: true })
   await listing.getByRole('button', { name: '目的地天气摘要 · weather', exact: true }).click()
@@ -126,7 +127,7 @@ test('P6 P16 configured config-relative bots are independent and reusable across
   configureScheduler(server, { map_directory: 'plans', bot_directory: 'capabilities' })
   await server.restart()
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   const catalog = await page.request.get(`${server.baseURL}/api/scheduler/bots`)
   expect(catalog.status()).toBe(200)
   expect(await catalog.json()).toEqual({ bots: [weather] })
@@ -171,7 +172,7 @@ test('P7 P8 bot parents are created while obstructing files report a distinct cr
   await server.restart()
   expect(fs.existsSync(parent)).toBe(false)
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await expect(page.getByTestId('scheduler-bot-empty')).toBeVisible()
   expect(fs.readdirSync(bots)).toEqual([])
   fs.rmdirSync(bots)
@@ -203,7 +204,7 @@ test('P5 P35 actual unreadable shared bot directory reports read failure and rec
   const bytes = `${JSON.stringify(weather, null, 2)}\n`
   fs.writeFileSync(path.join(bots, 'weather.json'), bytes)
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByTestId('tab-bot').click()
   const initial = await page.request.get(`${server.baseURL}/api/scheduler/bots`)
   expect(initial.status()).toBe(200)
@@ -240,7 +241,7 @@ test('P7 shared bot default creates empty parents and preserves existing definit
   const directory = path.join(server.cwd, 'meta-data', 'bots')
   expect(fs.existsSync(directory)).toBe(false)
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await expect(page.getByTestId('scheduler-bot-empty')).toHaveText('共享 Bot 目录没有 Bot JSON 文件。')
   expect(fs.readdirSync(directory)).toEqual([])
   const first = await page.request.get(`${server.baseURL}/api/scheduler/bots`)

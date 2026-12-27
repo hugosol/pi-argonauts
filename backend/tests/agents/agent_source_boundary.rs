@@ -79,9 +79,7 @@ async fn lan_source_manages_tasks_and_launches_agents_but_cannot_write_session_e
     let workspace = dock_root.path().join("alpha");
     fs::create_dir_all(&workspace).expect("创建 Dock 目录");
 
-    let fixtures = common::repo_fixtures_dir();
-    let script = fixtures.join("operations").join("success.bat");
-    let mut config = common::config(&script, storage.path());
+    let mut config = common::config(storage.path());
     config.docks.registry_file = storage.path().join("docks.json");
     config.tasks.storage_file = storage.path().join("tasks.json");
     config.agent_host = crate::common::tui(herdr.executable());
@@ -223,7 +221,7 @@ async fn lan_source_manages_tasks_and_launches_agents_but_cannot_write_session_e
 async fn session_identity_fork_groups_retro_submits_only_the_selected_verified_file() {
     let root = common::TempDir::new("retro selected record");
     let herdr = common::HerdrFixture::new("retro selected record");
-    let mut config = common::config(root.path().join("unused.bat").as_path(), root.path());
+    let mut config = common::config(root.path());
     config.docks.registry_file = root.path().join("docks.json");
     config.tasks.storage_file = root.path().join("tasks.json");
     config.agent_host = crate::common::tui(herdr.executable());

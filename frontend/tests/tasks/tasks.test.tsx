@@ -31,6 +31,7 @@ function mockTaskFetch(
     calls.push({ url, method, body })
     if (url === '/api/agents/console' && method === 'GET') return jsonResponse(200, { agents: [] })
     if (url === '/api/scheduler/bots') return loadBots()
+    if (url === '/api/services' && method === 'GET') return jsonResponse(200, { services: [] })
     return url === '/api/docks' && method === 'GET' ? loadDocks() : reply(url, method, body)
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -422,6 +423,87 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('Task 全局 Cutover 设置', () => {
+  const options = {
+    ...OPTIONS,
+    labels: { models: { 'gpt-6.1-sol': 'Sol', 'deepseek-flash': 'Flash' } },
+    cutoverThinking: { 'gpt-6.1-sol': ['medium'], 'deepseek-flash': ['low', 'high'] },
+  }
+
+  it('打开时读取其他设备关闭后保留的选择，只允许共同支持的明确组合', async () => {
+    const user = userEvent.setup()
+    let cutover: { enabled: boolean; model: string; thinking: string } | undefined
+    const { calls } = mockTaskFetch((url, method, body) => {
+      if (url === '/api/settings/model-cutover' && method === 'PUT') cutover = JSON.parse(body!)
+      return jsonResponse(200, { tasks: [], options: { ...options, cutover } })
+    })
+    render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
+    await screen.findByText('尚未保存任何 Task。')
+    cutover = { enabled: false, model: 'gpt-6.1-sol', thinking: 'medium' }
+    await user.click(screen.getByRole('button', { name: 'Cutover' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'Cutover 设置' }))
+    const model = await dialog.findByLabelText('模型')
+    const thinking = dialog.getByLabelText('思考级别')
+    const save = dialog.getByRole('button', { name: '开启 Cutover' })
+    expect(model).toHaveDisplayValue('Sol')
+    expect(thinking).toHaveValue('medium')
+    expect(dialog.queryByRole('button', { name: '关闭 Cutover' })).not.toBeInTheDocument()
+    await user.selectOptions(model, 'deepseek-flash')
+    expect(within(model).getAllByRole('option').map(item => item.textContent)).toEqual(['请选择模型', 'Sol', 'Flash'])
+    expect(within(thinking).getAllByRole('option').map(item => item.textContent)).toEqual(['请选择思考级别', 'low', 'high'])
+    expect(thinking).toHaveValue('')
+    expect(save).toBeDisabled()
+    await user.selectOptions(thinking, 'high')
+    await user.click(save)
+    expect(await screen.findByRole('button', { name: 'Cutover · Flash · high' })).toBeVisible()
+    expect(calls.filter(call => call.method === 'PUT').map(call => JSON.parse(call.body!))).toEqual([
+      { enabled: true, model: 'deepseek-flash', thinking: 'high' },
+    ])
+  })
+
+  it('设置失效且没有可选组合时，仍可关闭并保留原模型与思考级别', async () => {
+    const user = userEvent.setup()
+    const saved = { enabled: true, model: 'removed', thinking: 'high', error: '模型已移除' }
+    const { calls } = mockTaskFetch((url, method, body) => {
+      const cutover = url === '/api/settings/model-cutover' && method === 'PUT' ? JSON.parse(body!) : saved
+      return jsonResponse(200, { tasks: [], options: { ...options, cutover, cutoverThinking: {} } })
+    })
+    render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
+    await user.click(await screen.findByRole('button', { name: /Cutover.*removed.*异常/ }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(await dialog.findByRole('alert')).toHaveTextContent('模型已移除')
+    expect(dialog.getByRole('button', { name: '保存修改' })).toBeDisabled()
+    await user.click(dialog.getByRole('button', { name: '关闭 Cutover' }))
+    expect(await screen.findByRole('button', { name: 'Cutover' })).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(JSON.parse(calls.find(call => call.method === 'PUT')!.body!)).toEqual({ enabled: false, model: 'removed', thinking: 'high' })
+  })
+
+  it('保存被拒绝或回执损坏时保留草稿，不把未确认的选择显示为已开启', async () => {
+    const user = userEvent.setup()
+    let response = jsonResponse(400, { code: 'invalid-cutover', message: '所选思考级别已不可用' })
+    mockTaskFetch((_, method) => method === 'PUT' ? response : jsonResponse(200, { tasks: [], options }))
+    render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
+    await screen.findByText('尚未保存任何 Task。')
+    const open = screen.getByRole('button', { name: 'Cutover' })
+    await user.click(open)
+    const dialog = within(await screen.findByRole('dialog'))
+    const save = await dialog.findByRole('button', { name: '开启 Cutover' })
+    expect(save).toBeDisabled()
+    await user.selectOptions(dialog.getByLabelText('模型'), 'gpt-6.1-sol')
+    await user.selectOptions(dialog.getByLabelText('思考级别'), 'medium')
+    await user.click(save)
+    expect(await dialog.findByRole('alert')).toHaveTextContent('所选思考级别已不可用')
+    expect(dialog.getByLabelText('思考级别')).toHaveValue('medium')
+    const cutover = { enabled: true, model: 'gpt-6.1-sol', thinking: 'medium' }
+    response = jsonResponse(200, { tasks: [], options: { ...options, cutover, cutoverThinking: { 'gpt-6.1-sol': [null] } } })
+    await user.click(save)
+    expect(await dialog.findByRole('alert')).toHaveTextContent('无法确认 Cutover 保存结果')
+    await user.click(dialog.getByRole('button', { name: '取消' }))
+    expect(open).toHaveAccessibleName('Cutover')
+  })
+})
+
 describe('从 Task 卡片发起 Agent：默认 Dock', () => {
   it.each([
     { name: 'Task 先返回', delayed: 'docks', manual: false },
@@ -613,10 +695,10 @@ describe('Task tab：读取与展示', () => {
     expect(row.textContent).toContain('第二行：保留 "引号" 与反斜杠 \\')
 
     // 既有 tab 仍可操作。
-    await user.click(screen.getByTestId('server-button'))
-    expect(screen.getByTestId('server-page')).toBeVisible()
-    expect(screen.getByTestId('start-button')).toBeEnabled()
-    await user.click(screen.getByTestId('server-back'))
+    await user.click(screen.getByRole('button', { name: '展开更多入口' }))
+    await user.click(screen.getByTestId('tab-service'))
+    expect(screen.getByTestId('panel-service')).toBeVisible()
+    expect(screen.getByRole('button', { name: '新增服务' })).toBeEnabled()
     await user.click(screen.getByTestId('tab-files'))
     expect(screen.getByTestId('panel-files')).toBeVisible()
     expect(await screen.findByTestId('dock-list')).toBeVisible()

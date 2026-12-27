@@ -25,7 +25,7 @@
 //! 读取 gate 释放后会重新读取此目标的原生引用与目录。
 //!
 //! 自动启动报告使用 `launch_endpoint.txt` 中的实际回环后端。`manual_launch_events` 保留测试对
-//! 报告的控制；否则 TUI 依次发送 identity、register、带凭据的 idle state 和 ready。成功登记的
+//! 报告的控制；否则 TUI 上报完整状态，再携带凭据确认就绪。成功登记的
 //! `{sessionId,agentId,token}` 追加到私有 `agent-registrations.jsonl`，不会进入调用记录或 CLI
 //! 响应。关闭已登记的 Tab 时，以该次启动的凭据注销，而不是按原生会话 ID 查找当前登记。
 //!
@@ -428,7 +428,7 @@ fn agent_start(args: &[String]) {
             ["chief-agent", "chief-report", "manager-agent", "node-agent"].iter()
                 .any(|role| id == *role || id.strip_prefix(kind.as_str()).and_then(|id| id.strip_prefix('-')) == Some(*role))
         }));
-    report_launch(&behavior, &started, business);
+    report_launch(&behavior, &started, business, extra.iter().any(|arg| matches!(arg.as_str(), "--session" | "--resume")));
     if flag(&behavior, "disconnect_control_after_ready") {
         fs::write(data_dir().join("control-disconnected"), "").unwrap();
     }
@@ -633,7 +633,7 @@ fn write_private_record(path: PathBuf, value: &impl serde::Serialize, append: bo
     file.write_all(&bytes).expect("write private fixture receipt");
 }
 
-fn report_launch(settings: &Value, agent: &Value, business: bool) {
+fn report_launch(settings: &Value, agent: &Value, business: bool, restore: bool) {
     if flag(settings, "manual_launch_events") { return; }
     let Some(peer) = launch_endpoint() else { return; };
     let pane = agent["pane_id"].as_str().unwrap();
@@ -659,7 +659,8 @@ fn report_launch(settings: &Value, agent: &Value, business: bool) {
     let report = json!({"launchId":launch,"harness":kind,"cwd":cwd,
         "pid":pid,"sessionFile":file});
     let identity = NativeEvent { kind: "launch_identity", session_id: &id, data: &report };
-    if matches!(post_session_event(peer, &identity, None), Some(SessionEventResponse::Accepted)) {
+    let separate_identity = restore || settings["agent_start_fault"] == "lost-reply-after-identity";
+    if !separate_identity || matches!(post_session_event(peer, &identity, None), Some(SessionEventResponse::Accepted)) {
         if settings["agent_start_fault"] == "lost-reply-after-identity" {
             eprintln!("connection closed after native identity accepted by backend");
             process::exit(1);
@@ -673,7 +674,13 @@ fn report_launch(settings: &Value, agent: &Value, business: bool) {
         } else if let Ok(port) = fs::read_to_string(data_dir().join("input_port.txt")) {
             register["inputPort"] = json!(port.trim().parse::<u16>().unwrap());
         }
-        let request = NativeEvent { kind: "register", session_id: &id, data: &register };
+        if !restore {
+            register["ready"] = json!(false);
+            register["timestamp"] = json!(1);
+            register["value"] = json!("idle");
+            register["roundSequence"] = json!(0);
+        }
+        let request = NativeEvent { kind: if restore { "register" } else { "report" }, session_id: &id, data: &register };
         if let Some(SessionEventResponse::Registered { agent_id, token }) = post_session_event(peer, &request, None) {
             let registration = AgentRegistration { session_id: &id, agent_id, token };
             let path = owner_path(launch).expect("valid trusted fixture launch ID");
@@ -681,12 +688,19 @@ fn report_launch(settings: &Value, agent: &Value, business: bool) {
             let mut record = serde_json::to_value(&registration).unwrap();
             record["target"] = agent["name"].clone();
             write_private_record(data_dir().join("agent-registrations.jsonl"), &record, true);
-            let idle = json!({"kind":"state","agentId":registration.agent_id,"data":{"value":"idle"}});
+            let idle = if restore {
+                json!({"kind":"state","agentId":registration.agent_id,"data":{"value":"idle"}})
+            } else {
+                json!({"kind":"report","agentId":registration.agent_id,"data":{
+                    "value":"idle","ready":true,"timestamp":2,"roundSequence":0
+                }})
+            };
             let _ = post_session_event(peer, &idle, Some((&registration.agent_id, &registration.token)));
         }
     }
-    // A rejected admission must not hide native readiness diagnostics.
-    let _ = post_session_event(peer, &NativeEvent { kind: "launch_ready", session_id: &id, data: &report }, None);
+    if restore {
+        let _ = post_session_event(peer, &NativeEvent { kind: "launch_ready", session_id: &id, data: &report }, None);
+    }
 }
 
 fn end_launch(tab: &str) {

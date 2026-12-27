@@ -5,9 +5,9 @@
 ## 1. 解压并准备 Node.js
 
 1. 新建一个当前账户可写的空目录，例如 `D:\Apps\pi-argonauts`。把安装包完整解压到这里。ZIP 没有外层目录，解压后应直接看到 `pi-argonauts.exe`、`pi-argonauts.toml`、`setup.toml` 和 `setup.md`。首次启动前没有 `config.toml`。不要只复制 EXE。
-2. 安装 [Node.js](https://nodejs.org/)，推荐使用 LTS 版本。在新开的 PowerShell 中运行 `node --version`。即使只用网页，服务启动时也要用 Node.js 加载宿主入口。
+2. 安装 [Node.js](https://nodejs.org/)，版本不低于 `pi-argonauts.toml` 中的 `toolchain.node.minimum_version`。在新开的 PowerShell 中运行 `node --version`。即使只用网页，服务启动时也要用 Node.js 加载宿主入口。
 
-`pi-argonauts.toml` 中的 `toolchain.node.minimum_version` 是历史验证下限，不是当前版本的兼容性保证。运行时低于此版本，Pi-Argonauts 会警告并继续尝试运行。若 Node.js 缺少原生 TypeScript 类型擦除等能力，按报错升级。
+低于支持下限时，Pi-Argonauts 会警告并继续尝试运行，不保证兼容。若 Node.js 缺少原生 TypeScript 类型擦除等能力，按报错升级。
 
 安装包已含网页 `static/`、宿主 SDK 和 `lib/pi-durable.mjs`。无需安装 Rust，也无需在安装目录执行 `npm install`。Node.js、Bun、Git、Pi、OMP、Herdr 和 Pi-Babel 均需自行准备。除 Node.js 外，按下文选择需要的工具。
 
@@ -34,7 +34,7 @@
 
 ### 在终端中使用 Pi 或 OMP
 
-1. 安装 [Bun](https://bun.sh/)。OMP 和脚本型 Bot 运行时需要 Bun，安装 Pi-Babel 的依赖也用 Bun。
+1. 安装 [Bun](https://bun.sh/)，版本不低于 `pi-argonauts.toml` 中的 `toolchain.bun.version`。运行 OMP 和脚本型 Bot、安装 Pi-Babel 依赖都需要 Bun。服务不会在发起 OMP 或执行脚本时检查 Bun 版本。
 2. 在 PowerShell 中按需执行 `npm install -g @earendil-works/pi-coding-agent` 或 `npm install -g @oh-my-pi/pi-coding-agent`。确保 `npm prefix -g` 输出的目录在服务的 `PATH` 中。先单独启动 `pi` 或 `omp`，完成登录并确认模型可用。
 3. 在安装目录之外准备 [Pi-Babel](https://github.com/hugosol/pi-babel)。例如在 `D:\Projects` 下执行以下命令，安装 `connect-argo` 等固定扩展所需的依赖：
 
@@ -82,7 +82,7 @@ bun run build:native-workflow -- --outfile D:/Tools/pi-babel/native/durable-work
 3. 在 **dock** 中点 **登记已有目录**，登记一个本机项目目录。在 **task** 中新建普通 Task，选择已配置的 Harness 和可用的模型。第一次先不选 Suite 或初始 Skill。
 4. 点击 **发起 Agent**，选中 Dock，输入要求并点 **发起**。Pi 和 OMP 的会话在 **agent** 中查看，pi-durable 对话在 **Console** 中查看。终端已打开但会话未接入时，先检查 `toolkit` 和 `connect-argo`，不要重复发起。
 
-使用自带 Task、Trigger、Bot、Map 或 Suite 前，先检查 **Task prompt** 中的示例绝对路径、模型、Dock ID、脚本命令和外部依赖。按本机情况修改 `meta-data/` 中的定义与 `config.toml` 中的 `[features.suite.*]` 路径。安装包不提供第三方技能、MCP 服务或语言服务器。使用 **server** 的固定操作前，先核对 `[core.operations]` 的 `streaming` 目录及其中的批处理文件。
+使用自带 Task、Trigger、Bot、Map 或 Suite 前，先检查 **Task prompt** 中的示例绝对路径、模型、Dock ID、脚本命令和外部依赖。按本机情况修改 `meta-data/` 中的定义与 `config.toml` 中的 `[features.suite.*]` 路径。安装包不提供第三方技能、MCP 服务或语言服务器。使用 **Service** 前，请核实命令和工作目录。
 
 ## 管理 Suite 和 Task
 
@@ -161,10 +161,7 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 
 1. 停止服务和其他写入进程。备份安装目录及另行配置的定义目录和运行数据目录。按[自定义终端宿主](#自定义终端宿主)将对内置宿主的修改另存到独立文件。
 2. 将升级包解压到安装目录，覆盖同名产品文件。升级包不含 `config.toml`、`meta-data/` 和 `.data/`。保留本机设置，不要用备份覆盖新版 `pi-argonauts.toml`。
-3. 核对 `core.roots.data` 指向原来的运行数据目录。若目录内没有 `pi-argonauts.db`，服务会新建空库。使用 chief 或 Map 时，同步更新配套的 Pi-Babel 和 `durable-workflow.mjs`。
-
-   已有 `pi-argonauts.db` 必须是结构版本 5。版本不匹配时服务会拒绝启动。不要删除原库来绕过检查。
-
+3. 核对 `core.roots.data` 指向原来的运行数据目录。已有 `pi-argonauts.db` 必须是结构版本 8。若目录内没有该文件，服务会新建空库。使用 chief 或 Map 时，同步更新配套的 Pi-Babel 和 `durable-workflow.mjs`。
 4. 升级到 `connect-argo` 时，同步更新 Pi-Babel。升级包不改写本机的 `meta-data/task-options.toml`。核对 Pi 和 OMP 的固定扩展，保留其他自定义选项：
 
    | 宿主 | 固定扩展 ID | 标签 | 入口 |

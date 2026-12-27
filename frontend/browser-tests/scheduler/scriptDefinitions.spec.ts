@@ -4,6 +4,7 @@ import os from 'node:os'
 import { createHash } from 'node:crypto'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { startServer, type E2EServer } from '../support/support'
+import { clickMainTab } from '../support/ui'
 
 const environmentKeys = ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'PI_CODING_AGENT_DIR', 'OMP_CODING_AGENT_DIR']
 let environment: Record<string, string | undefined> = {}
@@ -90,7 +91,7 @@ test(`P30 ${capability} is maintained and reloaded without copying Task or Map c
   const child = { title: '页面 Map 目标', description: '', variables: [], nodes: {} }
   fs.writeFileSync(path.join(maps, 'page-child.json'), JSON.stringify(child))
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-bot').click()
+  await clickMainTab(page, 'bot')
   await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
   await page.getByLabel('Bot ID', { exact: true }).fill('script-page-only')
   const json = page.getByLabel('Bot 内容 JSON', { exact: true })
@@ -161,7 +162,7 @@ test('P30 P32 scheduler saves script nodes and reports Agent-only policy on expl
   const mapFile = path.join(maps, 'script-page.json')
   fs.writeFileSync(mapFile, JSON.stringify({ title: '独占脚本 Map', description: '', variables: [], nodes: { script: { title: '文件业务', bot_id: 'draft-unbound', input_message: '', dock: 'test/script', blocked_by: [] } } }))
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '独占脚本 Map', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '文件业务 script', exact: true }).click()
   await page.getByRole('button', { name: '修改 node', exact: true }).click()
@@ -219,7 +220,7 @@ test('P32 existing script policy conflict retains original values until the user
   const mapFile = path.join(maps, 'repair-script.json'), original = JSON.stringify({ title: '显式修正脚本策略', description: '', variables: [], nodes: { script: node } })
   fs.writeFileSync(mapFile, original)
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '显式修正脚本策略', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '修正策略 script', exact: true }).click()
   await page.getByRole('button', { name: '修改 node', exact: true }).click()

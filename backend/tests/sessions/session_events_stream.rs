@@ -16,7 +16,6 @@
 mod common;
 
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -44,7 +43,7 @@ struct SseServer {
 impl SseServer {
     async fn start() -> Self {
         let storage = common::TempDir::new("session events stream");
-        let config = common::config(Path::new("unused.bat"), storage.path());
+        let config = common::config(storage.path());
         let app = pi_argonauts::app_with_sessions(
             &config,
             Arc::new(NeverPowerOff),

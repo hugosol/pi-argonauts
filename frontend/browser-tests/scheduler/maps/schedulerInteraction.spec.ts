@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Locator } from '@playwright/test'
 import { startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -27,7 +28,7 @@ test('quick policy changes are local until saved, cancellable and protected on n
   const file = path.join(running.cwd, 'meta-data', 'workflow-maps', 'parallel.json')
   const before = fs.readFileSync(file, 'utf8')
   await page.goto(running.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '并行、汇合与独立工作' }).click()
   const graph = page.getByRole('group', { name: 'Map 依赖图' })
   const node = graph.getByRole('button', { name: '准备甲 A' })
@@ -89,7 +90,7 @@ async function expectFitted(graph: Locator) {
 test('automatic graph displays parallel joined and independent nodes on desktop', async ({ page }, testInfo) => {
   const running = await prepare()
   await page.goto(running.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '并行、汇合与独立工作', exact: true }).click()
   const graph = page.getByRole('group', { name: 'Map 依赖图', exact: true })
   await expect(graph).toBeVisible()
@@ -114,6 +115,8 @@ test('P4 P30 narrow screen keyboard reaches node list and bot details and return
     await expect(target).toBeFocused()
   }
   const menu = page.getByRole('button', { name: '展开导航' })
+  await tabTo(menu)
+  await page.keyboard.press('Enter')
   await tabTo(page.getByTestId('tab-scheduler'))
   await page.keyboard.press('Enter')
   const file = page.getByRole('button', { name: '并行、汇合与独立工作', exact: true })
@@ -181,7 +184,7 @@ test('filtering to no matches preserves the current Map and selected node withou
   let reads = 0
   page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/api/scheduler/')) reads++ })
   await page.goto(running.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '并行、汇合与独立工作', exact: true }).click()
   const nodes = page.getByRole('region', { name: '节点列表', exact: true })
   const selected = nodes.getByRole('button', { name: '准备甲 A', exact: true })
@@ -210,7 +213,7 @@ test('list graph and prerequisite navigation share selection and Map changes res
     X: { title: '其他工作', bot_id: 'shared', input_message: JSON.stringify({ city: '广州' }), dock: 'unregistered-dock', blocked_by: [] },
   } }))
   await page.goto(running.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '并行、汇合与独立工作', exact: true }).click()
   const graph = page.getByRole('group', { name: 'Map 依赖图', exact: true })
   await expect(graph).toBeVisible()
@@ -263,7 +266,7 @@ test.describe('touch node access', () => {
   test('narrow screen touch opens node and bot details', async ({ page }, testInfo) => {
     const running = await prepare()
     await page.goto(running.baseURL)
-    await page.getByTestId('tab-scheduler').tap()
+    await clickMainTab(page, 'scheduler', true)
     await page.getByRole('button', { name: '并行、汇合与独立工作', exact: true }).tap()
     const nodes = page.getByRole('region', { name: '节点列表', exact: true })
     await expect(nodes).toBeVisible()

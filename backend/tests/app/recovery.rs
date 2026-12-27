@@ -13,7 +13,6 @@
 mod common;
 
 use std::net::SocketAddr;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -47,11 +46,7 @@ impl Panel {
     /// 用指定的倒计时秒数装配应用（其余取测试缺省配置）。
     async fn start(countdown_seconds: u32) -> Self {
         let storage = common::TempDir::new("recovery");
-        let config = common::config_with_countdown(
-            Path::new("unused.bat"),
-            storage.path(),
-            countdown_seconds,
-        );
+        let config = common::config_with_countdown(storage.path(), countdown_seconds);
         let sessions = Arc::new(SessionsState::new());
         let double = Arc::new(RecordingPowerOff {
             calls: AtomicUsize::new(0),

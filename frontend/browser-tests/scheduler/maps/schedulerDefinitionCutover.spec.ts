@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import { openNodeJson } from '../../support/ui'
+import { clickMainTab, openNodeJson } from '../../support/ui'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer, type E2EServer } from '../../support/support'
@@ -17,7 +17,7 @@ test.afterEach(async () => { await server?.cleanup(); server = null })
 test('P1.01 P2.01 P3.01 Bot documents round-trip independently without a Task binding', async ({ page }, testInfo) => {
   server = await startServer({ separateCwd: true, herdr: {} })
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByTestId('tab-bot').click()
   await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
   const content = { name: '合同能力', when: 'WHEN_ONLY **何时选用**', description: 'PLAN_ONLY\n- 规划说明', input_rule: 'NODE_ONLY\n# 非校验规则：必须有业务输入', output_rule: '', visible: true }
@@ -107,7 +107,7 @@ test('P1.01 P3.01 P4.01 node input and dock save without external binding and in
   const file = path.join(root, 'contract.json')
   fs.writeFileSync(file, JSON.stringify(original))
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: original.title, exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '核对 B', exact: true }).click()
   await page.getByRole('button', { name: '修改 node', exact: true }).click()

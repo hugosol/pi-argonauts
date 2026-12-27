@@ -179,12 +179,12 @@ async fn resolve_node(state: &AppState, root: &Agent, invocation_dock: Option<&s
     if let Some(map) = bot.map_file {
         let manager_id = target.manager_task_id.as_deref().filter(|id| !id.trim().is_empty())
             .ok_or_else(|| WireError::new("native-manager-required", "Map 型 Bot 节点缺少 manager_task_id。"))?;
-        let task = state.tasks.get(manager_id).await
+        let mut task = state.tasks.get(manager_id).await
             .map_err(|error| WireError::new("native-manager-missing", format!("manager Task {manager_id} 不可用：{}", error.message())))?;
         if task.task_type != TaskType::Manager || task.harness != Harness::PiDurable {
             return Err(WireError::new("native-manager-incompatible", format!("Task {manager_id} 必须是 pi-durable manager。")));
         }
-        let manager = crate::runs::launch::durable_manager(state, &task, cwd.clone())
+        let manager = crate::runs::launch::durable_manager(state, &mut task, cwd.clone(), crate::runs::launch::ManagerUse::Launch)
             .map_err(|error| WireError::new("native-manager-invalid", error.message()))?;
         let (provider, model_id) = manager.model.split_once('/')
             .filter(|(provider, model)| !provider.is_empty() && !model.is_empty())
@@ -514,7 +514,7 @@ async fn definitions(state: &AppState, selection: DefinitionSelection) -> NodeRe
             catalog.bots.retain(|bot| bot.visible);
             Ok(json!(catalog))
         }
-        (DefinitionKind::Tasks, None) => state.tasks.list_catalog().await.map(|catalog| json!(catalog)).map_err(|error| match error {
+        (DefinitionKind::Tasks, None) => state.tasks.list_catalog(state.cutover.current()).await.map(|catalog| json!(catalog)).map_err(|error| match error {
             crate::tasks::CatalogError::Task(error) => task(error),
             crate::tasks::CatalogError::Suite(error) => WireError::new(error.code, error.message),
         }),

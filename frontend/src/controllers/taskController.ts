@@ -34,11 +34,15 @@ export type TaskInput = Omit<Task, 'id'>
 
 export type TaskSelection = Pick<TaskInput, 'harness' | 'suite' | 'model' | 'thinking' | 'skill'>
 
+export type ModelCutover = { enabled: boolean; model: TaskModel; thinking: TaskThinking }
+
 /** 当前元数据选项；`thinking[harness][model]` 是显式级别，`default` 模型对应空数组。 */
 export type TaskOptions = {
   harnesses: TaskHarness[]
   models: TaskModel[]
   thinking: Record<string, Record<string, TaskThinking[]>>
+  cutover?: ModelCutover & { error?: string }
+  cutoverThinking?: Record<TaskModel, TaskThinking[]>
   skills: TaskSkill[]
   suites?: Suite[]
   labels?: Record<string, Record<string, string>>
@@ -107,6 +111,14 @@ function isTask(value: unknown): value is Task {
   )
 }
 
+function isCutover(value: unknown): value is NonNullable<TaskOptions['cutover']> {
+  return typeof value === 'object' && value !== null &&
+    'enabled' in value && typeof value.enabled === 'boolean' &&
+    'model' in value && typeof value.model === 'string' &&
+    'thinking' in value && typeof value.thinking === 'string' &&
+    (!('error' in value) || typeof value.error === 'string')
+}
+
 function isOptions(value: unknown): value is TaskOptions {
   if (typeof value !== 'object' || value === null) return false
   const options = value as Record<string, unknown>
@@ -116,6 +128,10 @@ function isOptions(value: unknown): value is TaskOptions {
     isStringArray(options.skills) &&
     typeof options.thinking === 'object' &&
     options.thinking !== null &&
+    (options.cutover === undefined || isCutover(options.cutover)) &&
+    (options.cutoverThinking === undefined || (typeof options.cutoverThinking === 'object' &&
+      options.cutoverThinking !== null && !Array.isArray(options.cutoverThinking) &&
+      Object.values(options.cutoverThinking).every(isStringArray))) &&
     (options.suites === undefined || (Array.isArray(options.suites) && options.suites.every(isSuite)))
   )
 }
@@ -189,7 +205,7 @@ async function taskRequest(
     : { kind: 'unreachable' }
 }
 
-function jsonInit(method: string, body: TaskInput): RequestInit {
+function jsonInit(method: string, body: TaskInput | ModelCutover): RequestInit {
   return {
     method,
     headers: { 'Content-Type': 'application/json' },
@@ -200,6 +216,11 @@ function jsonInit(method: string, body: TaskInput): RequestInit {
 /** 读取当前 Task 列表与固定选项；每次进入该 tab 都重新读取后端。 */
 export function fetchTasks(): Promise<TaskResult> {
   return taskRequest('/api/tasks')
+}
+
+export async function updateModelCutover({ enabled, model, thinking }: ModelCutover): Promise<TaskResult> {
+  const result = await taskRequest('/api/settings/model-cutover', jsonInit('PUT', { enabled, model, thinking }))
+  return result.kind === 'ok' && !result.options.cutover ? { kind: 'unreachable' } : result
 }
 
 /** 新增一个 Task；成功只意味着后端已经持久化。 */

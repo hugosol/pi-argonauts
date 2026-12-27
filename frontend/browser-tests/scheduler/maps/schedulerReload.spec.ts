@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -26,7 +27,7 @@ test('P25 refreshing the list sees added and removed Map files in the running se
   fs.writeFileSync(fixture.map, JSON.stringify(originalMap))
   fs.writeFileSync(fixture.bot, JSON.stringify(originalBot))
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   const list = page.getByTestId('scheduler-map-list')
   await expect(list.getByRole('listitem')).toHaveText(['原计划'])
   await page.getByRole('button', { name: '原计划', exact: true }).click()
@@ -88,7 +89,7 @@ test(`P26 @time-contract late ${scenario} responses cannot replace current graph
   fs.writeFileSync(fixture.bot, JSON.stringify(originalBot))
   fs.writeFileSync(path.join(fixture.maps, 'next.json'), JSON.stringify(updatedMap))
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '原计划', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '原核对 B', exact: true }).click()
   await openBot(page, originalBot)
@@ -161,7 +162,7 @@ test('Scheduler tab refresh @time-contract cannot replace a subsequently selecte
   fs.writeFileSync(fixture.bot, JSON.stringify(originalBot))
   fs.writeFileSync(path.join(fixture.maps, 'next.json'), JSON.stringify(updatedMap))
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '原计划', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '原核对 B', exact: true }).click()
   await openBot(page, originalBot)
@@ -212,7 +213,7 @@ test('P25 explicit reload replaces dependencies parameters and every bot field w
   fs.writeFileSync(fixture.map, JSON.stringify(originalMap))
   fs.writeFileSync(fixture.bot, JSON.stringify(originalBot))
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '原计划', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '原核对 B', exact: true }).click()
   const details = page.getByRole('region', { name: 'node 详情', exact: true })

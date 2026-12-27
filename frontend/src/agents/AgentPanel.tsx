@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useBooleanPreference } from '../app/useBooleanPreference'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
 import { SessionsPanel } from '../sessions/SessionsPanel'
@@ -179,7 +180,7 @@ export function selectedHistoryAgentId(): string | null {
 }
 
 export function AgentPanel({ feed, historyAgentId, onCloseHistoryLink }: { feed: SessionFeed; historyAgentId?: string; onCloseHistoryLink?: () => void }) {
-  const [showHistory, setShowHistory] = useState(false)
+  const [showHistory, setShowHistory] = useBooleanPreference('agent.history')
   const history = showHistory || historyAgentId !== undefined
   function toggle() {
     setShowHistory(!history)

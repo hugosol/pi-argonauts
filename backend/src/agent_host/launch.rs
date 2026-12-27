@@ -1,5 +1,6 @@
-//! A launch report is not a session registration. Verify native ownership
-//! independently and bind the acknowledged registration to this launch.
+//! A full report binds verified native ownership and a registration. Only a
+//! subsequent credentialed report confirms the grant. Legacy clients still
+//! prove native identity separately from registration.
 
 use std::{collections::HashMap, path::Path, sync::{Arc, Mutex, Weak}, time::{Duration, Instant}};
 
@@ -26,7 +27,39 @@ pub(crate) fn same_launch_path(left: &str, right: &str) -> bool {
     crate::docks::same_path(&normal(left), &normal(right))
 }
 
-const READY_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const READY_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ReportSnapshot {
+    value: crate::sessions::StateValue,
+    round_sequence: u64,
+    ready: bool,
+    #[serde(deserialize_with = "report_timestamp")]
+    timestamp: f64,
+    #[serde(default)]
+    retry_count: u32,
+    last_error: Option<crate::agents::progress::ReportError>,
+}
+
+fn report_timestamp<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    let value = f64::deserialize(d)?;
+    if value.is_finite() && value >= 0.0 { Ok(value) } else { Err(serde::de::Error::custom("invalid report timestamp")) }
+}
+
+impl ReportSnapshot {
+    fn record(&self, events: &mut crate::agents::progress::NativeTimes) {
+        if self.retry_count > 0 { events.report_retries = self.retry_count; }
+        if self.last_error.is_some() { events.report_error = self.last_error; }
+        if self.ready { events.ready.get_or_insert_with(Instant::now); }
+    }
+}
+
+pub(crate) enum StatusUpdate {
+    Legacy(Option<crate::sessions::StateValue>, Option<u64>),
+    Report(ReportSnapshot),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Report {
@@ -91,6 +124,50 @@ impl Pending {
     fn restore(&self) -> Option<&ExpectedSession> {
         if let Origin::Restore(expected) = &self.origin { Some(expected) } else { None }
     }
+
+    async fn verify_report(
+        &self, proof: &dyn LaunchProof, owner: &Owner, wrong_kind: bool, legacy_phase: Option<Phase>,
+    ) -> Result<NativeSession, ()> {
+        let restore_identity = self.restore().is_some() && matches!(legacy_phase, None | Some(Phase::Identity));
+        let verified = proof.verify(OwnerEvidence {
+            kind: self.kind, cwd: &owner.cwd, pid: owner.pid, id: &owner.session_id, file: owner.session_file.as_deref(),
+        }).await;
+        let (error, terminal) = match verified {
+            Ok(_) if wrong_kind => (native_error("reported recovery harness conflicts with the selected Agent"), true),
+            Ok(native) if {
+                if let Some(selected) = self.restore() { !selected.matches(&native, self.kind).await } else { false }
+            } => (HostError::NativeSessionMismatch, true),
+            Ok(native) if self.restore().is_some() && ExpectedSession::pending_file(&native) => return Err(()),
+            Ok(native) => return Ok(native),
+            Err(LaunchVerificationError::ReportedIdentity(error)) => (error, restore_identity),
+            Err(error @ LaunchVerificationError::Ended) => (error.into(), false),
+            Err(LaunchVerificationError::Unproven(error)) => (error, false),
+        };
+        eprintln!("launch evidence rejected: {}", error.message());
+        if terminal {
+            self.state.send_if_modified(|state| {
+                if state.rejects(owner) || (legacy_phase.is_none() && state.registered.is_some()) { return false; }
+                state.failure = Some(error);
+                true
+            });
+        }
+        Err(())
+    }
+
+    fn identify(&self, state: &mut State, owner: Owner, report: Option<&ReportSnapshot>) {
+        if !state.identity {
+            state.ready = state.early_ready.take().is_some_and(|early| early == owner);
+            state.owner = Some(owner);
+            state.identity = true;
+        }
+        if let Some(events) = &self.events {
+            let mut events = events.lock().unwrap();
+            events.identity.get_or_insert_with(Instant::now);
+            if !state.ready { events.ready = None; }
+            if let Some(report) = report { report.record(&mut events); }
+        }
+        state.ready |= report.is_some_and(|report| report.ready);
+    }
 }
 
 struct ExpectedSession { agent_id: String, id: String, file: Option<String>, chief: bool }
@@ -121,6 +198,7 @@ pub(crate) struct InstanceRegistration {
     instance: AgentInstance,
     startup: Weak<Pending>,
     acknowledged: bool,
+    last_report: Option<f64>,
 }
 
 impl InstanceRegistration {
@@ -129,6 +207,7 @@ impl InstanceRegistration {
             instance: AgentInstance { observer: Default::default(), target },
             startup: Weak::new(),
             acknowledged: false,
+            last_report: None,
         }
     }
 
@@ -147,13 +226,39 @@ impl InstanceRegistration {
         self.instance.target.filter(|target| self.acknowledged && !target.ended())?.for_next_admission()
     }
 
-    pub(crate) fn report(&mut self, state: Option<crate::sessions::StateValue>, sequence: Option<u64>) -> bool {
-        let changed = self.instance.observer.report(state, sequence);
-        if self.acknowledged { return changed; }
+    pub(crate) fn accepts(&self, update: &StatusUpdate) -> bool {
+        match update {
+            StatusUpdate::Legacy(..) => true,
+            StatusUpdate::Report(report) => self.last_report.is_none_or(|last| report.timestamp > last),
+        }
+    }
+
+    // The full snapshot is observable immediately, but it cannot acknowledge its own grant.
+    pub(crate) fn observe(&mut self, snapshot: &ReportSnapshot) -> bool {
+        self.last_report = Some(snapshot.timestamp);
+        self.instance.observer.report(Some(snapshot.value), Some(snapshot.round_sequence))
+    }
+
+    pub(crate) fn report(&mut self, update: StatusUpdate) -> bool {
+        let changed = match &update {
+            StatusUpdate::Legacy(value, sequence) => self.instance.observer.report(*value, *sequence),
+            StatusUpdate::Report(snapshot) => self.observe(snapshot),
+        };
+        if matches!(update, StatusUpdate::Legacy(..)) && (self.acknowledged || self.last_report.is_some()) { return changed; }
         self.acknowledged = true;
         if let Some(pending) = self.startup.upgrade() {
-            pending.state.send_modify(|state| {
-                if let Some(registered) = &mut state.registered { registered.token_seen = true; }
+            pending.state.send_if_modified(|state| {
+                if state.closed || state.failure.is_some() { return false; }
+                let registered = state.registered.as_mut().expect("registration bound to this launch");
+                let confirmed = !std::mem::replace(&mut registered.token_seen, true);
+                if let StatusUpdate::Report(snapshot) = update {
+                    if let Some(events) = &pending.events { snapshot.record(&mut events.lock().unwrap()); }
+                    if snapshot.ready && !state.ready {
+                        state.ready = true;
+                        return true;
+                    }
+                }
+                confirmed
             });
         }
         changed
@@ -212,11 +317,12 @@ impl Launches {
     }
 
     pub(crate) async fn admission(
-        &self, launch: LaunchCorrelation, session_id: &str,
-        kind: &str, cwd: &str, pid: u32, session_file: Option<&str>,
+        &self, launch: LaunchCorrelation, evidence: OwnerEvidence<'_>, full_report: bool,
     ) -> Result<Admission, ()> {
         let pending = self.pending.lock().unwrap().get(&launch.launch_id).cloned().ok_or(())?;
-        if kind != pending.kind || pid == 0 || !Path::new(cwd).is_absolute()
+        let OwnerEvidence { kind, cwd, pid, id: session_id, file: session_file } = evidence;
+        let restore_identity = full_report && pending.restore().is_some();
+        if (kind != pending.kind && !restore_identity) || pid == 0 || !Path::new(cwd).is_absolute()
             || pending.cwd.as_deref().is_some_and(|expected| !same_launch_path(cwd, expected))
             || session_file.is_some_and(|path| !Path::new(path).is_absolute())
             || pending.restore().is_some() && !Path::new(cwd).is_dir()
@@ -224,11 +330,20 @@ impl Launches {
         let mut receiver = pending.state.subscribe();
         let proof = tokio::time::timeout(READY_TIMEOUT, receiver.wait_for(|state| state.proof.is_some() || state.closed))
             .await.map_err(|_| ())?.map_err(|_| ())?.proof.clone().ok_or(())?;
-        let native = proof.verify(OwnerEvidence { kind, cwd, pid, id: session_id, file: session_file }).await.map_err(|_| ())?;
-        if let Some(selected) = pending.restore() {
-            if ExpectedSession::pending_file(&native) || !selected.matches(&native, kind).await { return Err(()); }
-        }
         let owner = Owner { session_id: session_id.to_owned(), pid, cwd: cwd.to_owned(), session_file: session_file.map(str::to_owned) };
+        {
+            let state = receiver.borrow();
+            if state.registered.is_some() || state.rejects(&owner) { return Err(()); }
+        }
+        let native = if full_report {
+            pending.verify_report(proof.as_ref(), &owner, kind != pending.kind, None).await?
+        } else {
+            let native = proof.verify(evidence).await.map_err(|_| ())?;
+            if let Some(selected) = pending.restore() {
+                if ExpectedSession::pending_file(&native) || !selected.matches(&native, kind).await { return Err(()); }
+            }
+            native
+        };
         Ok(Admission { pending, target: proof.target(), owner, native })
     }
 
@@ -270,31 +385,7 @@ impl Launches {
                 return Ok(());
             }
         }
-        let verified = proof.verify(OwnerEvidence {
-            kind: pending.kind, cwd: &owner.cwd, pid: owner.pid, id: &owner.session_id, file: owner.session_file.as_deref(),
-        }).await;
-        let (error, terminal) = match verified {
-            Ok(_) if wrong_kind => (Some(native_error("reported recovery harness conflicts with the selected Agent")), true),
-            Ok(native) if {
-                if let Some(selected) = pending.restore() { !selected.matches(&native, pending.kind).await } else { false }
-            } => (Some(HostError::NativeSessionMismatch), true),
-            Ok(native) if pending.restore().is_some() && ExpectedSession::pending_file(&native) => return Err(()),
-            Ok(_) => (None, false),
-            Err(LaunchVerificationError::ReportedIdentity(error)) => (Some(error), restore_identity),
-            Err(error @ LaunchVerificationError::Ended) => (Some(error.into()), false),
-            Err(LaunchVerificationError::Unproven(error)) => (Some(error), false),
-        };
-        if let Some(error) = error {
-            eprintln!("launch evidence rejected: {}", error.message());
-            if terminal {
-                pending.state.send_if_modified(|state| {
-                    if state.rejects(&owner) { return false; }
-                    state.failure = Some(error);
-                    true
-                });
-            }
-            return Err(());
-        }
+        pending.verify_report(proof.as_ref(), &owner, wrong_kind, Some(phase)).await?;
         let mut accepted = false;
         pending.state.send_if_modified(|state| {
             if state.rejects(&owner) { return false; }
@@ -302,14 +393,7 @@ impl Launches {
             match phase {
                 Phase::Identity => {
                     if state.identity { return false; }
-                    state.ready = state.early_ready.take().is_some_and(|early| early == owner);
-                    if let Some(events) = &pending.events {
-                        let mut events = events.lock().unwrap();
-                        events.identity = Some(Instant::now());
-                        if !state.ready { events.ready = None; }
-                    }
-                    state.owner = Some(owner);
-                    state.identity = true;
+                    pending.identify(state, owner, None);
                     true
                 }
                 Phase::Ready => {
@@ -366,9 +450,14 @@ impl Admission {
 
     // Registration attempts are serialized by the membership lock. A replay
     // must not turn occupancy of this very launch into a terminal failure.
-    pub(crate) fn available(&self) -> bool {
-        let state = self.pending.state.borrow();
-        state.registered.is_none() && !state.rejects(&self.owner)
+    pub(crate) fn begin_registration(&self, report: Option<&ReportSnapshot>) -> bool {
+        let available = |state: &State| state.registered.is_none() && !state.rejects(&self.owner);
+        let Some(report) = report else { return available(&self.pending.state.borrow()); };
+        self.pending.state.send_if_modified(|state| {
+            if !available(state) { return false; }
+            self.pending.identify(state, self.owner.clone(), Some(report));
+            true
+        })
     }
 
     pub(crate) fn reject(&self, error: HostError) {
@@ -478,20 +567,25 @@ impl Launch {
     }
 
     async fn wait_for<'a>(&self, receiver: &'a mut watch::Receiver<State>, deadline: Instant, require_ready: bool) -> Result<watch::Ref<'a, State>, HostError> {
+        let clock = self.launches.clock.as_ref();
         let state = tokio::select! {
             biased;
+            () = crate::clock::sleep_until(clock, deadline) => None,
             state = receiver.wait_for(|state| {
                 state.failure.is_some() || state.closed || state.identity && (!require_ready || state.ready)
                     && state.registered.as_ref().is_some_and(|registration| registration.token_seen)
-            }) => state.map_err(|_| native_error("launch evidence no longer available"))?,
-            () = crate::clock::sleep_until(self.launches.clock.as_ref(), deadline) => {
-                let description = if require_ready { "native input readiness" }
-                    else if self.pending.restore().is_none() && self.pending.state.borrow().registered.as_ref().is_some_and(|row| !row.token_seen) {
-                        return Err(HostError::AgentAdmission { code: "registration-unconfirmed",
-                            message: "登记已保存，但未收到本次接入凭据的确认；未放行初始输入，不会自动重试登记。" });
-                    } else { ADMISSION_WAIT };
-                return Err(HostError::Timeout(description));
+            }) => {
+                let state = state.map_err(|_| native_error("launch evidence no longer available"))?;
+                (clock.now() < deadline).then_some(state)
             },
+        };
+        let Some(state) = state else {
+            let description = if require_ready { "native input readiness" }
+                else if self.pending.restore().is_none() && self.pending.state.borrow().registered.as_ref().is_some_and(|row| !row.token_seen) {
+                    return Err(HostError::AgentAdmission { code: "registration-unconfirmed",
+                        message: "登记已保存，但未收到本次接入凭据的确认；未放行初始输入，不会自动重试登记。" });
+                } else { ADMISSION_WAIT };
+            return Err(HostError::Timeout(description));
         };
         if let Some(error) = &state.failure { return Err(error.clone()); }
         if state.closed {

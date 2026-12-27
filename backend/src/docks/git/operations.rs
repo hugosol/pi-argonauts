@@ -20,6 +20,18 @@ pub(crate) enum Error {
     ReviewRequired,
 }
 
+async fn read_summary(state: &AppState, path: String) -> Result<git::DockSummary, Error> {
+    let timeout = state.git_timeout;
+    let sync_state = Arc::clone(&state.sync_state);
+    state.git_scheduler.read(move || git::summarize(path, timeout, &sync_state))
+        .await.map_err(|_| Error::TaskFailed(Operation::Overview))
+}
+
+pub(crate) async fn dock_summary(state: &AppState, dock: &str) -> Result<git::DockSummary, Error> {
+    let path = docks::registered_dock(state, dock).await.map_err(Error::Lookup)?;
+    read_summary(state, path).await
+}
+
 pub(crate) async fn overview(state: &AppState, offset: Option<usize>) -> Result<Vec<git::DockSummary>, Error> {
     let docks = state.docks.list().await.map_err(Error::Registry)?;
     let (start, limit) = match offset {
@@ -30,19 +42,14 @@ pub(crate) async fn overview(state: &AppState, offset: Option<usize>) -> Result<
         state.dock_watch.reconcile(&docks).await;
     }
     let batch = docks.into_iter().skip(start).take(limit);
-    let timeout = state.git_timeout;
     // 慢仓库不阻止后续条目开始读取；响应仍按登记顺序返回。
     let mut summaries = stream::iter(batch.enumerate())
-        .map(|(index, dock)| {
-            let sync_state = Arc::clone(&state.sync_state);
-            state.git_scheduler.read(move || {
-                (index, git::summarize(dock.path, timeout, &sync_state))
-            })
+        .map(|(index, dock)| async move {
+            read_summary(state, dock.path).await.map(|summary| (index, summary))
         })
         .buffer_unordered(READ_PARALLELISM)
         .try_collect::<Vec<_>>()
-        .await
-        .map_err(|_| Error::TaskFailed(Operation::Overview))?;
+        .await?;
     summaries.sort_unstable_by_key(|(index, _)| *index);
     Ok(summaries.into_iter().map(|(_, summary)| summary).collect())
 }

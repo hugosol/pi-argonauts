@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 struct NeverPowerOff;
 impl PowerOff for NeverPowerOff { fn power_off(&self) -> Result<(), PowerOffFailure> { panic!("resume must not power off") } }
 fn setup(root: &TempDir, herdr: &HerdrFixture, file: Option<&Path>) -> pi_argonauts::Config {
-    let mut config = common::config(Path::new("unused.bat"), root.path());
+    let mut config = common::config(root.path());
     config.agent_host = crate::common::tui(herdr.executable());
     config.tasks.storage_file = root.path().join("tasks.json");
     config.tasks.metadata_file = root.path().join("options.toml");

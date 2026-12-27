@@ -14,6 +14,7 @@ use super::{HarnessStartOutcome, history::{LaunchOptions, LaunchOrigin, RecordSe
 
 pub(crate) struct LaunchSelection<'a> {
     pub(crate) events: Option<Arc<super::progress::NativeEvents>>,
+    pub(crate) deadline: Option<Instant>,
     pub(crate) send_initial_message: bool,
     pub(crate) role: LaunchRole,
     pub(crate) dock_id: Option<&'a str>,
@@ -101,9 +102,23 @@ pub(crate) async fn start_task<F: Future<Output = ()> + Send>(
     let failed = |kind, effect| {
         TaskStartError { kind, effect: launch.start_effect(effect), admitted: launch.admitted_session() }
     };
-    let effect = start(host, &destination, &args, &launch, connect_argo).await
-        .map_err(|(error, effect)| failed(TaskStartFailure::Start(error), effect))?;
-    let deadline = launch.readiness_deadline();
+    let starting = start(host, &destination, &args, &launch, connect_argo);
+    let result = if let Some(deadline) = selection.deadline {
+        let clock = launch.sessions().clock();
+        let timeout = || TaskStartFailure::Start(StartError::Harness(HostError::Timeout("launch")));
+        if clock.now() >= deadline {
+            return Err(failed(timeout(), HarnessStartOutcome::NotStarted));
+        }
+        tokio::select! {
+            biased;
+            () = crate::clock::sleep_until(clock.as_ref(), deadline) => return Err(failed(timeout(), HarnessStartOutcome::Unknown)),
+            result = starting => result,
+        }
+    } else {
+        starting.await
+    };
+    let effect = result.map_err(|(error, effect)| failed(TaskStartFailure::Start(error), effect))?;
+    let deadline = selection.deadline.unwrap_or_else(|| launch.readiness_deadline());
     progress(launch.start_effect(effect)).await;
     let (cwd, agent_id) = launch.admitted(deadline).await.map_err(|error| failed(TaskStartFailure::Admission(error), effect))?;
     Ok(StartedTask { launch, deadline, agent_id, cwd })
@@ -130,9 +145,32 @@ impl StartedTask {
         }
     }
 
-    pub(crate) async fn submit_initial(&self, input: crate::sessions::input::Input<'_>) -> Result<crate::sessions::input::Receipt, crate::sessions::input::InputError> {
-        let stamp = self.launch.admission_stamp(&self.agent_id).map_err(|_| crate::sessions::input::InputError::Unavailable)?;
-        self.launch.sessions().send_initial(stamp, input).await
+    pub(super) async fn retain_initial(&self, id: String, input: crate::sessions::input::Input<'_>) -> bool {
+        let Ok(stamp) = self.launch.admission_stamp(&self.agent_id) else { return false };
+        self.launch.sessions().retain_initial(stamp, id, input).await
+    }
+
+    pub(super) async fn submit_initial(
+        &self, input: crate::sessions::input::Input<'_>, job: &tokio::sync::Mutex<super::AgentLaunch>,
+    ) -> Result<crate::sessions::input::Receipt, crate::sessions::input::InputError> {
+        use crate::sessions::input::{InputError, Receipt};
+        use std::time::Duration;
+        let sessions = self.launch.sessions();
+        let clock = sessions.clock();
+        loop {
+            let stamp = self.launch.admission_stamp(&self.agent_id).map_err(|_| InputError::Unavailable)?;
+            if clock.now() >= self.deadline { return Err(InputError::Unavailable); }
+            let result = sessions.send_initial(stamp, input, self.deadline).await;
+            let reason = match &result {
+                Ok(Receipt::Rejected { retryable: true, .. }) => "接收端暂时无法接受输入",
+                Err(InputError::Unavailable) if sessions.has_input_target(stamp).await => "输入连接暂时不可用",
+                _ => return result,
+            };
+            let retry_at = clock.now() + Duration::from_millis(500);
+            job.lock().await.trace().retry_input(reason);
+            crate::clock::sleep_until(clock.as_ref(), retry_at.min(self.deadline)).await;
+            if clock.now() >= self.deadline { return result; }
+        }
     }
 }
 

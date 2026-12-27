@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 autotests = false
-description = "pi-argonauts 主界面后端：Axum 服务，提供打包页面与固定脚本操作"
+description = "pi-argonauts 主界面后端：Axum 服务，提供打包页面与服务管理接口"
 
 [dependencies]
 aes-gcm = "0.10"
@@ -53,6 +53,8 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
     "Win32_System_Kernel",
+    "Win32_System_IO",
+    "Win32_System_SystemInformation",
     "Wdk_System_Threading",
     "Win32_System_Shutdown",
     "Win32_System_Threading",
@@ -136,10 +138,6 @@ name = "connect_history_failures"
 path = "tests/agents/connect_history_failures.rs"
 
 [[test]]
-name = "connection_drop"
-path = "tests/server/connection_drop.rs"
-
-[[test]]
 name = "countdown_independence"
 path = "tests/server/countdown_independence.rs"
 
@@ -150,18 +148,6 @@ path = "tests/app/cross_source_concurrency.rs"
 [[test]]
 name = "dynamic_catalog"
 path = "tests/tasks/dynamic_catalog.rs"
-
-[[test]]
-name = "execution_result"
-path = "tests/server/execution_result.rs"
-
-[[test]]
-name = "fixed_operations"
-path = "tests/server/fixed_operations.rs"
-
-[[test]]
-name = "fixture_behavior"
-path = "tests/infrastructure/fixture_behavior.rs"
 
 [[test]]
 name = "fixture_directory_isolation"
@@ -204,20 +190,8 @@ name = "monitoring_recovery"
 path = "tests/server/monitoring_recovery.rs"
 
 [[test]]
-name = "mutual_exclusion"
-path = "tests/server/mutual_exclusion.rs"
-
-[[test]]
 name = "network_policy"
 path = "tests/infrastructure/network_policy.rs"
-
-[[test]]
-name = "next_operation_after_finish"
-path = "tests/server/next_operation_after_finish.rs"
-
-[[test]]
-name = "no_auto_termination"
-path = "tests/server/no_auto_termination.rs"
 
 [[test]]
 name = "omp_dock_history"
@@ -278,10 +252,6 @@ path = "tests/app/shared_observation.rs"
 [[test]]
 name = "shutdown"
 path = "tests/server/shutdown.rs"
-
-[[test]]
-name = "start_operation"
-path = "tests/server/start_operation.rs"
 
 [[test]]
 name = "suite_assembly"
@@ -358,4 +328,8 @@ path = "tests/docks/git/dock_sync.rs"
 [[test]]
 name = "dock_watch"
 path = "tests/docks/dock_watch.rs"
+
+[[test]]
+name = "services"
+path = "tests/server/services.rs"
 

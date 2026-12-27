@@ -14,9 +14,7 @@ use serde_json::{Value, json};
 
 /// 把 Task 存储文件放到隔离的临时目录里；除此之外与交付配置同一形状。
 fn config_with_tasks(storage: &Path) -> pi_argonauts::Config {
-    let fixtures = common::repo_fixtures_dir();
-    let script = fixtures.join("operations").join("success.bat");
-    let mut config = common::config(&script, storage.parent().unwrap());
+    let mut config = common::config(storage.parent().unwrap());
     config.tasks.storage_file = storage.to_path_buf();
     config
 }
@@ -883,7 +881,7 @@ impl Panel {
         use std::process::{Command, Stdio};
 
         let mut child = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
-            .current_dir(common::repo_fixtures_dir().parent().unwrap())
+            .current_dir(common::repo_root())
             .arg("--config")
             .arg(config_path)
             .stdin(Stdio::null())
@@ -950,29 +948,54 @@ impl Drop for Panel {
 
 /// 写一份隔离真实进程的配置：回环临时端口、关闭 mDNS、Task 存储指向临时文件。
 fn write_process_config(dir: &TempDir, storage: &Path) -> std::path::PathBuf {
-    let fixtures = common::repo_fixtures_dir();
-    let script = fixtures.join("operations").join("success.bat");
-    let operations = fixtures.join("operations");
     let config_path = dir.path().join("pi-argonauts.toml");
     std::fs::write(
         &config_path,
         format!(
             "core.server.listen_addr = \"127.0.0.1:0\"\n\n\
-             [operations.start]\nscript = '{script}'\nworking_directory = '{operations}'\n\n\
-             [operations.stop]\nscript = '{script}'\nworking_directory = '{operations}'\n\n\
              [mdns]\nenabled = false\n\n\
              [core.roots]\nproject = '{project}'\n\n\
              [suites]\ndirectory = 'suites'\n\n\
              [tasks]\nstorage_file = '{storage}'\nmetadata_file = '{metadata}'\n",
             project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display(),
             metadata = common::test_metadata_file().display(),
-            script = script.display(),
-            operations = operations.display(),
             storage = storage.display(),
         ),
     )
     .expect("写临时配置");
     config_path
+}
+
+#[tokio::test]
+async fn cutover_survives_restart_without_rewriting_the_task_or_accepting_invalid_replacements() {
+    let dir = TempDir::new("cutover restart");
+    let storage = dir.path().join("tasks.json");
+    let config = write_process_config(&dir, &storage);
+    let route = "/api/settings/model-cutover";
+    let mut choice = json!({"enabled":true,"model":"deepseek-flash","thinking":"high"});
+    let panel = Panel::start(&config);
+    let created = ok_body(&post_json_over_tcp(panel.addr(), "/api/tasks", r#"{"name":"Default","harness":"pi"}"#).await);
+    assert!(created["options"].get("cutover").is_none());
+    let original = std::fs::read(&storage).unwrap();
+    let saved = ok_body(&common::request_json_over_tcp(panel.addr(), "PUT", route, Some(&choice.to_string())).await);
+    assert_eq!(saved["options"]["cutover"], choice);
+    assert_eq!(saved["tasks"], created["tasks"]);
+    for (model, thinking) in [("default", "default"), ("deepseek-flash", "default"), ("deepseek-flash", "max"), ("missing", "high")] {
+        let body = json!({"enabled":true,"model":model,"thinking":thinking}).to_string();
+        let rejected = common::request_json_over_tcp(panel.addr(), "PUT", route, Some(&body)).await;
+        assert_eq!(rejected.status, 400, "{}", rejected.body);
+        assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "cutover-invalid");
+    }
+    drop(panel);
+    let restarted = Panel::start(&config);
+    assert_eq!(ok_body(&get_over_tcp(restarted.addr(), "/api/tasks").await)["options"]["cutover"], choice);
+    choice["enabled"] = json!(false);
+    let disabled = common::request_json_over_tcp(restarted.addr(), "PUT", route, Some(&choice.to_string())).await;
+    assert_eq!(ok_body(&disabled)["options"]["cutover"], choice);
+    drop(restarted);
+    let reopened = Panel::start(&config);
+    assert_eq!(ok_body(&get_over_tcp(reopened.addr(), "/api/tasks").await)["options"]["cutover"], choice);
+    assert_eq!(std::fs::read(&storage).unwrap(), original);
 }
 
 // P3 / S2: the shipped definition is the preset, not a startup-generated Task.

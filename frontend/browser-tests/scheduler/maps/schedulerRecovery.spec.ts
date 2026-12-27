@@ -1,7 +1,9 @@
+import { registerServiceCanary } from './serviceCanary'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -24,7 +26,7 @@ test('P22 missing blocked_by identifies the Map file, node and required field', 
   expect(problem.message).toContain('nodes.work')
   expect(problem.message).toContain('missing field `blocked_by`')
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: 'missing-blocked-by.json', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('nodes.work')
   await expect(page.getByRole('group', { name: 'Map 依赖图', exact: true })).toHaveCount(0)
@@ -94,7 +96,7 @@ test('P22 Map and node required fields, types, unknown keys and versions are str
   )
   for (const item of cases) fs.writeFileSync(path.join(maps, `${item.name}.json`), JSON.stringify(item.value))
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   for (const item of cases) {
     const response = await page.request.get(`${server.baseURL}/api/scheduler/maps/${item.name}.json`)
     expect(response.status(), item.name).toBe(500)
@@ -123,7 +125,7 @@ test('P23 missing, self and cyclic dependencies stay accessible and match the ex
   ]
   for (const item of cases) fs.writeFileSync(path.join(maps, item.name), JSON.stringify({ title: item.name, description: '', variables: [], nodes: item.nodes }))
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   for (const item of cases) {
     const url = server.baseURL + '/api/scheduler/maps/' + item.name
     const source = fs.readFileSync(path.join(maps, item.name), 'utf8')
@@ -165,7 +167,7 @@ test('P22 empty Map and empty node text remain legal without external bindings',
   ])
   for (const [name, bytes] of originals) fs.writeFileSync(path.join(maps, name), bytes)
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   for (const [name, bytes] of originals) {
     const response = await page.request.get(`${server.baseURL}/api/scheduler/maps/${name}`)
     expect(response.status(), name).toBe(200)
@@ -203,12 +205,7 @@ for (const failure of ['json', 'trailing-json', 'structure', 'binding', 'file-lo
     fs.mkdirSync(bots, { recursive: true })
     const botBytes = '{"id":"shared","name":"Shared recovery capability","when":"Inspect plans","description":"Read-only recovery evidence","input_rule":"","output_rule":""}'
     fs.writeFileSync(path.join(bots, 'capability.json'), botBytes)
-    const operationScript = path.join(server.cwd, 'record-operation.bat')
-    const operationMarker = path.join(server.cwd, 'operation-executed.txt')
-    fs.writeFileSync(operationScript, '@echo off\r\necho unexpected execution>>"%~dp0operation-executed.txt"\r\nexit /b 0\r\n')
-    const config = fs.readFileSync(server.configPath, 'utf8')
-    fs.writeFileSync(server.configPath, config.replace(/(\[operations\.(?:start|stop)\]\r?\nscript = )'[^']+'/g, `$1'${operationScript}'`))
-    await server.restart()
+    const service = await registerServiceCanary(server)
     const a = '{"title":"Healthy A","description":"First result","variables":[],"nodes":{"A":{"title":"Only A","bot_id":"shared","input_message":"alpha-only","dock":"unregistered-dock","blocked_by":[]}}}'
     const c = '{"title":"Healthy C","description":"Recovery result","variables":[],"nodes":{"C":{"title":"Only C","bot_id":"shared","input_message":"charlie-only","dock":"unregistered-dock","blocked_by":[]}}}'
     const badInputs = {
@@ -223,7 +220,7 @@ for (const failure of ['json', 'trailing-json', 'structure', 'binding', 'file-lo
     for (const [name, bytes] of Object.entries(originals)) fs.writeFileSync(path.join(maps, name), bytes)
     const callsBefore = server.herdrCalls(), tabsBefore = server.herdrTabs()
     await page.goto(server.baseURL)
-    await page.getByTestId('tab-scheduler').click()
+    await clickMainTab(page, 'scheduler')
     const list = page.getByTestId('scheduler-map-list')
     await expect.poll(async () => (await list.getByRole('listitem').allTextContents()).sort()).toEqual(['Healthy A', 'Healthy C', failure === 'file-load' ? 'Healthy A' : 'b.json'].sort())
     await list.locator('[data-map-file="a.json"]').click()
@@ -264,7 +261,7 @@ for (const failure of ['json', 'trailing-json', 'structure', 'binding', 'file-lo
     expect(fs.readFileSync(path.join(bots, 'capability.json'), 'utf8')).toBe(botBytes)
     expect(server.herdrCalls()).toEqual(callsBefore)
     expect(server.herdrTabs()).toEqual(tabsBefore)
-    expect(fs.existsSync(operationMarker)).toBe(false)
+    expect(fs.existsSync(service.marker)).toBe(false)
     expect(fs.existsSync(path.join(server.cwd, 'extension-executed'))).toBe(false)
   })
 }

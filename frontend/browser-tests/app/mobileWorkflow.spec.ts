@@ -8,6 +8,7 @@ import type { Locator, Page } from '@playwright/test'
 import { registerAgent, startServer, type E2EServer, type TaskView } from '../support/support'
 import {
   activate,
+  clickMainTab,
   expectDialogInsideViewport,
   expectDraftAfterDoubleEscape,
   expectNoHorizontalOverflow,
@@ -253,7 +254,7 @@ for (const profile of PROFILES) {
           expect(field.x + field.width).toBeLessThanOrEqual(action.x)
         }
         // Even a direct focus request cannot move focus behind a native modal.
-        await page.getByTestId('server-button').focus()
+        await opener.focus()
         await expect(title).toBeFocused()
         await expectDialogInsideViewport(dialog)
         const appearance = await dialog.locator('form, [data-testid="agent-launch-submit"], [data-testid="agent-launch-close"], [data-testid="agent-quick-title"]').evaluateAll(nodes => nodes.map(node => {
@@ -269,6 +270,7 @@ for (const profile of PROFILES) {
         return appearance
       }
 
+      await clickMainTab(page, 'console', profile.hasTouch)
       const standard = await checkEntry(page.getByRole('button', { name: 'chief bot', exact: true }), true)
       await selectTab(page, 'tab-agent', profile.hasTouch)
       await page.getByRole('button', { name: '查看 Agent 历史' }).click()

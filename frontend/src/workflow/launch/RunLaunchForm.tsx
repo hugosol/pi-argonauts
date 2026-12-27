@@ -66,7 +66,7 @@ export function RunLaunchForm(props: Props) {
   const stale = review?.error?.includes('变化')
   useLayoutEffect(() => { if (stale) setRevision(value => value + 1) }, [stale])
   const { definition, loading: reading, error } = useLaunchDefinition(file, active, revision)
-  const { tasks, docks, loading, error: catalogError } = useRunLaunchCatalog(active, revision)
+  const { tasks, cutover, docks, loading, error: catalogError } = useRunLaunchCatalog(active, revision)
   const map = definition?.map ?? props.map
   const title = map?.title?.trim() || delegation?.mapName || file
   const input = {
@@ -81,7 +81,7 @@ export function RunLaunchForm(props: Props) {
   })
   const invalid = new Set(problems.flatMap(item => item.control ? [item.control] : []))
   const busy = phase !== 'idle' || !!review?.busy
-  const disabled = busy || !definition || reading || loading || !!error || !!catalogError
+  const disabled = busy || !definition || reading || loading || !!error || !!catalogError || !!cutover?.error
 
   useLayoutEffect(() => {
     if (!active) return
@@ -226,7 +226,8 @@ export function RunLaunchForm(props: Props) {
                 <LaunchEnvironment input={input} onChange={change} tasks={tasks} docks={docks} loading={loading || reading} busy={busy}
                   invalid={invalid} idPrefix={prefix} manageTasks={onTask && (() => onTask())} manageDocks={onDocks} />
               </div>
-              {manager && <details><summary>管理者 Task · {manager.id} · {manager.model} · {manager.thinking}</summary><pre>{manager.prompt}</pre></details>}
+              {manager && <details><summary>管理者 Task · {manager.id} · {cutover && 'Cutover · '}{cutover?.model ?? manager.model} · {cutover?.thinking ?? manager.thinking}</summary><pre>{manager.prompt}</pre></details>}
+              {cutover?.error && <p role="alert">Cutover：{cutover.error} 请在 Task 页修正或关闭 Cutover 后刷新选项。</p>}
               {(loading || reading) && <p role="status">正在读取启动选项……</p>}
               {error && <p role="alert">{error}</p>}
               {catalogError && <p role="alert">{catalogError}</p>}

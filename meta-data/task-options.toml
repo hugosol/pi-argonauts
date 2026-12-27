@@ -54,6 +54,10 @@ provider_model = 'deepseek/deepseek-flash'
 thinking = { omp = ['low', 'high', 'max'], pi = ['off', 'low', 'high', 'max'], pi-durable = ['off', 'low', 'high'] }
 
 [[skills]]
+id = 'grill-me'
+label = '/grill-me'
+native_name = 'grill-me'
+[[skills]]
 id = 'grill-with-docs'
 label = '/grill-with-docs'
 native_name = 'grill-with-docs'

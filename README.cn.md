@@ -91,7 +91,7 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 将 `pi-argonauts-<版本>-windows-x64.zip` 解压到空目录。双击 `pi-argonauts.exe` 生成 `config.toml`，打开 **Config**，按[安装与初始化指南](./docs/GETTING-STARTED.md)配置要用的功能。未指定 `--config` 时，服务先查找 EXE 旁的 `pi-argonauts.toml`，文件不存在时再查找当前工作目录。发布版默认使用 Direct，只监听 `127.0.0.1:18787`。EXE 旁也有同一份 `GETTING-STARTED.md`。
 
-另装 Node.js，推荐使用 LTS 版本。低于 `toolchain.node.minimum_version` 时服务会警告并继续尝试运行，缺少原生 TypeScript 支持等能力时仍会报错。安装包已含 pi-durable 及其 npm 依赖。终端会话需另装 Pi 或 OMP，并用 Bun 准备 Pi-Babel。运行 OMP 和脚本型 Bot 也需要 Bun。Direct 不依赖 Herdr，App 需要 `herdr-app` 和 `hc`，TUI 需要 `herdr`。Git 操作需要安装 Git。
+另装支持原生 TypeScript 的 Node.js。安装包已含 pi-durable 及其 npm 依赖。终端会话需另装 Pi 或 OMP，并用 Bun 准备 Pi-Babel。运行 OMP 和脚本型 Bot 也需要 Bun。运行时支持下限见 [pi-argonauts.toml](./pi-argonauts.toml) 的 `toolchain.node.minimum_version` 和 `toolchain.bun.version`。服务启动时若 Node.js 低于下限，会警告并继续尝试运行。发起 OMP 和运行脚本型 Bot 时不检查 Bun 版本。Direct 不依赖 Herdr，App 需要 `herdr-app` 和 `hc`，TUI 需要 `herdr`。Git 操作需要安装 Git。
 
 升级前停服并备份安装目录和运行数据。只用 `pi-argonauts-<版本>-windows-x64-update.zip` 更新产品文件，保留 `config.toml`、`meta-data/` 和 `.data/`。详见[升级并保留数据](./docs/GETTING-STARTED.md#升级并保留数据)。
 

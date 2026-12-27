@@ -3,9 +3,9 @@ import { once } from 'node:events'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, type Locator, type Page, type Request, test } from '@playwright/test'
+import { expect, type Locator, type Request, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
-import { jsonPost, selectAgentOption } from '../../support/ui'
+import { clickMainTab, jsonPost, selectAgentOption } from '../../support/ui'
 
 const AGENTS = '/api/agents/console'
 const A = 'Alpha fixed draft'
@@ -13,10 +13,6 @@ const B = 'Beta fixed draft'
 const FOLLOW_UP = 'Alpha second question'
 const FIXTURE_KEY = 'owned-browser-interaction-key'
 const OTHER_AGENTS = ['Gamma', 'Delta', 'Epsilon', 'Zeta']
-
-function consoleTab(page: Page) {
-  return page.getByRole('tab', { name: 'console', exact: true })
-}
 
 function chunk(content: string, stop = false) {
   const delta = stop ? {} : { role: 'assistant', content }
@@ -54,7 +50,8 @@ test('console:history_resume opens persisted history, restores the same conversa
     const body = JSON.parse(Buffer.concat(input).toString('utf8')) as { messages: { role: string; content: string }[] }
     captured.push(body.messages.filter(message => message.role === 'user').map(message => message.content))
     response.writeHead(200, { 'content-type': 'text/event-stream' })
-    response.end(chunk(answer) + chunk('', true) + 'data: [DONE]\n\n')
+    const usage = { prompt_tokens: 79_990, completion_tokens: 10, total_tokens: 80_000 }
+    response.end(chunk(answer) + chunk('', true) + 'data: ' + JSON.stringify({ choices: [], usage }) + '\n\ndata: [DONE]\n\n')
   })
   const held: (() => Promise<void>)[] = []
   try {
@@ -64,9 +61,10 @@ test('console:history_resume opens persisted history, restores the same conversa
       const dock = path.join(directory, 'owned-history-dock')
       fs.mkdirSync(dock)
       fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: FIXTURE_KEY } }))
-      fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
-        baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical' }],
+      const setWindow = (contextWindow: number) => fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
+        baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical', contextWindow }],
       } } }))
+      setWindow(200_000)
       const project = fileURLToPath(new URL('../../../../', import.meta.url))
       fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.agent.pi-durable]' + "\nauth_file = 'auth.json'\n")
       await server.restart()
@@ -97,7 +95,7 @@ test('console:history_resume opens persisted history, restores the same conversa
       }
 
       await page.goto(server.baseURL)
-      await consoleTab(page).click()
+      await clickMainTab(page, 'console')
       await page.getByRole('tab', { name: '历史', exact: true }).click()
       const row = history.getByRole('list', { name: '历史 Agent' }).getByRole('listitem')
       const title = row.locator('.console-history-title')
@@ -119,13 +117,21 @@ test('console:history_resume opens persisted history, restores the same conversa
       await expect(active.getByText('模型：fixture/mechanical', { exact: true })).toBeVisible()
       await expect(active.getByText('思考强度：off', { exact: true })).toBeVisible()
       await page.reload()
-      await consoleTab(page).click()
+      await clickMainTab(page, 'console')
       await expect(active.getByText('模型：fixture/mechanical', { exact: true })).toBeVisible()
       await expect(active.getByText('思考强度：off', { exact: true })).toBeVisible()
       const text = 'Persisted browser question'
       await active.getByRole('textbox', { name: '消息' }).fill(text)
       await active.getByRole('button', { name: '发送' }).click()
       await expect(active.getByText('Committed browser answer.')).toBeVisible()
+      const meter = active.getByRole('button', { name: /^上下文 / })
+      const details = page.getByRole('tooltip', { name: '上下文详情' })
+      await expect(meter).toContainText('40.0%')
+      await meter.hover()
+      await expect(details).toContainText('150,848')
+      await expect(details).toContainText('183,616')
+      await page.screenshot({ path: testInfo.outputPath('context-details.png') })
+      await page.mouse.move(0, 0)
       const copyTable = active.getByRole('button', { name: '复制 Markdown' })
       const copyCode = active.getByRole('button', { name: '复制代码' })
       const grid = active.getByRole('table')
@@ -147,6 +153,11 @@ test('console:history_resume opens persisted history, restores the same conversa
       expect(await grid.evaluate(element => element.parentElement!.scrollWidth > element.parentElement!.clientWidth)).toBe(true)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       await page.screenshot({ path: testInfo.outputPath('markdown-mobile.png') })
+      await meter.click()
+      await expect(details).toBeInViewport({ ratio: 1 })
+      await page.screenshot({ path: testInfo.outputPath('context-mobile.png') })
+      await page.keyboard.press('Escape')
+      await expect(details).not.toBeVisible()
       await page.setViewportSize({ width: 1280, height: 900 })
       await release()
       await held.shift()!()
@@ -156,6 +167,14 @@ test('console:history_resume opens persisted history, restores the same conversa
       await expect(history).not.toContainText(text)
       await expect(history).not.toContainText('Committed browser answer.')
       await expect(history.getByRole('article')).toHaveCount(0)
+      setWindow(400_000)
+      const showContext = row.getByRole('button', { name: '查看上下文 ' + name })
+      await showContext.click()
+      await expect(row).toContainText('按当前模型配置估算')
+      await expect(row).toContainText('20.0%')
+      await expect(history).not.toContainText(text)
+      await page.screenshot({ path: testInfo.outputPath('context-history.png') })
+      await showContext.click()
       for (const width of [1440, 768, 390]) {
         await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
         await expect(title).toBeVisible()
@@ -178,7 +197,7 @@ test('console:history_resume opens persisted history, restores the same conversa
 
       await server.restart()
       await page.goto(server.baseURL)
-      await consoleTab(page).click()
+      await clickMainTab(page, 'console')
       await page.getByRole('tab', { name: '历史', exact: true }).click()
       await expect(title).toHaveText(name)
       await expect(row.getByText(memo)).toBeVisible()
@@ -301,7 +320,7 @@ test('console:interaction follows two real Agents across tab switches, streamed 
       })
       const { tasks } = await server.getTasks()
       await page.goto(server.baseURL)
-      await consoleTab(page).click()
+      await clickMainTab(page, 'console')
       const title = (name: string) => `Agent · Parallel ${name}`
       const tab = (name: string) => page.getByRole('tab', { name: title(name), exact: true })
       const panel = (name: string) => page.getByRole('tabpanel', { name: title(name), exact: true })
@@ -389,7 +408,7 @@ test('console:interaction follows two real Agents across tab switches, streamed 
         const touch = await mobile.newPage()
         touch.on('request', recordFocus)
         await touch.goto(server.baseURL)
-        await consoleTab(touch).tap()
+        await clickMainTab(touch, 'console', true)
         await touch.getByRole('button', { name: '切换会话' }).tap()
         await touch.getByRole('tab', { name: title('Alpha'), exact: true }).tap()
         const alpha = touch.getByRole('tabpanel', { name: title('Alpha'), exact: true })
@@ -540,7 +559,7 @@ test('console:reconnect refreshes, reconnects and reopens a real page without re
           await testInfo.attach(stage, { path: output, contentType: 'image/png' })
         }
         await current.goto(relay.baseURL)
-        await consoleTab(current).click()
+        await clickMainTab(current, 'console')
         await current.getByRole('button', { name: '发起 Agent' }).click()
         const dialog = current.getByTestId('agent-launch-dialog')
         await selectAgentOption(dialog.getByTestId('task'), tasks.find(task => task.name === name)!.id)
@@ -569,7 +588,7 @@ test('console:reconnect refreshes, reconnects and reopens a real page without re
         expect(await nativeInputs()).toEqual([initial])
 
         await current.reload()
-        await consoleTab(current).click()
+        await clickMainTab(current, 'console')
         await expect(panel().getByText(initial, { exact: true })).toBeVisible()
         await expect(panel().getByText(firstReply)).toBeVisible()
         await expectRun()
@@ -620,7 +639,7 @@ test('console:reconnect refreshes, reconnects and reopens a real page without re
         await current.close()
         current = await context.newPage()
         await current.goto(relay.baseURL)
-        await consoleTab(current).click()
+        await clickMainTab(current, 'console')
         await expect(panel().getByText(firstReply)).toBeVisible()
         await expect(panel().getByText(toolReply)).toBeVisible()
         await expectTool()

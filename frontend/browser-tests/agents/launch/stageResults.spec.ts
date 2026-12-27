@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer } from '../../support/support'
-import { dockRowFor } from '../../support/ui'
+import { clickMainTab, dockRowFor } from '../../support/ui'
 import { currentSnapshot, readLaunch } from '../history/dockHistoryLaunch'
 
 // P38 / S1+S2. The host and receiver supply only external conditions. Compare
@@ -65,7 +65,7 @@ for (const entry of ['manual', 'trigger']) {
           const launch = /rule=review .*domain=agent .*launch=(\S+)/
           await expect.poll(() => server.diagnostics(), { timeout: 45_000 }).toMatch(launch)
           launchId = server.diagnostics().match(launch)![1]
-          await page.getByRole('tab', { name: 'trigger', exact: true }).click()
+          await clickMainTab(page, 'trigger')
           await page.getByRole('button', { name: 'review', exact: true }).click()
           const rule = page.getByRole('tabpanel', { name: 'trigger', exact: true })
           await expect(rule.getByRole('heading', { name: 'review', exact: true })).toBeVisible()

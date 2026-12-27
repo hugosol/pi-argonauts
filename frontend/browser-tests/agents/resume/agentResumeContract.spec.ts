@@ -115,9 +115,10 @@ for (const kind of ['pi', 'omp'] as const) {
     expect(after.sessions.filter((entry: { records: { sessionId: string }[] }) => entry.records.some(record => record.sessionId === selected)).map((entry: { agentId: string }) => entry.agentId).sort()).toEqual([agentId])
 
     server.setHerdrBehavior({ agents: [started], native_session: { agent: kind, source: `herdr:${kind}`, kind: 'path', value: native }, fail_agent_focus: true })
+    const sameOrigin = new URL(page.url()).origin === server.baseURL
     await page.goto(server.baseURL)
     await page.getByRole('tab', { name: 'agent', exact: true }).click()
-    await page.getByRole('button', { name: '查看 Agent 历史' }).click()
+    if (!sameOrigin) await page.getByRole('button', { name: '查看 Agent 历史' }).click()
     const failedResponse = page.waitForResponse(r => r.url().endsWith('/api/agents/resume') && r.request().method() === 'POST')
     await row.getByRole('button', { name: 'Resume', exact: true }).click()
     const pageFailure = await failedResponse

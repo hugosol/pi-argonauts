@@ -1,0 +1,25 @@
+dependencies = ["core.git"]
+
+[features.suite.extensions.pi_extensions.config]
+features.suite.extensions.pi_extensions = "/*unset*/"
+
+[features.suite.skills.matt_pocock.config]
+features.suite.skills.matt_pocock = "/*unset*/"
+
+[features.suite.skills.matt_pocock_skills.config]
+features.suite.skills.matt_pocock_skills = "${features.suite.skills.matt_pocock}/skills"
+
+[features.browse.executable]
+type = "file"
+entry = "${features.suite.mcp.browse}/browse.exe"
+
+[features.browse.config]
+features.suite.mcp.browse = "/*unset*/"
+
+[features.ok-use.python.executable]
+type = "file"
+entry = "${features.suite.repositories.ok_use}/.venv/Scripts/python.exe"
+check_params = ["--version"]
+
+[features.ok-use.python.config]
+features.suite.repositories.ok_use = "/*unset*/"

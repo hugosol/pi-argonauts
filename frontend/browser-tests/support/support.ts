@@ -2,7 +2,7 @@
  * 真实浏览器验收的支撑设施：启动隔离的真实 pi-argonauts 进程。
  *
  * 每个测试使用独立临时目录与 Task 存储文件；页面、公开 HTTP 接口与进程重启都来自交付二进制，
- * 不经过任何前端 mock。Herdr / harness 控制不在本票范围，固定操作指向安全夹具即可。
+ * 不经过任何前端 mock。
  */
 
 import { spawn, type ChildProcess } from 'node:child_process'
@@ -23,7 +23,6 @@ const targetDirectory = process.env.CARGO_TARGET_DIR
   ? path.resolve(process.env.CARGO_TARGET_DIR)
   : path.join(repoRoot, 'backend', 'target')
 const binary = path.join(targetDirectory, 'debug', 'pi-argonauts.exe')
-const fixtures = path.join(repoRoot, 'fixtures', 'operations')
 const herdrFixtureBinary = path.join(targetDirectory, 'debug', 'herdr-fixture.exe')
 const localConfigName = 'config.toml'
 
@@ -267,14 +266,6 @@ function writeConfig(
       `bot_directory = '${path.join(cwd, 'meta-data', 'bots')}'`,
       `run_instructions = '${path.join(repoRoot, 'docs', 'workflow-runtime.md')}'`,
       '',
-      '[operations.start]',
-      `script = '${path.join(fixtures, 'success.bat')}'`,
-      `working_directory = '${fixtures}'`,
-      '',
-      '[operations.stop]',
-      `script = '${path.join(fixtures, 'success.bat')}'`,
-      `working_directory = '${fixtures}'`,
-      '',
       '[mdns]',
       'enabled = false',
       '',
@@ -329,7 +320,6 @@ function startProcess(configPath: string, executable: string, cwd: string): Serv
       ...process.env,
       ...Object.fromEntries(['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'OMP_CODING_AGENT_DIR', 'PI_CODING_AGENT_DIR'].map(key => [key, path.join(path.dirname(configPath), 'environment', key)])),
       HERDR_FIXTURE_DIR: path.join(path.dirname(configPath), 'herdr'),
-      PI_ARGONAUTS_FIXTURE_RECORD_DIR: path.join(path.dirname(configPath), 'operations'),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,

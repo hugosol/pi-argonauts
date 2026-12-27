@@ -68,6 +68,7 @@ function recordingFetch(reply: (url: string) => Promise<Response> | Response) {
     const url = String(input)
     const catalog = emptyTaskCatalog(input, init)
     if (catalog) return catalog
+    if (url === '/api/services' && !init?.method) return Response.json({ services: [] })
     calls.push(url)
     return reply(url)
   })
@@ -369,8 +370,10 @@ describe('页面只提交用户明确的关机意图（P49）', () => {
     expect(page(0).getByTestId('sessions-empty')).toBeVisible()
     expect(calls).toEqual([])
 
-    // 唯一的业务写意图是用户明确提交的关机操作（手动入口只在控制面板上）。
-    fireEvent.click(page(0).getByTestId('server-button'))
+    // 唯一的业务写意图是用户明确提交的关机操作（手动入口只在 Service 上）。
+    fireEvent.click(page(0).getByRole('button', { name: '展开更多入口' }))
+    fireEvent.click(page(0).getByTestId('tab-service'))
+    fireEvent.click(page(0).getByRole('button', { name: '更多操作' }))
     fireEvent.click(page(0).getByTestId('shutdown-button'))
     fireEvent.click(page(0).getByTestId('shutdown-confirm-button'))
     await flush()

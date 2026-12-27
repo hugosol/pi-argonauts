@@ -44,8 +44,6 @@ impl PowerOff for NeverPowerOff {
 fn config_text(sessions: &str) -> String {
     format!(
         "core.server.listen_addr = \"127.0.0.1:0\"\n\n\
-         [operations.start]\nscript = 'unused.bat'\nworking_directory = '.'\n\n\
-         [operations.stop]\nscript = 'unused.bat'\nworking_directory = '.'\n\n\
          [shutdown]\ncountdown_seconds = 3600\n\n\
          [mdns]\nenabled = false\n\n\
          [core.roots]\nproject = '{project}'\n\n\
@@ -482,8 +480,6 @@ fn process_config_text(sessions: &str, instance: &str) -> String {
     let metadata_file = toml::Value::String(metadata_file.to_string_lossy().into_owned());
     format!(
         "core.server.listen_addr = \"127.0.0.1:0\"\n\n\
-         [operations.start]\nscript = 'unused.bat'\nworking_directory = '.'\n\n\
-         [operations.stop]\nscript = 'unused.bat'\nworking_directory = '.'\n\n\
          [shutdown]\ncountdown_seconds = 3600\n\n\
          [mdns]\nenabled = false\n\n\
          [core.roots]\nproject = '{project}'\ndata = '{instance}'\n\n\

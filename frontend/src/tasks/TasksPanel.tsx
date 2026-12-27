@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 
 import { TaskCard, TaskCardPreview, cardStyles, defaultCardStyle } from './TaskCard'
+import { CutoverDialog } from './CutoverDialog'
 import { indexBotsByTask, isTaskVisible } from './taskVisibility'
 import { modelCompatibility } from './TaskModelControls'
 import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompatibility } from './TaskSelectionControls'
@@ -137,6 +138,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   const [loading, setLoading] = useState(false)
   const [listFailure, setListFailure] = useState<string | null>(null)
   const { toast, setToast: setFeedback } = useToast(active, 'task-feedback')
+  const [cutoverOpen, setCutoverOpen] = useState(false)
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [draft, setDraft] = useState<TaskInput>(emptyDraft)
   const [previewFace, setPreviewFace] = useState<typeof cardFaces[number]>(cardFaces[0])
@@ -195,7 +197,10 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
 
   useEffect(() => {
     if (active) setVisibleOnly(true)
-    else setDetailId(null)
+    else {
+      setDetailId(null)
+      setCutoverOpen(false)
+    }
   }, [active])
 
   useEffect(() => {
@@ -245,6 +250,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     setLoading(false)
     setStep(1)
     setDeleteTarget(null)
+    setCutoverOpen(false)
     setLaunchTaskId(null)
   }
 
@@ -436,6 +442,8 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
 
   const groups = useMemo(() => data?.tasks.map(task => task.group) ?? [], [data])
   const busy = saving || deleting !== null
+  const cutover = data?.options.cutover
+  const cutoverError = cutover?.enabled && cutover.error
   const normalizedQuery = query.trim().toLocaleLowerCase()
   const visibleTasks = (data?.tasks ?? []).filter(task =>
     (!visibleOnly || (bots !== null && isTaskVisible(botsByTask.get(task.id)))) &&
@@ -466,6 +474,12 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
             clearOtherFilters={() => { setQuery(''); setHarnessFilter('all') }} />
         </div>}
         <div className="work-actions">
+          <NierButton className="task-cutover" data-testid="task-cutover-open" aria-haspopup="dialog"
+            variant={cutoverError ? 'danger' : cutover?.enabled ? 'primary' : 'secondary'}
+            disabled={!data || busy || loading} onClick={() => { setFeedback(null); setCutoverOpen(true) }}>
+            Cutover{cutover?.enabled && ` · ${data?.options.labels?.models?.[cutover.model] ?? cutover.model} · ${cutover.thinking}`}
+            {cutoverError && '（异常）'}
+          </NierButton>
           <div className="task-views" role="group" aria-label="Task 视图">
             <NierButton title="卡片视图" aria-label="切换到卡片视图" aria-pressed={cards} onClick={() => {
               setDetailId(null)
@@ -490,6 +504,8 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
         </div>
       </header>
 
+      {cutoverError && <p className="dock-feedback" data-kind="error" role="alert">Cutover 异常：{cutoverError}</p>}
+      {cutoverOpen && data && <CutoverDialog options={data.options} onUpdate={setData} onClose={() => setCutoverOpen(false)} />}
       <TaskIssues issues={data?.issues} />
 
       {dialog === null && toast}

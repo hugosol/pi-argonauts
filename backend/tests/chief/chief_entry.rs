@@ -5,7 +5,7 @@
 mod common;
 use common::{HerdrFixture, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
-use std::{fs, path::Path};
+use std::fs;
 
 fn tasks(host: &str) -> Value {
     let task = |id: &str, task_type: &str| json!({
@@ -24,7 +24,7 @@ fn tasks(host: &str) -> Value {
 async fn retired_pi_omp_chief_and_manager_entries_launch_no_agent() {
     let root = TempDir::new("retired role entries");
     let herdr = HerdrFixture::new("retired role entries external CLI");
-    let mut config = common::config(Path::new("unused.bat"), root.path());
+    let mut config = common::config(root.path());
     config.tasks.storage_file = root.path().join("tasks.json");
     config.agent_host = crate::common::tui(herdr.executable());
     for host in ["omp", "pi"] {

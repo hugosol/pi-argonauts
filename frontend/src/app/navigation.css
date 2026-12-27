@@ -40,9 +40,8 @@
   color: var(--nier-ink);
   background: var(--nier-ground);
 }
-.layout-nav[hidden] { display: none; }
 .layout-nav-group { display: grid; min-width: 0; gap: 5px; }
-.layout-nav-group + .layout-nav-group {
+.app-layout[data-drawer] .layout-nav-group + .layout-nav-group {
   border-top: 1px solid var(--nier-line);
   padding-top: 24px;
   margin-top: 24px;
@@ -79,15 +78,16 @@
 
 /* Desktop rail */
 .app-layout[data-layout='expanded'] .layout-nav {
-  padding: 20px 7px;
+  padding: 12px 7px;
   border-right: 1px solid var(--nier-line);
 }
 .app-layout[data-layout='expanded'] .layout-nav-item {
   position: relative;
   flex-direction: column;
   justify-content: center;
-  min-height: 74px;
-  padding: 10px 2px;
+  min-height: clamp(54px, calc((100dvh - var(--header-height) - 132px) / 10), 74px);
+  padding: 4px 2px;
+  gap: 5px;
   font-size: 11px;
 }
 .app-layout[data-layout='expanded'] .layout-nav-item::before {
@@ -106,23 +106,67 @@
   opacity: 1;
 }
 
+.app-layout[data-layout='expanded'] {
+  .layout-nav-group:last-child:not(:first-child) {
+    border-top: 1px solid var(--nier-line);
+    margin-top: 14px;
+    padding-top: 14px;
+  }
+  /* Task and Dock share a frame; Suite has four open assembly marks. */
+  :is(#tab-tasks, #tab-files, #tab-suite)::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+    inset: 0;
+    border: 1px solid var(--nier-border);
+  }
+  #tab-tasks::after { bottom: -3px; border-bottom: 0; }
+  #tab-files::after { top: -3px; border-top: 0; }
+  #tab-suite::after {
+    inset: 1px;
+    border-color: currentColor;
+    mask: linear-gradient(to right, black 9px, transparent 9px calc(100% - 9px), black 0),
+          linear-gradient(black 9px, transparent 9px calc(100% - 9px), black 0);
+    mask-composite: intersect;
+  }
+}
+.nav-disclosure {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 4px;
+  border: 0;
+  color: var(--nier-muted);
+  background: transparent;
+}
+.nav-disclosure::before, button.nav-disclosure::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--nier-line);
+}
+button.nav-disclosure { cursor: pointer; }
+button.nav-disclosure:is(:hover, :focus-visible) { background: var(--nier-control); color: var(--nier-ink); }
+button.nav-disclosure:focus-visible { outline: 2px solid var(--nier-info); }
+.nav-disclosure[aria-expanded='true'] svg { transform: rotate(180deg); }
+
 /* The strip and the open drawer reserve the same row, so the page never jumps. */
 :where([data-viewport='mobile']) .layout-shell {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 56px 1fr;
 }
-.app-layout .layout-shell:has(> .layout-nav[hidden]) {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 1fr;
-}
 
 /* From Uiverse.io by cf2-exe - https://uiverse.io/cf2-exe/silly-panda-87
    MIT License, Copyright (c) 3bdel3ziz-T (3bdel3zizT), cf2-exe */
 .app-layout[data-layout='compact'] {
-  .layout-nav { padding: 3px 10px; }
+  .layout-nav { padding: 1px 10px 0; }
+  .nav-pages { display: flex; align-items: center; justify-content: center; gap: 5px; height: 7px; }
+  .nav-pages span { height: 4px; width: 4px; border-radius: 2px; background: var(--nier-border); }
+  .nav-pages [aria-current] { width: 12px; background: var(--nier-ink); }
   .layout-nav-viewport {
     max-width: 560px;
-    height: 100%;
+    height: 48px;
     margin: 0 auto;
     overflow: hidden;
     border: 1px solid var(--nier-line);
@@ -136,7 +180,7 @@
     grid-auto-columns: minmax(0, 1fr);
     flex: 0 0 100%;
     gap: 0;
-    padding: 2px;
+    padding: 1px;
     margin: 0;
     border: 0;
   }

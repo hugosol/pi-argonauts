@@ -17,9 +17,7 @@ use serde_json::{Value, json};
 
 /// 与交付配置同形，但把 Dock 登记文件放到隔离临时目录。
 fn config_with_registry(registry: &Path) -> pi_argonauts::Config {
-    let fixtures = common::repo_fixtures_dir();
-    let script = fixtures.join("operations").join("success.bat");
-    let mut config = common::config(&script, registry.parent().unwrap());
+    let mut config = common::config(registry.parent().unwrap());
     config.docks.registry_file = registry.to_path_buf();
     config
 }
@@ -331,6 +329,20 @@ async fn overview_reads_only_the_requested_batch_in_registry_order() {
         }
         payload
     };
+    let single = format!("?dock={}", encode(&paths[2].to_string_lossy()));
+    let plain = overview(&single, &paths[2..3]).await;
+    assert_eq!(plain["docks"][0]["repository"], false);
+    assert!(!marker.exists(), "单项概览不应读取其他仓库");
+    for query in ["?dock=", &format!("{single}&offset=0")] {
+        let response = get_over_tcp(server.addr(), &format!("/api/docks/overview{query}")).await;
+        assert_eq!(response.status, 400);
+        assert_eq!(body(&response)["code"], "invalid-query");
+    }
+    let unknown = encode(&dir.path().to_string_lossy());
+    let response = get_over_tcp(server.addr(), &format!("/api/docks/overview?dock={unknown}")).await;
+    assert_eq!(response.status, 404);
+    assert_eq!(body(&response)["code"], "dock-not-registered");
+
     let first = overview("?offset=0", &paths[..8]).await;
     let missing = &first["docks"][1];
     assert!(missing["error"].as_str().is_some_and(|error| !error.is_empty()));

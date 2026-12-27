@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer, testWorkflowModule } from '../../support/support'
-import { expectDialogInsideViewport, selectAgentOption } from '../../support/ui'
+import { clickMainTab, expectDialogInsideViewport, selectAgentOption } from '../../support/ui'
 import { registerMapWorker } from './nativeMapWorker'
 
 const agentsPath = '/api/agents/console'
@@ -77,6 +77,7 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     } })
     expect(taskReply.ok(), await taskReply.text()).toBe(true)
     await page.goto(server.baseURL)
+    await clickMainTab(page, 'console')
     await page.getByRole('button', { name: 'chief bot', exact: true }).click()
     const chiefTask = (await taskReply.json()).tasks.find((item: { name: string }) => item.name === 'Native form chief')
     await selectAgentOption(page.getByTestId('task'), chiefTask.id)

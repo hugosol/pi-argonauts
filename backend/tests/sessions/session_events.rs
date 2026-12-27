@@ -11,7 +11,6 @@
 #[path = "../common/mod.rs"]
 mod common;
 
-use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -42,7 +41,7 @@ struct SessionServer {
 impl SessionServer {
     async fn start() -> Self {
         let storage = common::TempDir::new("session event history");
-        let config = common::config(Path::new("unused.bat"), storage.path());
+        let config = common::config(storage.path());
         let sessions = Arc::new(SessionsState::new());
         let frames = sessions.observation().subscribe();
         let app =

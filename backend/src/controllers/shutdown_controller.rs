@@ -4,9 +4,7 @@ use crate::{AppState, CancelOutcome, ShutdownPhase, ShutdownView};
 use super::{rejected, extractors::system::{ClosedOperation, MonitoringCommand}, responses::HttpError};
 /// “手动关机”：确认后提交开始意图，进入后端权威倒计时。
 ///
-/// 它与固定操作的执行资格**完全解耦**：不获取、不释放、不排队，也不执行“停止”脚本，因此脚本操作
-/// 执行期间它照样被接受。回执只说明开始意图被接受（`outcome` 是安排当前阶段），**不**表示关机指令
-/// 已经发出；到期执行由后端自己负责（见 [`shutdown`]）。
+/// 回执中的 `outcome` 只表示当前阶段，不代表关机指令已经发出。倒计时到期后由后端执行关机。
 pub(crate) async fn start_shutdown(State(state): State<AppState>, _: ClosedOperation) -> Response {
     let view = state.shutdown.start_manual().await;
     let outcome = view.phase;

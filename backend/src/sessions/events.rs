@@ -1,12 +1,42 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{AppState, agents::history::{ForkSource, RecordedGroup, Registration, Entry, RecordSelector}, agent_host::{HostError, launch::{LaunchCorrelation, LaunchRole, Phase, Report}, secure_id}, tasks::{Harness, catalog::ExecutionRole}};
+use crate::{
+    AppState,
+    agent_host::{HostError, OwnerEvidence, launch::{LaunchCorrelation, LaunchRole, Phase, Report, ReportSnapshot, StatusUpdate}, secure_id},
+    agents::history::{Entry, ForkSource, RecordedGroup, RecordSelector, Registration},
+    tasks::{Harness, catalog::ExecutionRole},
+};
 
 use super::{Credentials, Observation, SessionRow, StateValue};
 
 #[derive(Deserialize)]
+#[serde(untagged, rename_all_fields = "camelCase", deny_unknown_fields)]
+pub(crate) enum SessionReport {
+    Full { session_id: String, data: FullReport },
+    Compact { agent_id: String, data: CompactReport },
+}
+
+#[derive(Deserialize)]
+pub(crate) struct FullReport {
+    #[serde(flatten)]
+    snapshot: ReportSnapshot,
+    #[serde(flatten)]
+    registration: RegisterData,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct CompactReport {
+    #[serde(flatten)]
+    snapshot: ReportSnapshot,
+    #[serde(default, deserialize_with = "reported_name")]
+    session_name: Option<Option<String>>,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub(crate) enum SessionEvent {
+    Report(SessionReport),
     Register { session_id: String, data: RegisterData },
     Heartbeat { agent_id: String, #[serde(default)] data: HeartbeatData },
     State { agent_id: String, data: StateData },
@@ -151,10 +181,9 @@ pub(crate) async fn accept_event(state: &AppState, event: SessionEvent, credenti
         SessionEvent::LaunchIdentity { session_id, data } => (session_id, data, Phase::Identity),
         SessionEvent::LaunchReady { session_id, data } => (session_id, data, Phase::Ready),
         SessionEvent::LaunchEnded { session_id, data } => (session_id, data, Phase::Ended),
-        SessionEvent::Register { session_id, data } => {
-            // First admission is not a way for an old connection to get a new token.
-            if credentials.is_some() { return Err(SessionEventError::InvalidCredentials); }
-            return register(state, session_id, data).await;
+        SessionEvent::Register { session_id, data } => return register(state, credentials, session_id, data, None).await,
+        SessionEvent::Report(SessionReport::Full { session_id, data }) => {
+            return register(state, credentials, session_id, data.registration, Some(data.snapshot)).await;
         }
         event => {
             let credentials = credentials.ok_or(SessionEventError::InvalidCredentials)?;
@@ -182,19 +211,24 @@ async fn verify_launch_role(state: &AppState, agent_id: &str, role: LaunchRole, 
     Ok(())
 }
 
-async fn register(state: &AppState, session_id: String, data: RegisterData) -> Result<SessionEventAccepted, SessionEventError> {
+async fn register(
+    state: &AppState, credentials: Option<Credentials<'_>>, session_id: String, data: RegisterData, snapshot: Option<ReportSnapshot>,
+) -> Result<SessionEventAccepted, SessionEventError> {
+    // First admission is not a way for an old connection to get a new token.
+    if credentials.is_some() { return Err(SessionEventError::InvalidCredentials); }
     let RegisterData { native, input_port, launch, fork_sources, extra, business } = data;
     if !extra.is_empty() { return Err(SessionEventError::InvalidNativeSession); }
     native.validate(&session_id)?;
     let admission = match launch {
-        Some(launch) => Some(state.launches.admission(launch, &session_id, &native.harness,
-            &native.cwd, native.pid.ok_or(SessionEventError::LaunchMismatch)?, native.session_file.as_deref()).await
-            .map_err(|_| SessionEventError::LaunchMismatch)?),
+        Some(launch) => Some(state.launches.admission(launch, OwnerEvidence {
+            id: &session_id, kind: &native.harness, cwd: &native.cwd,
+            pid: native.pid.ok_or(SessionEventError::LaunchMismatch)?, file: native.session_file.as_deref(),
+        }, snapshot.is_some()).await.map_err(|_| SessionEventError::LaunchMismatch)?),
         None => None,
     };
     let accepted = {
         let _membership = state.chief.membership.lock().await;
-        if admission.as_ref().is_some_and(|admission| !admission.available()) {
+        if admission.as_ref().is_some_and(|admission| !admission.begin_registration(snapshot.as_ref())) {
             return Err(SessionEventError::LaunchMismatch);
         }
         if state.sessions.inner.lock().await.rows.values().any(|row| row.is_native(&native.harness, &session_id)) {
@@ -230,7 +264,7 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
         let now = state.sessions.now();
         let stamp = super::AgentStamp { generation: inner.next_generation, native_revision: 0 };
         inner.next_generation += 1;
-        let registration = match admission {
+        let mut registration = match admission {
             Some(admission) => {
                 let restores_chief = admission.restores_chief();
                 let managed = admission.confirm(&agent_id, stamp).ok_or(SessionEventError::LaunchMismatch)?;
@@ -250,8 +284,10 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
                 Some(entry.remove().target)
             })),
         };
+        if let Some(snapshot) = &snapshot { registration.observe(snapshot); }
         let row = SessionRow {
-            agent_id: agent_id.clone(), token: token.clone(), registration, business, input_port, initial_input_warning: None, host_control_warning: None,
+            agent_id: agent_id.clone(), token: token.clone(), registration, business, input_port,
+            pending_input: None, initial_input_warning: None, host_control_warning: None,
             session_id, cwd: native.cwd, session_name, launch_title, harness: native.harness,
             session_file: native.session_file, model: native.model, pid: native.pid,
             last_seen: now, online: true, registered_at: now, stamp,
@@ -268,12 +304,17 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
 }
 
 async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'_>) -> Result<(), SessionEventError> {
-    enum Change { Status(HeartbeatData), Session(SessionData), Remove }
+    enum Change { Status(StatusUpdate, Option<Option<String>>), Session(SessionData), Remove }
     let (agent_id, online_required, change) = match event {
-        SessionEvent::Heartbeat { agent_id, data } => (agent_id, false, Change::Status(data)),
-        SessionEvent::State { agent_id, data } => (agent_id, true, Change::Status(HeartbeatData {
-            value: Some(data.value), round_sequence: data.round_sequence, session_name: None,
-        })),
+        SessionEvent::Report(SessionReport::Compact { agent_id, data }) => {
+            (agent_id, false, Change::Status(StatusUpdate::Report(data.snapshot), data.session_name))
+        }
+        SessionEvent::Heartbeat { agent_id, data } => {
+            (agent_id, false, Change::Status(StatusUpdate::Legacy(data.value, data.round_sequence), data.session_name))
+        }
+        SessionEvent::State { agent_id, data } => {
+            (agent_id, true, Change::Status(StatusUpdate::Legacy(Some(data.value), data.round_sequence), None))
+        }
         SessionEvent::Session { agent_id, data } => (agent_id, true, Change::Session(data)),
         SessionEvent::Unregister { agent_id } => (agent_id, false, Change::Remove),
         _ => unreachable!("bootstrap events handled separately"),
@@ -298,14 +339,15 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
     let row = inner.rows.get_mut(&generation).expect("authorized row");
     let mut changed = !sessions.policy.is_online(row.last_seen, now);
     match change {
-        Change::Status(HeartbeatData { value, round_sequence, session_name }) => {
+        Change::Status(update, session_name) => {
+            if !row.registration.accepts(&update) { return Ok(()); }
             if let Some(name) = session_name && name != row.session_name {
                 state.history.refresh_name(RecordSelector { agent_id: agent_id.clone(), harness: row.harness.clone(), session_id: row.session_id.clone() }, Some(name.clone())).await
                     .map_err(|_| SessionEventError::HistorySaveFailed)?.ok_or(SessionEventError::Ungrouped)?;
                 row.session_name = name;
                 changed = true;
             }
-            changed |= row.registration.report(value, round_sequence);
+            changed |= row.registration.report(update);
         }
         Change::Session(SessionData { session_id, native, extra }) => {
             if !extra.is_empty() { return Err(SessionEventError::InvalidNativeSession); }
@@ -319,6 +361,7 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
             changed |= row.cwd != native.cwd || row.session_name != saved.session_name || row.model != native.model;
             if row.pid != native.pid {
                 row.stamp.native_revision += 1;
+                row.pending_input = None;
                 changed |= row.initial_input_warning.take().is_some();
                 changed |= row.input_port.take().is_some();
                 changed |= row.registration.instance().status() != Default::default();

@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer } from '../support/support'
+import { clickMainTab } from '../support/ui'
 import { installCreateBot, mapFile, release, stages } from './bots/createBot'
 
 test.use({ launchOptions: process.env.RUST_SCRIPT_CHROME ? { executablePath: process.env.RUST_SCRIPT_CHROME } : {} })
@@ -44,7 +45,7 @@ test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定�
     })
 
     await page.goto(server.baseURL)
-    await page.getByTestId('tab-scheduler').click()
+    await clickMainTab(page, 'scheduler')
     await page.getByRole('button', { name: map.title, exact: true }).click()
     const preview = page.getByRole('region', { name: 'Map 预览', exact: true })
     await preview.getByRole('tab', { name: '文件流转' }).click()

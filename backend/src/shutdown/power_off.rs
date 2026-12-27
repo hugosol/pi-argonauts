@@ -1,8 +1,5 @@
 //! 关机动作：让**整台** Windows 电脑按系统自己的流程关机（契约 P7、P8；ADR 0003）。
 //!
-//! “关机”与“停止”是两个概念：后者只执行配置绑定的关闭批处理，不代表程序已被优雅关闭；
-//! 关机是系统级动作，整台电脑会停止运行，且**不**先执行“停止”脚本、也**不**占用执行资格。
-//!
 //! 动作本身放在一个**可替换的接缝**（[`PowerOff`]）后面：交付运行时用 [`SystemPowerOff`]（真实的
 //! Win32 调用），自动化测试注入记录型实现（见 `tests/shutdown.rs`），因此自动化永远不会真的关机；
 //! 真实断电只做一次人工验收。
@@ -15,10 +12,6 @@
 //!
 //! 诊断输出（S3 诊断日志 seam）用固定类别词 `invoked` / `failed` 加稳定的 `key=value` 字段，
 //! 行首为 `[pi-argonauts] 关机状态：`，与 mDNS 状态一行的风格一致，因此关机结果可以被自动化断言。
-//!
-//! 平台门控：Win32 绑定（`windows-sys`）只在 Windows 目标平台引入（见 `Cargo.toml` 的
-//! `[target.'cfg(windows)'.dependencies]`），不引入任何额外运行时。本 crate 只构建于 Windows——
-//! `operations.rs` 已经直接使用 `std::os::windows`，因此这里的 FFI 不做 `cfg` 分支。
 
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, GetLastError, HANDLE, LUID};
 use windows_sys::Win32::Security::{

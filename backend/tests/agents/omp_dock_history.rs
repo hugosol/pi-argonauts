@@ -3,7 +3,7 @@
 mod common;
 use common::{HerdrFixture, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
-use std::{fs, path::Path, sync::Arc, time::Duration};
+use std::{fs, sync::Arc, time::Duration};
 use pi_argonauts::{PowerOff, PowerOffFailure};
 struct NeverPowerOff;
 impl PowerOff for NeverPowerOff {
@@ -24,7 +24,7 @@ async fn post(server: &TestServer, path: &str, body: Value) -> Value {
     serde_json::from_str(&response.body).unwrap()
 }
 fn configuration(root: &TempDir, herdr: &HerdrFixture) -> pi_argonauts::Config {
-    let mut config = common::config(Path::new("unused.bat"), root.path());
+    let mut config = common::config(root.path());
     config.docks.registry_file = root.path().join("docks.json");
     config.tasks.storage_file = root.path().join("tasks.json");
     config.agent_host = crate::common::tui(herdr.executable());

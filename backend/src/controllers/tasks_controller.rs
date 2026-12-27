@@ -6,7 +6,24 @@ use super::{extractors::catalog::{TaskDelete, TaskInput}, responses::HttpError};
 struct TaskView { task: tasks::Task }
 /// “列出 Task 与固定选项”：读取后端持久保存的同一份列表。
 pub(crate) async fn list_tasks(State(state): State<AppState>) -> Response {
-    catalog_response(state.tasks.list_catalog().await)
+    catalog_response(state.tasks.list_catalog(state.cutover.current()).await)
+}
+
+pub(crate) async fn set_cutover(
+    State(state): State<AppState>,
+    input: Result<Json<tasks::cutover::Selection>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Ok(Json(selection)) = input else {
+        return super::rejected(StatusCode::BAD_REQUEST, "invalid-request", "请提供 Cutover 开关、模型和思考级别。");
+    };
+    let catalog = match state.tasks.catalog() {
+        Ok(catalog) => catalog,
+        Err(error) => return HttpError(error).into_response(),
+    };
+    if let Err(error) = state.cutover.save(selection, &catalog).await {
+        return HttpError(error).into_response();
+    }
+    list_tasks(State(state)).await
 }
 
 /// “读取单个 Task”：删除后由独立客户端按标识选择时得到明确的不存在。
@@ -49,7 +66,7 @@ pub(crate) async fn delete_task(
 }
 
 fn task_list_response(state: &AppState, result: Result<tasks::TaskList, tasks::TaskError>) -> Response {
-    catalog_response(state.tasks.catalog_result(result))
+    catalog_response(state.tasks.catalog_result(result, state.cutover.current()))
 }
 
 fn catalog_response(result: Result<tasks::TaskListResponse, tasks::CatalogError>) -> Response {

@@ -6,26 +6,15 @@ use serde_json::{Value, json};
 use std::{fs, path::Path};
 
 fn configuration(root: &Path) -> pi_argonauts::Config {
-    let fixtures = common::repo_fixtures_dir().join("operations");
     pi_argonauts::Config::from_toml_at(&format!(
         r#"
 core.server.listen_addr = "127.0.0.1:0"
-[operations.start]
-script = '{}'
-working_directory = '{}'
-[operations.stop]
-script = '{}'
-working_directory = '{}'
 [core.roots]
 project = '{}'
 [tasks]
 storage_file = '{}'
 metadata_file = '{}'
 "#,
-        fixtures.join("success.bat").display(),
-        fixtures.display(),
-        fixtures.join("success.bat").display(),
-        fixtures.display(),
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display(),
         root.join("tasks.json").display(),
         root.join("options.toml").display()
@@ -40,7 +29,6 @@ fn startup_rejects_missing_unreadable_syntax_duplicate_and_contradictory_metadat
     let dir = TempDir::new("catalog startup rejection");
     let metadata = dir.path().join("options.toml");
     let config = dir.path().join("pi-argonauts.toml");
-    let fixtures = common::repo_fixtures_dir().join("operations");
     fs::write(
         &config,
         format!(
@@ -48,21 +36,11 @@ fn startup_rejects_missing_unreadable_syntax_duplicate_and_contradictory_metadat
 core.server.listen_addr = '127.0.0.1:0'
 [mdns]
 enabled = false
-[operations.start]
-script = '{}'
-working_directory = '{}'
-[operations.stop]
-script = '{}'
-working_directory = '{}'
 [core.roots]
 project = '{}'
 [tasks]
 metadata_file = '{}'
 "#,
-            fixtures.join("success.bat").display(),
-            fixtures.display(),
-            fixtures.join("success.bat").display(),
-            fixtures.display(),
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display(),
             metadata.display()
         ),
@@ -153,7 +131,7 @@ async fn configuration_reads_its_metadata_directory_from_an_unrelated_process_cw
     fs::write(dir.path().join("meta-data/task-options.toml"), CATALOG).unwrap();
     // A decoy beside the config must not be used.
     fs::write(dir.path().join("agent-options.toml"), "not TOML").unwrap();
-    let delivered = format!("core.server.listen_addr = '127.0.0.1:0'\n[operations.start]\nscript = 'unused.bat'\nworking_directory = '.'\n[operations.stop]\nscript = 'unused.bat'\nworking_directory = '.'\n[core.roots]\nproject = '{}'\n[tasks]\nmetadata_file = 'meta-data/task-options.toml'\n", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display());
+    let delivered = format!("core.server.listen_addr = '127.0.0.1:0'\n[core.roots]\nproject = '{}'\n[tasks]\nmetadata_file = 'meta-data/task-options.toml'\n", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display());
     let unrelated_cwd = TempDir::new("metadata unrelated cwd");
     let config_path = dir.path().join("pi-argonauts.toml");
     let defaulted = delivered.replace("metadata_file = 'meta-data/task-options.toml'", "");
@@ -258,6 +236,35 @@ harness = 'pi'
 kind = 'fixed'
 entrypoint = 'C:/catalog/pi-cost.ts'
 "#;
+
+#[tokio::test]
+async fn cutover_detects_partial_incompatibility_and_removed_models_and_can_still_be_disabled() {
+    let dir = TempDir::new("cutover catalog");
+    let metadata = dir.path().join("options.toml");
+    let catalog = CATALOG.replace("[[models]]\nid = 'default'", "[[harnesses]]\nid = 'pi-durable'\nlabel = 'Console'\n[[models]]\nid = 'default'")
+        .replace("pi = ['off', 'high']", "pi = ['off', 'high'], 'pi-durable' = ['low', 'high']");
+    fs::write(&metadata, &catalog).unwrap();
+    let server = TestServer::start(&configuration(dir.path())).await;
+    let route = "/api/settings/model-cutover";
+    let mut choice = json!({"enabled":true,"model":"lab-model","thinking":"high"});
+    let saved = common::request_json_over_tcp(server.addr(), "PUT", route, Some(&choice.to_string())).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    let saved: Value = serde_json::from_str(&saved.body).unwrap();
+    assert_eq!(saved["options"]["cutoverThinking"], json!({"lab-model":["high"]}));
+    for changed in [catalog.replace("omp = ['low', 'high']", "omp = ['low']"), catalog.replace("lab-model", "another-model")] {
+        fs::write(&metadata, changed).unwrap();
+        let body: Value = serde_json::from_str(&get_over_tcp(server.addr(), "/api/tasks").await.body).unwrap();
+        assert_eq!(body["options"]["cutover"]["enabled"], true);
+        assert!(body["options"]["cutover"]["error"].as_str().unwrap().contains("lab-model"));
+        assert!(body["options"]["cutoverThinking"].get("lab-model").is_none());
+    }
+    choice["enabled"] = json!(false);
+    let disabled = common::request_json_over_tcp(server.addr(), "PUT", route, Some(&choice.to_string())).await;
+    assert_eq!(disabled.status, 200, "{}", disabled.body);
+    fs::write(&metadata, catalog).unwrap();
+    let body: Value = serde_json::from_str(&get_over_tcp(server.addr(), "/api/tasks").await.body).unwrap();
+    assert_eq!(body["options"]["cutover"], choice);
+}
 
 fn payload(thinking: &str) -> String {
     json!({"name":"动态样例", "harness":"omp", "model":"lab-model", "thinking":thinking, "skill":"lab-skill", "prompt":"第一行\n第二行"}).to_string()

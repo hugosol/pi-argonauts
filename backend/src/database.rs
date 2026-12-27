@@ -6,7 +6,7 @@ use rusqlite::{Connection, OpenFlags};
 use crate::files::FileStore;
 
 const SCHEMA: &str = include_str!("../database/schema.sql");
-const VERSION: i64 = 5;
+const VERSION: i64 = 8;
 
 /// Open before binding the listener. Only a new database gets initialized;
 /// opening a damaged or incompatible database must never recreate its tables.
@@ -42,6 +42,11 @@ pub fn open(directory: &Path) -> Result<Connection> {
             ensure!(version == VERSION, "不支持的数据库结构版本 {version}，需要版本 {VERSION}");
             db.prepare("SELECT agents.agent_id, sessions.session_id FROM agents, sessions LIMIT 0")?;
             db.prepare("SELECT agent_id, conversation_id, name, dock_id, first_recorded_at, memo FROM inner_agents LIMIT 0")?;
+            db.prepare("SELECT key, value FROM settings LIMIT 0")?;
+            db.prepare(
+                "SELECT id, name, description, working_directory, start_command, stop_command, \
+                 url_mode, urls, url_command, url_pattern, use_proxy FROM services LIMIT 0",
+            )?;
             Ok(db)
         })?
         .with_context(|| format!("打开运行数据库失败：{}", path.display()))

@@ -1,7 +1,7 @@
 //! 会话事件的读写两端与会话内存态。
 //!
-//! pi-argonauts 服务端的「会话」第一次在这里落地：扩展把每个会话的生命周期事件（`register` /
-//! `heartbeat` / `state` / `unregister`）都发到同一条 `POST /api/sessions/events`，
+//! 扩展通过 `report` 上报登记与当前状态，其他客户端仍可分别发送 `register` / `heartbeat` / `state`。
+//! 这些事件与 `session` / `unregister` 都发到同一条 `POST /api/sessions/events`，
 //! 服务端把它们写进**进程内**的会话表，并在同一把锁内把浏览器可见的变化发布给订阅者
 //! （当前登记的读路径只做只读转发，不重放、不落盘，pi-argonauts 重启即清空）。
 //! 另由 [`crate::agents::history`] 保存登记元数据和后续上报的原生名称；历史不恢复当前登记或关机意图。
@@ -184,6 +184,7 @@ struct SessionRow {
     agent_id: String,
     token: String,
     input_port: Option<std::num::NonZeroU16>,
+    pending_input: Option<input::PendingInput>,
     initial_input_warning: Option<String>,
     host_control_warning: Option<&'static str>,
     business: bool,

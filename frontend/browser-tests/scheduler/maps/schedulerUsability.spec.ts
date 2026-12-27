@@ -1,3 +1,4 @@
+import { registerServiceCanary } from './serviceCanary'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -58,6 +59,7 @@ for (const [size, width, height] of [['desktop', 1280, 900], ['narrow', 390, 844
     test.setTimeout(180_000)
     await page.setViewportSize({ width, height })
     server = await startServer({ herdr: {}, safeShutdown: true, separateCwd: true })
+    const service = await registerServiceCanary(server)
     const maps = path.join(server.cwd, 'meta-data/workflow-maps')
     const bots = path.join(server.cwd, 'meta-data/bots')
     fs.mkdirSync(maps, { recursive: true }); fs.mkdirSync(bots, { recursive: true })
@@ -75,7 +77,8 @@ for (const [size, width, height] of [['desktop', 1280, 900], ['narrow', 390, 844
       }
       await activate(page, tab)
     }
-    await activate(page, page.getByRole('tab', { name: 'scheduler', exact: true }))
+    if (size === 'desktop') await activate(page, button('展开更多入口'))
+    await switchDefinition('scheduler')
     await fitted(page)
     const problems = page.getByRole('region', { name: 'Bot 问题', exact: true })
     await expect(problems).toContainText('broken.json')
@@ -190,7 +193,7 @@ for (const [size, width, height] of [['desktop', 1280, 900], ['narrow', 390, 844
     await fitted(page)
     expect(server.herdrCalls()).toEqual([])
     expect(server.herdrTabs()).toEqual([])
-    expect(fs.existsSync(path.join(path.dirname(server.configPath), 'operations'))).toBe(false)
+    expect(fs.existsSync(service.marker)).toBe(false)
     expect(server.diagnostics()).not.toContain('记录到关机动作调用')
     const persisted = JSON.parse(fs.readFileSync(file, 'utf8'))
     expect(Object.keys(persisted.nodes).sort()).toEqual(Object.keys(external.nodes).sort())

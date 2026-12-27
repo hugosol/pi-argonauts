@@ -7,6 +7,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 mod initial_input;
+mod launch_report;
 #[path = "../common/input_receiver.rs"]
 mod input_receiver;
 mod native_reminders;
@@ -27,9 +28,7 @@ const STAGE_DEADLINE: Duration = Duration::from_secs(15);
 
 /// 与交付配置同一形状；Herdr 可执行文件指向受控副本，目标 Workspace 取显式名称。
 fn config_with(herdr: &HerdrFixture, storage_dir: &TempDir) -> pi_argonauts::Config {
-    let fixtures = common::repo_fixtures_dir();
-    let script = fixtures.join("operations").join("success.bat");
-    let mut config = common::config(&script, storage_dir.path());
+    let mut config = common::config(storage_dir.path());
     config.docks.registry_file = storage_dir.path().join("docks.json");
     config.tasks.storage_file = storage_dir.path().join("tasks.json");
     config.agent_host = crate::common::tui(herdr.executable());
@@ -888,6 +887,25 @@ async fn per_launch_model_and_thinking_override_native_arguments_without_saving(
                 Some(overrides.clone()),
             ).await;
         }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cutover_supplies_only_omitted_native_launch_fields() {
+    let herdr = HerdrFixture::new("native Cutover");
+    let storage = TempDir::new("native Cutover storage");
+    let server = TestServer::start(&config_with(&herdr, &storage)).await;
+    let dock = register(&server, storage.path()).await;
+    let choice = json!({"enabled":true,"model":"gpt-6.3-astra","thinking":"low"});
+    let saved = request_json_over_tcp(server.addr(), "PUT", "/api/settings/model-cutover", Some(&choice.to_string())).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    for (harness, overrides, args) in [
+        ("pi", None, json!(["--model", "openai-codex/gpt-6.3-astra", "--thinking", "low"])),
+        ("omp", Some(json!({"model":"deepseek-flash"})), json!(["--model", "deepseek/deepseek-flash", "--thinking", "low"])),
+        ("pi", Some(json!({"thinking":"default"})), json!(["--model", "openai-codex/gpt-6.3-astra"])),
+        ("omp", Some(json!({"model":"default","thinking":"default"})), json!([])),
+    ] {
+        assert_launch_from_public_entry(&server, &herdr, &dock, harness, "gpt-6.1-sol", "high", args, "review", overrides).await;
     }
 }
 

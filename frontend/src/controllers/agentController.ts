@@ -44,7 +44,10 @@ export type AgentLaunch = {
     admitted: boolean
     inputReady: boolean
     inputRequired: boolean | null
+    retryCount?: number
+    lastError?: string
   }
+  canResend?: boolean
   harnessStartOutcome?: HarnessStartOutcome
   admissionTimedOut?: boolean
   inputSubmitted: boolean
@@ -100,7 +103,9 @@ export function isAgentLaunch(value: unknown): value is AgentLaunch {
   if (progress !== undefined && (typeof progress !== 'object' || progress === null ||
     typeof progress.nativeIdentity !== 'boolean' || typeof progress.registered !== 'boolean' ||
     typeof progress.admitted !== 'boolean' || typeof progress.inputReady !== 'boolean' ||
-    !(progress.inputRequired === null || typeof progress.inputRequired === 'boolean'))) return false
+    !(progress.inputRequired === null || typeof progress.inputRequired === 'boolean') ||
+    !(progress.retryCount === undefined || progress.retryCount === 0 || isPositiveInteger(progress.retryCount)) ||
+    !isNullableString(progress.lastError))) return false
   const failure = launch.failure
   const failureShape =
     failure === undefined ||
@@ -120,6 +125,7 @@ export function isAgentLaunch(value: unknown): value is AgentLaunch {
     STAGES.includes(launch.stage as AgentLaunchStage) &&
     (launch.harnessStartOutcome === undefined || launch.harnessStartOutcome === 'started' || launch.harnessStartOutcome === 'not_started' || launch.harnessStartOutcome === 'unknown') &&
     (launch.admissionTimedOut === undefined || typeof launch.admissionTimedOut === 'boolean') &&
+    (launch.canResend === undefined || typeof launch.canResend === 'boolean') &&
     typeof launch.inputSubmitted === 'boolean' &&
     (launch.inputOutcome === undefined || launch.inputOutcome === 'not-submitted' || launch.inputOutcome === 'rejected' || launch.inputOutcome === 'unknown') &&
     failureShape
@@ -362,7 +368,17 @@ export type ConsoleWorkflow = {
   }[]
 }
 
+export type ConsoleContextInfo = {
+  model?: string
+  thinking?: string
+  tokens?: number
+  contextWindow?: number
+  compaction?: { enabled: boolean; reserveTokens: number; keepRecentTokens: number; backgroundTokens: number }
+  compression?: 'background' | 'blocking' | 'failed'
+}
+
 export type ConsoleSnapshot = {
+  contextInfo?: ConsoleContextInfo
   workflow?: ConsoleWorkflow
   phases?: ConsoleConversationPhase[]
   confirmations?: ConsoleConfirmation[]
@@ -427,10 +443,30 @@ function isScriptOutputObservation(value: unknown): value is ScriptOutputObserva
     lines.every(line => isString(line) && line.length <= 512) && isPositiveInteger(lastOutputAt)
 }
 
+function isTokenCount(value: unknown): value is number {
+  return value === 0 || isPositiveInteger(value)
+}
+
+function isContextInfo(value: unknown): value is ConsoleContextInfo {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const info = value as Record<string, unknown>
+  if (info.compaction !== undefined) {
+    if (!info.compaction || typeof info.compaction !== 'object') return false
+    const policy = info.compaction as Record<string, unknown>
+    if (typeof policy.enabled !== 'boolean' || !isTokenCount(policy.reserveTokens) ||
+        !isTokenCount(policy.keepRecentTokens) || !isTokenCount(policy.backgroundTokens)) return false
+  }
+  return isNullableString(info.model) && isNullableString(info.thinking) &&
+    (info.tokens === undefined || isTokenCount(info.tokens)) &&
+    (info.contextWindow === undefined || isPositiveInteger(info.contextWindow)) &&
+    (info.compression === undefined || info.compression === 'background' || info.compression === 'blocking' || info.compression === 'failed')
+}
+
 function isTranscript(value: unknown): value is ConsoleTranscript {
   if (typeof value !== 'object' || value === null) return false
   const view = value as Record<string, unknown>
-  return Array.isArray(view.messages) && view.messages.every(message => message && Number.isSafeInteger(message.entryId) &&
+  return (view.contextInfo === undefined || isContextInfo(view.contextInfo)) &&
+    Array.isArray(view.messages) && view.messages.every(message => message && Number.isSafeInteger(message.entryId) &&
     (message.role === 'user' || message.role === 'assistant') && isString(message.text) &&
     (message.timestamp === undefined || (Number.isSafeInteger(message.timestamp) && Math.abs(message.timestamp) <= 8.64e15))) &&
     (view.tools === undefined || (Array.isArray(view.tools) && view.tools.every(isConsoleTool)))
@@ -546,7 +582,7 @@ export type ConsoleHistoryItem = ConsoleHistoryMetadata & {
   thinking: string
 }
 export type ConsoleHistoryQuery = { page: number; q: string; purpose?: ConsoleHistoryItem['purpose'] | 'normal' }
-export type ConsoleTranscript = Pick<ConsoleSnapshot, 'messages' | 'tools'>
+export type ConsoleTranscript = Pick<ConsoleSnapshot, 'messages' | 'tools' | 'contextInfo'>
 export type ConsoleHistoryTranscript = ConsoleHistoryMetadata & ConsoleTranscript & { transcriptConversationId?: number }
 
 function isHistoryItem(value: unknown): value is Omit<ConsoleHistoryMetadata, 'dockId'> {
@@ -592,9 +628,10 @@ export function fetchConsoleHistory({ page, q, purpose }: ConsoleHistoryQuery, s
   })
 }
 
-export function fetchConsoleTranscript(agentId: string, conversationId?: number) {
-  const query = conversationId === undefined ? '' : '?conversationId=' + conversationId
-  return request(consoleHistoryUrl + '/' + encodeURIComponent(agentId) + query, { cache: 'no-store' }, (value): value is ConsoleHistoryTranscript => {
+export function fetchConsoleTranscript(agentId: string, target?: number | 'contextOnly', signal?: AbortSignal) {
+  const conversationId = typeof target === 'number' ? target : undefined
+  const query = target === 'contextOnly' ? '?contextOnly=true' : conversationId === undefined ? '' : '?conversationId=' + conversationId
+  return request(consoleHistoryUrl + '/' + encodeURIComponent(agentId) + query, { cache: 'no-store', signal }, (value): value is ConsoleHistoryTranscript => {
     if (!isHistoryItem(value) || !('dockId' in value) || !isString(value.dockId) || value.agentId !== agentId) return false
     const transcriptConversationId = (value as Record<string, unknown>).transcriptConversationId
     return (transcriptConversationId === undefined || isPositiveInteger(transcriptConversationId)) &&
@@ -752,6 +789,16 @@ export function observeConsoleAgents(agents: readonly ConsoleAgent[], receive: (
 /** 读取同一次发起当前阶段；成功只在后端确认就绪与提交之后出现。 */
 export function fetchAgentLaunch(launchId: string): Promise<AgentResult<AgentLaunch>> {
   return request(`/api/agents/${encodeURIComponent(launchId)}`, undefined, isAgentLaunch)
+}
+
+const resendStatuses = ['submitted', 'rejected', 'unknown', 'unavailable'] as const
+export type ResendStatus = typeof resendStatuses[number]
+
+export async function resendInitialInput(launchId: string): Promise<ResendStatus> {
+  const result = await request(`/api/agents/${encodeURIComponent(launchId)}/resend`, { method: 'POST' },
+    (body): body is { status: ResendStatus } => typeof body === 'object' && body !== null &&
+      'status' in body && resendStatuses.includes(body.status as ResendStatus))
+  return result.kind === 'ok' ? result.value.status : 'unknown'
 }
 
 export type NativeRecordSelector = { agentId: string; sessionId: string; harness: 'omp' | 'pi' }

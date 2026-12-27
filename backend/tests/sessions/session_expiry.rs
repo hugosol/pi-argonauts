@@ -159,7 +159,6 @@ async fn ah06_exact_native_input_never_uses_a_sibling_or_another_harness() {
 }
 
 use std::fs;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -195,7 +194,7 @@ impl LifecycleServer {
     async fn start() -> Self {
         let clock = Arc::new(ManualClock::new());
         let storage = common::TempDir::new("expiry history");
-        let config = common::config(Path::new("unused.bat"), storage.path());
+        let config = common::config(storage.path());
         let sessions = Arc::new(SessionsState::with_policy_and_clock(
             SessionPolicy::default(),
             clock.clone(),
@@ -629,7 +628,7 @@ async fn unregister_removes_immediately_and_a_restart_starts_empty() {
 #[tokio::test]
 async fn the_real_maintenance_loop_publishes_offline_then_removal_after_the_default_windows() {
     let storage = common::TempDir::new("maintenance history");
-    let config = common::config(Path::new("unused.bat"), storage.path());
+    let config = common::config(storage.path());
     let sessions = Arc::new(SessionsState::new());
     let (app, state) =
         pi_argonauts::app_with_state(&config, Arc::new(NeverPowerOff), Arc::clone(&sessions));

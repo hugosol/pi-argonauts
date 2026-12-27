@@ -28,6 +28,22 @@ test.afterEach(async () => {
   }
 })
 
+test('未配置父目录时说明新建 Dock 不可用，仍可登记已有目录', async ({ page }, info) => {
+  server = await startServer()
+  fs.appendFileSync(server.localConfigPath, `
+dock_parent = '/*unset*/'
+[docks]
+create_parent_directory = '\${core.roots.dock_parent}'
+`)
+  await server.restart()
+  await page.goto(server.baseURL)
+  await page.getByTestId('tab-files').click()
+  await expect(page.getByTestId('create-unavailable')).toContainText('core.roots.dock_parent')
+  await expect(page.getByTestId('create-open')).toBeDisabled()
+  await expect(page.getByTestId('register-open')).toBeEnabled()
+  await page.screenshot({ path: info.outputPath('missing-dock-parent.png') })
+})
+
 test('登记与新建 Dock 按 Escape 保留输入，点击取消返回原入口', async ({ page }) => {
   server = await startServer()
   fs.appendFileSync(server.localConfigPath, `\n[docks]\ncreate_parent_directory = '${server.cwd}'\n`)
@@ -86,6 +102,48 @@ test('Dock 分批显示完整条目，末批返回前首批即可使用', async 
   await expect(names).toHaveText(ids)
   await expect(handle).toBeEnabled()
   await expect(page.getByTestId('dock-loading')).toHaveCount(0)
+})
+
+test('Dock 文件变化时只更新对应角标，后台读取不禁用新建和取消登记', async ({ page }, info) => {
+  server = await startServer()
+  dockRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dock-watch-'))
+  fs.appendFileSync(server.localConfigPath, `\n[docks]\ncreate_parent_directory = '${dockRoot}'\n`)
+  await server.restart()
+  const project = path.join(dockRoot, 'project')
+  const other = path.join(dockRoot, 'other')
+  execFileSync('git', ['init', '-q', project])
+  fs.mkdirSync(other)
+  await jsonPost(server.baseURL, '/api/docks', { id: 'project', path: project })
+  await jsonPost(server.baseURL, '/api/docks', { id: 'other', path: other })
+  await page.goto(server.baseURL)
+  const connected = page.waitForResponse(response => new URL(response.url()).pathname === '/api/docks/watch')
+  await page.getByTestId('tab-files').click()
+  await connected
+  const create = page.getByTestId('create-open')
+  await expect(create).toBeEnabled()
+  const row = dockRowFor(page, 'project')
+  await expect(row.getByTestId('dock-badge')).toHaveCount(0)
+  const gate = Promise.withResolvers<void>()
+  const reads: URL[] = []
+  await page.route(url => url.pathname === '/api/docks' || url.pathname === '/api/docks/overview', async route => {
+    reads.push(new URL(route.request().url()))
+    await gate.promise
+    await route.continue()
+  })
+  try {
+    fs.writeFileSync(path.join(project, 'pending.txt'), 'changed')
+    await expect.poll(() => reads.length).toBeGreaterThan(0)
+    await expect(create).toBeEnabled()
+    for (const id of ['project', 'other']) {
+      await expect(dockRowFor(page, id).getByRole('button', { name: /^取消登记/ })).toBeEnabled()
+    }
+    await expect(page.getByTestId('dock-loading')).toHaveCount(0)
+    await page.screenshot({ path: info.outputPath('dock-background-refresh.png') })
+  } finally {
+    gate.resolve()
+  }
+  await expect(row.getByTestId('dock-badge')).toHaveAttribute('aria-label', '1 项待提交')
+  expect(reads.map(url => [url.pathname, url.searchParams.get('dock')])).toEqual([['/api/docks/overview', project]])
 })
 
 test('手机宽度下同名 Dock 可区分且 Git 状态与操作不溢出', async ({ page }) => {

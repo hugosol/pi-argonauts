@@ -11,7 +11,6 @@
 mod common;
 
 use std::net::SocketAddr;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -81,11 +80,7 @@ impl MonitoringServer {
     /// 用指定的倒计时秒数与（可选的）受控时刻装配应用。
     async fn start_with(countdown_seconds: u32, clock: Option<Arc<ManualClock>>) -> Self {
         let storage = common::TempDir::new("monitoring");
-        let config = common::config_with_countdown(
-            Path::new("unused.bat"),
-            storage.path(),
-            countdown_seconds,
-        );
+        let config = common::config_with_countdown(storage.path(), countdown_seconds);
         let sessions = match &clock {
             Some(clock) => Arc::new(SessionsState::with_policy_and_clock(
                 SessionPolicy::default(),
@@ -1280,7 +1275,7 @@ async fn a_non_loopback_source_may_monitor_and_clear_but_not_write_session_event
     };
 
     let storage = common::TempDir::new("shutdown routes");
-    let config = common::config(Path::new("unused.bat"), storage.path());
+    let config = common::config(storage.path());
     let sessions = Arc::new(SessionsState::new());
     let double = RecordingPowerOff::new();
     let (app, _state) = pi_argonauts::app_with_state(&config, double.clone(), Arc::clone(&sessions));

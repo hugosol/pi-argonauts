@@ -3,13 +3,14 @@ import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { registerAgent, startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 const content = { name: '人工审计', when: '', description: '只核对账目，不查询天气', input_rule: '已授权账目', output_rule: '差异报告' }
 async function open(page: Page) {
   await page.goto(server!.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByTestId('tab-bot').click()
 }
 const inventory = (root: string) => Object.fromEntries(fs.readdirSync(root).sort().map(name => [name, fs.readFileSync(path.join(root, name), 'utf8')]))
@@ -422,7 +423,7 @@ test('a controlled filesystem write failure preserves the ID and raw JSON until 
 
 // P19 S1: every real exit first cancels (same exact draft), then confirms
 // (original action runs). Native beforeunload is asserted by type, never text.
-test('modified bot drafts confirm bot selection, return, tab and server navigation, app refresh and browser refresh', async ({ page }) => {
+test('modified bot drafts confirm bot selection, return, tab and Service navigation, app refresh and browser refresh', async ({ page }) => {
   server = await startServer({ separateCwd: true })
   const root = path.join(server.cwd, 'meta-data/bots')
   fs.mkdirSync(root, { recursive: true })
@@ -431,8 +432,7 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
   const before = inventory(root)
   const raw = JSON.stringify(content, null, 3)
   const { agentId } = await registerAgent(server, 'navigation-agent', { harness: 'omp', cwd: server.cwd, sessionName: '导航目标会话' })
-  for (const action of ['map', 'list', 'return', 'refresh', 'tab', 'keyboard-tab', 'hash', 'server']) {
-    if (await page.getByTestId('server-back').isVisible()) await page.getByTestId('server-back').click()
+  for (const action of ['map', 'list', 'return', 'refresh', 'tab', 'keyboard-tab', 'hash', 'service']) {
     await page.getByTestId('tab-scheduler').click()
     await page.getByTestId('tab-bot').click()
     await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
@@ -468,7 +468,7 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
         await page.keyboard.press('Home')
       } else if (action === 'tab') await page.getByTestId('tab-console').click()
       else if (action === 'hash') await page.evaluate(id => { window.location.hash = '#agent/history/' + encodeURIComponent(id) }, agentId)
-      else if (action === 'server') await page.getByTestId('server-button').click()
+      else if (action === 'service') await page.getByTestId('tab-service').click()
       else if (action === 'list') await destination.click()
       else if (action === 'return') await page.getByRole('button', { name: '← 返回 Bot 列表', exact: true }).click()
       else if (action === 'map') await page.getByTestId('tab-scheduler').click()
@@ -497,11 +497,10 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
       await expect(page.getByTestId('tab-agent')).toHaveAttribute('aria-selected', 'true')
       await expect(page.getByRole('table', { name: 'Agent 历史目录' })).toContainText('导航目标会话')
     }
-    else if (action === 'server') await expect(page.getByTestId('server-page')).toBeVisible()
+    else if (action === 'service') await expect(page.getByTestId('panel-service')).toBeVisible()
     else await expect(page.getByRole('region', { name: '共享 Bot 列表', exact: true })).toBeVisible()
     expect(inventory(root)).toEqual(before)
   }
-  await page.getByTestId('server-back').click()
   await page.getByTestId('tab-bot').click()
   await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
   await page.getByLabel('Bot ID', { exact: true }).fill('native-refresh-draft')
@@ -544,7 +543,7 @@ test('saving a shared capability updates all references and tab refresh invalida
   fs.writeFileSync(path.join(maps, 'second.json'), JSON.stringify(second))
   const mapBytes = inventory(maps)
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '原 Map', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '核对账目 A', exact: true }).click()
   await page.getByTestId('tab-bot').click()

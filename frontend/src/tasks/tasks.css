@@ -20,7 +20,10 @@
   border-bottom: 1px solid var(--task-line);
 }
 .tasks .task-toolbar h1 { margin: 0; font-size: 25px; }
-.task-toolbar .work-actions { margin-left: auto; flex-wrap: nowrap; gap: 12px; }
+.task-toolbar .work-actions { margin-left: auto; max-width: 100%; justify-content: flex-end; gap: 12px; }
+.task-toolbar .nier-button.task-cutover { max-width: min(100%, 24rem); white-space: normal; overflow-wrap: anywhere; }
+.task-cutover-dialog .dock-dialog__actions { flex-wrap: wrap; }
+.task-cutover-dialog .nier-button[data-variant='danger'] { margin-right: auto; grid-column: 1 / -1; }
 .task-toolbar .nier-button, .task-filters :is(input, select) {
   min-height: var(--control-height);
   padding: 5px 10px;

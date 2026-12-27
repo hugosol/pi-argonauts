@@ -49,4 +49,23 @@ CREATE TABLE inner_agents (
 
 CREATE INDEX inner_agents_by_time ON inner_agents(first_recorded_at DESC, agent_id);
 
-PRAGMA user_version = 5;
+CREATE TABLE settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL CHECK(json_valid(value))
+) STRICT;
+
+CREATE TABLE services (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL,
+    working_directory TEXT NOT NULL,
+    start_command TEXT NOT NULL,
+    stop_command TEXT NOT NULL,
+    url_mode TEXT NOT NULL CHECK(url_mode IN ('none', 'fixed', 'output', 'command')),
+    urls TEXT NOT NULL CHECK(json_valid(urls) AND json_type(urls) = 'array'),
+    url_command TEXT NOT NULL,
+    url_pattern TEXT NOT NULL,
+    use_proxy INTEGER NOT NULL DEFAULT 0 CHECK(use_proxy IN (0, 1))
+) STRICT;
+
+PRAGMA user_version = 8;

@@ -3,7 +3,6 @@
 #[path = "../common/mod.rs"]
 mod common;
 
-use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use common::{TempDir, TestServer, get_over_tcp};
@@ -37,7 +36,7 @@ impl Clock for HistoryClock {
 }
 
 fn seed(root: &TempDir, count: usize, tied: bool) -> pi_argonauts::Config {
-    let config = common::config(Path::new("unused.bat"), root.path());
+    let config = common::config(root.path());
     let (agents, sessions): (Vec<_>, Vec<_>) = (1..=count).map(|number| {
         let time = if tied { 946684800000_u64 } else { 946684800000 + number as u64 * 1000 };
         let agent_id = format!("agent-{number:03}");
@@ -128,7 +127,7 @@ async fn keyword_matches_the_whole_catalog_before_pagination() {
 #[tokio::test]
 async fn search_counts_complete_groups_and_individual_ungrouped_sessions_without_matching_ids() {
     let root = TempDir::new("history-search-fields");
-    let config = common::config(Path::new("unused.bat"), root.path());
+    let config = common::config(root.path());
     common::seed_history(&config.data_directory, json!({"version":1,
         "agents":[
             {"agentId":"topic","title":"Roadmap","memo":"100% complete","firstRecordedAt":1},

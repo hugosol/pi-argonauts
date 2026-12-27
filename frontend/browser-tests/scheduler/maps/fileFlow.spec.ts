@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Locator } from '@playwright/test'
 import { startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 
 let server: E2EServer | undefined
 test.afterEach(async () => { await server?.cleanup(); server = undefined })
@@ -53,7 +54,7 @@ test('static handoffs preserve direct branches, nested scopes and each reading p
   for (const [name, map] of Object.entries({ root, publish: child, prepare: nested, long })) fs.writeFileSync(path.join(maps, `${name}.json`), JSON.stringify(map))
   await page.setViewportSize({ width: 1860, height: 900 })
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   const filesTab = page.getByRole('tab', { name: '文件流转' }), nodesTab = page.getByRole('tab', { name: '节点视图' })
   const graph = page.getByRole('group', { name: '文件流转图' })

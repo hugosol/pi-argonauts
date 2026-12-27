@@ -58,8 +58,9 @@ for await (const line of lines) {
 struct Chief { fixture: Fixture, agent: Value }
 
 impl Chief {
-    async fn start() -> Self {
-        let mut fixture = Fixture::new().await;
+    async fn start() -> Self { Self::with_fixture(Fixture::new().await).await }
+
+    async fn with_fixture(mut fixture: Fixture) -> Self {
         let root = fixture.root.path();
         let node = std::env::split_paths(&std::env::var_os("PATH").expect("Node on PATH"))
             .map(|path| path.join("node.exe"))
@@ -223,6 +224,76 @@ async fn saved_node_report_requires_its_own_manager_conversation() {
     assert_eq!(inputs.len(), 1);
     assert_eq!(inputs[0]["conversationId"], 23);
     assert!(inputs[0]["text"].as_str().unwrap().ends_with("manager-only-492"));
+    chief.close().await;
+}
+
+#[tokio::test]
+async fn cutover_reaches_each_node_attempt_and_end_node_without_changing_the_chief() {
+    let chief = Chief::start().await;
+    let f = &chief.fixture;
+    fs::create_dir_all(&f.config.scheduler.map_directory).unwrap();
+    fs::write(f.config.scheduler.map_directory.join("dispatch.json"), json!({
+        "title":"Dispatch","description":"","variables":[],"nodes":{
+            "work":{"title":"Work","bot_id":"brief-bot","input_message":"Analyze","dock":"work-dock","blocked_by":[]},
+            "end":{"title":"End","bot_id":"brief-bot","input_message":"Finish","dock":"work-dock","blocked_by":["work"],"end_node":true}
+        }
+    }).to_string()).unwrap();
+    let map = chief.op("load", json!({"type":"nativeLoadMap","map":"dispatch.json"})).await;
+    assert_eq!(map["ok"], true, "{map}");
+    for (attempt, node, model, thinking, provider_model) in [
+        ("first", "work", "gpt-6.1-sol", "low", "openai-codex/gpt-6.1-sol"),
+        ("retry", "work", "deepseek-flash", "high", "deepseek/deepseek-flash"),
+        ("finish", "end", "gpt-6.3-astra", "xhigh", "openai-codex/gpt-6.3-astra"),
+    ] {
+        let choice = json!({"enabled":true,"model":model,"thinking":thinking});
+        body(common::request_json_over_tcp(chief.addr(), "PUT", "/api/settings/model-cutover", Some(&choice.to_string())).await, 200);
+        let parent = json!({"callId":"dispatch:42","nodeId":node,"attemptId":attempt});
+        let resolved = chief.op(&format!("resolve-{attempt}"), json!({"type":"nativeResolveNode","map":"dispatch.json","parent":parent,
+            "target":map["value"]["nodes"][node]["target"],"request":"Analyze","files":[]})).await;
+        assert_eq!(resolved["ok"], true, "{resolved}");
+        f.identity(attempt);
+        let started = chief.op(&format!("start-{attempt}"), json!({"type":"nativeStartNode","parent":parent,
+            "input":resolved["value"]["input"],"request":"Analyze","expectedOutputs":[],"end":node == "end"})).await;
+        assert_eq!(started["ok"], true, "{started}");
+        let calls = f.herdr.calls();
+        let start = calls.iter().rev().find(|call| call["kind"] == "agent_start").unwrap();
+        assert!(start["args"].as_array().unwrap().windows(4).any(|args| args == ["--model", provider_model, "--thinking", thinking]), "{start}");
+    }
+    let root = body(get_over_tcp(chief.addr(), &chief.url()).await, 200);
+    assert_eq!(root["model"], "openai-codex/gpt-6.2-sol");
+    assert_eq!(root["thinking"], "high");
+    chief.close().await;
+}
+
+#[tokio::test]
+async fn cutover_preserves_signed_approval_choices_when_its_model_disappears() {
+    let mut fixture = Fixture::new().await;
+    let catalog = fixture.root.path().join("approval-options.toml");
+    let metadata = fs::read_to_string(common::test_metadata_file()).unwrap();
+    fs::write(&catalog, &metadata).unwrap();
+    fixture.config.tasks.metadata_file = catalog.clone();
+    let chief = Chief::with_fixture(fixture).await;
+    let choice = json!({"enabled":true,"model":"gpt-6.1-sol","thinking":"low"});
+    body(common::request_json_over_tcp(chief.addr(), "PUT", "/api/settings/model-cutover", Some(&choice.to_string())).await, 200);
+    fs::write(&catalog, metadata.replace("gpt-6.1-sol", "withdrawn-model")).unwrap();
+    let tasks = body(get_over_tcp(chief.addr(), "/api/tasks").await, 200);
+    assert!(tasks["options"]["cutover"]["error"].is_string(), "{tasks}");
+    let proposal = chief.op("proposal", json!({"type":"nativePrepareDelegation","args":args()})).await;
+    let original = &proposal["value"]["delegation"];
+    let mut selected = task_selection(&chief.fixture.worker, original);
+    selected["model"] = "gpt-6.3-astra".into();
+    selected["thinking"] = "high".into();
+    let reviewed = chief.op("review", review_request(args(), original, &selected)).await;
+    let launch = approved_launch("reviewed", original, &selected, &reviewed);
+    assert_eq!(reviewed["value"]["delegation"]["model"], "gpt-6.3-astra");
+    assert_eq!(reviewed["value"]["delegation"]["thinking"], "high");
+    let started = chief.op("start", launch).await;
+    let finished = terminal(&chief.fixture.server, started["value"]["launchId"].as_str().unwrap()).await;
+    assert_eq!(finished["inputSubmitted"], true, "{finished}");
+    let history = body(get_over_tcp(chief.addr(), "/api/agents/history").await, 200);
+    let actual = &history["sessions"][0]["records"][0]["launchOptions"]["trigger"];
+    assert_eq!(actual["model"], "gpt-6.3-astra");
+    assert_eq!(actual["thinking"], "high");
     chief.close().await;
 }
 
@@ -1095,6 +1166,12 @@ async fn native_map_node_uses_the_declared_pi_durable_manager() {
     assert!(value["model"]["modelId"].as_str().is_some_and(|text| !text.is_empty()));
     assert_eq!(fs::canonicalize(value["cwd"].as_str().unwrap()).unwrap(),
         fs::canonicalize(f.root.path().join("work")).unwrap());
+    let choice = json!({"enabled":true,"model":"deepseek-flash","thinking":"low"});
+    body(common::request_json_over_tcp(chief.addr(), "PUT", "/api/settings/model-cutover", Some(&choice.to_string())).await, 200);
+    let changed = chief.op("manager-cutover", resolve(target.clone())).await;
+    assert_eq!(changed["value"]["model"], json!({"provider":"deepseek","modelId":"deepseek-flash"}), "{changed}");
+    assert_eq!(changed["value"]["thinkingLevel"], "low");
+    assert_eq!(changed["value"]["instructions"], "Coordinate the child Map.");
     let mut missing = target.clone();
     missing.as_object_mut().unwrap().remove("managerTaskId");
     let missing = chief.op("manager-missing", resolve(missing)).await;

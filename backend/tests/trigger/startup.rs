@@ -47,12 +47,6 @@ impl Fixture {
         let host = HerdrFixture::new("startup trigger external host");
         let config = format!(r#"core.server.listen_addr = '127.0.0.1:0'
 static_directory = 'page'
-[operations.start]
-script = 'unused.bat'
-working_directory = '.'
-[operations.stop]
-script = 'unused.bat'
-working_directory = '.'
 [mdns]
 enabled = false
 [core.agent_host]
@@ -242,6 +236,35 @@ async fn startup_uses_one_snapshot_per_backend_run_without_a_browser() {
     let submitted = fixture.submitted();
     assert_eq!(submitted[0]["text"], "固定 Task 指示\n\n  首次 input\r\n\tkeep blanks  ");
     assert_eq!(submitted[1]["text"], "固定 Task 指示\n\n  新定义\n第二行  ");
+}
+
+#[tokio::test]
+async fn cutover_overrides_startup_but_not_trigger_validation_or_storage() {
+    let fixture = Fixture::new();
+    let (worker, _) = fixture.configure_bots(json!({})).await;
+    let editor = fixture.start().await;
+    let selection = json!({"enabled":true,"model":"gpt-6.3-astra","thinking":"low"});
+    ok(crate::common::request_json_over_tcp(editor.addr, "PUT", "/api/settings/model-cutover", Some(&selection.to_string())).await);
+    let mut rule = worker.rule("boot-cutover", true, "selected", FIRST);
+    rule["action"]["snapshot"]["launch"]["model"] = "missing-model".into();
+    let rejected = editor.save(&rule, None).await;
+    assert_eq!(rejected.status, 400, "{}", rejected.body);
+    assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "task-model-invalid");
+    rule["action"]["snapshot"]["launch"]["model"] = "gpt-6.1-sol".into();
+    rule["action"]["snapshot"]["launch"]["thinking"] = "high".into();
+    assert_eq!(ok(editor.save(&rule, None).await)["items"][0]["definition"], rule);
+    drop(editor);
+
+    let backend = fixture.start().await;
+    assert!(wait_until(DEADLINE, || fixture.submitted().len() == 1).await);
+    let calls = fixture.host.calls();
+    let start = calls.iter().find(|call| call["kind"] == "agent_start").unwrap();
+    assert!(start["args"].as_array().unwrap().windows(4).any(|args| args == ["--model", "openai-codex/gpt-6.3-astra", "--thinking", "low"]));
+    let history = ok(get_over_tcp(backend.addr, "/api/agents/history").await);
+    let launch = &history["sessions"][0]["records"][0]["launchOptions"]["trigger"];
+    assert_eq!(launch["model"], "gpt-6.3-astra");
+    assert_eq!(launch["thinking"], "low");
+    assert_eq!(ok(get_over_tcp(backend.addr, "/api/triggers").await)["items"][0]["definition"], rule);
 }
 
 // P12/P19: the checked binding is exposed as a named path, not a copy of the
@@ -519,6 +542,11 @@ async fn startup_diagnostics_distinguish_agent_refusal_from_started_input_failur
         }
         assert!(diagnostic.contains(&format!("launch_effect={effect} ")), "{diagnostic}");
         assert!(!stderr.contains(PRIVATE_INPUT));
+        let trace = stderr.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find(|record| record["event"] == "agent_launch").expect("launch diagnostic");
+        assert_eq!(trace["failedAt"], if started == 0 { "hostLaunch" } else { "submission" });
+        assert_eq!(trace["inputOutcome"], if started == 0 { "not-submitted" } else { "rejected" });
+        assert_eq!(trace["ms"]["submissionStart"].is_number(), started != 0);
         let tabs = fixture.host.tabs();
         assert_eq!(tabs.len(), started + 1);
         let calls = fixture.host.calls();

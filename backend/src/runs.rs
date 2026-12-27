@@ -460,7 +460,7 @@ fn error(kind: FailureKind, code: &str, message: &str) -> RunError {
 
 
 pub(crate) async fn validate_map_start(state: &AppState, map: &str, input: &preflight::RunPreflightRequest) -> Result<(), preflight::PreflightFailure> {
-    launch::inspect(state, map, None, input, None, &[]).await.map(drop)
+    launch::inspect(state, map, None, input, None, &[], launch::ManagerUse::TriggerEdit).await.map(drop)
 }
 
 pub(crate) async fn start_map(state: &AppState, map: String, input: preflight::RunPreflightRequest, trigger_id: &str) -> Result<RootLaunch, RunError> {

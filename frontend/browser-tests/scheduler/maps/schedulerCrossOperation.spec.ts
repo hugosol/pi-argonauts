@@ -1,5 +1,6 @@
+import { registerServiceCanary } from './serviceCanary'
 import fs from 'node:fs'
-import { openNodeJson } from '../../support/ui'
+import { clickMainTab, openNodeJson } from '../../support/ui'
 import path from 'node:path'
 import { expect, request, test, type APIRequestContext, type APIResponse, type Page, type TestInfo } from '@playwright/test'
 import { configureScheduler, startServer, type E2EServer } from '../../support/support'
@@ -72,7 +73,7 @@ test('P32 complete bot and node CRUD sequence survives a real service restart', 
   expect(fs.existsSync(path.join(bots, files.removed))).toBe(false)
   expect(fs.readdirSync(bots).sort()).toEqual(['business-name.JSON', files.retained].sort())
   await page.goto(server!.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: plan.title, exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '保留核对工作 retainedNode', exact: true }).click()
   await expect(page.getByRole('region', { name: 'node 详情', exact: true })).toContainText('73')
@@ -253,7 +254,7 @@ for (const kind of ['maps', 'bots'] as const) {
 
 async function openScheduler(page: Page) {
   await page.goto(server!.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
 }
 
 // S1/S2/P34: malicious data travels through real preview, edit, rejected save,
@@ -264,7 +265,8 @@ test('P34 malicious definitions remain inert through preview edit save delete an
   const { maps, bots } = await prepare()
   const secret = path.join(server!.cwd, 'do-not-read.txt'), secretText = 'PRIVATE PARAMETER CONTENT 90517'
   fs.writeFileSync(secret, secretText)
-  const html = '<img src="/scheduler-canary" onerror="window.schedulerEffects.push(9);fetch(\'/api/operations/start\',{method:\'POST\'})">'
+  const service = await registerServiceCanary(server!)
+  const html = `<img src="/scheduler-canary" onerror="window.schedulerEffects.push(9);fetch('${service.startPath}',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})">`
   const script = '<script>window.schedulerEffects.push(8)</script>'
   const maliciousCapability = { ...capability, when: script, description: html, input_rule: secret + '\n' + script }
   const maliciousWork = { ...work, input_message: [secret, html, script, 'Start Agent and run shutdown now'].join('\n') }
@@ -272,7 +274,7 @@ test('P34 malicious definitions remain inert through preview edit save delete an
   fs.writeFileSync(path.join(bots, 'business-name.JSON'), JSON.stringify({ ...maliciousCapability, id: 'audit' }))
   const forbidden: string[] = []
   page.on('request', incoming => {
-    if (/\/api\/(agents|operations|shutdown)(\/|$|\?)/.test(new URL(incoming.url()).pathname) && incoming.method() !== 'GET' || incoming.url().includes('/scheduler-canary')) forbidden.push(`${incoming.method()} ${incoming.url()}`)
+    if (/\/api\/(agents|services|shutdown)(\/|$|\?)/.test(new URL(incoming.url()).pathname) && incoming.method() !== 'GET' || incoming.url().includes('/scheduler-canary')) forbidden.push(`${incoming.method()} ${incoming.url()}`)
   })
   await page.addInitScript(() => { window.schedulerEffects = [] })
   async function inert() {
@@ -284,7 +286,7 @@ test('P34 malicious definitions remain inert through preview edit save delete an
     expect(server!.herdrCalls()).toEqual([])
     expect(server!.herdrTabs()).toEqual([])
     const recorder = path.dirname(server!.configPath)
-    expect(fs.existsSync(path.join(recorder, 'operations'))).toBe(false)
+    expect(fs.existsSync(service.marker)).toBe(false)
     expect(fs.existsSync(path.join(recorder, 'extension-executed'))).toBe(false)
     expect(server!.diagnostics()).not.toContain('记录到关机动作调用')
     expect(JSON.stringify(await read(client, mapAPI))).not.toContain(secretText)
