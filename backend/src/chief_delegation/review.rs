@@ -133,7 +133,7 @@ pub(crate) async fn review_native(
             if source != expected_map_source { return Err(stale()); }
             let files = original.bindings(state, file_inputs).await?;
             let options = RunPreflightRequest { manager_task_id, dock, user_input, parameters, file_inputs: Vec::new() };
-            let checked = launch::inspect(state, &map_file, Some(source), &options, Some(files), &args.output_rule)
+            let checked = launch::inspect(state, &map_file, Some(source), &options, Some(files), &args.output_rule, launch::ManagerUse::Launch)
                 .await.map_err(Error::Preflight)?;
             if expected_manager_task.as_ref().is_some_and(|expected| !checked.task.matches_launch_definition(expected)) {
                 return Err(stale());

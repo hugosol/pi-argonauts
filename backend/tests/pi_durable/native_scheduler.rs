@@ -227,6 +227,42 @@ async fn native_scheduler_previews_wait_for_approval_but_not_across_restarts() {
 }
 
 #[tokio::test]
+async fn cutover_binds_manager_approval_to_effective_options_not_the_saved_task() {
+    let setup = SchedulerFixture::new();
+    fs::write(&setup.map, setup.definition("Inspect").to_string()).unwrap();
+    let server = setup.start().await;
+    let addr = server.addr();
+    let task = json!({"name":"Manager","taskType":"manager","harness":"pi-durable",
+        "model":"gpt-6.1-sol","thinking":"low","prompt":INSTRUCTIONS});
+    body(crate::common::request_json_over_tcp(addr, "PUT", "/api/tasks/manager", Some(&task.to_string())).await, 200);
+    let saved = body(get_over_tcp(addr, "/api/tasks/manager").await, 200);
+    let mut form = options(REQUEST);
+    form["expectedManagerTask"] = saved["task"].clone();
+    let old = launch_commit_path(&post_json_over_tcp(addr, PREVIEW, &form.to_string()).await);
+    let selection = json!({"enabled":true,"model":"gpt-6.2-sol","thinking":"high"});
+    body(crate::common::request_json_over_tcp(addr, "PUT", "/api/settings/model-cutover", Some(&selection.to_string())).await, 200);
+    let rejected = body(post_json_over_tcp(addr, &old, r#"{"approved":true}"#).await, 409);
+    assert_eq!(rejected["code"], "launch-preview-stale");
+    assert_empty_history(addr).await;
+
+    let commit = launch_commit_path(&post_json_over_tcp(addr, PREVIEW, &form.to_string()).await);
+    let result = approve(&server, &commit).await;
+    let manager = &result["agent"];
+    let process = OwnedNode::open(manager);
+    assert_eq!(manager["model"], "fixture/mechanical");
+    assert_eq!(manager["thinking"], "high");
+    let id = manager["agentId"].as_str().unwrap();
+    body(post_json_over_tcp(addr, &format!("{CREATE}/{id}/release"), &json!({"runId":manager["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    let detail = body(get_over_tcp(addr, &format!("{CREATE}/history/{id}")).await, 200);
+    assert_eq!(detail["launchOptions"]["model"], "gpt-6.2-sol");
+    assert_eq!(detail["launchOptions"]["thinking"], "high");
+    assert_eq!(body(get_over_tcp(addr, "/api/tasks/manager").await, 200)["task"], saved["task"]);
+    drop(server);
+    setup.fixture.close().await;
+}
+
+#[tokio::test]
 async fn native_scheduler_quick_title_names_the_manager_without_changing_map_input() {
     let setup = SchedulerFixture::new();
     let mut map = setup.definition("Inspect the request");
@@ -1001,6 +1037,45 @@ for await (const line of lines) {
   send({ type: 'inputCompleted', requestId });
 }
 "#;
+
+#[tokio::test]
+async fn cutover_overrides_durable_trigger_choices_without_changing_its_prompt() {
+    use crate::common::{request_json_over_tcp, wait_until};
+    let setup = SchedulerFixture::with_driver(TRIGGER_PEER);
+    let editor = setup.start().await;
+    fs::write(setup.fixture.path("dock/trigger-ready"), "").unwrap();
+    let task = json!({"name":"Worker","taskType":"normal","harness":"pi-durable",
+        "model":"gpt-6.1-sol","thinking":"low","prompt":"Task default"});
+    body(request_json_over_tcp(editor.addr(), "PUT", "/api/tasks/worker", Some(&task.to_string())).await, 200);
+    let rule = json!({"id":"boot-durable","enabled":true,"condition":{"type":"startup"},"action":{
+        "type":"call_bot","bot_id":"worker","snapshot":{
+            "type":"task","task_id":"worker","dock_id":"runtime-dock","input":"","file_inputs":[],
+            "launch":{"harness":"pi-durable","model":"gpt-6.3-astra","thinking":"xhigh",
+                "prompt":"Saved instructions","sendInitialMessage":false}
+        }
+    }});
+    body(save_trigger(editor.addr(), &rule, None).await, 200);
+    let choice = json!({"enabled":true,"model":"gpt-6.2-sol","thinking":"high"});
+    body(request_json_over_tcp(editor.addr(), "PUT", "/api/settings/model-cutover", Some(&choice.to_string())).await, 200);
+    drop(editor);
+    let server = Backend::start(&setup.fixture, &setup.source).await;
+    let log = setup.fixture.path(&format!("backend-{}.log", server.addr().port()));
+    let diagnostics = || fs::read_to_string(&log).unwrap_or_default();
+    assert!(wait_until(WAIT, || diagnostics().contains("outcome=agent-launch-confirmed")).await, "{}", diagnostics());
+    let list = body(get_over_tcp(server.addr(), CREATE).await, 200);
+    let id = list["agents"][0]["agentId"].as_str().unwrap();
+    let view = body(get_over_tcp(server.addr(), &format!("{CREATE}/{id}")).await, 200);
+    let process = OwnedNode::open(&view);
+    assert_eq!(view["launchOptions"]["model"], "gpt-6.2-sol");
+    assert_eq!(view["launchOptions"]["thinking"], "high");
+    assert_eq!(view["launchOptions"]["prompt"], "Saved instructions");
+    assert_eq!(view["launchOptions"]["sendInitialMessage"], false);
+    assert_eq!(body(get_over_tcp(server.addr(), "/api/triggers").await, 200)["items"][0]["definition"], rule);
+    body(post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/release"), &json!({"runId":view["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    drop(server);
+    setup.fixture.close().await;
+}
 
 #[tokio::test]
 async fn durable_trigger_startup_uses_current_task_role_and_saved_launch_mode() {

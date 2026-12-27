@@ -103,6 +103,22 @@ type LaunchProps = {
 
 const taskFields = ['name', 'harness', 'taskType', 'prompt', 'model', 'thinking', 'skill', 'suite'] as const
 
+type LaunchOverride = Partial<TaskSelection> & { prompt?: string; cutover?: TaskOptions['cutover'] }
+
+function launchOverride(cutover?: TaskOptions['cutover'], history?: NativeSessionRecord['launchOptions']): LaunchOverride {
+  const { skill, prompt } = history?.trigger ?? {}
+  const { model, thinking } = cutover?.enabled ? cutover : history?.trigger ?? {}
+  return {
+    ...(cutover?.enabled && { cutover }),
+    ...(history?.harness != null && { harness: history.harness }),
+    ...(history?.suite !== undefined && { suite: history.suite }),
+    ...(model != null && { model }),
+    ...(thinking != null && { thinking }),
+    ...(skill !== undefined && { skill }),
+    ...(prompt != null && { prompt }),
+  }
+}
+
 export function AgentLaunchDialog({
   chief = false, dock: initialDock = chief ? 'default/bot-playground' : '', initialTaskId = chief ? 'durable-chief-bot' : '',
   useTaskDefaultDock = false, consoleOnly = false, retro, rerun, onClose, onConsoleLaunched, review, active = true,
@@ -133,17 +149,7 @@ export function AgentLaunchDialog({
   const [docks, setDocks] = useState<DockRegistration[] | null>(null)
   const [dockError, setDockError] = useState<string | null>(null)
   const [options, setOptions] = useState<TaskOptions | null>(null)
-  const [override, setOverride] = useState<Partial<TaskSelection> & { prompt?: string }>(() => {
-    const { model, thinking, skill, prompt } = history?.trigger ?? {}
-    return {
-      ...(history?.harness != null && { harness: history.harness }),
-      ...(history?.suite !== undefined && { suite: history.suite }),
-      ...(model != null && { model }),
-      ...(thinking != null && { thinking }),
-      ...(skill !== undefined && { skill }),
-      ...(prompt != null && { prompt }),
-    }
-  })
+  const [override, setOverride] = useState<LaunchOverride>()
   const [notice, setNotice] = useState<string | null>(null)
   const [skillArgs, setSkillArgs] = useState(history?.skillArgs ?? '')
   const [input, setInput] = useState(original?.userInput ?? history?.input ?? '')
@@ -219,6 +225,7 @@ export function AgentLaunchDialog({
       if (cancelled) return
       if (result.kind === 'ok') {
         setOptions(result.options)
+        setOverride(current => current ?? launchOverride(result.options.cutover, history))
         if (!catalog) {
           const task = result.tasks.find(task => task.id === startingTaskId)
           if (!task || botTaskUse(task) !== 'worker') {
@@ -263,7 +270,7 @@ export function AgentLaunchDialog({
     return () => {
       cancelled = true
     }
-  }, [active, groupRevision, chief, consoleOnly, allowConsole, startingTaskId, reviewing, taskRevision])
+  }, [active, groupRevision, chief, consoleOnly, allowConsole, startingTaskId, reviewing, taskRevision, history])
 
   useEffect(() => {
     if (!active) return
@@ -296,7 +303,10 @@ export function AgentLaunchDialog({
 
   const selectedTask = tasks?.find(task => task.id === taskId)
   const selection = selectedTask && agentTaskSelection(selectedTask, override)
-  const taskPrompt = override.prompt ?? selectedTask?.prompt
+  const taskPrompt = override?.prompt ?? selectedTask?.prompt
+  const cutover = override?.cutover
+  const usingCutover = cutover && selection?.model === cutover.model && selection.thinking === cutover.thinking
+  const cutoverError = usingCutover && cutover.error
   const harness = selection?.harness
   const durable = harness === 'pi-durable'
   const suite = selection?.suite ?? null
@@ -309,7 +319,7 @@ export function AgentLaunchDialog({
   const skillIssue = sendInitialMessage && selection && options && skillUnavailable(selection, options)
   const suiteState = selection && options ? suiteCompatibility(selection, options) : null
   const suiteIssue = suiteState?.issue ?? null
-  const compatible = compatibility !== null && !harnessIssue && !modelIssue && !skillIssue && suiteIssue === null
+  const compatible = compatibility !== null && !harnessIssue && !cutoverError && !modelIssue && !skillIssue && suiteIssue === null
 
   const submitting = submittedHarness !== undefined && launch === null
   const panelHarness = submittedHarness === 'pi-durable' ? undefined : submittedHarness
@@ -329,7 +339,7 @@ export function AgentLaunchDialog({
   const optionPanel = useRef<HTMLDetailsElement>(null)
   useLayoutEffect(() => {
     if (!compatible && optionPanel.current) optionPanel.current.open = true
-  }, [compatible, taskId, harnessIssue, modelIssue, skillIssue, suiteIssue])
+  }, [active, compatible, taskId, harnessIssue, cutoverError, modelIssue, skillIssue, suiteIssue])
 
   // 每次选择变化先作废旧请求；名称编辑不触发请求。
   useEffect(() => {
@@ -360,6 +370,7 @@ export function AgentLaunchDialog({
 
   function changeSelection(patch: Partial<TaskSelection>) {
     if (!selection) return
+    if (patch.harness && cutover) patch = { ...patch, model: cutover.model, thinking: cutover.thinking }
     const next = { ...selection, ...patch }
     if (next.skill !== selection.skill) setSkillArgs('')
     const suiteChanged = (next.suite ?? null) !== suite
@@ -478,7 +489,7 @@ export function AgentLaunchDialog({
       thinking: selection.thinking,
       skill: selection.skill,
       ...(selection.skill && skillArgs && { skillArgs }),
-      prompt: override.prompt,
+      prompt: override?.prompt,
       retro: retroSelector,
     })
     if (result.kind === 'ok') {
@@ -580,10 +591,9 @@ export function AgentLaunchDialog({
                 if (useTaskDefaultDock) dockInitialized.current = !consoleOnly || docks !== null
                 previewSequence.current++
                 setPreview(null)
-                if (rerun === undefined || taskId !== '') {
-                  setOverride({})
-                  setSkillArgs('')
-                }
+                const keepHistory = rerun !== undefined && taskId === ''
+                setOverride(launchOverride(options?.cutover, keepHistory ? history : undefined))
+                if (!keepHistory) setSkillArgs('')
                 if (consoleOnly) {
                   const defaultDock = tasks?.find(task => task.id === next)?.defaultDock
                   setDock(docks?.find(entry => entry.id === defaultDock)?.id ?? '')
@@ -611,6 +621,9 @@ export function AgentLaunchDialog({
 
             {review && !input.trim() && <p className="dock-feedback" role="alert">请填写本次要求。</p>}
 
+            {usingCutover && (cutoverError
+              ? <p className="dock-feedback" role="alert">Cutover：{cutoverError} 请为本次发起另选模型或思考级别。</p>
+              : <p className="dock-dialog__hint">模型和思考级别来自 Cutover，可在发起选项中临时修改。</p>)}
             {selection && options && <details className="agent-settings" ref={optionPanel}>
               <summary aria-label="发起选项">
                 <span>发起选项</span>
@@ -640,13 +653,13 @@ export function AgentLaunchDialog({
                   <summary>Skill 参数{skillArgs && <span>已填写</span>}</summary>
                   <textarea aria-label="Skill 参数" id="agent-skill-args" className="dock-form__input agent-input" rows={2} disabled={disabled}
                     value={skillArgs} onChange={event => {
-                      if (review && override.skill === undefined) changeSelection({ skill: selection.skill })
+                      if (review && override?.skill === undefined) changeSelection({ skill: selection.skill })
                       setSkillArgs(event.target.value)
                     }} />
                 </details>
               )}
               {harnessIssue && <p className="dock-feedback" role="alert">harness「{harness}」不可用，请显式修正本次选择。</p>}
-              {modelIssue && <p className="dock-feedback" role="alert">{durable && selection.model === 'default'
+              {modelIssue && !cutoverError && <p className="dock-feedback" role="alert">{durable && selection.model === 'default'
                 ? 'pi-durable 必须选择明确的模型。' : '模型或思考级别不可用，请显式修正本次选择。'}</p>}
               {skillIssue && <p className="dock-feedback" role="alert">初始 Skill 不可用，请显式修正本次选择。</p>}
             </details>}
@@ -660,7 +673,7 @@ export function AgentLaunchDialog({
                 setInput(original.userInput)
                 setHandoff(originalHandoff(original))
                 setTitle('')
-                setOverride({})
+                setOverride({ cutover })
                 setSkillArgs('')
                 setNotice(null)
                 setPrefilled({ dock: true, task: true, suite: true })

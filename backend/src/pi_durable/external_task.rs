@@ -69,10 +69,11 @@ pub(super) struct StartFailure {
 
 impl PreparedTask {
     pub(super) async fn resolve(state: &AppState, id: &str, cwd: &str, title: String, skill_args: Option<String>, purpose: Purpose) -> Result<Self, String> {
-        let task = state.tasks.get(id).await.map_err(|e| e.message())?;
+        let mut task = state.tasks.get(id).await.map_err(|e| e.message())?;
         if task.task_type != TaskType::Normal { return Err("Task role does not match the Bot target".into()); }
         task.harness.require_herdr().map_err(|e| e.message())?;
         let catalog = state.tasks.catalog().map_err(|e| e.message())?;
+        state.cutover.apply(&mut task, &catalog).map_err(|e| e.message())?;
         let prompt = state.prompts.task(&task.trigger.prompt, "", &[]).map_err(|error| error.to_string())?;
         let scope = match purpose {
             Purpose::Node => ExtensionScope::from(ExecutionRole::Node),

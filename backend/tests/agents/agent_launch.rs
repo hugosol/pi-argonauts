@@ -893,6 +893,25 @@ async fn per_launch_model_and_thinking_override_native_arguments_without_saving(
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn cutover_supplies_only_omitted_native_launch_fields() {
+    let herdr = HerdrFixture::new("native Cutover");
+    let storage = TempDir::new("native Cutover storage");
+    let server = TestServer::start(&config_with(&herdr, &storage)).await;
+    let dock = register(&server, storage.path()).await;
+    let choice = json!({"enabled":true,"model":"gpt-6.3-astra","thinking":"low"});
+    let saved = request_json_over_tcp(server.addr(), "PUT", "/api/settings/model-cutover", Some(&choice.to_string())).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    for (harness, overrides, args) in [
+        ("pi", None, json!(["--model", "openai-codex/gpt-6.3-astra", "--thinking", "low"])),
+        ("omp", Some(json!({"model":"deepseek-flash"})), json!(["--model", "deepseek/deepseek-flash", "--thinking", "low"])),
+        ("pi", Some(json!({"thinking":"default"})), json!(["--model", "openai-codex/gpt-6.3-astra"])),
+        ("omp", Some(json!({"model":"default","thinking":"default"})), json!([])),
+    ] {
+        assert_launch_from_public_entry(&server, &herdr, &dock, harness, "gpt-6.1-sol", "high", args, "review", overrides).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn invalid_launch_overrides_are_rejected_before_side_effects_without_saving() {
     let herdr = HerdrFixture::new("invalid agent launch overrides");
     let storage = TempDir::new("invalid agent launch overrides storage");

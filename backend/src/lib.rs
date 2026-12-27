@@ -136,6 +136,7 @@ pub struct AppState {
     /// 与固定操作、关机路径完全解耦：Task 管理只读取与写入 Task 存储文件，不执行任何脚本、
     /// 不创建也不关闭 Agent。
     pub tasks: Arc<tasks::Tasks>,
+    pub(crate) cutover: Arc<tasks::cutover::Cutover>,
     pub suites: Arc<suites::Suites>,
     /// Service-owned Map root, never derived from dock or request data.
     pub map_directory: PathBuf,
@@ -334,8 +335,11 @@ pub fn try_prepared_app(
     let bound_service = Arc::new(ServiceListener::default());
     let prompts = prompts::PromptDictionary::new(prompt_values, Arc::clone(&bound_service));
     let topology = Arc::new(chief_topology::Topology::new(config, sessions.clock()));
-    let database: tokio_rusqlite::Connection = database::open(&config.data_directory)?.into();
+    let database = database::open(&config.data_directory)?;
+    let selection = tasks::cutover::Cutover::load(&database)?;
+    let database: tokio_rusqlite::Connection = database.into();
     let state = AppState {
+        cutover: Arc::new(tasks::cutover::Cutover::new(database.clone(), selection)),
         bound_service,
         proxy: match config.feature_error("core.server.proxy") {
             Some(reason) => Err(Arc::from(reason)),
@@ -440,6 +444,7 @@ pub fn try_prepared_app(
         .route("/api/scheduler/maps/{name}", get(controllers::scheduler_controller::get_map))
         .route("/api/scheduler/maps/{name}/group", axum::routing::patch(controllers::scheduler_controller::set_map_group))
         .route("/api/scheduler/bots/{id}/group", axum::routing::patch(controllers::bots_controller::set_bot_group))
+        .route("/api/settings/model-cutover", axum::routing::put(controllers::tasks_controller::set_cutover))
         .route("/api/tasks/{id}/group", axum::routing::patch(controllers::tasks_controller::set_task_group))
         .route("/api/scheduler/maps/{name}/delete", post(controllers::scheduler_controller::delete_map))
         .route("/api/scheduler/maps/{name}/inputs", get(controllers::scheduler_controller::edit_map_inputs).post(controllers::scheduler_controller::save_map_inputs))

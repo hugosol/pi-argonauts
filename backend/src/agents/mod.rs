@@ -46,7 +46,7 @@ pub struct LaunchAgentRequest {
     #[serde(default, deserialize_with = "present_value")]
     input: Option<String>,
     retro: Option<history::RecordSelector>,
-    /// Launch-only overrides; omitted fields retain the saved Task values.
+    /// Launch-only overrides. Explicit model and thinking take precedence over Cutover.
     #[serde(default, deserialize_with = "present_value")]
     harness: Option<tasks::Harness>,
     #[serde(default, deserialize_with = "nullable_override")]
@@ -210,8 +210,8 @@ pub(crate) struct AgentLaunchSnapshot {
     harness: tasks::Harness,
     #[serde(deserialize_with = "Option::<String>::deserialize")]
     suite: Option<String>,
-    model: String,
-    thinking: String,
+    pub(crate) model: String,
+    pub(crate) thinking: String,
     #[serde(deserialize_with = "Option::<String>::deserialize")]
     skill: Option<String>,
     prompt: String,
@@ -222,8 +222,19 @@ pub async fn launch_agent(state: AppState, input: LaunchAgentRequest) -> Result<
     accept_launch(state, prepared).await
 }
 
+pub(crate) fn select_launch_model(
+    state: &AppState, task: &mut Task, catalog: &tasks::catalog::Catalog, model: Option<String>, thinking: Option<String>,
+) -> Result<(), tasks::TaskError> {
+    if model.is_none() || thinking.is_none() { state.cutover.apply(task, catalog)?; }
+    if let Some(model) = model { task.trigger.model = model; }
+    if let Some(thinking) = thinking { task.trigger.thinking = thinking; }
+    Ok(())
+}
+
 pub(crate) struct BotAgent {
     pub(crate) task: Task,
+    pub(crate) model: Option<String>,
+    pub(crate) thinking: Option<String>,
     pub(crate) dock: String,
     pub(crate) input: String,
     pub(crate) files: Vec<crate::scheduler::maps::ResolvedFile>,
@@ -236,7 +247,7 @@ impl BotAgent {
             dock: self.dock, task_id: String::new(), agent_no,
             input: Some(self.input), retro: None, expected_name: None,
             harness: Some(snapshot.harness), suite: Some(snapshot.suite.clone()),
-            model: Some(snapshot.model.clone()), thinking: Some(snapshot.thinking.clone()),
+            model: self.model, thinking: self.thinking,
             skill: Some(snapshot.skill.clone()), skill_args: None,
             prompt: Some(snapshot.prompt.clone()), quick_title: None,
         };
@@ -270,7 +281,7 @@ pub(crate) struct PreparedLaunch {
     pub(crate) selection: AgentLaunchSelection,
 }
 
-/// An operator confirms every setting. Only the fixed prompt comes from the Task.
+/// The operator confirms the effective settings. The fixed prompt comes from the Task.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct DelegatedOptions {
@@ -336,8 +347,6 @@ async fn prepare_launch(
     task.harness.require_herdr().map_err(task_preparation_error)?;
     if let Some(harness) = input.harness { harness.require_herdr().map_err(task_preparation_error)?; }
     apply_environment_overrides(&mut task, input.harness, input.suite);
-    if let Some(model) = input.model { task.trigger.model = model; }
-    if let Some(thinking) = input.thinking { task.trigger.thinking = thinking; }
     if let Some(skill) = input.skill { task.trigger.skill = skill; }
     if task.trigger.skill.is_none() && input.skill_args.as_deref().is_some_and(|args| !args.is_empty()) {
         return Err(Error::Invalid("skill-required", "请先选择初始 Skill 再填写参数。".into()).into());
@@ -355,6 +364,7 @@ async fn prepare_launch(
     }
 
     let mut preset = state.tasks.catalog().and_then(|catalog| {
+        select_launch_model(state, &mut task, &catalog, input.model, input.thinking)?;
         if delegated {
             use tasks::catalog::{ExecutionRole, ExtensionScope};
             catalog.resolve_for_scope(&task, ExtensionScope::from(ExecutionRole::Standalone).with_single_delivery())

@@ -8,7 +8,7 @@ import { historySnapshot } from '../../support/history'
 
 // Native orchestration and HTTP are real. Herdr records the original Pi/OMP launch boundary;
 // the authenticated fixture acts as the external node, not as a real model or Suite runtime.
-for (const harness of ['pi', 'omp'] as const) test(`native nested Map retains ${harness} Task and Suite launch and consumes its result`, async ({ page }, info) => {
+for (const [harness, cutover] of [['pi', false], ['omp', false], ['omp', true]] as const) test(`native nested Map retains ${harness} Task and Suite launch and consumes its result${cutover ? ' with mid-run Cutover' : ''}`, async ({ page }, info) => {
   const module = testWorkflowModule()
   let artifact = ''
   let managerTaskId = ''
@@ -29,6 +29,13 @@ for (const harness of ['pi', 'omp'] as const) test(`native nested Map retains ${
     const work = workText ? JSON.parse(workText.slice(workText.indexOf('\n') + 1)) : undefined
     const finished = users.some(text => text.startsWith('Workflow result:'))
     const count = messages.reduce((count, message) => count + (message.tool_calls?.length ?? 0), 0)
+    if (cutover && work && count === 0) {
+      const selection = work.map === 'external.json'
+        ? { model: 'child-model', thinking: 'high' }
+        : { model: 'deepseek-flash', thinking: 'low' }
+      const updated = await page.request.put(`${server.baseURL}/api/settings/model-cutover`, { data: { enabled: true, ...selection } })
+      expect(updated.ok(), await updated.text()).toBe(true)
+    }
     const commands = work?.map === 'external-child.json' ? [
       { name: 'run', args: { action: 'dispatch', nodeId: 'worker' } },
       { name: 'collect', args: {} },
@@ -69,9 +76,18 @@ for (const harness of ['pi', 'omp'] as const) test(`native nested Map retains ${
     writeSuite(server, { id: 'selected-' + harness, name: 'Selected external Suite', harness, extensions: [entrypoint] })
     fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: 'owned-native-external' } }))
     fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
-      baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical' }],
+      baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [
+        { id: 'mechanical' }, { id: 'child', reasoning: true, compat: { supportsReasoningEffort: true } },
+      ],
     } } }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native tracer"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
+    if (cutover) fs.appendFileSync(server.metadataFile, `
+[[models]]
+id = 'child-model'
+label = 'Child manager'
+provider_model = 'fixture/child'
+thinking = { omp = ['high'], pi = ['high'], pi-durable = ['high'] }
+`)
     const project = fileURLToPath(new URL('../../../../', import.meta.url))
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.agent.pi-durable]\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(module) + '\n')
     const sessionId = 'native-' + harness + '-leaf'
@@ -152,6 +168,12 @@ for (const harness of ['pi', 'omp'] as const) test(`native nested Map retains ${
     ])
     const session = historySnapshot(server).sessions.find(row => row.agent_id === nodeAgentId)
     expect(session).toMatchObject({ harness, source_task_id: leaf.id })
+    if (cutover) {
+      expect(requests).toContainEqual(expect.objectContaining({ model: 'child', reasoning_effort: 'high' }))
+      expect(server.herdrCalls().find(call => call.kind === 'agent_start')?.args).toEqual(
+        expect.arrayContaining(['--model', 'deepseek/deepseek-flash', '--thinking', 'low']))
+      expect(JSON.parse(session!.launch_options as string).trigger).toMatchObject({ model: 'deepseek-flash', thinking: 'low' })
+    }
     expect(JSON.parse(session!.launch_options as string)).toMatchObject({
       suite: 'selected-' + harness, trigger: { prompt: 'PRESERVED-TASK-PROMPT', skill: 'code-review' },
     })

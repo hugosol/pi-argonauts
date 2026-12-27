@@ -186,8 +186,8 @@ struct TaskLaunchOptions {
 pub(crate) struct BotLaunchSnapshot {
     #[serde(rename = "harness")]
     _harness: DurableHarness,
-    model: String,
-    thinking: String,
+    pub(crate) model: String,
+    pub(crate) thinking: String,
     prompt: String,
     #[serde(default = "crate::agents::default_send_initial_message")]
     pub(crate) send_initial_message: bool,
@@ -234,8 +234,6 @@ impl LaunchRequest {
                 let cwd = agents::agent_dock(state, dock_id).await?;
                 let dock_id = dock_id.trim().to_owned();
                 if let Some(prompt) = input.prompt { task.trigger.prompt = prompt; }
-                if let Some(model) = input.model { task.trigger.model = model; }
-                if let Some(thinking) = input.thinking { task.trigger.thinking = thinking; }
                 let quick_title = agents::normalize_quick_title(input.quick_title)?;
                 let agent_no = input.agent_no.unwrap_or_else(agents::new_agent_no);
                 if !agents::is_valid_agent_no(&agent_no) {
@@ -245,8 +243,10 @@ impl LaunchRequest {
                 if input.expected_name.is_some_and(|expected| expected != name) {
                     return Err(Error::Conflict("name-preview-stale", "本次名称已不同；请重新预览后再发起。".into()));
                 }
-                let resolved = state.tasks.catalog().and_then(|catalog| catalog.resolve_trigger_for_launch(&task, send_initial_message))
-                    .map_err(|error| Error::Task(error, ""))?;
+                let resolved = state.tasks.catalog().and_then(|catalog| {
+                    agents::select_launch_model(state, &mut task, &catalog, input.model, input.thinking)?;
+                    catalog.resolve_trigger_for_launch(&task, send_initial_message)
+                }).map_err(|error| Error::Task(error, ""))?;
                 let model = resolved.provider_model.ok_or_else(|| Error::Invalid("invalid-model", "pi-durable 必须选择明确的模型。".into()))?;
                 let thinking = Thinking::parse(resolved.thinking.as_deref().unwrap_or("off"))
                     .ok_or_else(|| Error::Invalid("unsupported-durable-thinking", "pi-durable 不支持该思考级别。".into()))?;
@@ -277,7 +277,7 @@ impl LaunchRequest {
 }
 
 pub(crate) async fn prepare_bot(state: &AppState, agent: agents::BotAgent, snapshot: &BotLaunchSnapshot) -> Result<PreparedLaunch, agents::AgentPreparationError> {
-    let agents::BotAgent { task, dock, input, files } = agent;
+    let agents::BotAgent { task, model, thinking, dock, input, files } = agent;
     let purpose = match task.task_type {
         TaskType::Normal => None,
         TaskType::Chief => Some(Purpose::Chief),
@@ -285,9 +285,7 @@ pub(crate) async fn prepare_bot(state: &AppState, agent: agents::BotAgent, snaps
     };
     let request = LaunchRequest::Task(TaskRequest {
         task_id: String::new(), dock_id: Some(dock), agent_no: None, expected_name: None,
-        quick_title: None,
-        model: Some(snapshot.model.clone()),
-        thinking: Some(snapshot.thinking.clone()),
+        quick_title: None, model, thinking,
         prompt: Some(snapshot.prompt.clone()),
         input: Some(input), send_initial_message: snapshot.send_initial_message,
         purpose,

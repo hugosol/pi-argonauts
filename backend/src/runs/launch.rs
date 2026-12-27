@@ -11,6 +11,7 @@ pub(crate) struct ManagerConfig {
     pub(crate) model: String,
     pub(crate) thinking: String,
     pub(crate) prompt: String,
+    pub(crate) trigger: crate::tasks::TriggerConfig,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -46,9 +47,11 @@ fn issue(code: &'static str, target: &'static str, message: impl ToString) -> Pr
     PreflightFailure::one(code, target, message.to_string())
 }
 
+pub(crate) enum ManagerUse { TriggerEdit, Launch }
+
 pub(crate) async fn inspect(
     state: &AppState, map: &str, copy: Option<String>, options: &RunPreflightRequest,
-    named_files: Option<Vec<Binding>>, output: &[OutputRule],
+    named_files: Option<Vec<Binding>>, output: &[OutputRule], manager_use: ManagerUse,
 ) -> Result<Checked, PreflightFailure> {
     let source = match copy {
         Some(source) => source,
@@ -56,9 +59,9 @@ pub(crate) async fn inspect(
     };
     let files = named_files.unwrap_or_else(|| options.file_inputs.iter()
         .map(|file| Binding { id: file.id.clone(), path: file.path.clone(), dock_id: None }).collect());
-    let (run, task) = preflight::check_source(state, map, source, options, &files).await?;
+    let (run, mut task) = preflight::check_source(state, map, source, options, &files).await?;
     validate_output(&run.map, output)?;
-    let config = durable_manager(state, &task, run.dock_bindings[&options.dock].clone())?;
+    let config = durable_manager(state, &mut task, run.dock_bindings[&options.dock].clone(), manager_use)?;
     let input = DurableInput {
         input: options.user_input.clone(), files,
         parameters: options.parameters.iter().map(|(id, text)| (id.clone(), Value::String(text.clone()))).collect(),
@@ -66,18 +69,25 @@ pub(crate) async fn inspect(
     Ok(Checked { run, task: task.into_launch(), config, input })
 }
 
-pub(crate) fn durable_manager(state: &AppState, task: &Task, cwd: String) -> Result<ManagerConfig, PreflightFailure> {
+pub(crate) fn durable_manager(state: &AppState, task: &mut Task, cwd: String, usage: ManagerUse) -> Result<ManagerConfig, PreflightFailure> {
     if task.env.suite.is_some() || task.trigger.skill.is_some() {
         return Err(issue("durable-options-unsupported", "manager", "pi-durable manager 不支持 Suite 或初始 Skill。"));
     }
-    let trigger = state.tasks.catalog().and_then(|catalog| catalog.resolve_trigger_for_launch(task, true)).map_err(|e| issue(e.code(), "manager", e.message()))?;
+    // Keep the source Task for expectedManagerTask checks. Only the launch owns the effective trigger.
+    let saved = task.trigger.clone();
+    let resolved = state.tasks.catalog().and_then(|catalog| {
+        if matches!(usage, ManagerUse::Launch) { state.cutover.apply(task, &catalog)?; }
+        catalog.resolve_trigger_for_launch(task, true)
+    });
+    let effective = std::mem::replace(&mut task.trigger, saved);
+    let trigger = resolved.map_err(|e| issue(e.code(), "manager", e.message()))?;
     let model = trigger.provider_model.ok_or_else(|| issue("invalid-model", "manager", "pi-durable manager 必须选择明确的模型。"))?;
     let thinking = trigger.thinking.unwrap_or_else(|| "off".into());
     if !crate::pi_durable::supported_thinking(&thinking) {
         return Err(issue("unsupported-durable-thinking", "manager", "pi-durable manager 不支持该思考级别。"));
     }
     let prompt = state.prompts.task(&task.trigger.prompt, "", &[]).map_err(|e| issue("prompt-dictionary-invalid", "manager", e))?;
-    Ok(ManagerConfig { cwd, model, thinking, prompt })
+    Ok(ManagerConfig { cwd, model, thinking, prompt, trigger: effective })
 }
 
 fn validate_output(map: &WorkflowMap, output: &[OutputRule]) -> Result<(), PreflightFailure> {
@@ -209,7 +219,7 @@ async fn selection(state: &AppState, submitted: &Selection) -> Result<(String, R
             (map, options, Some(source))
         }
     };
-    let checked = inspect(state, &map, copy, &options, None, &[]).await.map_err(|failure| match submitted {
+    let checked = inspect(state, &map, copy, &options, None, &[], ManagerUse::Launch).await.map_err(|failure| match submitted {
         Selection::Shared { .. } => RunError::Preflight(failure),
         Selection::Prepared { run_id } => RunError::PreparedRejected { id: run_id.clone(), failure },
     })?;
@@ -224,7 +234,7 @@ pub(crate) async fn preview_shared(
     if expected_map_source.is_some_and(|expected| expected != source) {
         return Err(RunError::Conflict(json!({"code":"launch-preview-stale","message":"Map 定义已变化，请重新加载后再发起。"})));
     }
-    let checked = inspect(state, &map, Some(source), &options, None, &[]).await.map_err(RunError::Preflight)?;
+    let checked = inspect(state, &map, Some(source), &options, None, &[], ManagerUse::Launch).await.map_err(RunError::Preflight)?;
     if expected_manager_task.is_some_and(|task| !checked.task.matches_launch_definition(task)) {
         return Err(RunError::Conflict(json!({"code":"launch-preview-stale","message":"管理者 Task 已变化，请核对当前配置后重新确认。"})));
     }

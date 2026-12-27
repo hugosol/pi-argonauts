@@ -259,6 +259,35 @@ kind = 'fixed'
 entrypoint = 'C:/catalog/pi-cost.ts'
 "#;
 
+#[tokio::test]
+async fn cutover_detects_partial_incompatibility_and_removed_models_and_can_still_be_disabled() {
+    let dir = TempDir::new("cutover catalog");
+    let metadata = dir.path().join("options.toml");
+    let catalog = CATALOG.replace("[[models]]\nid = 'default'", "[[harnesses]]\nid = 'pi-durable'\nlabel = 'Console'\n[[models]]\nid = 'default'")
+        .replace("pi = ['off', 'high']", "pi = ['off', 'high'], 'pi-durable' = ['low', 'high']");
+    fs::write(&metadata, &catalog).unwrap();
+    let server = TestServer::start(&configuration(dir.path())).await;
+    let route = "/api/settings/model-cutover";
+    let mut choice = json!({"enabled":true,"model":"lab-model","thinking":"high"});
+    let saved = common::request_json_over_tcp(server.addr(), "PUT", route, Some(&choice.to_string())).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    let saved: Value = serde_json::from_str(&saved.body).unwrap();
+    assert_eq!(saved["options"]["cutoverThinking"], json!({"lab-model":["high"]}));
+    for changed in [catalog.replace("omp = ['low', 'high']", "omp = ['low']"), catalog.replace("lab-model", "another-model")] {
+        fs::write(&metadata, changed).unwrap();
+        let body: Value = serde_json::from_str(&get_over_tcp(server.addr(), "/api/tasks").await.body).unwrap();
+        assert_eq!(body["options"]["cutover"]["enabled"], true);
+        assert!(body["options"]["cutover"]["error"].as_str().unwrap().contains("lab-model"));
+        assert!(body["options"]["cutoverThinking"].get("lab-model").is_none());
+    }
+    choice["enabled"] = json!(false);
+    let disabled = common::request_json_over_tcp(server.addr(), "PUT", route, Some(&choice.to_string())).await;
+    assert_eq!(disabled.status, 200, "{}", disabled.body);
+    fs::write(&metadata, catalog).unwrap();
+    let body: Value = serde_json::from_str(&get_over_tcp(server.addr(), "/api/tasks").await.body).unwrap();
+    assert_eq!(body["options"]["cutover"], choice);
+}
+
 fn payload(thinking: &str) -> String {
     json!({"name":"动态样例", "harness":"omp", "model":"lab-model", "thinking":thinking, "skill":"lab-skill", "prompt":"第一行\n第二行"}).to_string()
 }

@@ -97,6 +97,32 @@ describe('Trigger panel', () => {
     expect(saves).not.toHaveBeenCalled()
   })
 
+  it('keeps Cutover out of new and edited Trigger snapshots', async () => {
+    const save = vi.fn(saved)
+    const user = userEvent.setup()
+    mockReads(() => json({ revision: 'empty', items: [] }), {
+      '/api/tasks': () => json({
+        tasks: [{ ...task('write', 'Write report', 'normal'), defaultDock: 'work' }],
+        options: {
+          harnesses: ['omp', 'pi', 'pi-durable'], models: ['default', 'shared'], skills: [],
+          thinking: { omp: { default: [], shared: ['high'] }, pi: { shared: ['high'] }, 'pi-durable': { shared: ['high'] } },
+          cutover: { enabled: true, model: 'shared', thinking: 'high' },
+        },
+      }),
+    }, { '/api/triggers/save': save })
+    render(<TriggerPanel active />)
+    await user.click(await screen.findByRole('button', { name: '新增 Trigger' }))
+    await user.click(button('Task'))
+    await user.selectOptions(await screen.findByLabelText('Bot'), 'daily')
+    await user.click(button('保存规则'))
+    await screen.findByText('规则已保存并生效。')
+    expect(save.mock.calls[0][0]).toMatchObject({ definition: { action: { snapshot: { launch: dailyLaunch } } } })
+    await user.click(button('编辑规则'))
+    await user.click(await screen.findByText('高级配置'))
+    expect(screen.getByLabelText('model')).toHaveValue('default')
+    expect(screen.getByLabelText('thinking')).toHaveValue('default')
+  })
+
   it('saves an ordinary pi-durable startup Trigger with its Dock and model, and no role or Herdr options', async () => {
     const save = vi.fn(saved)
     mockReads(() => json({ revision: 'empty', items: [] }), {}, { '/api/triggers/save': save })

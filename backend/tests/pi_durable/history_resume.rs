@@ -428,6 +428,8 @@ async fn resumes_same_conversation_with_the_actual_options_and_never_replays_ini
     let first_recorded_at = body(get_over_tcp(server.addr(), HISTORY).await, 200)["agents"][0]["firstRecordedAt"].as_u64().unwrap();
     assert_eq!(transcript(&before), [("user", "Actual directive\n\nTyped once"), ("assistant", ANSWER)]);
     save_task(&server, "gpt-6.2-astra", "low", "Different current directive").await;
+    body(super::super::common::request_json_over_tcp(server.addr(), "PUT", "/api/settings/model-cutover",
+        Some(r#"{"enabled":true,"model":"gpt-6.2-astra","thinking":"low"}"#)).await, 200);
     body(operate(&server, &old, "release").await, 200);
     process.assert_exited().await;
 

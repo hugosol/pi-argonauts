@@ -288,8 +288,10 @@ async fn resolve_files(state: &AppState, inputs: &[FileInput], for_map: bool) ->
     Ok(files)
 }
 
+enum Preparation { Validate, Execute }
+
 impl CallBot {
-    async fn prepare(&self, state: &AppState) -> Result<PreparedCall<'_>, ActionError> {
+    async fn prepare(&self, state: &AppState, purpose: Preparation) -> Result<PreparedCall<'_>, ActionError> {
         // The Bot identity must still resolve, but its binding belongs to future configurations.
         bots::resolve_bot(&state.bot_directory, &self.bot_id)
             .map_err(|error| ActionError::new(error.code, error.message))?;
@@ -309,15 +311,24 @@ impl CallBot {
                 Ok(PreparedCall::Script { script: script.clone(), dock, input: input.clone(), files })
             }
             Snapshot::Task { task_id, launch: JsonObject(launch), dock_id, input, file_inputs } => {
-                let send = match launch {
-                    TaskLaunchSnapshot::Herdr(options) => options.send_initial_message,
+                let (send, model, thinking) = match launch {
+                    TaskLaunchSnapshot::Herdr(options) => (options.send_initial_message, &options.model, &options.thinking),
                     #[cfg(windows)]
-                    TaskLaunchSnapshot::Durable(options) => options.send_initial_message,
+                    TaskLaunchSnapshot::Durable(options) => (options.send_initial_message, &options.model, &options.thinking),
                 };
                 let files = if send { resolve_files(state, file_inputs, false).await? } else { Vec::new() };
-                let task = state.tasks.get(task_id).await.map_err(|error| ActionError::new(error.code(), error.message()))?;
+                let mut task = state.tasks.get(task_id).await.map_err(|error| ActionError::new(error.code(), error.message()))?;
+                // Validate the saved choices themselves. At dispatch they are defaults, not operator overrides.
+                let (model, thinking) = match purpose {
+                    Preparation::Validate => (Some(model.clone()), Some(thinking.clone())),
+                    Preparation::Execute => {
+                        task.trigger.model.clone_from(model);
+                        task.trigger.thinking.clone_from(thinking);
+                        (None, None)
+                    }
+                };
                 let input = if send { input.clone() } else { String::new() };
-                let agent = agents::BotAgent { task, dock: dock_id.clone(), input, files };
+                let agent = agents::BotAgent { task, model, thinking, dock: dock_id.clone(), input, files };
                 match launch {
                     TaskLaunchSnapshot::Herdr(options) if agent.task.harness != crate::tasks::Harness::PiDurable => {
                         Ok(PreparedCall::Task(agent, options))
@@ -336,7 +347,7 @@ impl CallBot {
 impl Action {
     async fn validate_launch(&self, state: &AppState) -> Result<(), ActionError> {
         let Self::CallBot(call) = self else { return Ok(()); };
-        match call.prepare(state).await? {
+        match call.prepare(state, Preparation::Validate).await? {
             PreparedCall::Task(agent, snapshot) => agent.validate(state, snapshot).await.map_err(Into::into),
             #[cfg(windows)]
             PreparedCall::Durable(launch) => crate::pi_durable::validate_bot_runtime(state, &launch).map_err(Into::into),
@@ -418,7 +429,7 @@ async fn execute(state: AppState, id: &str, action: &Action, condition: Invocati
 
 async fn execute_bot(state: &AppState, call: &CallBot, diagnostic: BotDiagnostic<'_>) {
     use HarnessStartOutcome::{NotStarted, Started};
-    match call.prepare(state).await {
+    match call.prepare(state, Preparation::Execute).await {
         Err(error) => diagnostic.agent(error.code, NotStarted, None, "-"),
         Ok(PreparedCall::Task(agent, snapshot)) => match agent.launch(state.clone(), snapshot).await {
             Ok(mut launch) => {

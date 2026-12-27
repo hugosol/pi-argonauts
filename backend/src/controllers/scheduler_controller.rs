@@ -129,7 +129,7 @@ pub async fn preflight_run(
     axum::extract::Path(name): axum::extract::Path<String>,
     input: CommandJson<runs::preflight::RunPreflightRequest, PreflightRun>,
 ) -> Response {
-    match runs::launch::inspect(&state, &name, None, &input.value, None, &[]).await {
+    match runs::launch::inspect(&state, &name, None, &input.value, None, &[], runs::launch::ManagerUse::Launch).await {
         Ok(_) => Json(serde_json::json!({"valid":true})).into_response(),
         Err(failure) => HttpError(runs::RunError::Preflight(failure)).into_response(),
     }

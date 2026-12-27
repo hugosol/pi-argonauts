@@ -975,6 +975,38 @@ fn write_process_config(dir: &TempDir, storage: &Path) -> std::path::PathBuf {
     config_path
 }
 
+#[tokio::test]
+async fn cutover_survives_restart_without_rewriting_the_task_or_accepting_invalid_replacements() {
+    let dir = TempDir::new("cutover restart");
+    let storage = dir.path().join("tasks.json");
+    let config = write_process_config(&dir, &storage);
+    let route = "/api/settings/model-cutover";
+    let mut choice = json!({"enabled":true,"model":"deepseek-flash","thinking":"high"});
+    let panel = Panel::start(&config);
+    let created = ok_body(&post_json_over_tcp(panel.addr(), "/api/tasks", r#"{"name":"Default","harness":"pi"}"#).await);
+    assert!(created["options"].get("cutover").is_none());
+    let original = std::fs::read(&storage).unwrap();
+    let saved = ok_body(&common::request_json_over_tcp(panel.addr(), "PUT", route, Some(&choice.to_string())).await);
+    assert_eq!(saved["options"]["cutover"], choice);
+    assert_eq!(saved["tasks"], created["tasks"]);
+    for (model, thinking) in [("default", "default"), ("deepseek-flash", "default"), ("deepseek-flash", "max"), ("missing", "high")] {
+        let body = json!({"enabled":true,"model":model,"thinking":thinking}).to_string();
+        let rejected = common::request_json_over_tcp(panel.addr(), "PUT", route, Some(&body)).await;
+        assert_eq!(rejected.status, 400, "{}", rejected.body);
+        assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "cutover-invalid");
+    }
+    drop(panel);
+    let restarted = Panel::start(&config);
+    assert_eq!(ok_body(&get_over_tcp(restarted.addr(), "/api/tasks").await)["options"]["cutover"], choice);
+    choice["enabled"] = json!(false);
+    let disabled = common::request_json_over_tcp(restarted.addr(), "PUT", route, Some(&choice.to_string())).await;
+    assert_eq!(ok_body(&disabled)["options"]["cutover"], choice);
+    drop(restarted);
+    let reopened = Panel::start(&config);
+    assert_eq!(ok_body(&get_over_tcp(reopened.addr(), "/api/tasks").await)["options"]["cutover"], choice);
+    assert_eq!(std::fs::read(&storage).unwrap(), original);
+}
+
 // P3 / S2: the shipped definition is the preset, not a startup-generated Task.
 // Copy it into owned storage, edit through HTTP, then read it after process exit.
 // Missing/duplicate presets or a name-derived role disagree with these literals.

@@ -343,12 +343,47 @@ const RERUN_OPTIONS: TaskOptions = {
   skills: ['teach'],
 }
 
+const CUTOVER_OPTIONS: TaskOptions = {
+  harnesses: ['omp', 'pi', 'pi-durable'], models: ['default', 'shared', 'other'], skills: ['teach'],
+  thinking: {
+    omp: { default: [], shared: ['low', 'high'], other: ['low'] },
+    pi: { default: [], shared: ['low', 'high'], other: ['low'] },
+    'pi-durable': { shared: ['low', 'high'], other: ['low'] },
+  },
+  cutover: { enabled: true, model: 'shared', thinking: 'high' },
+}
+
+it.each(['normal', 'chief'] as const)('Cutover allows one-off pi-durable %s choices without changing the Task', async taskType => {
+  const user = userEvent.setup()
+  const preset = { ...TASK, id: 'durable-chief-bot', harness: 'pi-durable', taskType, model: 'shared', thinking: 'default' }
+  const { calls } = mockFetch((url, method) => {
+    if (url === '/api/tasks') return jsonResponse(200, { tasks: [preset], options: CUTOVER_OPTIONS })
+    if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
+    if (url === '/api/agents/preview') return jsonResponse(200, { ...PREVIEW, taskId: preset.id, harness: 'pi-durable' })
+    if (url === '/api/agents/console' && method === 'POST') return jsonResponse(201, {
+      agentId: 'durable', runId: 'run', name: PREVIEW.name, status: 'ready', conversationId: 1,
+    })
+    return jsonResponse(404, {})
+  })
+  render(<AgentLaunchDialog dock="test/alpha" chief={taskType === 'chief'} consoleOnly onConsoleLaunched={vi.fn()} onClose={vi.fn()} />)
+  expect(await screen.findByText(/来自 Cutover/)).toBeVisible()
+  await showLaunchOptions(user)
+  expect(screen.getByLabelText('model')).toHaveValue('shared')
+  expect(screen.getByLabelText('thinking')).toHaveValue('high')
+  await user.selectOptions(screen.getByLabelText('model'), 'other')
+  await user.selectOptions(screen.getByLabelText('thinking'), 'low')
+  await user.click(screen.getByTestId('agent-launch-submit'))
+  const body = JSON.parse(calls.find(call => call.url === '/api/agents/console' && call.method === 'POST')!.body!)
+  expect(body).toMatchObject({ taskId: preset.id, model: 'other', thinking: 'low' })
+  expect(body.purpose).toBe(taskType === 'chief' ? 'chief' : undefined)
+  expect(calls.filter(call => call.url === '/api/tasks' && call.method !== 'GET')).toEqual([])
+})
 
 describe('chief 委派 Task 型 Bot', () => {
-  function openReview() {
+  function openReview(baseOptions = RERUN_OPTIONS) {
     const task: Task = { ...TASK, prompt: '固定检查范围', suite: 'audit', defaultDock: 'test/other' }
     const options: TaskOptions = {
-      ...RERUN_OPTIONS, harnesses: ['omp', 'pi', 'pi-durable'],
+      ...baseOptions, harnesses: ['omp', 'pi', 'pi-durable'],
       suites: [
         { id: 'audit', name: '检查', harness: 'omp', skills: [], extensions: [] },
         { id: 'report', name: '报告', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' },
@@ -379,6 +414,30 @@ describe('chief 委派 Task 型 Bot', () => {
     const { rerender } = render(dialog(true))
     return { task, catalog, calls, review, update: (active: boolean, error?: string) => rerender(dialog(active, error)) }
   }
+
+  it('Cutover 仅在其他 harness 失效也须显式改选，委派批准仍核对原 Task', async () => {
+    const user = userEvent.setup()
+    const { review } = openReview({
+      ...CUTOVER_OPTIONS,
+      thinking: { ...CUTOVER_OPTIONS.thinking, pi: { default: [], shared: ['low'] } },
+      cutover: { enabled: true, model: 'shared', thinking: 'high', error: 'Pi 不支持 high' },
+    })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Pi 不支持 high')
+    const approve = screen.getByRole('button', { name: '确认发起' })
+    const thinking = screen.getByLabelText('thinking')
+    expect(thinking).toBeVisible()
+    expect(thinking).toHaveValue('high')
+    await user.selectOptions(screen.getByLabelText('初始 Skill'), 'teach')
+    expect(approve).toBeDisabled()
+    expect(screen.getByRole('button', { name: '派发并自动完成' })).toBeDisabled()
+    await user.selectOptions(thinking, 'low')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await user.click(approve)
+    expect(review.onApprove).toHaveBeenCalledWith(expect.objectContaining({
+      expectedTask: expect.objectContaining({ model: 'default', thinking: 'default', skill: null }),
+      model: 'shared', thinking: 'low', skill: 'teach',
+    }))
+  })
 
   it('只批准选定的普通 Task，传递编辑后的发起选项、绝对路径材料和交付要求，不直接启动 Agent', async () => {
     const user = userEvent.setup()
@@ -569,6 +628,53 @@ async function openHistoryRerun(user: UserEvent) {
   await user.click(await screen.findByRole('button', { name: 'Rerun' }))
   return within(await screen.findByRole('dialog'))
 }
+
+it('Cutover 只覆盖 Rerun 的模型与思考级别，保留其余历史发起选项', async () => {
+  const user = userEvent.setup()
+  const { calls } = mockHistoryLaunch({
+    sourceTaskId: TASK.id,
+    launchOptions: { harness: 'pi', dockId: 'test/alpha', skillArgs: '章节', input: '历史输入',
+      trigger: { model: 'removed', thinking: 'minimal', skill: 'teach', prompt: '历史指示' } },
+  }, undefined, CUTOVER_OPTIONS)
+  const dialog = await openHistoryRerun(user)
+  await vi.waitFor(() => expect(dialog.getByTestId('agent-launch-submit')).toBeEnabled())
+  await user.click(dialog.getByTestId('agent-launch-submit'))
+  expect(JSON.parse(calls.find(call => call.url === '/api/agents')!.body!)).toMatchObject({
+    harness: 'pi', model: 'shared', thinking: 'high', skill: 'teach', prompt: '历史指示', skillArgs: '章节', input: '历史输入',
+  })
+})
+
+it('Cutover 随 Task 重新预填，切换 harness 不回退默认值，后台刷新不覆盖草稿', async () => {
+  const user = userEvent.setup()
+  const options = { ...CUTOVER_OPTIONS }
+  let first = TASK
+  const second = { ...TASK, id: 'second', name: '另一 Task' }
+  const { calls } = mockHistoryLaunch({}, () => [first, second], options)
+  render(<AgentLaunchDialog dock="test/alpha" onClose={vi.fn()} />)
+  await showLaunchOptions(user)
+  const model = screen.getByLabelText('model')
+  const thinking = screen.getByLabelText('thinking')
+  await user.selectOptions(screen.getByLabelText('harness'), 'pi')
+  expect(model).toHaveValue('shared')
+  expect(thinking).toHaveValue('high')
+  await user.selectOptions(thinking, 'low')
+  options.cutover = { enabled: true, model: 'other', thinking: 'low' }
+  first = { ...TASK, name: '已刷新' }
+  act(() => announceGroupChange())
+  const task = screen.getByTestId('task')
+  await vi.waitFor(() => expect(task).toHaveTextContent('已刷新'))
+  expect(model).toHaveValue('shared')
+  expect(thinking).toHaveValue('low')
+  await pickLaunchOption(user, task, second.id)
+  expect(model).toHaveValue('other')
+  expect(thinking).toHaveValue('low')
+  await user.selectOptions(model, 'shared')
+  await vi.waitFor(() => expect(screen.getByTestId('agent-launch-submit')).toBeEnabled())
+  await user.click(screen.getByTestId('agent-launch-submit'))
+  expect(JSON.parse(calls.find(call => call.url === '/api/agents')!.body!)).toMatchObject({
+    taskId: second.id, harness: 'omp', model: 'shared', thinking: 'low',
+  })
+})
 
 it('AH19 Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择或改写 Task', async () => {
   const user = userEvent.setup()

@@ -41,7 +41,7 @@ pub(crate) async fn start_map(state: &AppState, id: &str, title: String, task: &
     let metadata = Metadata { agent_id: id.to_owned(), conversation_id: 0, anchor_conversation_id: None,
         launch_run_id: None, runtime_kind, cwd, launch,
         source_task_id: Some(task.id.clone()), launch_options: Some(TaskLaunchOptions {
-            harness: task.harness, trigger: task.trigger.clone(), quick_title, input: None,
+            harness: task.harness, trigger: manager.trigger, quick_title, input: None,
             send_initial_message: true,
         }), purpose, instructions };
     let agent = Agent::new(metadata, None, Arc::clone(&state.chief)).ok()?;

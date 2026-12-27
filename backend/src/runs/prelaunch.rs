@@ -104,7 +104,7 @@ pub(super) async fn consume_durable(state: &AppState, id: &str, launch_id: &str)
 async fn check_current(state: &AppState, preparation: &Preparation) -> Result<launch::Checked, preflight::PreflightFailure> {
     let source = state.runs.read_map_source(&Runs::map_path(state, &preparation.id)).await
         .map_err(|message| preflight::PreflightFailure::unreadable(&preparation.map, message))?;
-    launch::inspect(state, &preparation.map, Some(source), &preparation.launch_options, None, &[]).await
+    launch::inspect(state, &preparation.map, Some(source), &preparation.launch_options, None, &[], launch::ManagerUse::Launch).await
 }
 
 pub(super) async fn start_trigger(state: &AppState, preparation: Preparation) -> Result<RootLaunch, RunError> {

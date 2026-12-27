@@ -474,7 +474,9 @@ async fn missing_database_starts_empty_without_importing_or_restoring_history() 
         assert_eq!(common::history_snapshot(&data), json!({"version":1,"agents":[],"sessions":[]}));
         let db = rusqlite::Connection::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
+        let settings: i64 = db.query_row("SELECT count(*) FROM settings", [], |row| row.get(0)).unwrap();
+        assert_eq!(settings, 0);
         drop(db);
         common::AgentCredentials::register(panel.addr, "new-native", json!({"harness":"pi", "cwd":root.path()})).await;
         panel.finish();
@@ -534,9 +536,12 @@ fn startup_rejects_damaged_or_incompatible_database_without_replacing_it() {
     common::seed_history(&data, json!({
         "agents":[{"agentId":"preserve","firstRecordedAt":123}], "sessions":[]
     }));
-    for version in [2, 3, 4, 6] {
+    rusqlite::Connection::open(&database).unwrap().execute_batch("DROP TABLE settings").unwrap();
+    rejected();
+    for version in [2, 3, 4, 5, 7] {
         rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", version).unwrap();
-        rejected();
+        let diagnostic = rejected();
+        assert!(diagnostic.contains(&format!("数据库结构版本 {version}")), "{diagnostic}");
     }
 }
 

@@ -49,4 +49,9 @@ CREATE TABLE inner_agents (
 
 CREATE INDEX inner_agents_by_time ON inner_agents(first_recorded_at DESC, agent_id);
 
-PRAGMA user_version = 5;
+CREATE TABLE settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL CHECK(json_valid(value))
+) STRICT;
+
+PRAGMA user_version = 6;

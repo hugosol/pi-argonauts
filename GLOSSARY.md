@@ -14,6 +14,10 @@ Dock 的命名见 [ADR 0033](docs/adr/0033-rename-zone-to-dock.md)。Agent 与 H
 用于发起 Agent 的可复用预设，包含目标 Harness、模型与思考级别、Suite 选择及固定初始指示；同一个 Task 可以用于多次发起 Agent。
 _Avoid_: Bot, bot-template, 模板, 对话实例
 
+**Cutover（全局模型切换）**:
+同一 Pi-Argonauts 实例在发起 Agent 时统一采用的模型与思考级别。开启后，用户能在本次发起时改选的入口用它预填，其余入口强制采用它，不改写 Task 定义，也不影响已运行的 Agent 或会话恢复。
+_Avoid_: 批量修改 Task, 切换当前会话模型
+
 **Task 定义问题**:
 最近一次读取 Task 定义时发现的来源文件不可读、文件损坏或 Task ID 冲突。受影响的文件或重号定义不进入可用的 Task 列表。
 _Avoid_: 配置诊断, Task 选项目录错误, Agent 发起失败
@@ -103,7 +107,7 @@ _Avoid_: node 类型 Task, 节点专用 Task
 _Avoid_: task launch config, Task 预设, Bot 实现
 
 **Trigger 发起配置快照**:
-用户为单条 Trigger 确认的 Bot 执行目标（Task、Map 或脚本）及完整发起参数。调用时关联的 Bot 必须存在，但执行以快照为准，不随 Bot 改绑、目标默认值或规则其他设置变化；快照不包含目标资源的内容，也不用于恢复历史会话。
+用户为单条 Trigger 确认的 Bot 执行目标（Task、Map 或脚本）及完整发起参数，不包含目标资源的内容，也不用于恢复历史会话。调用时关联的 Bot 必须存在，执行以快照为准，不随 Bot 改绑、目标默认值或规则其他设置变化；Cutover 只覆盖本次发起的模型与思考级别，不改写快照。
 _Avoid_: 发起镜像, 会话恢复, 完整环境快照
 
 **task launch config（发起配置）**:
@@ -169,6 +173,10 @@ _Avoid_: Task 快照, Suite 内容快照, 原生会话配置
 **Agent 初始输入**:
 用户发起具体会话时提交的原文，独立于 Task 固定指示及系统拼接的上下文；它不是同组会话共享的初始任务，保存它不表示恢复时重发。
 _Avoid_: 最终提示词, Task prompt, 对话正文
+
+**模型 ID**:
+Task 和 Cutover 在 Task 选项目录中引用同一个模型的稳定标识。不同 Harness 对同一模型支持的思考级别可以不同，Cutover 只能选用 Pi、OMP 和 pi-durable 共同支持的明确级别。
+_Avoid_: 模型显示名称, provider/model
 
 **Task 选项目录**:
 定义 Task 可选项及其适用关系的共享清单，不是某个具体 Task。
@@ -287,7 +295,7 @@ _Avoid_: node 定义, 原生会话 ID, 最新报告
 _Avoid_: Agent 备忘, 聊天消息, Agent 记忆, 备注流水
 
 **Rerun（重新发起）**:
-以所选历史会话已记录的发起选项预填发起窗口，经用户确认后重新发起；它不加载原对话正文，也不继承原 Agent 的 workflow 执行身份。
+以所选历史会话已记录的发起选项预填发起窗口，Cutover 开启时改用它预填模型与思考级别。经用户确认后重新发起，它不加载原对话正文，也不继承原 Agent 的 workflow 执行身份。
 _Avoid_: 会话恢复, 节点重试, 继续原对话
 
 **Retro（会话复盘）**:
