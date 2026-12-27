@@ -187,7 +187,10 @@ for (const width of [1280, 390]) {
       await expect.poll(fullyWrapped).toBe(true)
       await search.hover()
       await expect.poll(fullyWrapped).toBe(false)
-      await rows.nth(1).getByRole('button', { name: '新增备注' }).focus()
+      const nextRow = rows.nth(1)
+      await nextRow.getByRole('button', { name: '新增备注' }).focus()
+      await page.keyboard.press('Shift+Tab')
+      await expect(nextRow.getByRole('button', { name: /^查看上下文 / })).toBeFocused()
       await page.keyboard.press('Shift+Tab')
       await expect(resume).toBeFocused()
     }
