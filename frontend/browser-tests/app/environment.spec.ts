@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { startServer, writeSuite } from '../support/support'
+import { clickMainTab } from '../support/ui'
 
 const args = ['-e', 'process.stdout.write("first\\n  second\\n"); process.stderr.write("notice\\n")']
 const declaration = `
@@ -32,7 +33,7 @@ for (const mode of ['normal', 'config-only']) {
       })
       async function open(target: Page) {
         await target.goto(server.baseURL)
-        if (!configOnly) await target.getByRole('tab', { name: 'config', exact: true }).click()
+        if (!configOnly) await clickMainTab(target, 'config')
         const panel = target.getByRole('region', { name: '环境依赖' })
         await expect(panel.getByText('尚未检测')).toBeVisible()
         return panel

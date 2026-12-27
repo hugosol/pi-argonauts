@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { fixtureAgentId, postWorkflowFixture, startLoopbackHttpServer, startServer, testWorkflowModule, writeSuite } from '../../support/support'
-import { selectAgentOption } from '../../support/ui'
+import { clickMainTab, selectAgentOption } from '../../support/ui'
 import { historySnapshot } from '../../support/history'
 
 // Native orchestration and HTTP are real. Herdr records the original Pi/OMP launch boundary;
@@ -127,6 +127,7 @@ thinking = { omp = ['high'], pi = ['high'], pi-durable = ['high'] }
     } })
     expect(chiefReply.ok(), await chiefReply.text()).toBe(true)
     await page.goto(server.baseURL)
+    await clickMainTab(page, 'console')
     await page.getByRole('button', { name: 'chief bot', exact: true }).click()
     const chiefTask = (await chiefReply.json()).tasks.find((item: { name: string }) => item.name === 'Native external chief')
     await selectAgentOption(page.getByTestId('task'), chiefTask.id)

@@ -110,6 +110,7 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
     const user = userEvent.setup()
     render(<App sessionFeed={feed} />)
 
+    await user.click(screen.getByRole('button', { name: '展开更多入口' }))
     await user.click(screen.getByTestId('tab-console'))
     expect(screen.getByTestId('tab-console')).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('shutdown-countdown')).toBeVisible()
@@ -173,6 +174,7 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
 
     await user.click(screen.getByTestId('tab-files'))
     await screen.findByTestId('dock-list')
+    await user.click(screen.getByRole('button', { name: '展开更多入口' }))
     await user.click(screen.getByTestId('tab-service'))
     await user.click(await screen.findByRole('button', { name: '启动' }))
     await waitFor(() => expect(screen.getByText('托管中')).toBeVisible())

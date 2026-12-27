@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -20,7 +21,7 @@ test('P10 P11 unordered Map keeps stable dependency layers in list and graph wit
     D: { title: '独立工作', bot_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
   } }))
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '并行与汇合', exact: true }).click()
   const graph = page.getByRole('group', { name: 'Map 依赖图', exact: true })
   await expect(graph).toBeVisible()
@@ -115,7 +116,7 @@ test('P13 P17 same-bot nodes show only current direct JSON parameters and prereq
   const callsBefore = server.herdrCalls()
   const tabsBefore = server.herdrTabs()
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '<script>window.mapExecuted = true</script>', exact: true }).click()
   const graph = page.getByRole('region', { name: '节点列表', exact: true })
   const details = page.getByRole('region', { name: 'node 详情', exact: true })

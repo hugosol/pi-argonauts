@@ -77,7 +77,8 @@ for (const [size, width, height] of [['desktop', 1280, 900], ['narrow', 390, 844
       }
       await activate(page, tab)
     }
-    await activate(page, page.getByRole('tab', { name: 'scheduler', exact: true }))
+    if (size === 'desktop') await activate(page, button('展开更多入口'))
+    await switchDefinition('scheduler')
     await fitted(page)
     const problems = page.getByRole('region', { name: 'Bot 问题', exact: true })
     await expect(problems).toContainText('broken.json')

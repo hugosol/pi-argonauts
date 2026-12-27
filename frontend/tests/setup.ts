@@ -1,6 +1,15 @@
 // 让 Vitest 的 expect 获得 @testing-library/jest-dom 的 DOM 断言（toBeInTheDocument 等）。
 // `globals: true` 下 RTL 会在每个测试后用全局 afterEach 自动 cleanup。
 import '@testing-library/jest-dom/vitest'
+import { beforeEach } from 'vitest'
+
+// 每个用例从首次访问开始；同一用例中的卸载、刷新仍保留用户选择。
+if (typeof window !== 'undefined') {
+  beforeEach(() => {
+    localStorage.removeItem('navigation.expanded')
+    localStorage.removeItem('agent.history')
+  })
+}
 
 // jsdom has no layout engine. Real resize/scroll behavior is checked in Chromium.
 if (typeof ResizeObserver === 'undefined') {

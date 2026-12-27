@@ -3,6 +3,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { expect, test, type Page } from '@playwright/test'
 import { startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -19,7 +20,7 @@ async function setup(page: Page, source: unknown = original) {
   fs.writeFileSync(path.join(root, 'work.JSON'), JSON.stringify(source))
   fs.writeFileSync(path.join(root, 'untouched.json'), '  ' + JSON.stringify(original) + '\n')
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.locator('[data-map-file="work.JSON"]').click()
   await expect(page.getByRole('region', { name: 'Map 预览', exact: true })).toBeVisible()
   return root
@@ -59,7 +60,7 @@ test('P30 deleting a Map retains its Run and frozen workflow graph', async ({ pa
   // Legacy Runs are offline archives. The live graph is reopened in nativeScheduler.spec.ts.
   await server!.restart()
   await page.goto(server!.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await expect(page.locator('[data-map-file="untouched.json"]')).toBeVisible()
   await expect(page.locator('[data-map-file="work.JSON"]')).toHaveCount(0)
   expect(JSON.parse(fs.readFileSync(path.join(directory, 'map.json'), 'utf8'))).toEqual(map)

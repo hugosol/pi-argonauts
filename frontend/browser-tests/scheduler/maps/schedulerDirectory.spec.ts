@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { configureScheduler, startServer, type E2EServer } from '../../support/support'
-import { dockRowFor } from '../../support/ui'
+import { clickMainTab, dockRowFor } from '../../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -18,7 +18,7 @@ test('P7 Map default directory is created empty and preserves user files', async
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
   expect(fs.existsSync(maps)).toBe(false)
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await expect(page.getByTestId('scheduler-empty')).toBeVisible()
   expect(fs.readdirSync(maps)).toEqual([])
   const firstRead = await page.request.get(`${server.baseURL}/api/scheduler/maps`)
@@ -39,7 +39,7 @@ test('P7 Map default directory is created empty and preserves user files', async
 test('Maps list newest modifications first with filename ties and refresh after timestamp changes', async ({ page }) => {
   server = await startServer()
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await expect(page.getByTestId('scheduler-empty')).toBeVisible()
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
   const older = new Date('2026-01-01T00:00:00Z')
@@ -89,7 +89,7 @@ test('Map titles display and filter independently of filenames with duplicate se
     fs.utimesSync(file, modified, modified)
   }
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   const list = page.getByTestId('scheduler-map-list')
   await expect(list.locator('[data-map-file]')).toHaveText(['empty.json', 'Shared itinerary', 'invalid.json', 'Shared itinerary', 'whitespace.json'])
   const response = await page.request.get(`${server.baseURL}/api/scheduler/maps`)
@@ -169,7 +169,7 @@ test('P5 P6 P9 two browsers share only configured top-level Maps regardless of d
     const b = await second.newPage()
     for (const page of [a, b]) {
       await page.goto(server.baseURL)
-      await page.getByTestId('tab-scheduler').click()
+      await clickMainTab(page, 'scheduler')
       await expect(page.getByTestId('scheduler-map-list').getByRole('listitem')).toHaveText(['alpha.json', 'beta.JSON'])
       const response = await page.request.get(`${server.baseURL}/api/scheduler/maps`)
       expect(await response.json()).toEqual({ files: ['alpha.json', 'beta.JSON'], groups: {} })
@@ -205,7 +205,7 @@ test('P7 P8 missing parents are created and an obstructing file produces a visib
     page.request.get(`${server.baseURL}/api/scheduler/${index % 2 === 0 ? 'maps' : 'bots'}`)))
   for (const response of initialCatalogs) expect(response.status()).toBe(200)
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await expect(page.getByTestId('scheduler-empty')).toBeVisible()
   expect(fs.readdirSync(maps)).toEqual([])
   fs.rmdirSync(maps)
@@ -234,7 +234,7 @@ test('P8 actual unreadable directory reports a read error and can recover', asyn
   server = await startServer()
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await expect(page.getByTestId('scheduler-empty')).toBeVisible()
   fs.writeFileSync(path.join(maps, 'before-denial.json'), '{}')
   await page.getByRole('button', { name: '刷新全部' }).click()
@@ -268,7 +268,7 @@ test('Map listing rejects path injection and real directory junctions without wr
   fs.mkdirSync(outside)
   fs.writeFileSync(path.join(outside, 'outside-secret.json'), 'PRIVATE OUTSIDE BYTES')
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await expect(page.getByTestId('scheduler-empty')).toBeVisible()
   fs.writeFileSync(path.join(maps, 'inside.json'), 'KEEP INSIDE BYTES')
   fs.symlinkSync(outside, path.join(maps, 'linked.json'), 'junction')

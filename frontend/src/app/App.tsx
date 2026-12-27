@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type TouchEvent as ReactTouchEvent } from 'react'
 import './navigation.css'
+import { useBooleanPreference } from './useBooleanPreference'
 import { observeVisualViewport, useIsMobile } from './viewport'
 import { ENTITY_ICON_PATHS } from './EntityLinkLabel'
 import { NierButton } from './NierButton'
@@ -27,13 +28,13 @@ import { selectedReaderLocation } from '../docks/reader/readerLocation'
 import type { SchedulerNavigation } from '../scheduler/navigation'
 
 
-const TAB_GROUPS = {
-  work: ['tasks', 'files', 'scheduler', 'console', 'service'],
-  config: ['agent', 'suite', 'bot', 'trigger', 'config'],
-} as const
-const TAB_ORDER = [...TAB_GROUPS.work, ...TAB_GROUPS.config]
+const TAB_GROUPS = [
+  ['tasks', 'files', 'agent', 'suite'],
+  ['scheduler', 'console', 'bot', 'trigger'],
+  ['service', 'config'],
+] as const
+const TAB_ORDER = TAB_GROUPS.flat()
 type TabKey = (typeof TAB_ORDER)[number]
-type NavigationGroup = keyof typeof TAB_GROUPS
 const TAB_LABELS: Record<TabKey, string> = {
   tasks: 'task', files: 'dock', scheduler: 'scheduler', console: 'console', service: 'service',
   agent: 'agent', suite: 'suite', bot: 'bot', trigger: 'trigger', config: 'config',
@@ -45,14 +46,14 @@ const TAB_ICONS: Record<TabKey, string> = {
   console: 'M3.5 3h17A1.5 1.5 0 0 1 22 4.5v15a1.5 1.5 0 0 1-1.5 1.5h-17A1.5 1.5 0 0 1 2 19.5v-15A1.5 1.5 0 0 1 3.5 3ZM2 8h20M6 12l3 3-3 3M12 18h5',
   service: 'M3 3h18v7H3ZM3 14h18v7H3ZM6 6.5h1M6 17.5h1',
   agent: 'M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM2 21v-2a7 6 0 0 1 14 0v2M16 5h6M17 9h5M19 13h3',
-  suite: 'M3 8h18v12H3ZM8 8V4h8v4M3 13h7m4 0h7M10 11h4v5h-4Z',
+  suite: 'M12 2 22 7v10l-10 5-10-5V7ZM2 7l10 5 10-5M12 12v10M7 4.5l10 5v10M17 4.5l-10 5v10',
   bot: ENTITY_ICON_PATHS.bot,
   trigger: 'M13 3 5 14h6l-1 7 9-11h-6l1-7Z',
   config: 'M5 3h10l4 4v14H5V3Zm10 0v4h4M8 11h8m-8 4h8m-8 3h5',
 }
 
-function groupForTab(tab: TabKey): NavigationGroup {
-  return (TAB_GROUPS.work as readonly TabKey[]).includes(tab) ? 'work' : 'config'
+function groupForTab(tab: TabKey) {
+  return TAB_GROUPS.findIndex((tabs: readonly TabKey[]) => tabs.includes(tab))
 }
 
 /**
@@ -71,7 +72,7 @@ export default function App({
 } = {}) {
   const [historyAgentId, setHistoryAgentId] = useState(selectedHistoryAgentId)
   const [initialReader] = useState(selectedReaderLocation)
-  const initialTab: TabKey = initialReader ? 'files' : historyAgentId !== null ? 'agent' : TAB_GROUPS.work[0]
+  const initialTab: TabKey = initialReader ? 'files' : historyAgentId !== null ? 'agent' : TAB_GROUPS[0][0]
   const [tab, setTab] = useState<TabKey>(initialTab)
   const [configSession] = useState(createConfigSession)
   const [consoleLaunchOpen, setConsoleLaunchOpen] = useState(false)
@@ -86,9 +87,9 @@ export default function App({
   const layout = mobile ? (drawer === 'closed' ? 'compact' : 'drawer') : 'expanded'
   const layoutToggle = useRef<HTMLButtonElement>(null)
   const group = groupForTab(tab)
-  const lastTabs = useRef<Record<NavigationGroup, TabKey>>({
-    work: TAB_GROUPS.work[0], config: TAB_GROUPS.config[0], [group]: tab,
-  })
+  const [expanded, saveExpanded] = useBooleanPreference('navigation.expanded')
+  const showAll = mobile || expanded || group !== 0
+  const lastTabs = useRef<TabKey[]>([initialTab, TAB_GROUPS[1][0], TAB_GROUPS[2][0]])
   const [taskEditRequest, setTaskEditRequest] = useState<{ id: string } | null>(null)
   const [taskDetailRequest, setTaskDetailRequest] = useState<{ id: string }>()
   const [schedulerNavigationRequest, setSchedulerNavigationRequest] = useState<SchedulerNavigation>()
@@ -99,7 +100,7 @@ export default function App({
   const navTrack = useRef<HTMLDivElement>(null)
   const navViewport = useRef<HTMLDivElement>(null)
   const schedulerTab = tab === 'scheduler' || tab === 'bot'
-  const visibleTabs: readonly TabKey[] = layout === 'compact' ? TAB_GROUPS[group] : TAB_ORDER
+  const visibleTabs: readonly TabKey[] = layout === 'compact' ? TAB_GROUPS[group] : showAll ? TAB_ORDER : TAB_GROUPS[0]
   const appLayout = useRef<HTMLDivElement>(null)
   const conversationVisible = consoleActive && consoleView === 'conversation'
 
@@ -228,7 +229,7 @@ export default function App({
       // Claim only horizontal drags before Chrome starts a fling and consumes the next tap.
       if (event.cancelable) event.preventDefault()
       const width = navViewport.current?.clientWidth ?? 0
-      const offset = group === 'work' ? Math.max(-width, Math.min(0, dx)) : Math.min(width, Math.max(0, dx))
+      const offset = Math.max(group === TAB_GROUPS.length - 1 ? 0 : -width, Math.min(group === 0 ? 0 : width, dx))
       track.style.setProperty('--drag-offset', `${offset}px`)
     }
     nav.addEventListener('touchmove', moveSwipe, { passive: false })
@@ -244,9 +245,9 @@ export default function App({
     const width = navViewport.current?.clientWidth ?? 0
     if (end.identifier !== start.id || width === 0) return
     const dx = end.clientX - start.x
-    if ((group === 'work' && dx <= -width / 3) || (group === 'config' && dx >= width / 3)) {
-      selectTab(lastTabs.current[group === 'work' ? 'config' : 'work'])
-    }
+    if (Math.abs(dx) < width / 3) return
+    const next = lastTabs.current[group - Math.sign(dx)]
+    if (next) selectTab(next)
   }
   const tabRefs = useRef<Partial<Record<TabKey, HTMLButtonElement | null>>>({})
   const [confirmingShutdown, setConfirmingShutdown] = useState(false)
@@ -265,6 +266,7 @@ export default function App({
   const { shutdown, connection } = useSessionFeedSnapshot(sessionFeed)
 
   function selectAdjacentTab(event: KeyboardEvent<HTMLDivElement>) {
+    if (!(event.target instanceof HTMLElement) || event.target.role !== 'tab') return
     const index = visibleTabs.indexOf(tab)
     let nextIndex: number
     switch (event.key) {
@@ -293,7 +295,7 @@ export default function App({
   }
 
   return (
-    <div ref={appLayout} className="app-layout" data-layout={layout} data-group={group} data-drawer={layout === 'drawer' ? drawer : undefined}
+    <div ref={appLayout} className="app-layout" data-layout={layout} data-drawer={layout === 'drawer' ? drawer : undefined}
       onKeyDown={event => { if (drawerOpen && event.key === 'Escape') dismissDrawer() }}>
       <header className="layout-header">
         <div className="layout-header-start">
@@ -305,9 +307,6 @@ export default function App({
             <NierTitleText>Pi-Argonauts</NierTitleText>
           </p>
         </div>
-        <div className="layout-header-actions" inert={drawerOpen}>
-          <ChiefEntry onConsoleLaunched={openConsoleAgent} />
-        </div>
         <div className="layout-light" aria-hidden="true" />
       </header>
       <div className="layout-shell">
@@ -317,14 +316,23 @@ export default function App({
           onTouchStart={(event) => { cancelSwipe(); const touch = event.touches[0]; touchStart.current = layout === 'compact' && event.touches.length === 1 ? { id: touch.identifier, x: touch.clientX, y: touch.clientY, horizontal: false } : null }}
           onTouchCancel={cancelSwipe} onTouchEnd={finishSwipe}>
           <div className="layout-nav-viewport" ref={navViewport}>
-          <div role="tablist" aria-label="Pi-Argonauts 主界面分区" onKeyDown={selectAdjacentTab} className="layout-nav-track" ref={navTrack} style={layout === 'compact' ? { transform: `translateX(calc(${group === 'work' ? '0%' : '-100%'} + var(--drag-offset, 0px)))` } : undefined}>
-            {(['work', 'config'] as const).map((navGroup) => <div key={navGroup} className="layout-nav-group" inert={layout === 'compact' && group !== navGroup} aria-hidden={layout === 'compact' && group !== navGroup ? true : undefined}>
-              {TAB_GROUPS[navGroup].map((key) => <button key={key} type="button" role="tab" id={`tab-${key}`} className={tab === key ? 'layout-nav-item is-active' : 'layout-nav-item'} data-testid={`tab-${key}`} aria-selected={tab === key} aria-controls={key === 'bot' ? 'panel-scheduler' : `panel-${key}`} ref={(node) => { tabRefs.current[key] = node }} onClick={() => { if (selectTab(key) && drawerOpen) dismissDrawer() }}>
+          <div role="tablist" aria-label="Pi-Argonauts 主界面分区" onKeyDown={selectAdjacentTab} className="layout-nav-track" ref={navTrack} style={layout === 'compact' ? { transform: `translateX(calc(${-100 * group}% + var(--drag-offset, 0px)))` } : undefined}>
+            {TAB_GROUPS.map((tabs, index) => (showAll || index === 0) && <div key={index} className="layout-nav-group" inert={layout === 'compact' && group !== index} aria-hidden={layout === 'compact' && group !== index ? true : undefined}>
+              {tabs.map((key) => <button key={key} type="button" role="tab" id={`tab-${key}`} className={tab === key ? 'layout-nav-item is-active' : 'layout-nav-item'} data-testid={`tab-${key}`} aria-selected={tab === key} aria-controls={key === 'bot' ? 'panel-scheduler' : `panel-${key}`} ref={(node) => { tabRefs.current[key] = node }} onClick={() => { if (selectTab(key) && drawerOpen) dismissDrawer() }}>
                 <svg className="layout-nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={TAB_ICONS[key]} /></svg><span>{TAB_LABELS[key]}</span>
               </button>)}
+              {!mobile && index === 0 && (group === 0
+                ? <button type="button" className="nav-disclosure" aria-label={expanded ? '收起更多入口' : '展开更多入口'}
+                    aria-expanded={expanded} onClick={() => saveExpanded(!expanded)}>
+                    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="m3 4 6 5 6-5M3 9l6 5 6-5" /></svg>
+                  </button>
+                : <div className="nav-disclosure" aria-hidden="true" />)}
             </div>)}
           </div>
           </div>
+          {layout === 'compact' && <div className="nav-pages" role="img" aria-label={`导航第 ${group + 1} 组，共 ${TAB_GROUPS.length} 组`}>
+            {TAB_GROUPS.map((_, index) => <span key={index} aria-current={group === index ? 'page' : undefined} />)}
+          </div>}
         </nav>
         <main inert={drawerOpen} className={tab === 'console' && consoleView === 'conversation' ? 'panel panel--console layout-content' : (tab === 'files' || tab === 'tasks' || tab === 'service' || tab === 'config' || (tab === 'console' && consoleView === 'history')) ? 'panel panel--wide layout-content' : 'panel layout-content'}>
 
@@ -351,6 +359,7 @@ export default function App({
             {view === 'conversation' ? '对话' : '历史'}
           </button>)}
         </div>
+        <ChiefEntry onConsoleLaunched={openConsoleAgent} />
         {consoleView === 'conversation' && <NierButton variant="primary" className="console-launch" onClick={() => setConsoleLaunchOpen(true)}>发起 Agent</NierButton>}
         </div>
         <div id="console-panel-conversation" role="tabpanel" aria-labelledby="console-view-conversation" hidden={consoleView !== 'conversation'}>

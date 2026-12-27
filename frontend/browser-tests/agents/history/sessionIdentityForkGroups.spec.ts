@@ -127,7 +127,6 @@ test('session-identity-fork-groups: P12 P13 P14 P47 groups, separate ungrouped r
   expect(after.filter((entry: { agentId?: string }) => entry.agentId !== first.agentId)).toEqual(before.filter((entry: { agentId?: string }) => entry.agentId !== first.agentId))
   await page.reload()
   await page.getByRole('tab', { name: 'agent', exact: true }).click()
-  await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   await expect(row.locator('.history-memo__text')).toHaveText(memo)
   await expect(row.getByRole('listitem')).toHaveCount(2)
   expect(containsCredential(await page.content()), 'history page exposes a registration credential').toBe(false)
@@ -168,7 +167,6 @@ test('the saved Agent title survives different native names and memo edits', asy
   expect(saved.sessions).toEqual(before.sessions)
   await page.reload()
   await page.getByRole('tab', { name: 'agent', exact: true }).click()
-  await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   for (const width of [1440, 768, 390]) {
     await page.setViewportSize({ width, height: 900 })
     await expect(row.locator('[data-label="名称"]')).toHaveText(agent.title)

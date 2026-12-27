@@ -22,7 +22,7 @@ async function setup(page: Page, source: unknown = original) {
   fs.writeFileSync(path.join(root, 'work.JSON'), JSON.stringify(source))
   fs.writeFileSync(path.join(root, 'untouched.json'), '  ' + JSON.stringify(original) + '\n')
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.locator('[data-map-file="work.JSON"]').click()
   await expect(page.getByRole('region', { name: 'Map 预览', exact: true })).toBeVisible()
   return root
@@ -518,7 +518,7 @@ test('another node or external editor changing the whole Map rejects old drafts 
     if (mode === 'other-node-client') {
       const other = await context.newPage()
       await other.goto(server!.baseURL)
-      await other.getByTestId('tab-scheduler').click()
+      await clickMainTab(other, 'scheduler')
       await other.locator('[data-map-file="work.JSON"]').click()
       await other.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '保留的工作 B', exact: true }).click()
       await other.getByRole('button', { name: '修改 node', exact: true }).click()
@@ -625,19 +625,23 @@ test('modified node drafts confirm return, Map and page switches, application re
       } else {
         const exit = async () => {
           if (action === 'file' || action === 'refresh') await showMapDirectory(page)
-          if (action === 'keyboard-tab') { await page.getByTestId('tab-scheduler').focus(); await page.keyboard.press('Home') }
-          else if (action === 'tab') await page.getByTestId('tab-console').click()
-          else if (action === 'service') await page.getByTestId('tab-service').click()
+          if (action === 'keyboard-tab') {
+            if (!create) await page.getByRole('button', { name: '展开导航' }).press('Enter')
+            await page.getByTestId('tab-scheduler').focus()
+            await page.keyboard.press('Home')
+          } else if (action === 'tab') await page.getByTestId('tab-console').click()
+          else if (action === 'service') await clickMainTab(page, 'service')
           else if (action === 'bot-tab') await clickMainTab(page, 'bot')
           else if (action === 'file') await page.locator('[data-map-file="untouched.json"]').click()
           else await page.getByRole('button', { name: ({ map: '返回 Map', refresh: '刷新全部' } as Record<string, string>)[action], exact: true }).click()
         }
         page.once('dialog', dialog => { expect(dialog.type()).toBe('confirm'); return dialog.dismiss() })
         await exit()
-        if (!create && action === 'bot-tab') {
+        if (!create && (action === 'service' || action === 'keyboard-tab')) {
           await page.keyboard.press('Escape')
-          await expect(page.getByRole('tab', { name: 'bot', exact: true })).toHaveCount(0)
+          await expect(page.getByRole('tab', { name: 'service', exact: true })).toHaveCount(0)
         }
+        await expect(page.getByRole('tab', { name: 'scheduler', exact: true })).toHaveAttribute('aria-selected', 'true')
         await expect(page.getByLabel('node_id', { exact: true })).toHaveValue(create ? 'navigation-draft' : 'B')
         await expect((await openNodeJson(page))).toHaveValue(raw)
         page.once('dialog', dialog => { expect(dialog.type()).toBe('confirm'); return dialog.accept() })

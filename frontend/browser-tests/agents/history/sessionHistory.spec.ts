@@ -94,8 +94,8 @@ test('durable history survives refresh, browser closure and backend restart for 
     await page.reload()
     await expect(page.getByRole('tab', { name: 'task', exact: true })).toHaveAttribute('aria-selected', 'true')
     await page.getByRole('tab', { name: 'agent', exact: true }).click()
-    await expect(page.getByRole('heading', { name: '当前会话', exact: true })).toBeVisible()
-    await expect(page.getByRole('region', { name: 'Agent 历史' })).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: 'Agent 历史', exact: true })).toBeVisible()
+    await expect(page.getByRole('row').filter({ hasText: 'Durable one' })).toBeVisible()
   } finally { await desktop.close() }
   expect(await fetch(`${server.baseURL}/api/agents/history`).then((response) => response.json())).toEqual(first)
   await server.restart()
@@ -121,7 +121,8 @@ test('durable history survives refresh, browser closure and backend restart for 
     await reopened.reload()
     await expect(reopened.getByRole('tab', { name: 'task', exact: true })).toHaveAttribute('aria-selected', 'true')
     await clickMainTab(reopened, 'agent')
-    await expect(reopened.getByRole('heading', { name: '当前会话', exact: true })).toBeVisible()
+    await expect(history.getByRole('row')).toHaveCount(3)
+    await expect(history.getByRole('cell', { name: 'durable-native-two-full-id', exact: true })).toBeVisible()
     expect(await fetch(`${server.baseURL}/api/agents/history`).then((response) => response.json())).toEqual(first)
   } finally { await mobile.close() }
 })

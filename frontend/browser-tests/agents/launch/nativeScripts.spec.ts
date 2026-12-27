@@ -4,6 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { fixtureAgentId, startLoopbackHttpServer, startServer, testWorkflowModule, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 
 const map = 'github-repository-exploration.json'
 const repository = 'local/owned-native-g2'
@@ -125,7 +126,7 @@ else process.exit(97);
     fs.writeFileSync(endBot, JSON.stringify({ ...JSON.parse(fs.readFileSync(endBot, 'utf8')), task_id: endTask }))
 
     await page.goto(endpoint)
-    await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
+    await clickMainTab(page, 'scheduler')
     await page.getByRole('button', { name: 'GitHub 仓库拉取与探索', exact: true }).click()
     await page.getByRole('button', { name: '发起 Map', exact: true }).click()
     await page.getByRole('combobox', { name: '管理者 Task' }).selectOption(manager)

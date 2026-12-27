@@ -42,6 +42,8 @@ function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promi
     return Response.json({}, { status: 404 })
   }))
   render(<App />)
+  const expand = screen.queryByRole('button', { name: /^展开(更多入口|导航)$/ })
+  if (expand) fireEvent.click(expand)
   fireEvent.click(screen.getByRole('tab', { name: 'console' }))
   return userEvent.setup()
 }
@@ -2945,18 +2947,21 @@ it('opens the current native chief from the shared button without creating anoth
 
 it('opens the current chief in console instead of locating or creating an external harness', async () => {
   const calls: string[] = []
-  const user = openApp((url) => {
+  const user = openApp((url, init) => {
     calls.push(url)
     if (url === '/api/chief') return Response.json({ current: { phase: 'registered', agentId: alpha.agentId,
       target: { kind: 'pi-durable', agentId: alpha.agentId } } })
-    if (url === base) return Response.json({ agents: [beta, alpha] })
+    if (url === base && !init?.method) return Response.json({ agents: [beta, alpha] })
   })
   expect(await screen.findByRole('tab', { name: 'Beta', selected: true })).toBeVisible()
   await user.click(screen.getByRole('tab', { name: 'agent' }))
+  expect(screen.queryByRole('button', { name: 'chief bot' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('tab', { name: 'console' }))
   await user.click(screen.getByRole('button', { name: 'chief bot' }))
   expect(await screen.findByRole('tab', { name: 'Alpha', selected: true })).toBeVisible()
   expect(screen.getByRole('tab', { name: 'console' })).toHaveAttribute('aria-selected', 'true')
   expect(calls).not.toContain('/api/chief/locate')
+  expect(fetch).not.toHaveBeenCalledWith(base, expect.objectContaining({ method: 'POST' }))
   expect(screen.queryByTestId('agent-launch-submit')).not.toBeInTheDocument()
 })
 

@@ -371,6 +371,7 @@ describe('页面只提交用户明确的关机意图（P49）', () => {
     expect(calls).toEqual([])
 
     // 唯一的业务写意图是用户明确提交的关机操作（手动入口只在 Service 上）。
+    fireEvent.click(page(0).getByRole('button', { name: '展开更多入口' }))
     fireEvent.click(page(0).getByTestId('tab-service'))
     fireEvent.click(page(0).getByRole('button', { name: '更多操作' }))
     fireEvent.click(page(0).getByTestId('shutdown-button'))

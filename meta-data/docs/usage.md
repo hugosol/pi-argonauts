@@ -724,7 +724,7 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 
 Task 页以紧凑清单展示名称、用途、Harness、模型／思考级别与 Suite。搜索支持名称、Harness、类型、模型、Skill 和 Suite 名称／ID，可与 Harness 筛选组合；计数显示当前匹配数与总数，清除筛选不会修改任何 Task。展开“查看配置与提示词”可读取Task 设置与完整 prompt；固定扩展统一在 Suite 页面查看，失效 Suite 的错误不必展开即可看到。
 
-新增与编辑仍经过“Task 预设 → 扩展配置 → 确认保存”三步，只有明确保存并收到后端成功响应才更新共享定义。编辑器自动聚焦显示名、限制键盘焦点在弹窗内，按 Escape 不关闭弹窗，点击“取消”放弃修改，关闭后焦点回到原入口；保存期间不能取消。底部操作保持可达。Task、Suite 与其他入口共用[主界面导航](../../docs/usage.md#页面导航)。桌面布局可直接在侧栏选择；手机布局下 Task 在第一组，Suite 在第二组，可在导航条内左右滑动切组，或从左上角菜单选择。
+新增与编辑仍经过“Task 预设 → 扩展配置 → 确认保存”三步，只有明确保存并收到后端成功响应才更新共享定义。编辑器自动聚焦显示名、限制键盘焦点在弹窗内，按 Escape 不关闭弹窗，点击“取消”放弃修改，关闭后焦点回到原入口；保存期间不能取消。底部操作保持可达。Task、Suite 与其他入口共用[主界面导航](../../docs/usage.md#页面导航)。Task 和 Suite 均在第一组。
 
 模型和可用思考级别以当前 [Task 选项目录](../task-options.toml)为准。`task-options.toml` 不在 Config 页面展示。`default` 沿用 Harness 默认值，不显式指定思考级别。修改选项目录后，下次打开编辑、保存或发起 Agent 时重新读取，无需重启。
 删除 Task 时先询问是否删除，取消不发出删除请求；删除不影响已经发起的 Agent。
@@ -733,7 +733,7 @@ Task 页以紧凑清单展示名称、用途、Harness、模型／思考级别�
 
 将普通 Task 的 `harness` 设为 `pi-durable`，或使用交付的 `pi-durable-test`。从 Task、Dock 或顶层 `Console` 入口点击「发起 Agent」，选择已登记的 Dock 和明确的模型；可调整本次的标题、补充说明、模型和思考级别，固定指示只读，不改写 Task。确认初始化后才新增并自动选中该 Agent 的 tab；初始输入投递未确认时会提示，不会自动重发。
 
-Console 中的普通裸连 Agent 当前使用 pi-durable，不使用 Herdr，不兼容 Pi Suite、可选扩展或初始 Skill；普通裸连 Agent 不承担 chief 或 Map 管理职责。也可通过 [Trigger 调用 Task 型 Bot](#启动时发起普通对话)发起。已有的不兼容选择需显式移除。`Console` 入口位于 `agent` 前。`agent` 列表不展示 Console Agent。chief 与 Map 的发起方式见[chief bot 入口](#chief-bot-入口)及 [scheduler 使用与参考](scheduler.md#从选中-map-校验启动配置)。
+Console 中的普通裸连 Agent 当前使用 pi-durable，不使用 Herdr，不兼容 Pi Suite、可选扩展或初始 Skill；普通裸连 Agent 不承担 chief 或 Map 管理职责。也可通过 [Trigger 调用 Task 型 Bot](#启动时发起普通对话)发起。已有的不兼容选择需显式移除。`Console` 位于第二组。`agent` 列表不展示 Console Agent。chief 与 Map 的发起方式见[chief bot 入口](#chief-bot-入口)及 [scheduler 使用与参考](scheduler.md#从选中-map-校验启动配置)。
 
 对话标题下显示该 Agent 的模型（provider/model）和思考强度；切换、刷新或 Resume 后仍对应所选 Agent，不跟随 Task 后续修改。
 
@@ -803,7 +803,7 @@ App 的已保留启动归属用于核实当前定位目标；它不再作为 Res
 
 ## chief bot 入口
 
-页头 `server` 左侧的 `chief bot` 按钮每次点击都读取后端当前 chief，不使用浏览器本地选择。有当前 chief 时，通过 `POST /api/chief/locate` 只定位当前登记的原生目标，不自动恢复；需要恢复时进入该 Agent 历史并选择具体记录。仍在启动、结果不确定或查询失败时显示反馈，不另建 Agent。
+Console 中的 `chief bot` 按钮每次点击都读取后端当前 chief，不使用浏览器本地选择。有当前 chief 时，通过 `POST /api/chief/locate` 只定位当前登记的原生目标，不自动恢复；需要恢复时进入该 Agent 历史并选择具体记录。仍在启动、结果不确定或查询失败时显示反馈，不另建 Agent。
 
 后端没有当前 chief 时，打开既有 Agent 发起窗口，只列出 `harness=pi-durable` 的 chief Task。初始选择为 `durable-chief-bot`、`default/bot-playground`，预览名称为 `Chief · 显示编号`，填写快捷标题后为 `Chief · 快捷标题`。可以改选其他 pi-durable chief Task、已登记 Dock、模型、思考级别及本次名称，修改仅用于本次启动，不保存 Task。pi/omp chief Task 不再可选。
 

@@ -1,6 +1,6 @@
 import { registerServiceCanary } from './serviceCanary'
 import fs from 'node:fs'
-import { openNodeJson } from '../../support/ui'
+import { clickMainTab, openNodeJson } from '../../support/ui'
 import path from 'node:path'
 import { expect, request, test, type APIRequestContext, type APIResponse, type Page, type TestInfo } from '@playwright/test'
 import { configureScheduler, startServer, type E2EServer } from '../../support/support'
@@ -73,7 +73,7 @@ test('P32 complete bot and node CRUD sequence survives a real service restart', 
   expect(fs.existsSync(path.join(bots, files.removed))).toBe(false)
   expect(fs.readdirSync(bots).sort()).toEqual(['business-name.JSON', files.retained].sort())
   await page.goto(server!.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: plan.title, exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '保留核对工作 retainedNode', exact: true }).click()
   await expect(page.getByRole('region', { name: 'node 详情', exact: true })).toContainText('73')
@@ -254,7 +254,7 @@ for (const kind of ['maps', 'bots'] as const) {
 
 async function openScheduler(page: Page) {
   await page.goto(server!.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
 }
 
 // S1/S2/P34: malicious data travels through real preview, edit, rejected save,

@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { startServer, writeSuite } from '../support/support'
+import { clickMainTab } from '../support/ui'
 
 async function showFile(page: Page, name: string) {
   const browser = page.getByRole('group', { name: '配置浏览' })
@@ -88,7 +89,7 @@ for (const mode of ['normal', 'config-only']) {
       await page.setViewportSize({ width: 1280, height: 1000 })
       const goto = () => page.goto(server.baseURL)
       if (!configOnly) await goto()
-      await readConfig(configOnly ? goto : () => config.click(), 'initial')
+      await readConfig(configOnly ? goto : () => clickMainTab(page, 'config'), 'initial')
       const browser = page.getByRole('group', { name: '配置浏览' })
       const filter = page.getByRole('region', { name: '配置诊断' }).getByRole('button', { name: '仅看异常' })
       const search = browser.getByRole('searchbox', { name: '搜索配置键' })
@@ -164,7 +165,7 @@ api_token = 'PRIVATE-LOCAL'
     await page.setViewportSize({ width: 1280, height: 1000 })
     await page.goto(server.baseURL)
     const response = page.waitForResponse(result => new URL(result.url()).pathname === '/api/config/source')
-    await page.getByRole('tab', { name: 'config', exact: true }).click()
+    await clickMainTab(page, 'config')
     expect(await (await response).text()).not.toMatch(/PRIVATE-|edited-on-disk|new-name/)
     const sources = page.getByRole('group', { name: '声明来源' })
     const row = (key: string) => sources.getByRole('group', { name: `features.${key}`, exact: true })
@@ -249,7 +250,7 @@ test('first launch stays in Config until Node is repaired, then starts with unse
     expect(requests.slice(2)).toEqual(['GET /api/config/mode', 'GET /api/config/source'])
     await server.restart()
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'config', exact: true }).click()
+    await clickMainTab(page, 'config')
     await expect(page.getByText('仅配置模式', { exact: true })).toHaveCount(0)
     const pending = page.getByRole('group', { name: '待填项' })
     await expect(pending.getByText('features.translate.root', { exact: true })).toBeVisible()
@@ -314,7 +315,7 @@ test('a failed mode request leaves navigation and business feeds offline', async
   }
 })
 
-test('Config follows Trigger and displays original per-file configuration read-only', async ({ page }, testInfo) => {
+test('Config follows Service and displays original per-file configuration read-only', async ({ page }, testInfo) => {
   const server = await startServer({ separateCwd: true })
   try {
     const longNote = 'configpathsegment'.repeat(18) + 'end'
@@ -334,7 +335,7 @@ test('Config follows Trigger and displays original per-file configuration read-o
     fs.writeFileSync(server.localConfigPath, changedLocal)
 
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'trigger', exact: true }).click()
+    await clickMainTab(page, 'service')
     const configResponse = page.waitForResponse(response =>
       new URL(response.url()).pathname === '/api/config/source' && response.request().method() === 'GET')
     await page.keyboard.press('ArrowRight')

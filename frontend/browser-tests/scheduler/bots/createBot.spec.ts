@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { startServer, type E2EServer } from '../../support/support'
-import { jsonPost, switchToTaskList } from '../../support/ui'
+import { clickMainTab, jsonPost, switchToTaskList } from '../../support/ui'
 import { installCreateBot, mapFile, release } from './createBot'
 
 async function openTaskList(page: Page, server: E2EServer) {
@@ -78,7 +78,7 @@ test('Map 预览打开后创建 Bot 的定义损坏，点击无关联 Bot 显示
     const source = 'create-task-v2.json'
     fs.copyFileSync(path.join(release, 'workflow-maps', source), path.join(maps, source))
     await page.goto(server.baseURL)
-    await page.getByTestId('tab-scheduler').click()
+    await clickMainTab(page, 'scheduler')
     await page.getByRole('button', { name: '创建task-V2', exact: true }).click()
     const action = page.getByRole('region', { name: 'Map 预览', exact: true }).getByRole('button', { name: '无关联 Bot', exact: true })
     await expect(action).toBeEnabled()

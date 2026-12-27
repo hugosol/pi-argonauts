@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { fixtureAgentConnection, fixtureAgentId, postAsAgent, startLoopbackHttpServer, startServer, testWorkflowModule, writeSuite } from '../../support/support'
-import { selectAgentOption } from '../../support/ui'
+import { clickMainTab, selectAgentOption } from '../../support/ui'
 import { historySnapshot } from '../../support/history'
 
 // Controlled Herdr proves launch and report protocol, not installed Pi/OMP or Suite execution.
@@ -86,6 +86,7 @@ for (const [harness, source] of dispatches) test(`native chief delegates ${harne
     } })
     expect(chiefReply.ok(), await chiefReply.text()).toBe(true)
     await page.goto(server.baseURL)
+    await clickMainTab(page, 'console')
     await page.getByRole('button', { name: 'chief bot', exact: true }).click()
     const chiefTask = (await chiefReply.json()).tasks.find((item: { name: string }) => item.name === 'Direct Task chief')
     await selectAgentOption(page.getByTestId('task'), chiefTask.id)

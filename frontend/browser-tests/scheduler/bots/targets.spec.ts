@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer, type E2EServer } from '../../support/support'
-import { showMapDirectory } from '../../support/ui'
+import { clickMainTab, showMapDirectory } from '../../support/ui'
 
 // S1/S2 P37 and node manager shape: form writes node-local manager only;
 // cancelling or refusing Map deletion leaves both definitions byte-preserved.
@@ -19,7 +19,7 @@ test('Map node manager is editable and referenced Map deletion is refused withou
   fs.writeFileSync(path.join(bots, 'nested.json'), capability)
   fs.writeFileSync(path.join(maps, 'parent.json'), JSON.stringify({ title: 'Parent', description: '', variables: [], nodes: { call: { title: 'Call child', bot_id: 'nested', input_message: 'literal input', dock: 'node-dock', blocked_by: [] } } }))
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: 'Parent', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: 'Call child call', exact: true }).click()
   await page.getByRole('button', { name: '修改 node', exact: true }).click()
@@ -64,7 +64,7 @@ test('P01 task and Map targets save through forms and reload without dual-bindin
   fs.mkdirSync(maps, { recursive: true })
   fs.writeFileSync(path.join(maps, 'literal-child.json'), JSON.stringify({ title: 'Literal child', description: '', variables: [], nodes: {} }))
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-bot').click()
+  await clickMainTab(page, 'bot')
   await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
   await page.getByLabel('Bot ID', { exact: true }).fill('literal-capability')
   await page.getByLabel('Bot 内容 JSON', { exact: true }).fill(JSON.stringify({ name: 'Literal capability', visible: false, when: '', description: '', input_rule: '', output_rule: '' }))

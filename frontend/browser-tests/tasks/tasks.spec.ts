@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
 import { startServer, writeSuite, type TaskView, type E2EServer } from '../support/support'
-import { expectNoHorizontalOverflow, jsonPost, saveTask, selectAgentOption, switchToTaskList } from '../support/ui'
+import { clickMainTab, expectNoHorizontalOverflow, jsonPost, saveTask, selectAgentOption, switchToTaskList } from '../support/ui'
 
 /** 只取 Task 字段，忽略后端生成的标识。 */
 function fieldsOf(task: TaskView) {
@@ -329,7 +329,7 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
   // 既有 tab 仍可操作。
   await page.getByTestId('tab-files').click()
   await expect(page.getByTestId('panel-files')).toBeVisible()
-  await page.getByTestId('tab-service').click()
+  await clickMainTab(page, 'service')
   await expect(page.getByRole('button', { name: '新增服务', exact: true })).toBeEnabled()
   await page.getByTestId('tab-tasks').click()
   await expect(page.getByTestId('task-empty')).toBeVisible()

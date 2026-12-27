@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { configureScheduler, startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 
 declare global {
   interface Window { schedulerEffects?: number[] }
@@ -34,7 +35,7 @@ function assertNoExecution(marker: string) {
 
 async function openScheduler(page: Page) {
   await page.goto(server!.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
 }
 
 // Approved seams: S1 delivered browser and its actual S2 HTTP routes, with real

@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -10,7 +11,7 @@ test.afterEach(async () => { await server?.cleanup(); server = null })
 test('P1 bot tab opens an empty list in the same page', async ({ page, context }) => {
   server = await startServer({ separateCwd: true })
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   const originalURL = page.url()
   const openedPages: unknown[] = []
   context.on('page', (opened) => openedPages.push(opened))
@@ -49,7 +50,7 @@ test('Bot target sections count included and excluded groups and remember filter
     fs.utimesSync(file, modified, modified)
   }
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-bot').click()
+  await clickMainTab(page, 'bot')
   const list = page.getByRole('region', { name: '共享 Bot 列表', exact: true })
   const headings = list.locator('summary')
   const names = list.getByRole('listitem').getByRole('button')
@@ -151,7 +152,7 @@ test('bot list sorts by descending mtime, breaks ties by filename, and reorders 
     fs.utimesSync(filename, modified, modified)
   }
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-bot').click()
+  await clickMainTab(page, 'bot')
   const buttons = page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('listitem').getByRole('button')
   await expect(buttons).toHaveCount(3)
   for (const [index, name] of ['最新文件 · middle', '第一个同时间文件 · zulu', '第二个同时间文件 · alpha'].entries()) {
@@ -202,7 +203,7 @@ test('P5 P35 selected preview diagnoses missing and damaged files then recovers 
     return catalog
   }
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByTestId('tab-bot').click()
   await page.getByRole('button', { name: '人工核对能力 · catalog-life', exact: true }).click()
   const preview = page.getByRole('region', { name: 'Bot 预览', exact: true })

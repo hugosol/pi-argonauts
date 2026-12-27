@@ -3,6 +3,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { expect, test, type Page } from '@playwright/test'
 import { startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -19,7 +20,7 @@ async function prepare() {
 }
 async function open(page: Page) {
   await page.goto(server!.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByTestId('tab-bot').click()
   await page.getByRole('button', { name: '共享审计 · shared', exact: true }).click()
 }
@@ -209,7 +210,7 @@ test('deleting an unused bot still permits a later node with that missing bot re
     expect(Object.keys(actual.nodes)).toEqual(['allowedMissing'])
   }
   await page.goto(server!.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.locator('[data-map-file="later.json"]').click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '审计任务 allowedMissing', exact: true }).click()
   await expect(page.getByRole('region', { name: 'node 详情', exact: true }).getByRole('alert')).toContainText('缺失共享 Bot：shared')

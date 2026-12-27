@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test'
 import type { Locator, Page, TestInfo } from '@playwright/test'
 import { startServer } from '../../support/support'
 import type { E2EServer } from '../../support/support'
-import { expectDialogInsideViewport, expectNoHorizontalOverflow, swipe } from '../../support/ui'
+import { clickMainTab, expectDialogInsideViewport, expectNoHorizontalOverflow, swipe } from '../../support/ui'
 
 const AGENTS = '/api/agents/console'
 const agentId = 'f47ac10b-58cc-4372-a567-0e02b2c3d479'
@@ -77,7 +77,7 @@ async function openWorkspace(page: Page, server: E2EServer, initial: object, ear
       body: JSON.stringify({ agentId, runId, conversationId: body.conversationId }) })
   })
   await page.goto(server.baseURL)
-  await page.getByRole('tab', { name: 'console', exact: true }).click()
+  await clickMainTab(page, 'console')
   const tree = page.getByRole('region', { name: '会话树' })
   const toggle = page.getByRole('button', { name: '会话树', exact: true })
   const dialog = page.getByRole('dialog', { name: '编排详情' })
@@ -588,7 +588,7 @@ test('console:desktop resizes independent reading panes and restores width after
     await expect(separator).toBeHidden()
     await expect(draft).toHaveValue('调整宽度前的草稿')
     await page.reload()
-    await page.getByRole('tab', { name: 'console', exact: true }).click()
+    await clickMainTab(page, 'console')
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
     await expect(tree).toBeVisible()
     await expect(execution).toBeHidden()

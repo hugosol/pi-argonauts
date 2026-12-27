@@ -58,6 +58,7 @@ describe('断线降级与重连', () => {
     const user = await showSessions(feed)
 
     // 先切到 Service 再断线：降级只属于会话列表，这里不呈现。
+    await user.click(screen.getByRole('button', { name: '展开更多入口' }))
     await user.click(screen.getByTestId('tab-service'))
     await push(sessions, 'interrupted')
     const banner = screen.getByTestId('connection-banner')

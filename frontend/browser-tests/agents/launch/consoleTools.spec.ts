@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
-import { jsonPost, selectAgentOption } from '../../support/ui'
+import { clickMainTab, jsonPost, selectAgentOption } from '../../support/ui'
 
 const AGENTS = '/api/agents/console'
 const FIXTURE_KEY = 'owned-browser-tools-key'
@@ -93,7 +93,7 @@ test('console:tools displays compact real tool calls with expandable parameters 
       })
       const { tasks } = await server.getTasks()
       await page.goto(server.baseURL)
-      await page.getByRole('tab', { name: 'console', exact: true }).click()
+      await clickMainTab(page, 'console')
       await page.getByRole('button', { name: '发起 Agent' }).click()
       const dialog = page.getByTestId('agent-launch-dialog')
       await selectAgentOption(dialog.getByTestId('task'), tasks.find(task => task.name === 'Owned tools')!.id)

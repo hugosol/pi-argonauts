@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -25,7 +26,7 @@ test('P22 missing blocked_by identifies the Map file, node and required field', 
   expect(problem.message).toContain('nodes.work')
   expect(problem.message).toContain('missing field `blocked_by`')
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: 'missing-blocked-by.json', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('nodes.work')
   await expect(page.getByRole('group', { name: 'Map 依赖图', exact: true })).toHaveCount(0)
@@ -95,7 +96,7 @@ test('P22 Map and node required fields, types, unknown keys and versions are str
   )
   for (const item of cases) fs.writeFileSync(path.join(maps, `${item.name}.json`), JSON.stringify(item.value))
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   for (const item of cases) {
     const response = await page.request.get(`${server.baseURL}/api/scheduler/maps/${item.name}.json`)
     expect(response.status(), item.name).toBe(500)
@@ -124,7 +125,7 @@ test('P23 missing, self and cyclic dependencies stay accessible and match the ex
   ]
   for (const item of cases) fs.writeFileSync(path.join(maps, item.name), JSON.stringify({ title: item.name, description: '', variables: [], nodes: item.nodes }))
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   for (const item of cases) {
     const url = server.baseURL + '/api/scheduler/maps/' + item.name
     const source = fs.readFileSync(path.join(maps, item.name), 'utf8')
@@ -166,7 +167,7 @@ test('P22 empty Map and empty node text remain legal without external bindings',
   ])
   for (const [name, bytes] of originals) fs.writeFileSync(path.join(maps, name), bytes)
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   for (const [name, bytes] of originals) {
     const response = await page.request.get(`${server.baseURL}/api/scheduler/maps/${name}`)
     expect(response.status(), name).toBe(200)
@@ -219,7 +220,7 @@ for (const failure of ['json', 'trailing-json', 'structure', 'binding', 'file-lo
     for (const [name, bytes] of Object.entries(originals)) fs.writeFileSync(path.join(maps, name), bytes)
     const callsBefore = server.herdrCalls(), tabsBefore = server.herdrTabs()
     await page.goto(server.baseURL)
-    await page.getByTestId('tab-scheduler').click()
+    await clickMainTab(page, 'scheduler')
     const list = page.getByTestId('scheduler-map-list')
     await expect.poll(async () => (await list.getByRole('listitem').allTextContents()).sort()).toEqual(['Healthy A', 'Healthy C', failure === 'file-load' ? 'Healthy A' : 'b.json'].sort())
     await list.locator('[data-map-file="a.json"]').click()

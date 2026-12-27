@@ -1,12 +1,15 @@
 
+import fs from 'node:fs'
+import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer, type E2EServer } from '../support/support'
-import { swipe } from '../support/ui'
+import { jsonPost, swipe, switchToTaskList } from '../support/ui'
 
 const menuLabel = /^(展开|收起)导航$/
-const workTabs = ['task', 'dock', 'scheduler', 'console', 'service']
-const configTabs = ['agent', 'suite', 'bot', 'trigger', 'config']
-const allTabs = [...workTabs, ...configTabs]
+const workTabs = ['task', 'dock', 'agent', 'suite']
+const workflowTabs = ['scheduler', 'console', 'bot', 'trigger']
+const systemTabs = ['service', 'config']
+const allTabs = [...workTabs, ...workflowTabs, ...systemTabs]
 
 test('keyboard navigation keeps focus and selection together across Service and the other tabs', async ({ page, context }) => {
   server = await startServer({ safeShutdown: true })
@@ -15,13 +18,17 @@ test('keyboard navigation keeps focus and selection together across Service and 
   const navigation = page.getByRole('tablist', { name: 'Pi-Argonauts 主界面分区' })
   const selectedTab = navigation.getByRole('tab', { selected: true })
   const chief = page.getByRole('button', { name: 'chief bot', exact: true })
-  await expect(chief).toBeVisible()
+  await expect(chief).toBeHidden()
   await expect(page.getByRole('button', { name: menuLabel })).toHaveCount(0)
   await page.keyboard.press('Tab')
-  await expect(chief).toBeFocused()
-  await page.keyboard.press('Tab')
   await expect(selectedTab).toBeFocused()
+  await page.keyboard.press('End')
+  await expect(selectedTab).toHaveText('suite')
+  const position = await selectedTab.boundingBox()
   await page.keyboard.press('Tab')
+  await expect(page.getByRole('button', { name: '展开更多入口' })).toBeFocused()
+  await page.keyboard.press('Space')
+  expect(await selectedTab.boundingBox()).toEqual(position)
   await page.keyboard.press('Tab')
   await page.keyboard.press('Space')
   await expect(selectedTab).toHaveText('scheduler')
@@ -29,6 +36,7 @@ test('keyboard navigation keeps focus and selection together across Service and 
   for (const label of allTabs) {
     await expect(selectedTab).toHaveText(label)
     await expect(selectedTab).toBeFocused()
+    if (label === 'console') await expect(chief).toBeVisible()
     if (label === 'service') {
       await expect(page.getByRole('tabpanel', { name: 'service', exact: true })).toBeVisible()
       await expect(page.getByRole('button', { name: '新增服务', exact: true })).toBeEnabled()
@@ -150,22 +158,36 @@ test.describe('mobile navigation interruption', () => {
     await navigation.getByRole('tab', { name: 'dock', exact: true }).tap()
     await expect(page.getByTestId('panel-files')).toBeVisible()
     await swipe(navigation, { x: -165 })
-    await expect(navigation.getByRole('tab')).toHaveText(configTabs)
-    await expect(selected).toHaveText('agent')
-    await expect(navigation.getByRole('tab', { name: 'config', exact: true })).toBeInViewport({ ratio: 1 })
-    await navigation.getByRole('tab', { name: 'suite', exact: true }).tap()
-    await expect(selected).toHaveText('suite')
+    await expect(navigation.getByRole('tab')).toHaveText(workflowTabs)
+    await expect(selected).toHaveText('scheduler')
+    const consoleTab = navigation.getByRole('tab', { name: 'console', exact: true })
+    await expect(consoleTab).toBeInViewport({ ratio: 1 })
+    await consoleTab.tap()
+    await expect(selected).toHaveText('console')
     await swipe(navigation, { x: 165 })
     await expect(selected).toHaveText('dock')
+    await swipe(navigation, { x: 165 })
+    await expect(selected).toHaveText('dock')
+    await swipe(navigation, { x: -165 })
+    await expect(selected).toHaveText('console')
+    await swipe(navigation, { x: -165 })
+    await expect(navigation.getByRole('tab')).toHaveText(systemTabs)
+    await expect(navigation.getByRole('img', { name: '导航第 3 组，共 3 组' })).toBeVisible()
     const service = navigation.getByRole('tab', { name: 'service', exact: true })
+    const config = navigation.getByRole('tab', { name: 'config', exact: true })
+    await expect(config).toBeInViewport({ ratio: 1 })
+    await config.tap()
+    await expect(selected).toHaveText('config')
     await expect(service).toBeInViewport({ ratio: 1 })
     await service.tap()
     await expect(page.getByTestId('panel-service')).toBeVisible()
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
     await expect(selected).toHaveText('service')
     await swipe(navigation, { x: -165 })
-    await expect(selected).toHaveText('suite')
+    await expect(selected).toHaveText('service')
     await swipe(navigation, { x: 165 })
+    await expect(selected).toHaveText('console')
+    await swipe(navigation, { x: -165 })
     await expect(selected).toHaveText('service')
     await expect(page.getByRole('button', { name: '新增服务', exact: true })).toBeInViewport()
     await page.getByRole('button', { name: '更多操作', exact: true }).tap()
@@ -215,7 +237,7 @@ test.describe('mobile navigation interruption', () => {
     await expect(home).toBeFocused()
     await page.setViewportSize({ width: 901, height: 800 })
     await expect(page.getByRole('button', { name: menuLabel })).toHaveCount(0)
-    await expect(tabs).toHaveText(allTabs)
+    await expect(tabs).toHaveText(workTabs)
     await expect(page.getByRole('main')).toBeVisible()
     const sidebar = (await navigation.boundingBox())!
     expect(sidebar.x + sidebar.width).toBeLessThanOrEqual((await main.boundingBox())!.x)
@@ -227,6 +249,52 @@ test.describe('mobile navigation interruption', () => {
   })
 })
 
+test('linked Bot reveals all groups without replacing the desktop preference', async ({ page }) => {
+  server = await startServer({ separateCwd: true, herdr: {} })
+  await jsonPost(server.baseURL, '/api/tasks', {
+    name: 'Review', taskType: 'normal', harness: 'pi', model: 'default', thinking: 'default', skill: null, prompt: '',
+  })
+  const task = (await server.getTasks()).tasks.find(item => item.name === 'Review')!
+  const bots = path.join(server.cwd, 'meta-data/bots')
+  fs.mkdirSync(bots, { recursive: true })
+  fs.writeFileSync(path.join(bots, 'review.json'), JSON.stringify({
+    id: 'review', name: 'Review bot', task_id: task.id, visible: true, when: '', description: '', input_rule: '', output_rule: '',
+  }))
+  await page.goto(server.baseURL)
+  const tabs = page.getByRole('navigation', { name: '主导航' }).getByRole('tab')
+  await switchToTaskList(page)
+  for (const expanded of [false, true]) {
+    if (expanded) await page.getByRole('button', { name: '展开更多入口' }).click()
+    await page.getByRole('button', { name: '打开 Bot：Review bot' }).click()
+    await expect(page.getByTestId('tab-bot')).toHaveAttribute('aria-selected', 'true')
+    await expect(tabs).toHaveText(allTabs)
+    await expect(page.getByRole('button', { name: '收起更多入口' })).toHaveCount(0)
+    await page.getByTestId('tab-config').click()
+    await expect(tabs).toHaveText(allTabs)
+    await page.getByTestId('tab-files').click()
+    await expect(tabs).toHaveText(expanded ? allTabs : workTabs)
+    await page.getByTestId('tab-tasks').click()
+  }
+})
+
+test('Agent remembers explicit view changes but not a history link', async ({ page }) => {
+  server = await startServer()
+  await page.goto(server.baseURL)
+  const agent = page.getByTestId('tab-agent')
+  const current = page.getByRole('button', { name: '查看当前会话' })
+  const history = page.getByRole('button', { name: '查看 Agent 历史' })
+  await agent.click()
+  await history.click()
+  await page.reload()
+  await agent.click()
+  await current.click()
+  await page.goto(new URL('#agent/history/alpha', server.baseURL).href)
+  await expect(current).toBeVisible()
+  await page.goto(server.baseURL)
+  await agent.click()
+  await expect(history).toBeVisible()
+})
+
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 
@@ -236,6 +304,9 @@ test('the full product name fits beside the header controls on desktop and mobil
   await expect(page).toHaveTitle('Pi-Argonauts')
   const brand = page.locator('.layout-brand > span[aria-hidden="true"]')
   await expect(brand).toHaveText('Pi-Argonauts')
+  await expect(page.getByRole('button', { name: 'chief bot' })).toBeHidden()
+  await page.getByRole('button', { name: '展开更多入口' }).click()
+  await page.getByTestId('tab-console').click()
   for (const width of [1280, 431, 390, 360, 320]) {
     await page.setViewportSize({ width, height: 800 })
     await expect(brand).toBeInViewport({ ratio: 1 })
@@ -250,8 +321,9 @@ test('P1: desktop ignores a compact link and reload returns to Task with all tab
   const navigation = page.getByRole('navigation', { name: '主导航' })
   const selected = navigation.getByRole('tab', { selected: true })
   await expect(selected).toHaveText('task')
-  await expect(navigation.getByRole('tab')).toHaveText(allTabs)
+  await expect(navigation.getByRole('tab')).toHaveText(workTabs)
   await expect(page.getByRole('button', { name: menuLabel })).toHaveCount(0)
+  await page.getByRole('button', { name: '展开更多入口' }).click()
   await navigation.getByRole('tab', { name: 'scheduler', exact: true }).click()
   await expect(page.getByTestId('panel-scheduler')).toBeVisible()
   await expect(page).toHaveURL(shared.href)

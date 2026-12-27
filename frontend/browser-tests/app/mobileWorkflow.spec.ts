@@ -8,6 +8,7 @@ import type { Locator, Page } from '@playwright/test'
 import { registerAgent, startServer, type E2EServer, type TaskView } from '../support/support'
 import {
   activate,
+  clickMainTab,
   expectDialogInsideViewport,
   expectDraftAfterDoubleEscape,
   expectNoHorizontalOverflow,
@@ -269,6 +270,7 @@ for (const profile of PROFILES) {
         return appearance
       }
 
+      await clickMainTab(page, 'console', profile.hasTouch)
       const standard = await checkEntry(page.getByRole('button', { name: 'chief bot', exact: true }), true)
       await selectTab(page, 'tab-agent', profile.hasTouch)
       await page.getByRole('button', { name: '查看 Agent 历史' }).click()

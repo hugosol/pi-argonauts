@@ -82,7 +82,6 @@ for (const width of [1280, 390]) {
     expect(await readMemo()).toBe(memo)
     await page.reload()
     await clickMainTab(page, 'agent')
-    await page.getByRole('button', { name: '查看 Agent 历史' }).click()
     await expect(row.locator('.history-memo__text')).toHaveText(memo)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 
@@ -100,9 +99,10 @@ for (const width of [1280, 390]) {
       await shared.getByRole('button', { name: '保存', exact: true }).click()
       await expect(shared.getByRole('textbox')).toHaveCount(0)
       expect(await readMemo()).toBe('')
+      const sameOrigin = new URL(page.url()).origin === server.baseURL
       await page.goto(server.baseURL)
       await clickMainTab(page, 'agent')
-      await page.getByRole('button', { name: '查看 Agent 历史' }).click()
+      if (!sameOrigin) await page.getByRole('button', { name: '查看 Agent 历史' }).click()
       await row.getByRole('button', { name: '编辑备注' }).click()
       await expect(editor).toHaveValue('')
     } finally { await device.close() }

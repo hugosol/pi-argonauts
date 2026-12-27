@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer } from '../support/support'
+import { clickMainTab } from '../support/ui'
 
 test('Service preserves CMD timeout on start and stop and reports real batch errors', async ({ page }) => {
   const server = await startServer({ safeShutdown: true })
@@ -16,7 +17,7 @@ test('Service preserves CMD timeout on start and stop and reports real batch err
     } })
     expect(created.ok()).toBe(true)
     await page.goto(server.baseURL)
-    await page.getByTestId('tab-service').click()
+    await clickMainTab(page, 'service')
     const card = page.getByRole('article', { name: 'Batch' })
     page.on('dialog', dialog => void dialog.accept())
     for (const label of ['启动', '停止']) {
@@ -41,7 +42,7 @@ test('Service saves proxy opt-in across desktop and mobile and reports a missing
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
   try {
     await page.goto(server.baseURL)
-    await page.getByTestId('tab-service').click()
+    await clickMainTab(page, 'service')
     await page.getByRole('button', { name: '新增服务' }).click()
     const form = page.getByRole('dialog', { name: '新增服务' })
     await form.getByLabel('服务名称').fill('Proxy preview')
@@ -91,7 +92,7 @@ test('Service shares owned descendants across desktop and mobile without exposin
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
   try {
     await page.goto(server.baseURL)
-    await page.getByTestId('tab-service').click()
+    await clickMainTab(page, 'service')
     await page.getByRole('button', { name: '新增服务' }).click()
     const form = page.getByRole('dialog', { name: '新增服务' })
     await form.getByLabel('服务名称').fill('Local preview')

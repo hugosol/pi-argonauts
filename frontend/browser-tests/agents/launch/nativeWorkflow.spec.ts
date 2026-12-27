@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer, testWorkflowModule } from '../../support/support'
 import { registerMapWorker } from './nativeMapWorker'
-import { selectAgentOption } from '../../support/ui'
+import { clickMainTab, selectAgentOption } from '../../support/ui'
 
 const agentsPath = '/api/agents/console'
 
@@ -93,6 +93,7 @@ test('native candidate approval survives page and execution reopen without a sec
     } })
     expect(taskReply.ok(), await taskReply.text()).toBe(true)
     await page.goto(relay.baseURL)
+    await clickMainTab(page, 'console')
     await page.getByRole('button', { name: 'chief bot', exact: true }).click()
     const chiefTask = (await taskReply.json()).tasks.find((item: { name: string }) => item.name === 'Native chief')
     await selectAgentOption(page.getByTestId('task'), chiefTask.id)

@@ -695,6 +695,7 @@ describe('Task tab：读取与展示', () => {
     expect(row.textContent).toContain('第二行：保留 "引号" 与反斜杠 \\')
 
     // 既有 tab 仍可操作。
+    await user.click(screen.getByRole('button', { name: '展开更多入口' }))
     await user.click(screen.getByTestId('tab-service'))
     expect(screen.getByTestId('panel-service')).toBeVisible()
     expect(screen.getByRole('button', { name: '新增服务' })).toBeEnabled()

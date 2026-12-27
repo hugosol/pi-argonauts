@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer, testWorkflowModule } from '../support/support'
+import { clickMainTab } from '../support/ui'
 
 // Real CLI, SQLite, native workflow and provider transport; no user credentials.
 test('pi-durable Trigger starts a silent Agent, a chief and a Map manager without replacing the occupied chief @time-contract', async ({ page }, info) => {
@@ -63,7 +64,7 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
       id, name: id, when: '', description: '', input_rule: '', output_rule: '', ...target,
     }))
     await page.goto(server.baseURL)
-    await page.getByTestId('tab-bot').click()
+    await clickMainTab(page, 'bot')
     await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
     await page.getByLabel('Bot ID', { exact: true }).fill('trigger-chief')
     await page.getByLabel('Bot 内容 JSON', { exact: true }).fill(JSON.stringify({
@@ -196,7 +197,7 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
     expect((await agents()).map(agent => agent.agentId).sort()).toEqual(initialAgents.map(agent => agent.agentId).sort())
     expect(server.herdrCalls()).toEqual([])
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'console', exact: true }).click()
+    await clickMainTab(page, 'console')
     for (const { name } of [chief, manager]) {
       await page.getByRole('tab', { name, exact: true }).click()
       const panel = page.getByRole('tabpanel', { name, exact: true })
