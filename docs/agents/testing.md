@@ -137,7 +137,7 @@ python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-paired-task-launch
 
 - 专项保留 frozen 依赖、页面和安全后端构建以及各仓独立原始日志。Toolkit 全量与受影响 lifecycle/connect-argo docks 只接本轮 `safe_shutdown_shell.exe`；`HARNESS_ACCEPTANCE_EVIDENCE_DIR` 将安装版本证据留在本轮目录。生产后端仅接自有实例上的产品 HTTP／页面，不触发系统关机。
 - 默认名 `bot-playground`、另一个名字、Dock 名称对应“当前”、旧配置省略 backend、仅切换 backend、core-local 地址碰撞却属于另一个实例分别取证。独立观察真实 Tab／Pane、core ID 与终端标签、实际 agent 进程和 cwd、模型/thinking、Suite 及固定扩展运行、统一发起名称、Skill 展开和原生文件，再与公开状态核对。
-- 公开 framework 订阅和真实启动钩子记录 OMP composer 闸门与 Pi 初始化。原生确认在 framework ready 且宿主启动命令返回后打开；只延迟转发生产 ready 上报来确定提交时序，不更换 editor/handler，不改原生状态或强制输入。TUI 的 Pi 确认使用与生产工具相同的等待通报（`herdr:blocked`），由已安装官方扩展处理；确认可见且 `herdr agent get` 在目标 Pane 上报告 `blocked` 后才放行 ready。任意第三方裸 Pi 确认不一定会上报：Herdr 0.9.5 在官方扩展接管状态时会跳过屏幕检测，未识别的确认不受 `agent prompt` 的原生 blocked 防护；该场景不能冒充可识别的发送前拒绝。App 保留不借助 TUI 状态扩展的原生路径。保留实际拒绝进程的完成时间和同一目标下一次调用时间；仅显式 Escape 关闭自有确认。六次提交尝试均被拒绝、关闭／换原生目标、原页面刷新分别核查外部提交次数与原生记录。必要的断线、部分写入、超时及模糊回执由命名控制边界覆盖；`started:false` 另用真实发送后的受控回执，分别保留原始 core 响应与业务历史，不以没有即时历史推断未提交。
+- 公开 framework 订阅和真实启动钩子记录 OMP composer 闸门与 Pi 初始化。原生确认在 framework ready 且宿主启动命令返回后打开；只延迟转发生产 ready 上报来确定提交时序，不更换 editor/handler，不改原生状态或强制输入。TUI 的 Pi 确认使用与生产工具相同的等待通报（`herdr:blocked`），由已安装官方扩展处理；确认可见且 `herdr agent get` 在目标 Pane 上报告 `blocked` 后才放行 ready。任意第三方裸 Pi 确认不一定会上报：Herdr 0.9.5 在官方扩展接管状态时会跳过屏幕检测，未识别的确认不受 `agent prompt` 的原生 blocked 防护；该场景不能冒充可识别的发送前拒绝。App 保留不借助 TUI 状态扩展的原生路径。保留实际拒绝进程的完成时间和同一目标下一次调用时间；仅显式 Escape 关闭自有确认。只对确认未写入的临时故障重试，核对 500 毫秒间隔和发起共用的 30 秒时限。分别核对关闭或更换原生目标、原页面刷新、手动重新投递时的外部提交次数与原生记录。必要的断线、部分写入、超时及模糊回执由命名控制边界覆盖；`started:false` 另用真实发送后的受控回执，分别保留原始 core 响应与业务历史，不以没有即时历史推断未提交。
 - `--native-only` 使用已经构建的同一 worktree 产物；`--checks-only` 仅跑独立回归；用 `--combinations pi-app --cases app-modal-release` 选择诊断格。所有子集均保留缺格、非零退出，不能替代整票。`summary.json` 区分失败和未验证；每格另有原生记录、HTTP、运行日志、可取得的页面截图和所属进程退出证据。保留独占状态根供复核；确认对应进程实际退出后才可删除，不用目录可删除或旧实验代替退出或当前验证证据。
 
 ### 同一历史 Agent 的双端恢复（S1／S3）
@@ -274,7 +274,7 @@ python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-trigger-native `
 
 沿用 [H1](#启动-trigger-发起独立-task-agenth1) 的四种组合和隔离要求。每轮使用独立的 Task、Bot、Dock 和带标记的输入文件，由真实后端从定义自主发起。先用实际 `session_start`、PID、cwd、会话文件及 Pane 或 Terminal 归属证明 Agent 已启动。App 另核对 `herdr-app ls` 和 `hc get <终端地址> --json` 中的 Space、终端和 core，不能仅凭 `tab.new` 回执。
 
-- ready 与接入故障分两轮。用仅转发本格真实 connect-argo 上报的门闩，分别阻断 `launch_ready`（允许先登记）和登记（保留实际 ready 报告）。让 Agent 正常退出或等待原有超时，不伪造上报、不代写接入。
+- ready 与接入故障分两轮。用仅转发本格真实 connect-argo 上报的门闩，分别阻断携带就绪状态的上报和首次完整上报。就绪故障须在收到未就绪的首次登记后触发。让 Agent 正常退出或等待原有超时，不伪造上报、不代写接入。
 - 初始输入故障单独一轮。透明转发首次实际提交，保留原响应，只在返回产品前丢失回执。以原生 user 消息证明已提交一次，公开发起状态仍为投递未确认。
 - 后续业务故障另起一轮。正常提交初始指示，令本机机械 provider 对本轮真实业务请求返回明确错误。取原生请求、错误和历史。发起成功不代表业务成功。
 
@@ -290,7 +290,7 @@ python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-trigger-native `
 
 使用独占绝对 `CARGO_TARGET_DIR` 构建打包页面和安全关机壳。运行 `cargo test --manifest-path backend/Cargo.toml --test agent_launch --test agent_launch_detached --test tasks`，核对受控 TUI 与 App 的启动、登记、环境和历史选项。经 `/api/sessions/events` 上报身份和就绪；以接收端实际请求判定内容、目标及次数，不把终端记录或工作状态当作接收回执。
 
-运行 `npm --prefix frontend test -- -t AH07` 和 `npm --prefix frontend run test:browser:build -- --grep AH07 --workers=1`。对照同一 Task 的两种发起模式、结构化 Skill 和普通文本，验证拒绝及回执丢失时的发起结果、当前会话提示与刷新后不重发。受控接收端不认证安装宿主、原生 Skill 执行或模型行为。
+运行 `npm --prefix frontend test -- -t AH07` 和 `npm --prefix frontend run test:browser:build -- --grep AH07 --workers=1`。对照同一 Task 的两种发起模式、结构化 Skill 和普通文本，验证临时拒绝后重试、确定性拒绝后停止、回执丢失后不自动重发。核对当前会话提示、原弹窗手动投递结果和刷新后不重发。受控接收端不认证安装宿主、原生 Skill 执行或模型行为。
 
 Toolkit 的 `manager-dispatch-recovery.test.ts` 和 `uncertain-effects.test.ts` 用本工作树的安全关机壳及受控 Herdr 夹具回归 Run 的身份归属：同一原生会话已归属本 Run 的管理者或另一执行时，新的节点启动保留实际启动和身份事实，但不保存重复关联，也不提交业务输入。夹具通过隔离后端接收本次启动的身份和 ready 上报；这些故障场景不代表安装宿主实际产生了重复 ID。
 

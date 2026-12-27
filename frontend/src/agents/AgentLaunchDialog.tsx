@@ -4,6 +4,8 @@ import { createPortal } from 'react-dom'
 import {
   launchAgent,
   fetchAgentLaunch,
+  resendInitialInput,
+  type ResendStatus,
   launchConsoleAgent,
   type ConsoleAgent,
   previewAgent,
@@ -61,6 +63,26 @@ function failureOutcomeText(launch: AgentLaunch): string | null {
         : '现场已存在：harness 已就绪；初始指示的投递结果未确认，可能已发送；不会自动重发。'
   }
   return '本次发起没有完成；不会自动重试。'
+}
+
+const resendMessages = {
+  pending: '正在重新投递……',
+  submitted: '重新投递：初始指示已提交。处理结果请查看终端。',
+  rejected: '重新投递：接收端已拒绝。',
+  unavailable: '重新投递：原接收端不可用。',
+  unknown: '重新投递结果未确认，可能已发送。请先检查终端，避免重复投递。',
+}
+
+function InitialInputResend({ launchId }: { launchId: string }) {
+  const [status, setStatus] = useState<ResendStatus | 'pending'>()
+  async function resend() {
+    setStatus('pending')
+    setStatus(await resendInitialInput(launchId))
+  }
+  return <div className="agent-resend">
+    <NierButton disabled={status === 'pending' || status === 'submitted'} onClick={resend}>重新投递初始指示</NierButton>
+    <span role="status">{status && resendMessages[status]}</span>
+  </div>
 }
 
 type ManualLaunch = {
@@ -291,6 +313,7 @@ export function AgentLaunchDialog({
 
   const submitting = submittedHarness !== undefined && launch === null
   const panelHarness = submittedHarness === 'pi-durable' ? undefined : submittedHarness
+  const showRetry = Boolean(launch?.progress?.retryCount || launch?.progress?.lastError)
 
   // Long failures must start at the explanation, not at the end of the diagnostic.
   useEffect(() => {
@@ -299,7 +322,7 @@ export function AgentLaunchDialog({
     const alert = panel.querySelector('[role="alert"]')
     if (alert) alert.scrollIntoView?.({ block: 'start' })
     else panel.scrollTop = panel.scrollHeight
-  }, [panelHarness, launch?.stage, requestError, observationError, loadError, previewError])
+  }, [panelHarness, launch?.stage, showRetry, requestError, observationError, loadError, previewError])
 
   useEffect(() => setNotice(null), [taskId])
 
@@ -697,6 +720,7 @@ export function AgentLaunchDialog({
                 {failureOutcome && <p>{failureOutcome}</p>}
               </div>
             )}
+            {launch?.stage === 'failed' && launch.canResend && <InitialInputResend launchId={launch.launchId} />}
           </div>
         </div>}
         {submitting && submittedHarness === 'pi-durable' && <div className="agent-stage" data-kind="pending">

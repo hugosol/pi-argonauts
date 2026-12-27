@@ -504,6 +504,7 @@ pub fn try_prepared_app(
         .route("/api/agents/preview", post(controllers::agents_controller::preview_agent))
         .route("/api/agents", post(controllers::agents_controller::launch_agent))
         .route("/api/agents/{launchId}", get(controllers::agents_controller::get_agent_launch))
+        .route("/api/agents/{launchId}/resend", post(controllers::agents_controller::resend_initial))
         // 只读浏览：整树一次读取、单目录读取、单文件读取。三者都从登记根重新核对边界。
         // 整树读取对 Git Dock 应用 Git 原生忽略规则；单目录入口保留给直接调用者。
         .route("/api/docks/tree", get(controllers::dock_browser_controller::read_dock_tree))

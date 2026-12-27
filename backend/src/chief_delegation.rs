@@ -657,7 +657,7 @@ async fn commit_owned(state: AppState, input: CommitRequest) -> Result<Outcome, 
             "目标、Task、dock、材料地址或完整输入已变化；本次未发起，请重新预览并确认。",
         ));
     }
-    let started_at = std::time::Instant::now();
+    let started_at = state.sessions.clock().now();
     fresh.preset.env.suite_args = state.tasks.prepare_environment(&fresh.facts.task, fresh.facts.cwd.as_ref()).map_err(Error::Task)?;
     let view = AgentLaunch::starting(
         input.preview_id.clone(),
@@ -676,6 +676,7 @@ async fn commit_owned(state: AppState, input: CommitRequest) -> Result<Outcome, 
         }).map_err(Error::Chief)?.map_err(Error::Storage)?;
     }
     let selection = agents::AgentLaunchSelection {
+        manual: false,
         send_initial_message: true,
         dock_id: fresh.facts.request.dock_id,
         quick_title: None,

@@ -775,9 +775,13 @@ Dock 行与 Task 行的“发起 Agent”打开同一个弹窗，Dock 与 Task �
 
 名称预览与发起请求均接受可选 `harness` 和 `suite`。省略时沿用 Task，`suite: null` 表示本次不选 Suite。发起请求还接受本次固定指示 `prompt`，省略时沿用 Task，空字符串表示本次不提交固定指示；不修改保存的 Task。手动发起可提交可选的 `quickTitle`，`expectedName` 应为替换后的完整预览名称。自动发起的 node、manager 和 chief 委派仍使用其 Task 配置，不继承其他手动 Agent 的覆盖值。
 
-手动发起、Rerun、Trigger 与委派只指定 Dock，不选择 Herdr 的展示位置。App 和 TUI 按工作目录末级名称匹配唯一容器；无法取名或确认同名容器不存在时使用 所选实现的 `config.workspace_name` 配置的唯一默认容器。目标歧义、畸形清单或查询失败不会触发兜底。实际位置请在所选宿主中查看。Pi 和 OMP 发起时均须确认原生身份、接入和输入就绪，包括“仅启动”和没有初始指示的情况。仅在需要发送时，后端才向本次会话的 connect-argo 提交一次初始指示，不操作终端。显式选择的初始 Skill 交由宿主按用户输入解析，即使它未列在模型的技能清单中。普通文本即使以斜杠开头也不作为命令执行。投递结果不代表 Skill 执行结果。`inputSubmitted: true` 只表示已发起原生调用，不表示模型已读或完成；初始化也不改变会话的在线状态或关机监听。
+手动发起、Rerun、Trigger 与委派只指定 Dock，不选择 Herdr 的展示位置。App 和 TUI 按工作目录末级名称匹配唯一容器；无法取名或确认同名容器不存在时使用 所选实现的 `config.workspace_name` 配置的唯一默认容器。目标歧义、畸形清单或查询失败不会触发兜底。实际位置请在所选宿主中查看。Pi 和 OMP 发起时均须确认原生身份、接入和输入就绪，包括“仅启动”和没有初始指示的情况。需要发送时，后端向本次会话的 connect-argo 投递初始指示，不操作终端。显式选择的初始 Skill 交由宿主按用户输入解析，即使它未列在模型的技能清单中。普通文本即使以斜杠开头也不作为命令执行。投递结果不代表 Skill 执行结果。`inputSubmitted: true` 只表示已发起原生调用，不表示模型已读或完成；初始化也不改变会话的在线状态或关机监听。
 
-排查发起耗时可在后端标准错误中按 `launchId` 查找 `event` 为 `agent_launch` 的 JSON 行。`ms` 中的各项是从本次发起开始算起的毫秒数，不能相加。`prepare`、`hostLaunch`、`nativeIdentity`、`registration`、`admission` 和 `inputReady` 分别记录准备完成、宿主返回、原生身份确认、登记、接入确认和输入就绪。`submissionStart` 到 `submission` 是提交耗时，`total` 是本次发起总耗时，不含模型作答。未观察到或跳过的事件为 `null`。可按 Harness、Suite、发起模式和结果分别比较。
+Pi 和 OMP 从准备环境到投递初始指示共用 30 秒。遇到临时上报故障、输入连接未建立或接收端明确表示尚未提交且可以重试时，系统等待 500 毫秒再试。重试不重启进程，也不延长时限。发起窗口显示当前阶段的重试次数和最近原因。超过时限后，本次结果不再改变。
+
+初始指示投递失败时，可在本次发起窗口向原会话手动重新投递。若投递结果未知，请先检查原生终端，避免重复执行。手动投递不改变原发起结果。关闭窗口或刷新页面不会补发，历史记录也不提供补发入口。
+
+排查发起耗时可在后端标准错误中按 `launchId` 查找 `event` 为 `agent_launch` 的 JSON 行。`ms` 中的各项是从本次发起开始算起的毫秒数，不能相加。`prepare`、`hostLaunch`、`nativeIdentity`、`registration`、`admission` 和 `inputReady` 分别记录准备完成、宿主返回、原生身份确认、登记、接入确认和输入就绪。`submissionStart` 到 `submission` 是提交耗时，`total` 是本次发起总耗时，不含模型作答。未观察到或跳过的事件为 `null`。`failedAt` 指出失败的步骤，`inputOutcome` 区分未提交、被拒绝和结果未知。`reportRetries` 和 `inputRetries` 分别记录上报和投递的重试次数。`lastReportError` 和 `lastInputError` 只记录已知错误类别。上报从未到达时，后端无法取得扩展侧的错误原因。
 
 发起结果中的 `harnessStartOutcome` 只表示 Harness 进程的启动结果。Agent 接入和初始指示投递分别显示。Trigger 的发起情况见[查看执行结果](#查看执行结果)。Resume 在所选历史记录旁显示启动和接入情况，不重发初始指示。
 

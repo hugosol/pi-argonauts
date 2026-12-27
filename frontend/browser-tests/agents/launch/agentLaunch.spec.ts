@@ -502,6 +502,56 @@ test('从普通目录与 Git 工作树对应的 Dock 行发起 Agent：预览名
   await expect(page.getByTestId('agent-launch-dialog')).toHaveCount(0)
 })
 
+test('AH07 手动重新投递保留原始失败，刷新不重发', async ({ page }, info) => {
+  const native = { source: 'herdr:omp', agent: 'omp', kind: 'id', value: 'manual-resend-native' }
+  const backend = server = await startServer({ safeShutdown: true, herdr: { behavior: {
+    native_session: native, reject_input: '接收端暂时无法接受输入', retryable: true,
+  } } })
+  const docks = await prepareDocks(backend.baseURL)
+  await prepareTask(backend.baseURL)
+  const sends: string[] = []
+  page.on('request', request => {
+    if (request.url().endsWith('/resend')) sends.push(`${request.method()} ${request.url()}`)
+  })
+  await page.goto(backend.baseURL)
+  const dialog = await openAgentDialog(page, docks.normal)
+  await dialog.getByTestId('agent-input').fill('检查工作目录')
+  const accepted = page.waitForResponse(r => r.status() === 202 && r.url() === backend.baseURL + '/api/agents')
+  await dialog.getByTestId('agent-launch-submit').click()
+  const { launchId } = await (await accepted).json()
+  const progress = dialog.getByLabel('发起进度')
+  await expect(progress).toContainText(/正在重试（第 [1-9]\d* 次）/)
+  await expect(progress).toContainText('接收端暂时无法接受输入')
+  await progress.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: info.outputPath('launch-retrying.png') })
+  backend.setHerdrBehavior({ native_session: native, reject_input: '原接收端已拒绝' })
+  const failure = dialog.getByTestId('agent-launch-failure')
+  await expect(failure).toContainText('原接收端已拒绝')
+  const attempts = callsOfKind('connect_input').length
+  expect(attempts).toBeGreaterThan(1)
+  expect(sends).toEqual([])
+  backend.setHerdrBehavior({ native_session: native })
+  const launchURL = `${backend.baseURL}/api/agents/${launchId}`
+  const resend = page.getByRole('button', { name: '重新投递初始指示' })
+  await dialog.getByRole('button', { name: '重新投递初始指示' }).click()
+  await expect(dialog.getByRole('status')).toContainText('重新投递：初始指示已提交')
+  await expect(failure).toContainText('原接收端已拒绝')
+  await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
+  expect(await (await page.request.get(launchURL)).json()).toMatchObject({
+    stage: 'failed', inputSubmitted: false, inputOutcome: 'rejected',
+  })
+  await page.screenshot({ path: info.outputPath('launch-resent.png') })
+  await page.reload()
+  await page.getByRole('tab', { name: 'agent', exact: true }).click()
+  await expect(page.getByTestId('session-card').filter({ hasText: native.value })).toBeVisible()
+  await expect(resend).toHaveCount(0)
+  expect(sends).toEqual([`POST ${launchURL}/resend`])
+  expect(callsOfKind('agent_start')).toHaveLength(1)
+  const inputs = callsOfKind('connect_input')
+  expect(inputs).toHaveLength(attempts + 1)
+  expect(inputs.at(-1)).toMatchObject({ sessionId: native.value, input: '检查工作目录' })
+})
+
 // AH07: for the same ready, admitted Task, only the authenticated reply
 // distinguishes a refusal from input that may already have reached the harness.
 for (const rejected of [true, false]) {

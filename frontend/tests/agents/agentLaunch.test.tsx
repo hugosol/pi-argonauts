@@ -92,8 +92,9 @@ async function openDialog(user: UserEvent, rowIndex = 1) {
 }
 
 /** 打开弹窗后发起立即进入指定的失败结果；用于检查页面侧的失败表述。 */
-function mockLaunchFailure(failed: Record<string, unknown>) {
+function mockLaunchFailure(failed: Record<string, unknown>, resend?: () => Response | Promise<Response>) {
   return mockFetch((url, method) => {
+    if (resend && url === '/api/agents/bc-1/resend' && method === 'POST') return resend()
     if (url === '/api/docks' && method === 'GET') {
       return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
     }
@@ -1110,8 +1111,12 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     const admitted = { ...registered, nativeIdentity: true, admitted: true, inputRequired: true }
     const snapshots = [
       launch('initializing', { harnessStartOutcome: 'started', progress: ready }),
-      launch('initializing', { harnessStartOutcome: 'started', progress: registered }),
-      launch('submitting', { harnessStartOutcome: 'started', progress: admitted }),
+      launch('initializing', { harnessStartOutcome: 'started', progress: {
+        ...registered, retryCount: 1, lastError: '上报超时',
+      } }),
+      launch('submitting', { harnessStartOutcome: 'started', progress: {
+        ...admitted, retryCount: 2, lastError: '接收端暂时无法接受输入',
+      } }),
       launch('succeeded', { harnessStartOutcome: 'started', progress: admitted }),
     ]
     const { calls } = mockFetch((url, method) => {
@@ -1157,13 +1162,18 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     expect(panel).toHaveTextContent('Agent 接入等待接入')
     expect(panel).toHaveTextContent('提交初始指示待提交')
     expect(await within(panel).findByText('已登记，等待确认')).toBeVisible()
+    expect(panel).toHaveTextContent('Agent 接入已登记，等待确认正在重试（第 1 次）最近失败：上报超时')
     expect(panel).not.toHaveTextContent('Agent 已接入')
     expect(await within(panel).findByText('正在提交初始指示')).toBeVisible()
+    expect(panel).toHaveTextContent('提交初始指示正在提交初始指示正在重试（第 2 次）最近失败：接收端暂时无法接受输入')
+    expect(panel).not.toHaveTextContent('上报超时')
     expect(panel).toHaveTextContent('初始化 Harness已完成原生会话身份已确认')
     expect(panel).toHaveTextContent('Agent 已接入')
     expect(within(dialog).queryByTestId('agent-launch-success')).toBeNull()
     expect(await within(dialog).findByText('发起成功，初始指示已提交')).toBeVisible()
     expect(panel).toHaveTextContent('已发起原生调用')
+    expect(panel).not.toHaveTextContent(/正在重试|最近失败/)
+    expect(within(dialog).queryByRole('button', { name: '重新投递初始指示' })).toBeNull()
     // 结果留在发起弹窗，文件列表仍是当前 tab；只有用户关闭才收起。
     expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('agent-launch-dialog')).toBeVisible()
@@ -1422,6 +1432,68 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     expect(dialog.queryByTestId('agent-launch-success')).not.toBeInTheDocument()
   })
 
+  it('AH07 手动重新投递只向原发起提交一次，单独显示结果，关闭后不再提供入口', async () => {
+    const user = userEvent.setup()
+    const pending = Promise.withResolvers<Response>()
+    const { calls } = mockLaunchFailure(launch('failed', {
+      agentId: 'connected', harnessStartOutcome: 'started', inputOutcome: 'rejected', canResend: true,
+      progress: { nativeIdentity: true, registered: true, admitted: true, inputReady: true, inputRequired: true,
+        retryCount: 3, lastError: '接收端暂时无法接受输入' },
+      failure: { stage: 'submit', code: 'initial-input-rejected', message: '原始投递被拒绝' },
+    }), () => pending.promise)
+    render(<App />)
+    const dialog = within(await submitLaunch(user))
+    const resend = await dialog.findByRole('button', { name: '重新投递初始指示' })
+    const failure = dialog.getByTestId('agent-launch-failure').textContent
+    const progress = dialog.getByLabelText('发起进度')
+    expect(progress).toHaveTextContent('已重试 3 次')
+    expect(progress).toHaveTextContent('最近失败：接收端暂时无法接受输入')
+    expect(progress).not.toHaveTextContent('正在重试')
+    expect(calls.filter(call => call.url.endsWith('/resend'))).toEqual([])
+    await user.click(resend)
+    expect(resend).toBeDisabled()
+    expect(dialog.getByRole('status')).toHaveTextContent('正在重新投递')
+    await user.click(resend)
+    await act(() => pending.resolve(jsonResponse(200, { status: 'submitted' })))
+    expect(dialog.getByRole('status')).toHaveTextContent('重新投递：初始指示已提交')
+    expect(dialog.getByTestId('agent-launch-failure').textContent).toBe(failure)
+    expect(progress).toHaveTextContent('初始指示被拒绝')
+    expect(dialog.queryByTestId('agent-launch-success')).toBeNull()
+    expect(dialog.getByTestId('agent-launch-submit')).toBeDisabled()
+    await user.click(dialog.getByTestId('agent-launch-close'))
+    const reopened = within(await openDialog(user, 0))
+    await reopened.findByText(PREVIEW.name)
+    expect(reopened.queryByRole('button', { name: '重新投递初始指示' })).toBeNull()
+    expect(reopened.queryByText(/重新投递：/)).toBeNull()
+    expect(calls.filter(call => call.url.endsWith('/resend'))).toEqual([
+      { url: '/api/agents/bc-1/resend', method: 'POST', body: null },
+    ])
+    expect(calls.filter(call => call.url === '/api/agents')).toHaveLength(1)
+  })
+
+  it.each([
+    ['rejected', '重新投递：接收端已拒绝'],
+    ['unavailable', '重新投递：原接收端不可用'],
+    ['unknown', '重新投递结果未确认，可能已发送'],
+    ['malformed', '重新投递结果未确认，可能已发送'],
+    ['offline', '重新投递结果未确认，可能已发送'],
+  ])('AH07 手动重新投递 %s 保留原始风险提示，只有再次点击才再投递', async (status, message) => {
+    const user = userEvent.setup()
+    const { calls } = mockLaunchFailure(launch('failed', {
+      agentId: 'connected', harnessStartOutcome: 'started', inputOutcome: 'unknown', canResend: true,
+      failure: { stage: 'submit', code: 'herdr-timeout', message: '原始回执丢失' },
+    }), () => status === 'offline' ? Promise.reject(new TypeError('offline')) : jsonResponse(200, { status }))
+    render(<App />)
+    const dialog = within(await submitLaunch(user))
+    const resend = await dialog.findByRole('button', { name: '重新投递初始指示' })
+    await user.click(resend)
+    expect(dialog.getByRole('status')).toHaveTextContent(message)
+    expect(dialog.getByTestId('agent-launch-failure')).toHaveTextContent('可能已发送')
+    expect(calls.filter(call => call.url.endsWith('/resend'))).toHaveLength(1)
+    await user.click(resend)
+    expect(calls.filter(call => call.url.endsWith('/resend'))).toHaveLength(2)
+  })
+
   it('AH07 AH13 接入后明确拒绝初始 Skill，说明原因且不会自动重发', async () => {
     const user = userEvent.setup()
     mockLaunchFailure(
@@ -1444,6 +1516,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     expect(failure).toHaveTextContent('不会自动重发')
     expect(within(dialog).getByTestId('agent-result')).toHaveTextContent('初始指示被拒绝')
     expect(failure).not.toHaveTextContent('投递结果未确认')
+    expect(within(dialog).queryByRole('button', { name: '重新投递初始指示' })).toBeNull()
     expect(within(dialog).queryByTestId('agent-launch-success')).toBeNull()
     expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
   })

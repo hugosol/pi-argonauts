@@ -45,7 +45,7 @@ impl Work {
         };
         match state.sessions.send_current(recipient, input).await {
             Ok(Receipt::Submitted) => Ok(()),
-            Ok(Receipt::Rejected { reason }) => Err(format!("Node Agent started; work input rejected: {reason}")),
+            Ok(Receipt::Rejected { reason, .. }) => Err(format!("Node Agent started; work input rejected: {reason}")),
             Err(InputError::Unavailable) => Err("Node Agent started; no current input receiver, work not submitted".into()),
             Err(InputError::Rejected) => Err("Node Agent started; invalid work input, not submitted".into()),
             Ok(Receipt::Unknown) | Err(InputError::Unknown) => Err("Node Agent started; work input outcome unknown, not repeated".into()),
@@ -107,7 +107,7 @@ impl PreparedTask {
         let name = crate::agents::render_agent_name(&self.task.name, dock_id, &crate::agents::new_agent_no(), None);
         let started = startup::start_task(state.agent_host.launcher(), &state.launches,
             Destination { cwd: Some(cwd), title: &name, kind: self.task.harness.label() }, &self.preset, &self.task,
-            LaunchSelection { events: None, role: match purpose { Purpose::Node => LaunchRole::Business, Purpose::EndNode => LaunchRole::Standalone },
+            LaunchSelection { events: None, deadline: None, role: match purpose { Purpose::Node => LaunchRole::Business, Purpose::EndNode => LaunchRole::Standalone },
                 dock_id: Some(dock_id),
                 quick_title: None, input: Some(request.input.clone()), retro: None,
                 send_initial_message: true, skill_args: self.skill_args.clone(), origin: None },

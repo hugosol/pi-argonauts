@@ -312,7 +312,7 @@ async fn prepare_launch(
     input: LaunchAgentRequest,
     source: LaunchSource,
 ) -> Result<PreparedLaunch, AgentPreparationError> {
-    let started_at = Instant::now();
+    let started_at = state.sessions.clock().now();
     if !is_valid_agent_no(&input.agent_no) {
         return Err(Error::Invalid(
             "agent-no-invalid",
@@ -320,6 +320,7 @@ async fn prepare_launch(
         ).into());
     }
     let dock = agent_dock(state, &input.dock).await?;
+    let manual = matches!(&source, LaunchSource::Manual);
     let delegated = matches!(&source, LaunchSource::Delegation(_));
     let (mut task, file_inputs) = match source {
         LaunchSource::Manual => (state.tasks.get(&input.task_id).await.map_err(task_preparation_error)?, Vec::new()),
@@ -374,6 +375,7 @@ async fn prepare_launch(
         None => None,
     };
     let selection = AgentLaunchSelection {
+        manual,
         dock_id: input.dock.trim().to_owned(),
         quick_title,
         send_initial_message: input.send_initial_message,
@@ -528,6 +530,8 @@ pub struct AgentLaunch {
     pub admission_timed_out: bool,
     /// 只有初始指示提交被确认后才为 true；失败时不把未知说成已提交。
     pub input_submitted: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) can_resend: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input_outcome: Option<UnconfirmedInput>,
     /// 失败阶段与说明；成功时不出现。
@@ -565,6 +569,7 @@ impl AgentLaunch {
             harness_start_outcome: None,
             admission_timed_out: false,
             input_submitted: false,
+            can_resend: false,
             input_outcome: None,
             failure: None,
         }
@@ -620,6 +625,17 @@ impl AgentLaunches {
         let mut view = handle.lock().await.clone();
         if let Some(trace) = view.trace.take() { view.progress = Some(trace.progress()); }
         Some(view)
+    }
+
+    pub(crate) async fn resend(&self, id: &str, sessions: &crate::sessions::SessionsState) -> Option<&'static str> {
+        let job = self.jobs.lock().await.get(id).cloned()?;
+        {
+            let view = job.lock().await;
+            if view.stage != Stage::Failed || !view.can_resend { return None; }
+        }
+        let status = sessions.resend_initial(id).await?;
+        if status == "submitted" { job.lock().await.can_resend = false; }
+        Some(status)
     }
 }
 
@@ -711,6 +727,7 @@ fn agent_args(env: &tasks::catalog::ResolvedEnvConfig, model: Option<&str>, thin
 }
 
 pub(crate) struct AgentLaunchSelection {
+    pub(crate) manual: bool,
     pub(crate) send_initial_message: bool,
     pub(crate) dock_id: String,
     pub(crate) quick_title: Option<String>,
@@ -740,9 +757,9 @@ pub(crate) async fn run_launch(
     use HarnessStartOutcome::Started;
 
     let authority = (task.task_type == tasks::TaskType::Chief).then_some(role_authority);
-    let (name, events) = {
+    let (name, events, deadline) = {
         let mut view = job.lock().await;
-        (view.name.clone(), Arc::clone(&view.trace().events))
+        (view.name.clone(), Arc::clone(&view.trace().events), view.trace().deadline())
     };
     use agent_host::host::StartError;
     use startup::{Destination, LaunchSelection, TaskStartFailure};
@@ -753,9 +770,9 @@ pub(crate) async fn run_launch(
         view.harness_start_outcome = Some(effect);
         view.stage = Stage::Initializing;
     };
-    let AgentLaunchSelection { dock_id, quick_title, send_initial_message, input, skill_args, file_inputs, retro_input, retro } = selection;
+    let AgentLaunchSelection { manual, dock_id, quick_title, send_initial_message, input, skill_args, file_inputs, retro_input, retro } = selection;
     let launch_selection = LaunchSelection {
-        events: Some(events),
+        events: Some(events), deadline: Some(deadline),
         role: if authority.is_some() { agent_host::launch::LaunchRole::Chief }
             else if delegation.is_some() { agent_host::launch::LaunchRole::Business }
             else { agent_host::launch::LaunchRole::Standalone },
@@ -903,14 +920,14 @@ pub(crate) async fn run_launch(
         view.stage = Stage::Submitting;
     }
     use crate::sessions::input::{InputError, Receipt};
-    let (code, outcome, message) = match started.submit_initial(message).await {
+    let (code, outcome, detail) = match started.submit_initial(message, job).await {
         Ok(Receipt::Submitted) => {
             let mut view = job.lock().await;
             view.input_submitted = true;
             view.stage = Stage::Succeeded;
             return Ok(());
         }
-        Ok(Receipt::Rejected { reason }) => ("initial-input-rejected", UnconfirmedInput::Rejected,
+        Ok(Receipt::Rejected { reason, .. }) => ("initial-input-rejected", UnconfirmedInput::Rejected,
             format!("初始指示被拒绝，未提交：{reason}。")),
         Err(InputError::Unavailable) => ("initial-input-unavailable", UnconfirmedInput::NotSubmitted,
             "本次接入不可投递，初始指示未提交。".to_owned()),
@@ -919,7 +936,12 @@ pub(crate) async fn run_launch(
         Ok(Receipt::Unknown) | Err(InputError::Unknown) => ("initial-input-unknown", UnconfirmedInput::Unknown,
             "未收到明确回执，初始指示的投递结果未确认，可能已发送。".to_owned()),
     };
-    let message = format!("harness 已就绪；{message}不会自动重发。已保留会话，可在原生终端继续。");
+    if manual {
+        let id = job.lock().await.launch_id.clone();
+        let available = started.retain_initial(id, message).await;
+        job.lock().await.can_resend = available;
+    }
+    let message = format!("harness 已就绪；{detail}不会自动重发。已保留会话，可在原生终端继续。");
     started.warn_initial_input(&message).await;
     record_failure(job, authority, false, Started, outcome, Failure {
         stage: FailureStage::Submit, code: code.into(), message,

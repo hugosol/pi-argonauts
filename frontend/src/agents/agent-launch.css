@@ -300,6 +300,7 @@
 .agent-result dt { color: var(--nier-muted); }
 .agent-result dd, .agent-dialog .dock-feedback p { margin: 0; }
 .agent-dialog .dock-feedback p + p { margin-top: 6px; }
+.agent-resend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .agent-stage {
   flex: none;
   display: grid;

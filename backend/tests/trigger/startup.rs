@@ -519,6 +519,11 @@ async fn startup_diagnostics_distinguish_agent_refusal_from_started_input_failur
         }
         assert!(diagnostic.contains(&format!("launch_effect={effect} ")), "{diagnostic}");
         assert!(!stderr.contains(PRIVATE_INPUT));
+        let trace = stderr.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find(|record| record["event"] == "agent_launch").expect("launch diagnostic");
+        assert_eq!(trace["failedAt"], if started == 0 { "hostLaunch" } else { "submission" });
+        assert_eq!(trace["inputOutcome"], if started == 0 { "not-submitted" } else { "rejected" });
+        assert_eq!(trace["ms"]["submissionStart"].is_number(), started != 0);
         let tabs = fixture.host.tabs();
         assert_eq!(tabs.len(), started + 1);
         let calls = fixture.host.calls();

@@ -34,7 +34,9 @@ export function launchReceiver(directory: string): Parameters<typeof startLoopba
         while (!fs.existsSync(gate.wait_for_file) && !response.destroyed && Date.now() < deadline) await delay(20)
       }
       if (settings.drop_receipt) return response.destroy()
-      const result = settings.reject_input ? { status: 'rejected', reason: settings.reject_input } : { status: 'submitted' }
+      const result = settings.reject_input
+        ? { status: 'rejected', reason: settings.reject_input, retryable: settings.retryable }
+        : { status: 'submitted' }
       const iv = randomBytes(12)
       const seal = createCipheriv('aes-256-gcm', key, iv)
       seal.setAAD(Buffer.concat([Buffer.from('connect-argo/result/v1'), nonce]))

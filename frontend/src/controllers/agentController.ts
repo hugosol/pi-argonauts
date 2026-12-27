@@ -44,7 +44,10 @@ export type AgentLaunch = {
     admitted: boolean
     inputReady: boolean
     inputRequired: boolean | null
+    retryCount?: number
+    lastError?: string
   }
+  canResend?: boolean
   harnessStartOutcome?: HarnessStartOutcome
   admissionTimedOut?: boolean
   inputSubmitted: boolean
@@ -100,7 +103,9 @@ export function isAgentLaunch(value: unknown): value is AgentLaunch {
   if (progress !== undefined && (typeof progress !== 'object' || progress === null ||
     typeof progress.nativeIdentity !== 'boolean' || typeof progress.registered !== 'boolean' ||
     typeof progress.admitted !== 'boolean' || typeof progress.inputReady !== 'boolean' ||
-    !(progress.inputRequired === null || typeof progress.inputRequired === 'boolean'))) return false
+    !(progress.inputRequired === null || typeof progress.inputRequired === 'boolean') ||
+    !(progress.retryCount === undefined || progress.retryCount === 0 || isPositiveInteger(progress.retryCount)) ||
+    !isNullableString(progress.lastError))) return false
   const failure = launch.failure
   const failureShape =
     failure === undefined ||
@@ -120,6 +125,7 @@ export function isAgentLaunch(value: unknown): value is AgentLaunch {
     STAGES.includes(launch.stage as AgentLaunchStage) &&
     (launch.harnessStartOutcome === undefined || launch.harnessStartOutcome === 'started' || launch.harnessStartOutcome === 'not_started' || launch.harnessStartOutcome === 'unknown') &&
     (launch.admissionTimedOut === undefined || typeof launch.admissionTimedOut === 'boolean') &&
+    (launch.canResend === undefined || typeof launch.canResend === 'boolean') &&
     typeof launch.inputSubmitted === 'boolean' &&
     (launch.inputOutcome === undefined || launch.inputOutcome === 'not-submitted' || launch.inputOutcome === 'rejected' || launch.inputOutcome === 'unknown') &&
     failureShape
@@ -752,6 +758,16 @@ export function observeConsoleAgents(agents: readonly ConsoleAgent[], receive: (
 /** 读取同一次发起当前阶段；成功只在后端确认就绪与提交之后出现。 */
 export function fetchAgentLaunch(launchId: string): Promise<AgentResult<AgentLaunch>> {
   return request(`/api/agents/${encodeURIComponent(launchId)}`, undefined, isAgentLaunch)
+}
+
+const resendStatuses = ['submitted', 'rejected', 'unknown', 'unavailable'] as const
+export type ResendStatus = typeof resendStatuses[number]
+
+export async function resendInitialInput(launchId: string): Promise<ResendStatus> {
+  const result = await request(`/api/agents/${encodeURIComponent(launchId)}/resend`, { method: 'POST' },
+    (body): body is { status: ResendStatus } => typeof body === 'object' && body !== null &&
+      'status' in body && resendStatuses.includes(body.status as ResendStatus))
+  return result.kind === 'ok' ? result.value.status : 'unknown'
 }
 
 export type NativeRecordSelector = { agentId: string; sessionId: string; harness: 'omp' | 'pi' }

@@ -7,6 +7,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 mod initial_input;
+mod launch_report;
 #[path = "../common/input_receiver.rs"]
 mod input_receiver;
 mod native_reminders;

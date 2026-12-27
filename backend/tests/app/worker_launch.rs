@@ -441,12 +441,22 @@ async fn direct_accepts_the_supervised_omp_process_but_not_its_tool() {
     fs::write(package.join("package.json"), r#"{"bin":{"omp":"cli.mjs"}}"#).unwrap();
     fs::write(package.join("cli.mjs"), r#"
         import {readFileSync, writeFileSync, renameSync} from 'node:fs';
-        const report = () => fetch(`http://${readFileSync('../endpoint','utf8')}/api/sessions/events`, {
-            method:'POST', headers:{'content-type':'application/json'},
-            body: JSON.stringify({sessionId:'owned-omp',kind:'launch_identity',data:{
-                harness:'omp', cwd:process.cwd(), pid:process.pid, launchId:process.env.PI_ARGONAUTS_LAUNCH_ID,
-            }}),
-        }).then(r => r.status);
+        const url = `http://${readFileSync('../endpoint','utf8')}/api/sessions/events`;
+        const send = (body, headers) => fetch(url, {
+            method:'POST', headers:{'content-type':'application/json', ...headers}, body:JSON.stringify(body),
+        });
+        async function report() {
+            const sessionId = 'owned-omp';
+            const response = await send({sessionId, kind:'report', data:{
+                harness:'omp', cwd:process.cwd(), pid:process.pid, launch:{launchId:process.env.PI_ARGONAUTS_LAUNCH_ID},
+                forkSources:[{kind:'root',sessionId}], ready:true, value:'idle', roundSequence:0, timestamp:performance.now(),
+            }});
+            if (!response.ok) return response.status;
+            const {agentId, token} = await response.json();
+            return (await send({agentId, kind:'report', data:{
+                ready:true, value:'idle', roundSequence:0, timestamp:performance.now(),
+            }}, {'x-argo-agent-id':agentId, authorization:'Bearer '+token})).status;
+        }
         const run = mode => Bun.spawn([process.execPath, import.meta.filename, mode], {
             stdin:'inherit', stdout:'inherit', stderr:'inherit',
         }).exited;
@@ -473,10 +483,14 @@ async fn direct_accepts_the_supervised_omp_process_but_not_its_tool() {
     let panel = Panel::spawn(command(root).env("PATH", paths).env("PI_CODING_AGENT_DIR", root.join("agent")));
     fs::write(root.join("endpoint"), panel.addr.to_string()).unwrap();
     let task = prepare(&panel, root).await;
-    launch(&panel, &task).await;
+    let launch_path = start_agent(&panel, &task).await;
     let done = root.join("dock/done");
     assert!(common::wait_until(Duration::from_secs(8), || done.exists()).await, "Direct did not launch the owned OMP CLI");
+    let view = body(get_over_tcp(panel.addr, &launch_path).await);
     panel.finish();
+    assert_eq!(view["stage"], "succeeded", "{view}");
+    assert_eq!(view["inputSubmitted"], false);
+    assert_eq!(view["harnessStartOutcome"], "started");
     assert_eq!(fs::read_to_string(root.join("dock/tool")).unwrap(), "409");
     assert_eq!(fs::read_to_string(done).unwrap(), "200");
 }

@@ -53,7 +53,7 @@ enum Destination<'a> {
     Launch(AgentStamp),
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Copy, Serialize)]
 #[serde(untagged)]
 pub(crate) enum Input<'a> {
     Text(&'a str),
@@ -73,11 +73,64 @@ struct Message<'a> {
 #[serde(tag = "status", rename_all = "lowercase")]
 pub(crate) enum Receipt {
     Submitted,
-    Rejected { reason: String },
+    Rejected { reason: String, #[serde(default)] retryable: bool },
     Unknown,
 }
 
+// Retain a failed manual delivery only for the lifetime of its exact registration.
+pub(super) struct PendingInput {
+    launch_id: String,
+    text: String,
+    skill: Option<(String, String)>,
+}
+
+impl PendingInput {
+    fn input(&self) -> Input<'_> {
+        match &self.skill {
+            Some((name, args)) => Input::Skill { name, args, instructions: &self.text },
+            None => Input::Text(&self.text),
+        }
+    }
+}
+
 impl SessionsState {
+    pub(crate) async fn retain_initial(&self, stamp: AgentStamp, launch_id: String, input: Input<'_>) -> bool {
+        let mut inner = self.inner.lock().await;
+        let Some(row) = inner.rows.get_mut(&stamp.generation).filter(|row| row.stamp == stamp && row.input_port.is_some()) else {
+            return false;
+        };
+        let (text, skill) = match input {
+            Input::Text(text) => (text, None),
+            Input::Skill { name, args, instructions } => (instructions, Some((name.to_owned(), args.to_owned()))),
+        };
+        row.pending_input = Some(PendingInput { launch_id, text: text.to_owned(), skill });
+        true
+    }
+
+    pub(crate) async fn resend_initial(&self, launch_id: &str) -> Option<&'static str> {
+        let (stamp, pending) = {
+            let mut inner = self.inner.lock().await;
+            let row = inner.rows.values_mut().find(|row| row.pending_input.as_ref().is_some_and(|p| p.launch_id == launch_id))?;
+            (row.stamp, row.pending_input.take()?)
+        };
+        let status = match self.send(Destination::Launch(stamp), pending.input(), || true).await {
+            Ok(Receipt::Submitted) => "submitted",
+            Ok(Receipt::Rejected { .. }) | Err(InputError::Rejected) => "rejected",
+            Ok(Receipt::Unknown) | Err(InputError::Unknown) => "unknown",
+            Err(InputError::Unavailable) => "unavailable",
+        };
+        let mut inner = self.inner.lock().await;
+        if let Some(row) = inner.rows.get_mut(&stamp.generation).filter(|row| row.stamp == stamp) {
+            if status == "submitted" {
+                row.initial_input_warning = None;
+                self.hub.publish(super::Observation::SessionUpsert(row.view(self.now(), self.policy)));
+            } else {
+                row.pending_input = Some(pending);
+            }
+        }
+        Some(status)
+    }
+
     fn recipient<'a>(&self, inner: &'a Inner, destination: Destination<'_>) -> Option<&'a SessionRow> {
         // Select before checking availability: a retained business admission
         // or an ambiguous group must never fall through to another session.
@@ -111,8 +164,23 @@ impl SessionsState {
         self.send(Destination::Current(recipient), input, || true).await
     }
 
-    pub(crate) async fn send_initial(&self, stamp: AgentStamp, input: Input<'_>) -> Result<Receipt, InputError> {
-        self.send(Destination::Launch(stamp), input, || true).await
+    pub(crate) async fn send_initial(&self, stamp: AgentStamp, input: Input<'_>, deadline: std::time::Instant) -> Result<Receipt, InputError> {
+        let mut sent = false;
+        let delivery = self.deliver(Destination::Launch(stamp), input, || {
+            sent = self.now() < deadline;
+            sent
+        });
+        tokio::select! {
+            biased;
+            () = crate::clock::sleep_until(self.clock.as_ref(), deadline) => {},
+            result = delivery => return result,
+        }
+        Err(if sent { InputError::Unknown } else { InputError::Unavailable })
+    }
+
+    pub(crate) async fn has_input_target(&self, stamp: AgentStamp) -> bool {
+        let inner = self.inner.lock().await;
+        self.recipient(&inner, Destination::Launch(stamp)).is_some_and(|row| row.input_port.is_some())
     }
 
     async fn send(&self, destination: Destination<'_>, input: Input<'_>, authorize: impl FnOnce() -> bool) -> Result<Receipt, InputError> {
@@ -167,7 +235,7 @@ impl SessionsState {
         let aad = [b"connect-argo/result/v1".as_slice(), &nonce].concat();
         let plain = cipher.decrypt(iv.into(), Payload { msg: ciphertext, aad: &aad }).map_err(|_| Unknown)?;
         let mut receipt = serde_json::from_slice(&plain).map_err(|_| Unknown)?;
-        if let Receipt::Rejected { reason } = &mut receipt {
+        if let Receipt::Rejected { reason, .. } = &mut receipt {
             let inner = self.inner.lock().await;
             let row = inner.rows.get(&stamp.generation);
             if reason.trim().is_empty() || row.is_none_or(|row| reason.contains(&row.token)) {

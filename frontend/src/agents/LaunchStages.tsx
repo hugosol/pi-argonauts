@@ -20,6 +20,12 @@ export function LaunchStages({ launch, harness, sendInitialMessage = true, inter
   const prepared = launch !== null && launch.failure?.stage !== 'workspace'
   const started = launch?.harnessStartOutcome === 'started'
   const admitted = launch && isAdmitted(launch)
+  const retryCount = progress?.retryCount ?? 0
+  const retry = retryCount || progress?.lastError ? <>
+    {retryCount > 0 && <span><br />{pending ? `正在重试（第 ${retryCount} 次）` : `已重试 ${retryCount} 次`}</span>}
+    {progress?.lastError && <span><br />最近失败：{progress.lastError}</span>}
+  </> : null
+  const delivery = launch?.stage === 'submitting' || launch?.failure?.stage === 'submit' || launch?.inputSubmitted
   const start = !launch ? '待启动' : pending && !started ? '正在启动'
     : startLabel(interrupted && !started ? undefined : launch.harnessStartOutcome)
   const admission = admitted ? 'Agent 已接入' : launch?.admissionTimedOut ? 'Agent 接入超时'
@@ -49,13 +55,13 @@ export function LaunchStages({ launch, harness, sendInitialMessage = true, inter
       <dt>原生会话身份</dt><dd>{progress?.nativeIdentity ? '已确认' : pending ? '等待确认' : '未确认'}</dd>
     </div>}
     <div data-kind={admitted ? 'success' : launch?.admissionTimedOut ? 'error' : undefined}>
-      <dt>{detailed ? 'Agent 接入' : '接入'}</dt><dd>{admission}</dd>
+      <dt>{detailed ? 'Agent 接入' : '接入'}</dt><dd>{admission}{!delivery && !admitted && retry}</dd>
     </div>
     {detailed && <div data-kind={progress?.inputReady ? 'success' : launch?.failure?.stage === 'start' && admitted ? 'error' : undefined}>
-      <dt>输入就绪</dt><dd>{progress?.inputReady ? '已就绪' : pending ? '等待就绪' : '未确认'}</dd>
+      <dt>输入就绪</dt><dd>{progress?.inputReady ? '已就绪' : pending ? '等待就绪' : '未确认'}{!delivery && admitted && retry}</dd>
     </div>}
     {(!detailed || showInput) && <div data-kind={launch?.inputSubmitted ? 'success' : launch?.failure?.stage === 'submit' ? 'error' : undefined}>
-      <dt>{detailed ? '提交初始指示' : '初始指示'}</dt><dd>{input}</dd>
+      <dt>{detailed ? '提交初始指示' : '初始指示'}</dt><dd>{input}{delivery && retry}</dd>
     </div>}
     {launch?.inputSubmitted && <div><dt>提交回执</dt><dd>已发起原生调用，处理结果请查看终端。</dd></div>}
   </>
