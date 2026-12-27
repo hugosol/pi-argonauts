@@ -126,6 +126,130 @@ function emitSnapshot(agent: typeof alpha, update: object) {
   act(() => agentSource(agent).emit('snapshot', { ...agent, ...update }))
 }
 
+const contextInfo = {
+  model: 'fixture/current', thinking: 'medium', tokens: 80_000, contextWindow: 200_000,
+  compaction: { enabled: true, reserveTokens: 16_384, keepRecentTokens: 20_000, backgroundTokens: 32_768 },
+}
+
+it('console:context shows exact counts, both configured thresholds and actual compression independently of usage', async () => {
+  const user = openApp()
+  await launch(user, 'Alpha')
+  const update = (changes: object) => emitSnapshot(alpha, { working: false, contextInfo: { ...contextInfo, ...changes } })
+  update({})
+  expect(screen.getByText('模型：fixture/current')).toBeVisible()
+  expect(screen.getByText('思考强度：medium')).toBeVisible()
+  const meter = screen.getByRole('button', { name: /上下文 80K \/ 200K 40\.0% 自动压缩：开启/ })
+  const ticks = meter.querySelectorAll<HTMLElement>('[data-tick]')
+  expect(ticks).toHaveLength(2)
+  expect(parseFloat(ticks[0].style.left)).toBeCloseTo(75.424, 3)
+  expect(parseFloat(ticks[1].style.left)).toBeCloseTo(91.808, 3)
+  await user.hover(meter)
+  const details = screen.getByRole('tooltip', { name: '上下文详情' })
+  for (const value of ['80,000 / 200,000', '150,848 · 75.4%', '183,616 · 91.8%', '16,384', '20,000', '70,848']) {
+    expect(within(details).getByText(value)).toBeVisible()
+  }
+  await user.unhover(meter)
+  expect(details).not.toBeInTheDocument()
+  act(() => meter.focus())
+  expect(screen.getByRole('tooltip')).toBeVisible()
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('tooltip')).toBeNull()
+  await user.click(meter)
+  await user.unhover(meter)
+  expect(screen.getByRole('tooltip')).toBeVisible()
+  await user.click(meter)
+  expect(screen.queryByRole('tooltip')).toBeNull()
+
+  update({ tokens: 150_848 })
+  expect(meter).not.toHaveAttribute('aria-description')
+  update({ tokens: 150_849 })
+  expect(meter).toHaveAccessibleDescription('超过后台压缩阈值')
+  update({ tokens: 183_616 })
+  expect(meter).toHaveAccessibleDescription('超过后台压缩阈值')
+  update({ tokens: 183_617 })
+  expect(meter).toHaveAccessibleDescription('超过阻塞压缩阈值')
+  expect(meter).toHaveTextContent('自动压缩：开启')
+  update({ compression: 'background' })
+  expect(meter).toHaveTextContent('后台压缩中…')
+  update({ compression: 'blocking' })
+  expect(meter).toHaveTextContent('压缩中，等待恢复生成…')
+  update({ compression: 'failed' })
+  expect(meter).toHaveTextContent('压缩失败')
+})
+
+it('console:context distinguishes missing counts, invalid frames, zero usage and disabled policies', async () => {
+  const user = openApp()
+  await launch(user, 'Alpha')
+  const meter = screen.getByRole('button', { name: /^上下文 未知 \/ 未知/ })
+  const update = (info: object) => emitSnapshot(alpha, { working: false, contextInfo: info })
+  update({ ...contextInfo, tokens: 0 })
+  expect(meter).toHaveAccessibleName(/上下文 0 \/ 200K 0\.0%/)
+  for (const invalid of [{ tokens: -1 }, { tokens: null }, { contextWindow: 0 }, { compaction: {} },
+    { compaction: { ...contextInfo.compaction, keepRecentTokens: 2.5 } }, { compression: 'idle' }]) {
+    update({ ...contextInfo, ...invalid })
+    expect(meter).toHaveAccessibleName(/上下文 0 \/ 200K 0\.0%/)
+  }
+  update({ ...contextInfo, tokens: 190_000, compaction: { ...contextInfo.compaction, enabled: false } })
+  expect(meter).toHaveTextContent('自动压缩：关闭')
+  expect(meter).not.toHaveAttribute('aria-description')
+  expect(meter.querySelector('[data-tick]')).toBeNull()
+  update({ ...contextInfo, compaction: { ...contextInfo.compaction, backgroundTokens: 0 } })
+  expect(meter.querySelector('[data-tick="background"]')).toBeNull()
+  expect(meter.querySelector('[data-tick="blocking"]')).toBeInTheDocument()
+  update({ tokens: 1200, compaction: contextInfo.compaction })
+  expect(meter).toHaveAccessibleName(/上下文 1\.2K \/ 未知 未知/)
+  expect(meter.querySelector('[data-tick]')).toBeNull()
+  update({ ...contextInfo, tokens: 1, contextWindow: 32_768 })
+  expect(meter).toHaveAccessibleDescription('超过后台压缩阈值')
+  expect(meter.querySelector('[data-tick="blocking"]')).toBeInTheDocument()
+  update({ ...contextInfo, tokens: 1, contextWindow: 8_192 })
+  expect(meter).toHaveAccessibleDescription('超过阻塞压缩阈值')
+  expect(meter.querySelector('[data-tick]')).toBeNull()
+})
+
+it('console:context reads only the expanded history row and never reports live compression there', async () => {
+  const reads: string[] = []
+  const pending = Promise.withResolvers<Response>()
+  const user = openApp(url => {
+    if (url === firstPage) return historyPage(launches.map(agent => ({ ...agent, dockId: 'dock', status: 'released' })))
+    if (url.startsWith(base + '/history/')) {
+      reads.push(url)
+      if (url === base + '/history/alpha?contextOnly=true') return pending.promise
+      if (url === base + '/history/beta?contextOnly=true') return Response.json({ ...beta, dockId: 'dock',
+        contextInfo: { ...contextInfo, compression: 'failed' } })
+    }
+  })
+  await user.click(screen.getByRole('tab', { name: '历史' }))
+  const toggle = await screen.findByRole('button', { name: '查看上下文 Alpha' })
+  expect(reads).toEqual([])
+  await user.click(toggle)
+  expect(reads).toEqual([base + '/history/alpha?contextOnly=true'])
+  await user.click(toggle)
+  await user.click(screen.getByRole('button', { name: '查看上下文 Beta' }))
+  await act(async () => pending.resolve(Response.json({ ...alpha, dockId: 'dock', contextInfo: { tokens: 888 } })))
+  const meter = await screen.findByRole('button', { name: /上下文 80K \/ 200K 40\.0% 自动压缩：开启/ })
+  expect(screen.getAllByRole('button', { name: /^上下文 / })).toHaveLength(1)
+  expect(screen.getByText('按当前模型配置估算')).toBeVisible()
+  expect(screen.getByText('fixture/current')).toBeVisible()
+  await user.click(meter)
+  expect(screen.getByRole('tooltip')).toHaveTextContent('150,848 · 75.4%')
+  expect(screen.getByRole('tooltip')).not.toHaveTextContent(/压缩状态|压缩失败/)
+})
+
+it('console:context rejects malformed history without replacing the row or showing a misleading estimate', async () => {
+  const item = { ...alpha, dockId: 'dock', status: 'released' }
+  const user = openApp(url => {
+    if (url === firstPage) return historyPage([item])
+    if (url === base + '/history/alpha?contextOnly=true') return Response.json({ ...item,
+      contextInfo: { ...contextInfo, compaction: { ...contextInfo.compaction, reserveTokens: -1 } } })
+  })
+  await user.click(screen.getByRole('tab', { name: '历史' }))
+  await user.click(await screen.findByRole('button', { name: '查看上下文 Alpha' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('无法读取上下文。')
+  expect(screen.queryByRole('button', { name: /^上下文 / })).toBeNull()
+  expect(screen.getByText(alpha.model)).toBeVisible()
+})
+
 it('console:history_resume reads released history and focuses the right run without accepting old events or receipts', async () => {
   const released = { ...alpha, dockId: 'history-dock', status: 'released' }
   const reopened = { ...alpha, runId: 'run-alpha-reopened' }
@@ -2521,8 +2645,12 @@ it('console:focus pending disables the composer and repeated focus stays idempot
   expect(rootEdge).toHaveAttribute('aria-current', 'true')
   await user.click(childEdge)
   expect(focusCalls).toHaveLength(1)
+  emitSnapshot(alpha, { working: false, focusedConversationId: 2, contextInfo, workflow: { calls: [rootCall, childCall] } })
+  expect(screen.getByText('模型：fixture/alpha-model')).toBeVisible()
   await act(async () => focusResponse.resolve(Response.json({ agentId: 'alpha', runId: alpha.runId, conversationId: 2 })))
   expect(await screen.findByText('Child body')).toBeVisible()
+  expect(screen.getByText('模型：fixture/current')).toBeVisible()
+  expect(screen.getByRole('button', { name: /^上下文 80K \/ 200K/ })).toBeVisible()
   expect(childEdge).toHaveAttribute('aria-current', 'true')
   expect(rootEdge).not.toHaveAttribute('aria-current')
   expect(composer).toBeEnabled()
@@ -2595,13 +2723,15 @@ it('console:tree updates keep the selected edge and late frames from the old foc
   expect(await screen.findByText('Child body')).toBeVisible()
   expect(focusCalls).toHaveLength(1)
   const childHistoryReads = historyCalls.filter(url => url.includes('conversationId=2')).length
+  expect(screen.getByText('模型：未知')).toBeVisible()
+  expect(screen.getByText('思考强度：未知')).toBeVisible()
 
   await user.click(childEdge)
   expect(focusCalls).toHaveLength(1)
   expect(screen.getByText('Child body')).toBeVisible()
 
   const updatedCalls = { calls: [{ ...rootCall, nodes: [...rootCall.nodes, { nodeId: 'later', status: 'launched' }] }, childCall] }
-  emitSnapshot(alpha, { working: false, messages: [{ entryId: 22, role: 'assistant', text: 'Child live tail' }],
+  emitSnapshot(alpha, { working: false, contextInfo, messages: [{ entryId: 22, role: 'assistant', text: 'Child live tail' }],
     workflow: updatedCalls })
   expect(childEdge).toHaveAttribute('aria-current', 'true')
   expect(rootEdge).not.toHaveAttribute('aria-current')
@@ -2609,7 +2739,11 @@ it('console:tree updates keep the selected edge and late frames from the old foc
   expect(screen.getByText('Child live tail')).toBeVisible()
 
   emitSnapshot(alpha, { working: false, focusedConversationId: 1,
+    contextInfo: { model: alpha.model, thinking: alpha.thinking, tokens: 42 },
     messages: [{ entryId: 99, role: 'assistant', text: 'Late root frame' }], workflow: updatedCalls })
+  expect(screen.getByText('模型：fixture/current')).toBeVisible()
+  expect(screen.getByText('思考强度：medium')).toBeVisible()
+  expect(screen.getByRole('button', { name: /^上下文 80K \/ 200K/ })).toBeVisible()
   expect(childEdge).toHaveAttribute('aria-current', 'true')
   expect(rootEdge).not.toHaveAttribute('aria-current')
   expect(screen.getByText('Child body')).toBeVisible()

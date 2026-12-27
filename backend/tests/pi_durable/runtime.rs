@@ -220,6 +220,8 @@ entry = '${core.roots.runtime}/wrong/node.exe'
     assert_ne!(agent_id, conversation.to_string());
     assert_ne!(instance, conversation.to_string());
     assert_eq!(agent["status"], "ready");
+    assert_eq!(agent["contextInfo"]["model"], "fixture/mechanical");
+    assert_eq!(agent["contextInfo"]["tokens"], 0);
     assert_eq!(view(&server, agent_id).await, agent);
     assert!(!fixture.path("wrong-storage").exists());
     let storage = fixture.durable_root().join(agent_id);

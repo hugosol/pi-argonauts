@@ -1415,8 +1415,15 @@ if (process.argv.includes('--history')) {
     await send({ type:'error', code:'storage-incomplete' });
     process.exit(1);
   }
-  await send({ type:'conversation', conversationId:target, messages:conversations.get(target), tools:[], streamingText:'', working:false });
-  await send({ type:'historyEnd', conversationId:target });
+  assert.equal(init.authFile, undefined);
+  if (init.contextOnly === true) {
+    await send({ type:'historyEnd', conversationId:target, contextInfo:{ model:`fixture/${target}`, tokens:0 } });
+  } else {
+    assert.equal(init.contextOnly, undefined);
+    assert.equal(init.modelsPath, undefined);
+    await send({ type:'conversation', conversationId:target, messages:conversations.get(target), tools:[], streamingText:'', working:false });
+    await send({ type:'historyEnd', conversationId:target });
+  }
 } else {
   assert.ok(nativeMap);
   if (init.conversationId === undefined) {
@@ -1432,7 +1439,8 @@ if (process.argv.includes('--history')) {
     { conversationId:17, phase:'generating' },
     { conversationId:23, phase:'tools' },
   ] });
-  await send({ type:'conversation', conversationId:17, messages:conversations.get(17), tools:[], streamingText:'', working:false });
+  await send({ type:'conversation', conversationId:17, messages:conversations.get(17), tools:[], streamingText:'', working:false,
+    contextInfo:{ model:'fixture/root', tokens:100 } });
   const commands = [];
   for await (const line of lines) {
     const frame = JSON.parse(line);
@@ -1441,12 +1449,15 @@ if (process.argv.includes('--history')) {
     if (frame.type === 'focus') {
       if (frame.conversationId === 17 || frame.conversationId === 23) {
         await send({ type:'focusApplied', commandId:frame.commandId, applied:true, conversationId:frame.conversationId });
+        await send({ type:'conversation', conversationId:frame.conversationId, messages:conversations.get(frame.conversationId), tools:[], streamingText:'', working:false,
+          contextInfo:frame.conversationId === 23 ? { model:'fixture/child', thinking:'high', tokens:123, contextWindow:2048,
+            compaction:{ enabled:true, reserveTokens:64, keepRecentTokens:128, backgroundTokens:0 }, compression:'blocking' } : undefined });
         if (frame.conversationId === 23) {
+          await send({ type:'conversation', conversationId:23, messages:[], tools:[], streamingText:'Partial', working:true });
           // A delayed frame from the conversation that was focused before the switch.
           await send({ type:'conversation', conversationId:17, messages:[{ entryId:999, role:'assistant', text:'Late root frame' }],
-            tools:[], streamingText:'', working:false });
+            tools:[], streamingText:'', working:false, contextInfo:{ model:'fixture/root', tokens:999 } });
         }
-        await send({ type:'conversation', conversationId:frame.conversationId, messages:conversations.get(frame.conversationId), tools:[], streamingText:'', working:false });
         if (frame.conversationId === 23) await send({ type:'nativeProjection', confirmations:[], calls, phases:[
           { conversationId:11, phase:'idle' },
           { conversationId:17, phase:'waiting' },
@@ -1501,7 +1512,9 @@ async fn native_scheduler_focus_switches_one_conversation_watch_and_reads_only_i
     let url = format!("{CREATE}/{id}");
     let run_id = manager["runId"].as_str().unwrap();
     let ready = wait_for_view(&server, id, |view| view["workflow"]["calls"].as_array().is_some_and(|calls| calls.len() == 2)
-        && view["phases"].as_array().is_some_and(|phases| phases.len() == 3)).await;
+        && view["phases"].as_array().is_some_and(|phases| phases.len() == 3)
+        && view["messages"].as_array().is_some_and(|messages| !messages.is_empty())).await;
+    assert_eq!(ready["contextInfo"]["model"], "fixture/root");
     assert_eq!(ready["conversationId"], 17);
     assert_eq!(ready["focusedConversationId"], 17);
     assert_eq!(message_texts(&ready), ["Root manager question", "Root manager answer"]);
@@ -1520,6 +1533,12 @@ async fn native_scheduler_focus_switches_one_conversation_watch_and_reads_only_i
         view["phases"].as_array().is_some_and(|phases| phases[1]["phase"] == "waiting")).await;
     assert_eq!(message_texts(&child), ["Child manager question", "Child manager answer"],
         "a delayed frame for the old focus must not enter the new body");
+    assert_eq!(child["streamingText"], "Partial");
+    assert_eq!(child["contextInfo"], json!({
+        "model":"fixture/child", "thinking":"high", "tokens":123, "contextWindow":2048,
+        "compaction":{"enabled":true, "reserveTokens":64, "keepRecentTokens":128, "backgroundTokens":0},
+        "compression":"blocking",
+    }));
     assert_eq!(child["phases"], json!([
         {"conversationId":11,"phase":"idle"},
         {"conversationId":17,"phase":"waiting"},
@@ -1548,6 +1567,10 @@ async fn native_scheduler_focus_switches_one_conversation_watch_and_reads_only_i
     let history = body(get_over_tcp(server.addr(), &format!("{CREATE}/history/{id}?conversationId=23")).await, 200);
     assert_eq!(history["transcriptConversationId"], 23);
     assert_eq!(message_texts(&history), ["Child manager question", "Child manager answer"]);
+    let details = body(get_over_tcp(server.addr(), &format!("{CREATE}/history/{id}?conversationId=23&contextOnly=true")).await, 200);
+    assert_eq!(details["transcriptConversationId"], 23);
+    assert_eq!(details["contextInfo"], json!({"model":"fixture/23", "tokens":0}));
+    assert_eq!(details["messages"], json!([]));
 
     let unknown = post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":run_id,"conversationId":999}).to_string()).await;
     let unknown = body(unknown, 400);
@@ -1562,6 +1585,7 @@ async fn native_scheduler_focus_switches_one_conversation_watch_and_reads_only_i
     let root = wait_for_view(&server, id, |view| view["focusedConversationId"] == 17 &&
         view["messages"].as_array().is_some_and(|messages| !messages.is_empty())).await;
     assert_eq!(message_texts(&root), ["Root manager question", "Root manager answer"]);
+    assert!(root.get("contextInfo").is_none(), "the child context must not survive a switch");
 
     let child = post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":run_id,"conversationId":23}).to_string()).await;
     assert_eq!(body(child, 200)["conversationId"], 23);
@@ -1636,7 +1660,8 @@ async fn native_scheduler_input_forwards_an_optional_conversation_target_inside_
     let id = manager["agentId"].as_str().unwrap();
     let url = format!("{CREATE}/{id}");
     let run_id = manager["runId"].as_str().unwrap();
-    let ready = wait_for_view(&server, id, |view| view["workflow"]["calls"].as_array().is_some_and(|calls| calls.len() == 2)).await;
+    let ready = wait_for_view(&server, id, |view| view["workflow"]["calls"].as_array().is_some_and(|calls| calls.len() == 2)
+        && view["messages"].as_array().is_some_and(|messages| !messages.is_empty())).await;
     assert_eq!(ready["focusedConversationId"], 17);
     assert_eq!(message_texts(&ready), ["Root manager question", "Root manager answer"]);
     let pid = ready["pid"].clone();

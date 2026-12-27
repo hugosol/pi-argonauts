@@ -330,6 +330,8 @@ struct View {
     conversation_id: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     focused_conversation_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_info: Option<ContextInfo>,
     #[serde(skip_serializing)]
     anchor_conversation_id: Option<u64>,
     name: String,
@@ -374,6 +376,36 @@ struct View {
     #[serde(skip_serializing_if = "Option::is_none")]
     release_failure: Option<OperationError>,
 }
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ContextInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_window: Option<std::num::NonZeroU64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compaction: Option<Compaction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compression: Option<Compression>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Compaction {
+    enabled: bool,
+    reserve_tokens: u64,
+    keep_recent_tokens: u64,
+    background_tokens: u64,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Compression { Background, Blocking, Failed }
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -583,10 +615,13 @@ struct Frame {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum RuntimeEvent {
-    Ready { conversation_id: u64, manager_conversation_id: Option<u64>, pid: u32 },
+    Ready { conversation_id: u64, manager_conversation_id: Option<u64>, pid: u32, context_info: Option<ContextInfo> },
     MapLaunchResult { command_id: u64, launch_id: String, receipt: Option<MapReceipt> },
-    HistoryEnd { conversation_id: u64 },
-    Conversation { conversation_id: Option<u64>, messages: Vec<Message>, tools: Vec<ToolSummary>, streaming_text: String, working: bool },
+    HistoryEnd { conversation_id: u64, context_info: Option<ContextInfo> },
+    Conversation {
+        conversation_id: Option<u64>, messages: Vec<Message>, tools: Vec<ToolSummary>,
+        streaming_text: String, working: bool, context_info: Option<ContextInfo>,
+    },
     Operation { operation_id: String, conversation_id: u64, operation: serde_json::Value },
     NativeProjection { calls: Vec<serde_json::Value>, confirmations: Vec<serde_json::Value>, #[serde(default)] phases: Vec<serde_json::Value> },
     ApprovalAnswered { command_id: u64, #[serde(flatten)] reply: ApprovalReply },
@@ -1335,7 +1370,7 @@ impl Agent {
         let run_id = crate::agent_host::secure_id()?;
         let initial = View {
             agent_id: id.clone(), run_id: run_id.clone(), conversation_id: resume_conversation.map(|_| conversation_id),
-            focused_conversation_id: resume_conversation.map(|_| conversation_id),
+            focused_conversation_id: resume_conversation.map(|_| conversation_id), context_info: None,
             anchor_conversation_id: resume_conversation,
             name: launch.name.clone(), dock_id: launch.dock_id.clone(), status: Status::Starting,
             model: launch.model.clone(), thinking: launch.thinking,
@@ -1484,7 +1519,7 @@ impl Agent {
         if frame.agent_id != self.id { return Err(FailureCode::InvalidProtocol.failure()); }
         if frame.run_id != self.run_id { return Ok(()); }
         match frame.event {
-            RuntimeEvent::Ready { conversation_id, manager_conversation_id, pid } if conversation_id != 0 && pid != 0 => {
+            RuntimeEvent::Ready { conversation_id, manager_conversation_id, pid, context_info } if conversation_id != 0 && pid != 0 => {
                 let visible = match (self.purpose, manager_conversation_id) {
                     (Some(Purpose::Manager), Some(manager)) if manager != 0 && manager != conversation_id => manager,
                     (Some(Purpose::Manager), _) | (_, Some(_)) => return Err(FailureCode::InvalidProtocol.failure()),
@@ -1526,6 +1561,7 @@ impl Agent {
                 self.status.send_modify(|view| {
                     view.conversation_id = Some(visible);
                     view.focused_conversation_id = Some(visible);
+                    view.context_info = context_info;
                     view.anchor_conversation_id = Some(conversation_id);
                     view.pid = Some(pid);
                     view.status = Status::Ready;
@@ -1567,6 +1603,7 @@ impl Agent {
                 let accepted = applied && self.status.send_if_modified(|view| {
                     if !matches!(view.status, Status::Ready | Status::Aborting) { return false; }
                     view.focused_conversation_id = Some(target);
+                    view.context_info = None;
                     view.messages.clear();
                     view.tools.clear();
                     view.streaming_text.clear();
@@ -1611,15 +1648,16 @@ impl Agent {
                 tokio::spawn(native::handle(state, self.clone(), operation_id, conversation_id, operation));
                 Ok(())
             }
-            RuntimeEvent::Conversation { conversation_id, messages, tools, streaming_text, working } => {
+            RuntimeEvent::Conversation { conversation_id, messages, tools, streaming_text, working, context_info } => {
                 self.status.send_if_modified(|view| {
                     let restoring = self.resume_conversation.is_some() && view.status == Status::Starting;
-                    let focused = view.focused_conversation_id.or(view.conversation_id);
-                    let content = conversation_id.is_none() || conversation_id == focused;
-                    let visible = conversation_id.is_none() || conversation_id == view.conversation_id;
+                    let source = conversation_id.or(view.conversation_id);
+                    let content = source == view.focused_conversation_id.or(view.conversation_id);
+                    let visible = source == view.conversation_id;
                     if !content && !visible { return false; }
                     if !restoring && !matches!(view.status, Status::Ready | Status::Aborting) { return false; }
                     if content {
+                        if context_info.is_some() { view.context_info = context_info; }
                         for message in messages {
                             if let Some(existing) = view.messages.iter_mut().find(|existing| existing.entry_id == message.entry_id) {
                                 *existing = message;

@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline';
 import packageManifest from './package.json' with { type: 'json' };
 import { configureProxy } from './proxy.mjs';
 import { toolTranscript } from './tool-transcript.mjs';
+import { contextProjection, historyContext } from './conversation-context.mjs';
 
 // Stdout is a UTF-8 JSON-lines protocol, not an agent terminal. Errors are
 // deliberately categorized here; exceptions can contain provider credentials.
@@ -29,8 +30,8 @@ function messageText(content) {
   return text;
 }
 
-async function sendConversation(conversationId, { messages, tools }, streamingText = '', working = false) {
-  const flags = { type: 'conversation', conversationId, streamingText, working };
+async function sendConversation(conversationId, { messages, tools }, streamingText = '', working = false, contextInfo) {
+  const flags = { type: 'conversation', conversationId, streamingText, working, contextInfo };
   const line = encode({ ...flags, messages, tools });
   if (Buffer.byteLength(line) < MAX_FRAME) return write(line);
   const interim = { ...flags, streamingText: '' };
@@ -73,7 +74,7 @@ function mapLaunchReceipt(state, launchId) {
 
 // The SQLite adapter runs a write transaction for
 // migrations, even over a read-only connection. Use read-only SQLite directly
-// for history and launch receipts without opening a Harness or provider.
+// for history and launch receipts without starting the stored session.
 async function existingDatabase({ expectedAgent, receiptOnly = false } = {}) {
   const readOnly = expectedAgent === undefined;
   let db;
@@ -234,7 +235,24 @@ let failure = 'runtime-dependency';
 try {
   const { default: durablePackage } = await import('@earendil-works/pi-durable/package.json', { with: { type: 'json' } });
   if (durablePackage.version !== packageManifest.dependencies['@earendil-works/pi-durable']) throw new Error();
-  if (process.argv[2] === '--history') {
+  if (process.argv[2] === '--history' && init.contextOnly) {
+    const { ModelRuntime } = await import('#pi-core/model-runtime.js');
+    const { AuthStorage } = await import('#pi-core/auth-storage.js');
+    const models = await ModelRuntime.create({
+      credentials: AuthStorage.inMemory(), modelsPath: init.modelsPath ?? null, refreshOnCreate: false,
+    });
+    failure = 'storage-corrupt';
+    const { db, historyId } = await existingDatabase();
+    let contextInfo;
+    try {
+      const agent = await storedDocument(db, 'pi.agent', historyId);
+      if (!agent) throw new StorageError('storage-incomplete');
+      contextInfo = await historyContext(db, historyId, agent, models);
+    } finally {
+      db.close();
+    }
+    await send({ type: 'historyEnd', conversationId: historyId, contextInfo });
+  } else if (process.argv[2] === '--history') {
     failure = 'storage-corrupt';
     const { db, historyId } = await existingDatabase();
     try {
@@ -412,6 +430,9 @@ async function run() {
     if (!root || !visible) throw new StorageError('storage-incomplete');
     const watch = await visible.watch(context, { min: 100 });
     const project = toolTranscript(visible.id, { native: Boolean(native) });
+    const projectContext = contextProjection(visible, models);
+    let visibleRevision = watch.value;
+    let visibleInfo = await projectContext(visibleRevision);
     let previousText = '';
     let previousWorking = false;
     let scheduled = !resumed;
@@ -436,12 +457,12 @@ async function run() {
     stopFocusedRuntime = stopFocused;
     async function prepareFocus(target) {
       if (target === visible.id) {
-        const live = liveOf(watch.value);
-        const projected = toolTranscript(visible.id, { native: Boolean(native) })(watch.value.entries, live);
-        const streamingText = messageText(live?.generation?.message?.content);
-        const working = live?.run !== undefined;
         await stopFocused();
-        return () => sendConversation(visible.id, projected, streamingText, working);
+        return () => {
+          const live = liveOf(visibleRevision);
+          const projected = toolTranscript(visible.id, { native: Boolean(native) })(visibleRevision.entries, live);
+          return sendConversation(visible.id, projected, messageText(live?.generation?.message?.content), live?.run !== undefined, visibleInfo);
+        };
       }
       if (!native) return undefined;
       let conversation;
@@ -456,6 +477,14 @@ async function run() {
         return undefined;
       }
       const projectFocused = toolTranscript(conversation.id, { native: true });
+      const projectFocusedContext = contextProjection(conversation, models);
+      let focusedInfo;
+      try {
+        focusedInfo = await projectFocusedContext(focusedWatch.value);
+      } catch (error) {
+        await focusedWatch.stop();
+        throw error;
+      }
       const live = liveOf(focusedWatch.value);
       const projected = projectFocused(focusedWatch.value.entries, live);
       let focusedText = messageText(live?.generation?.message?.content);
@@ -464,7 +493,7 @@ async function run() {
       const epoch = ++focusEpoch;
       focused = { watch: focusedWatch, epoch, conversationId: conversation.id };
       return async () => {
-        await sendConversation(conversation.id, projected, focusedText, focusedWorking);
+        await sendConversation(conversation.id, projected, focusedText, focusedWorking, focusedInfo);
         focusedWatch.start(async call => {
           if (focused?.epoch !== epoch) return;
           if (call.kind === 'failed') {
@@ -476,10 +505,12 @@ async function run() {
           const projected = projectFocused(entries, live);
           const working = live?.run !== undefined;
           const streamingText = messageText(live?.generation?.message?.content);
-          if (projected.messages.length || projected.tools.length || streamingText !== focusedText || working !== focusedWorking) {
+          const info = await projectFocusedContext(call.value);
+          if (projected.messages.length || projected.tools.length || streamingText !== focusedText || working !== focusedWorking || info !== focusedInfo) {
             focusedText = streamingText;
             focusedWorking = working;
-            queueFocusedSend(epoch, () => sendConversation(conversation.id, projected, streamingText, working));
+            focusedInfo = info;
+            queueFocusedSend(epoch, () => sendConversation(conversation.id, projected, streamingText, working, info));
           }
         });
       };
@@ -490,7 +521,8 @@ async function run() {
         if (restored.messages.length || restored.tools.length) await sendConversation(visible.id, restored);
       }
     }
-    await send({ type: 'ready', conversationId: root.id, ...(visible.id !== root.id && { managerConversationId: visible.id }), pid: process.pid });
+    await send({ type: 'ready', conversationId: root.id, ...(visible.id !== root.id && { managerConversationId: visible.id }),
+      pid: process.pid, contextInfo: visibleInfo });
     if (native) stopWorkflow = observeNativeWorkflow(harness, native, encode, write,
       { liveDoc: LiveDoc, context, rootConversationId: root.id });
     watch.start(async call => {
@@ -503,12 +535,15 @@ async function run() {
       const projected = project(entries, live);
       const working = live?.run !== undefined;
       const streamingText = messageText(live?.generation?.message?.content);
-      if (projected.messages.length || projected.tools.length || streamingText !== previousText || working !== previousWorking) {
+      const info = await projectContext(call.value);
+      visibleRevision = call.value;
+      if (projected.messages.length || projected.tools.length || streamingText !== previousText || working !== previousWorking || info !== visibleInfo) {
+        visibleInfo = info;
         previousText = streamingText;
         previousWorking = working;
         // A final native commit replaces the partial and appends the committed
         // message in one snapshot, with no transient duplicate assistant row.
-        await sendConversation(visible.id, projected, streamingText, working);
+        await sendConversation(visible.id, projected, streamingText, working, info);
       }
     });
     if (!resumed && native) harness.resume();

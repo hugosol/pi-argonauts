@@ -48,7 +48,8 @@
 .console-conversation-heading { display: flex; flex: 1 1 160px; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; }
 .console-conversation-heading h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; font-size: 17px; line-height: 1.5; font-weight: 600; }
 .console-conversation-heading p { margin: 0; font-size: 12px; color: var(--nier-muted); }
-.console-model-settings { display: flex; flex: 1 0 100%; gap: 10px; min-width: 0; }
+.console-model-context { display: flex; align-items: center; flex-wrap: wrap; flex: 1 0 100%; gap: 0 16px; min-width: 0; }
+.console-model-settings { display: flex; gap: 10px; min-width: 0; max-width: 100%; }
 .console-model-settings span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .console-model-settings span:last-child { flex: none; }
 .console-agent-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; margin-left: auto; }
@@ -299,8 +300,9 @@
     position: sticky; top: 48px; z-index: 2; display: block; background: var(--nier-raised);
     padding: 6px 12px 0; border-bottom: 1px solid var(--nier-line);
   }
-  .console-conversation-heading { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; margin: 0; }
-  .console-conversation-heading h2 { flex: 1 1 112px; font-size: 14px; }
+  .console-conversation-heading { align-items: center; gap: 0 6px; margin: 0; }
+  .console-conversation-heading h2 { flex: 1 1 0; font-size: 14px; }
+  .console-model-context { display: contents; }
   .console-conversation-heading p:not(.console-model-settings) { flex: none; }
   .console-conversation-heading .console-model-settings { flex: 0 1 auto; max-width: 60%; justify-content: end; gap: 6px; }
   .console-agent-actions { gap: 0; margin: 0; }

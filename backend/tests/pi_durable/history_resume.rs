@@ -226,7 +226,10 @@ async fn reads_committed_sqlite_without_a_writer_after_release_and_restart() {
     fs::copy(repo.join(CLI), &bundle).expect("npm --prefix pi-durable run build");
     let source = fixture.config_source_in(&node(), &project);
     let (provider, mut requests) = answer_provider().await;
-    fixture.configure_model(&format!("http://{}/v1", provider.addr()));
+    fs::write(fixture.path("models.json"), json!({"providers":{"fixture":{
+        "baseUrl":format!("http://{}/v1", provider.addr()), "api":"openai-completions",
+        "models":[{"id":"mechanical", "contextWindow":123456}],
+    }}}).to_string()).unwrap();
     let config = Config::load(&source).unwrap();
     let server = TestServer::start(&config).await;
     let agent = body(fixture.launch(&server).await, 201);
@@ -235,6 +238,8 @@ async fn reads_committed_sqlite_without_a_writer_after_release_and_restart() {
     send(&server, &agent, "first", QUESTION).await;
     timeout(WAIT, requests.recv()).await.unwrap().unwrap();
     let before = committed(&server, id, "first").await;
+    assert_eq!(before["contextInfo"]["model"], "fixture/mechanical");
+    assert_eq!(before["contextInfo"]["contextWindow"], 123456);
     let expected = vec![("user", QUESTION), ("assistant", ANSWER)];
     assert_eq!(transcript(&before), expected);
     assert_eq!(body(operate(&server, &agent, "release").await, 200)["outcome"], "released");
@@ -251,6 +256,13 @@ async fn reads_committed_sqlite_without_a_writer_after_release_and_restart() {
         let list = body(get_over_tcp(backend.addr(), HISTORY).await, 200);
         assert_eq!(list["agents"][0]["agentId"], id);
         assert_eq!(list["agents"][0]["memo"], "list only");
+        assert!(list["agents"][0].get("contextInfo").is_none());
+        let details = body(get_over_tcp(backend.addr(), &format!("{HISTORY}/{id}?contextOnly=true")).await, 200);
+        assert_eq!(details["transcriptConversationId"], agent["conversationId"]);
+        assert_eq!(details["contextInfo"]["model"], "fixture/mechanical");
+        assert_eq!(details["contextInfo"]["contextWindow"], 123456);
+        assert_eq!(details["messages"], json!([]));
+        assert!(details.get("tools").is_none());
         let history = body(get_over_tcp(backend.addr(), &format!("{HISTORY}/{id}")).await, 200);
         assert!(history.get("memo").is_none());
         assert_eq!(history["agentId"], id);

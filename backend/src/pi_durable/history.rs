@@ -28,16 +28,27 @@ struct HistoryView {
     #[serde(flatten)]
     item: HistoryItem,
     transcript_conversation_id: u64,
+    #[serde(flatten)]
+    transcript: Transcript,
+    working: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Transcript {
     messages: Vec<Message>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tools: Vec<ToolSummary>,
-    working: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_info: Option<ContextInfo>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct TranscriptQuery {
     conversation_id: Option<u64>,
+    #[serde(default)]
+    context_only: bool,
 }
 
 pub(super) fn valid_id(id: &str) -> bool {
@@ -236,9 +247,10 @@ pub(super) async fn read(State(state): State<AppState>, AgentPath(id): AgentPath
         let cli = &runtime.cli;
         check_cli(cli)?;
         let transcript_conversation_id = query.conversation_id.unwrap_or(metadata.conversation_id);
-        let (messages, tools) = transcript(&executable, cli, &storage, &metadata, transcript_conversation_id)?;
+        let models_path = query.context_only.then(|| config.auth_file.with_file_name("models.json"));
+        let transcript = transcript(&executable, cli, &storage, &metadata, transcript_conversation_id, models_path.as_deref())?;
         let item = HistoryItem { status: status(&runtime, &storage, &id), metadata };
-        Ok(Json(HistoryView { item, transcript_conversation_id, messages, tools, working: false }).into_response())
+        Ok(Json(HistoryView { item, transcript_conversation_id, transcript, working: false }).into_response())
     }).await {
         Ok(Ok(response)) => response,
         Ok(Err(failure)) => (StatusCode::BAD_GATEWAY, Json(failure)).into_response(),
@@ -246,10 +258,12 @@ pub(super) async fn read(State(state): State<AppState>, AgentPath(id): AgentPath
     }
 }
 
-fn transcript(executable: &Path, cli: &Path, storage: &Path, agent: &StoredAgent, conversation_id: u64) -> Result<(Vec<Message>, Vec<ToolSummary>), Failure> {
+fn transcript(
+    executable: &Path, cli: &Path, storage: &Path, agent: &StoredAgent, conversation_id: u64, models_path: Option<&Path>,
+) -> Result<Transcript, Failure> {
     let mut reader = WindowsOwnedRuntime::spawn(executable, storage, &[cli.as_os_str(), OsStr::new("--history")])
         .map_err(|error| FailureCode::NodeStartFailed.io(error))?;
-    let result = read_transcript(&mut reader, storage, agent, conversation_id);
+    let result = read_transcript(&mut reader, storage, agent, conversation_id, models_path);
     // HistoryEnd means SQLite is closed, not that Windows has released the
     // reader's cwd and other handles. Confirm the owned process tree as well.
     reader.release(EXIT_TIMEOUT).map_err(|error| Failure {
@@ -258,7 +272,9 @@ fn transcript(executable: &Path, cli: &Path, storage: &Path, agent: &StoredAgent
     result
 }
 
-fn read_transcript(reader: &mut WindowsOwnedRuntime, storage: &Path, agent: &StoredAgent, conversation_id: u64) -> Result<(Vec<Message>, Vec<ToolSummary>), Failure> {
+fn read_transcript(
+    reader: &mut WindowsOwnedRuntime, storage: &Path, agent: &StoredAgent, conversation_id: u64, models_path: Option<&Path>,
+) -> Result<Transcript, Failure> {
     let mut stderr = reader.stderr.take().unwrap();
     tokio::task::spawn_blocking(move || io::copy(&mut stderr, &mut io::sink()));
     let run_id = crate::agent_host::secure_id().map_err(|_| FailureCode::ObservationFailed.failure())?;
@@ -267,6 +283,10 @@ fn read_transcript(reader: &mut WindowsOwnedRuntime, storage: &Path, agent: &Sto
         "database":storage.join(DATABASE), "conversationId":agent.anchor_conversation_id.unwrap_or(agent.conversation_id)});
     if agent.anchor_conversation_id.is_some() { init["managerConversationId"] = agent.conversation_id.into(); }
     if conversation_id != agent.conversation_id { init["historyConversationId"] = conversation_id.into(); }
+    if let Some(path) = models_path {
+        init["contextOnly"] = true.into();
+        init["modelsPath"] = serde_json::json!(path);
+    }
     if agent.runtime_kind == RuntimeKind::Native { init["runtimeKind"] = "native".into(); }
     stdin.write_all(&encode_command(&init).unwrap()).map_err(|error| FailureCode::ObservationFailed.io(error))?;
     drop(stdin);
@@ -280,8 +300,10 @@ fn read_transcript(reader: &mut WindowsOwnedRuntime, storage: &Path, agent: &Sto
             return Err(FailureCode::InvalidProtocol.failure());
         }
         match frame.event {
-            RuntimeEvent::HistoryEnd { conversation_id: ended } if ended == conversation_id => return Ok((messages, tools)),
-            RuntimeEvent::Conversation { messages: entries, tools: summaries, .. } => {
+            RuntimeEvent::HistoryEnd { conversation_id: ended, context_info } if ended == conversation_id => {
+                return Ok(Transcript { messages, tools, context_info });
+            }
+            RuntimeEvent::Conversation { messages: entries, tools: summaries, .. } if models_path.is_none() => {
                 messages.extend(entries);
                 merge_tools(&mut tools, summaries);
             }
