@@ -43,11 +43,9 @@ async function completeGraph(page: Page) {
 }
 
 async function normalDetails(page: Page) {
-  if (await page.getByTestId('tab-scheduler').isVisible()) {
-    await page.getByTestId('tab-scheduler').click()
-  }
+  await clickMainTab(page, 'scheduler')
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '正常工作 B', exact: true }).click()
-  await page.getByTestId('tab-bot').click()
+  await clickMainTab(page, 'bot')
   await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: '正常能力说明 · normal', exact: true }).click()
   const details = page.getByRole('region', { name: 'Bot 预览', exact: true })
   await expect(details.getByText('正常能力说明', { exact: true })).toBeVisible()
@@ -125,7 +123,7 @@ test('P5 P35 duplicate identity diagnoses every conflicting file in list and nod
   await graph.getByRole('button', { name: '问题工作 A', exact: true }).click()
   const node = page.getByRole('region', { name: 'node 详情', exact: true })
   await expect(node.getByRole('alert')).toContainText('冲突')
-  await page.getByTestId('tab-bot').click()
+  await clickMainTab(page, 'bot')
   for (const text of ['first.json', 'second.json', 'problem']) await expect(issues).toContainText(text)
   for (const text of ['FIRST_BUSINESS_TEXT', 'SECOND_BUSINESS_TEXT', '禁止任选第一说明', '禁止任选第二说明', 'agent']) await expect(issues).not.toContainText(text)
   const detail = page.getByRole('region', { name: 'Bot 预览', exact: true })
@@ -239,7 +237,7 @@ test('P22 explicit empty descriptions named objects and long text are valid rath
   await graph.getByRole('button', { name: '问题工作 A', exact: true }).click()
   const node = page.getByRole('region', { name: 'node 详情', exact: true })
   await expect(node.getByRole('alert')).toHaveCount(0)
-  await page.getByTestId('tab-bot').click()
+  await clickMainTab(page, 'bot')
   const list = page.getByRole('region', { name: '共享 Bot 列表', exact: true })
   const problem = list.getByRole('button', { name: '· problem', exact: true })
   await expect(problem).toHaveText('problem')
@@ -271,7 +269,7 @@ test('P5 P35 missing bot ID stays distinct from an empty directory and preserves
   const node = page.getByRole('region', { name: 'node 详情', exact: true })
   await expect(node.getByRole('alert')).toHaveText('缺失共享 Bot：problem')
   await expect(node.getByTestId('node-input')).toHaveText('{"target":"原始参数"}')
-  await page.getByTestId('tab-bot').click()
+  await clickMainTab(page, 'bot')
   await expect(page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: /· problem$/, exact: true })).toHaveCount(0)
   const catalog = await page.request.get(`${server!.baseURL}/api/scheduler/bots`)
   expect(catalog.status()).toBe(200)

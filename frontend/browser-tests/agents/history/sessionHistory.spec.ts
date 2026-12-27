@@ -88,12 +88,12 @@ test('durable history survives refresh, browser closure and backend restart for 
   try {
     const page = await desktop.newPage()
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'agent', exact: true }).click()
+    await clickMainTab(page, 'agent')
     await page.getByRole('button', { name: '查看 Agent 历史' }).click()
     await expect(page.getByRole('row').filter({ hasText: 'Durable one' })).toBeVisible()
     await page.reload()
     await expect(page.getByRole('tab', { name: 'task', exact: true })).toHaveAttribute('aria-selected', 'true')
-    await page.getByRole('tab', { name: 'agent', exact: true }).click()
+    await clickMainTab(page, 'agent')
     await expect(page.getByRole('heading', { name: 'Agent 历史', exact: true })).toBeVisible()
     await expect(page.getByRole('row').filter({ hasText: 'Durable one' })).toBeVisible()
   } finally { await desktop.close() }

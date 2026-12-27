@@ -2,11 +2,11 @@ import { expect, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { confirmAgentAdmission, registerAgent, type E2EServer } from '../../support/support'
-import { dockRowFor } from '../../support/ui'
+import { clickMainTab, dockRowFor } from '../../support/ui'
 
 export async function beginDockAgent(page: Page, server: E2EServer, dock: string) {
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-files').click()
+  await clickMainTab(page, 'dock')
   await dockRowFor(page, dock).getByTestId('dock-launch-agent').click()
   const dialog = page.getByTestId('agent-launch-dialog')
   await dialog.getByTestId('agent-input').fill('/settings')

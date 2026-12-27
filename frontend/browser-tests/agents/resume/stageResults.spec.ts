@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import { fixtureAgentConnection, postAsAgent, registerAgent, retireAgent, startServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 import { currentSnapshot } from '../history/dockHistoryLaunch'
 
 // AH21 / P38 S1+S2: same historical record; only the external launcher or
@@ -25,7 +26,7 @@ for (const [scenario, behavior, start, admission, stage] of [
       const original = await registerAgent(server, sessionId, { cwd: server.cwd, harness: 'omp', sessionName: 'Selected record' })
       await retireAgent(server, original)
       await page.goto(server.baseURL)
-      await page.getByRole('tab', { name: 'agent', exact: true }).click()
+      await clickMainTab(page, 'agent')
       await page.getByRole('button', { name: '查看 Agent 历史' }).click()
       const row = page.getByRole('row').filter({ hasText: 'Selected record' })
       const response = page.waitForResponse(r => r.url().endsWith('/api/agents/resume'), { timeout: 45_000 })

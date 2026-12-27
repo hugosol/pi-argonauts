@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { retireAgent, startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 import { launchReporter } from '../history/dockHistoryLaunch'
 
 let server: E2EServer | null = null
@@ -22,7 +23,7 @@ for (const kind of ['pi', 'omp'] as const) {
     const connection = await register.json()
     await retireAgent(server, connection)
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'agent', exact: true }).click()
+    await clickMainTab(page, 'agent')
     await page.getByRole('button', { name: '查看 Agent 历史' }).click()
     const row = page.getByRole('row').filter({ hasText: `Unconfirmed ${kind}` })
     const response = page.waitForResponse((r) => r.url().endsWith('/api/agents/resume') && r.request().method() === 'POST')

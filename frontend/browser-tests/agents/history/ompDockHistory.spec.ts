@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { postAsAgent, registerAgent, retireAgent, startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 import { blockHistoryWrites, historySnapshot } from '../../support/history'
 import { beginDockAgent, currentSnapshot, keepControlSessionOnline, launchReporter, readLaunch } from './dockHistoryLaunch'
 
@@ -61,7 +62,7 @@ test('OMP managed startup survives page closure and retirement keeps history', {
   const fresh = await browser.newPage()
   try {
     await fresh.goto(server.baseURL)
-    await fresh.getByRole('tab', { name: 'agent', exact: true }).click()
+    await clickMainTab(fresh, 'agent')
     await expect(fresh.getByTestId('session-board')).toContainText('OMP reported name')
     await fresh.getByRole('button', { name: '查看 Agent 历史' }).click()
     const title = fresh.getByRole('cell', { name, exact: true })
@@ -213,6 +214,6 @@ test('OMP history save failure leaves current state intact and does not admit th
   expect(after.sessions).toEqual(before.sessions)
   expect(after.shutdown).toMatchObject({ phase: 'none', monitoredAgentIds: [controlAgent.agentId] })
   await dialog.getByTestId('agent-launch-close').click()
-  await page.getByRole('tab', { name: 'agent', exact: true }).click()
+  await clickMainTab(page, 'agent')
   await expect(page.getByTestId('session-board')).toContainText('Current stays')
 })

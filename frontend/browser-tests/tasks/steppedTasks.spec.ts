@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import { expect, test } from '@playwright/test'
 import { startServer, type E2EServer } from '../support/support'
-import { expectDraftAfterDoubleEscape, switchToTaskList } from '../support/ui'
+import { clickMainTab, expectDraftAfterDoubleEscape, switchToTaskList } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -24,7 +24,7 @@ async function save(body: unknown, id?: string) {
 test('三步新增和编辑保留完整草稿，摘要与公开持久结果一致，删除不关闭既有 Agent', async ({ page }) => {
   server = await startServer({ herdr: {} })
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await page.getByTestId('task-create-open').click()
   await expect(page.getByTestId('task-step')).toHaveText('1 / 3 · Task 预设')
   await expect(page.getByTestId('save-task')).toHaveCount(0)
@@ -124,7 +124,7 @@ test('三步新增和编辑保留完整草稿，摘要与公开持久结果一�
 test('切换 Harness 不提供旧扩展编辑，新 Task 明确不选 Suite', async ({ page }) => {
   server = await startServer()
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await page.getByTestId('task-create-open').click()
   await page.getByTestId('task-name').fill('零选样例')
   await page.getByTestId('task-model').selectOption('gpt-6.1-sol')
@@ -158,7 +158,7 @@ test('真实磁盘写入故障明确失败且重读和重启保留旧 Task 与�
   expect((await save({ ...PRESET })).status).toBe(200)
   const saved = (await server.getTasks()).tasks[0]
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await switchToTaskList(page)
   await page.getByTestId('task-edit').click()
   await page.getByTestId('task-name').fill('不应保存的名字')

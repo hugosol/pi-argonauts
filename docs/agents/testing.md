@@ -702,6 +702,8 @@ CLI 安全与故障代理定向回归：`CHIEF_RECOVERY_TOOLKIT="$TOOLKIT_WT" py
 - Vitest 的环境和并发见 [vitest.config.ts](../../frontend/vitest.config.ts)。组件使用 jsdom，纯逻辑测试可使用 Node；保持测试文件 VM 隔离，调整 worker 数而非关闭隔离。
 - Suite 页面须区分宿主原生发现范围和一次性路径检查。两宿主都用路径列表，Pi 可递归，OMP 只查指定目录及直接子目录。检查结果不是技能清单或持续可用状态。
 - 浏览器调度见 [playwright.config.ts](../../frontend/playwright.config.ts)。文件内并行场景保持每个用例独占服务、可变存储和 Herdr 副本；浏览器由 Playwright 按 worker 复用。
+- 业务用例按主导航的可访问名称进入目标页面。[Playwright](../../frontend/browser-tests/support/ui.ts) 用 `await clickMainTab(page, 'bot')`，触屏传第三个参数 `true`，键盘激活用 `await pressMainTab(page, 'task')`；[Vitest](../../frontend/tests/support/navigation.ts) 用 `await clickMainTab(user, 'service')`，同步事件用 `clickMainTab(fireEvent, 'service')`，多页面测试可传第三个参数限定查询范围。由辅助函数按需展开入口，不预设 `localStorage`，不经过无关页面，不用相邻位置推断目标。页面内的标签不走主导航辅助函数。
+- 菜单顺序、分组、默认可见性和方向键首尾行为由两层的 `app/navigation` 专项独立断言，不从产品代码导入预期顺序。草稿离开、深链和自动跳转仍要验证真实结果；不能用辅助函数补点目标页来掩盖跳转失败。
 - 资源受限或诊断并发问题时，给浏览器入口追加 `-- --workers=1`；Vitest 可追加 `-- --maxWorkers=4` 等覆盖参数。
 - 用 `elementFromPoint` 核对 SVG 连线等真实绘制时，先将目标滚入视口；`toBeVisible` 不保证元素位于视口内，不能直接作为命中测试的前提。
 - 以可访问名称、实际命中和公开 HTTP／SSE 读回验证浏览器行为，不用装饰符或无关序列化细节当判据。保存后核对完整对象，显示失败与空结果不能混用。

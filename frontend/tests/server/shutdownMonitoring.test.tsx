@@ -4,6 +4,7 @@ import { act } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { clickMainTab } from '../support/navigation'
 import { emptyTaskCatalog } from '../support/taskCatalog'
 import type { SessionFeed, SessionFeedSnapshot, SessionView } from '../../src/sessions/sessionFeed'
 import { NO_SHUTDOWN, type ShutdownView } from '../../src/server/shutdown/shutdownView'
@@ -108,7 +109,7 @@ async function showSessions(sessions: SessionView[], shutdown: ShutdownView = NO
   const { feed, push } = feedOf(sessions, shutdown)
   const user = userEvent.setup()
   render(<App sessionFeed={feed} />)
-  await user.click(screen.getByTestId('tab-agent'))
+  await clickMainTab(user, 'agent')
   return { user, push }
 }
 
@@ -437,7 +438,7 @@ describe('全局清空监听', () => {
     const { feed } = feedOf([WORKING], shutdownWith(['sess-1']))
     render(<App sessionFeed={feed} />)
 
-    fireEvent.click(screen.getByTestId('tab-agent'))
+    clickMainTab(fireEvent, 'agent')
     expect(screen.getByTestId('monitoring-clear')).toBeVisible()
     fireEvent.click(screen.getByTestId('monitoring-clear'))
     await act(async () => {
@@ -469,7 +470,7 @@ describe('监听命令的未确认与明确拒绝', () => {
     const { feed } = feedOf([WORKING])
     render(<App sessionFeed={feed} />)
 
-    fireEvent.click(screen.getByTestId('tab-agent'))
+    clickMainTab(fireEvent, 'agent')
     expect(screen.getByTestId('monitor-button')).toBeVisible()
     fireEvent.click(screen.getByTestId('monitor-button'))
     await act(async () => {

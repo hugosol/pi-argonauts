@@ -3,6 +3,7 @@ import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { clickMainTab } from '../support/navigation'
 import { TasksPanel } from '../../src/tasks/TasksPanel'
 import { pickLaunchOption } from '../support/agentLaunch'
 
@@ -231,7 +232,7 @@ it('从创建 Bot 窗口去管理 Task 后，另一条快捷发起不沿用之�
     return jsonResponse(404, { message: '未知请求' })
   })
   render(<App />)
-  await openTasks(user)
+  await clickMainTab(user, 'task')
   await user.click(await screen.findByRole('button', { name: '切换到列表视图' }))
   async function launchFor(name: string) {
     const row = (await screen.findByRole('heading', { name })).closest('li')!
@@ -373,10 +374,6 @@ it('Bot 关联未读到或读取失败时不显示发起按钮，仍可取消筛
   expect(screen.queryByTestId('task-launch-agent')).not.toBeInTheDocument()
 })
 
-async function openTasks(user: UserEvent) {
-  await user.click(screen.getByTestId('tab-tasks'))
-}
-
 async function openTaskLaunch(
   user: UserEvent,
   preference: { defaultDock?: string | null },
@@ -407,7 +404,7 @@ async function openTaskLaunch(
   }, () => delayed === 'docks' ? pending : docksReply)
 
   render(<App />)
-  await openTasks(user)
+  await clickMainTab(user, 'task')
   await user.click(await screen.findByRole('button', { name: `发起 Agent：${TASK.name}` }))
   const dialog = within(screen.getByTestId('agent-launch-dialog'))
   return { dialog, calls, release: () => settle(delayed === 'tasks' ? tasksReply : docksReply) }
@@ -633,7 +630,7 @@ describe('Task tab：读取与展示', () => {
     }, () => jsonResponse(200, { docks: REGISTERED_DOCKS }))
 
     render(<App />)
-    await openTasks(user)
+    await clickMainTab(user, 'task')
     await user.click(await screen.findByTestId('task-edit'))
     const dialog = screen.getByTestId('task-dialog')
     const select = within(dialog).getByRole('combobox', { name: '默认 Dock' })
@@ -670,7 +667,7 @@ describe('Task tab：读取与展示', () => {
 
     render(<App />)
 
-    await openTasks(user)
+    await clickMainTab(user, 'task')
     const card = await screen.findByTestId('task-item')
     expect(within(card).getByRole('heading', { name: literal.name })).toBeVisible()
     expect(card).toHaveAttribute('title', literal.name)
@@ -695,14 +692,13 @@ describe('Task tab：读取与展示', () => {
     expect(row.textContent).toContain('第二行：保留 "引号" 与反斜杠 \\')
 
     // 既有 tab 仍可操作。
-    await user.click(screen.getByRole('button', { name: '展开更多入口' }))
-    await user.click(screen.getByTestId('tab-service'))
+    await clickMainTab(user, 'service')
     expect(screen.getByTestId('panel-service')).toBeVisible()
     expect(screen.getByRole('button', { name: '新增服务' })).toBeEnabled()
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     expect(screen.getByTestId('panel-files')).toBeVisible()
     expect(await screen.findByTestId('dock-list')).toBeVisible()
-    await openTasks(user)
+    await clickMainTab(user, 'task')
     expect(await screen.findByRole('button', { name: '切换到卡片视图' })).toBeEnabled()
     expect(await screen.findByText('查看配置与提示词')).toBeVisible()
   })
@@ -717,7 +713,7 @@ describe('Task tab：读取与展示', () => {
     })
 
     render(<App />)
-    await openTasks(user)
+    await clickMainTab(user, 'task')
     await screen.findByTestId('task-empty')
     await user.click(screen.getByTestId('task-create-open'))
     const dialog = screen.getByTestId('task-dialog')
@@ -823,7 +819,7 @@ describe('Task tab：读取与展示', () => {
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
     })
     render(<App />)
-    await openTasks(user)
+    await clickMainTab(user, 'task')
     await user.click(await screen.findByTestId('task-edit'))
     const dialog = screen.getByTestId('task-dialog')
     const type = within(dialog).getByTestId('task-type')
@@ -847,7 +843,7 @@ describe('Task tab：读取与展示', () => {
       tasks: [{ ...TASK, harness: 'pi', skill: 'teach', suite: suite.id }], options,
     }))
     render(<App />)
-    await openTasks(user)
+    await clickMainTab(user, 'task')
     await user.click(await screen.findByTestId('task-edit'))
     const dialog = screen.getByTestId('task-dialog')
     await user.selectOptions(within(dialog).getByTestId('task-harness'), 'pi-durable')
@@ -884,7 +880,7 @@ describe('Task tab：读取与展示', () => {
     })
 
     render(<App />)
-    await openTasks(user)
+    await clickMainTab(user, 'task')
     await screen.findByTestId('task-empty')
     await user.click(screen.getByTestId('task-create-open'))
 
@@ -950,7 +946,7 @@ describe('Task tab：读取与展示', () => {
     })
 
     render(<App />)
-    await openTasks(user)
+    await clickMainTab(user, 'task')
     await user.click(await screen.findByRole('button', { name: '切换到列表视图' }))
     const list = await screen.findByTestId('task-list')
     const rows = within(list).getAllByTestId('task-item')
@@ -1009,7 +1005,7 @@ describe('Task tab：读取与展示', () => {
     })
 
     render(<App />)
-    await openTasks(user)
+    await clickMainTab(user, 'task')
     await screen.findByTestId('task-list')
     await user.click(screen.getByTestId('task-create-open'))
     const dialog = screen.getByTestId('task-dialog')
@@ -1043,7 +1039,7 @@ describe('Task tab：读取与展示', () => {
     })
 
     render(<App />)
-    await openTasks(user)
+    await clickMainTab(user, 'task')
     await screen.findByTestId('task-empty')
     await user.click(screen.getByTestId('task-create-open'))
     const dialog = screen.getByTestId('task-dialog')

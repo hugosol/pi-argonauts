@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { startServer, type E2EServer } from '../support/support'
-import { dockRowFor } from '../support/ui'
+import { clickMainTab, dockRowFor } from '../support/ui'
 
 // Parallel cases run in separate worker processes; each keeps its own server and cleanup hooks.
 test.describe.configure({ mode: 'parallel' })
@@ -33,7 +33,7 @@ async function preparePendingQuery() {
 }
 async function createInPage(page: Page, dock: string) {
   await page.goto(server!.baseURL)
-  await page.getByTestId('tab-files').click()
+  await clickMainTab(page, 'dock')
   await dockRowFor(page, dock).getByTestId('dock-launch-agent').click()
   const dialog = page.getByTestId('agent-launch-dialog')
   await dialog.getByTestId('agent-input').fill('/settings')

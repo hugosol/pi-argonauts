@@ -61,8 +61,7 @@ test('Service saves proxy opt-in across desktop and mobile and reports a missing
     await expect(page.getByRole('alert')).toHaveText('Proxy preview · 启动：请先配置 core.server.proxy 或取消勾选「使用代理」。')
 
     await mobile.goto(server.baseURL)
-    await mobile.getByRole('button', { name: '展开导航' }).tap()
-    await mobile.getByRole('tab', { name: 'service', exact: true }).tap()
+    await clickMainTab(mobile, 'service', true)
     const phoneCard = mobile.getByRole('article', { name: 'Proxy preview' })
     await phoneCard.getByRole('button', { name: '编辑' }).tap()
     const editor = mobile.getByRole('dialog', { name: '编辑服务' })
@@ -104,8 +103,7 @@ test('Service shares owned descendants across desktop and mobile without exposin
     const desktopCard = page.getByRole('article', { name: 'Local preview' })
     await expect(desktopCard.getByText('未托管')).toBeVisible()
     await mobile.goto(server.baseURL)
-    await mobile.getByRole('button', { name: '展开导航' }).tap()
-    await mobile.getByRole('tab', { name: 'service', exact: true }).tap()
+    await clickMainTab(mobile, 'service', true)
     const phoneCard = mobile.getByRole('article', { name: 'Local preview' })
     await expect(phoneCard).toBeVisible()
     const actionPositions = () => Promise.all(['启动', '停止', '打开'].map(name =>

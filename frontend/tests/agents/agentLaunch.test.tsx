@@ -4,6 +4,7 @@ import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { clickMainTab } from '../support/navigation'
 import { announceGroupChange } from '../../src/app/entityGroups'
 import { AgentLaunchDialog } from '../../src/agents/AgentLaunchDialog'
 import { previewAgent, type NativeSessionRecord } from '../../src/controllers/agentController'
@@ -84,7 +85,7 @@ function dockOverview(...paths: string[]) {
 }
 
 async function openDialog(user: UserEvent, rowIndex = 1) {
-  await user.click(screen.getByTestId('tab-files'))
+  await clickMainTab(user, 'dock')
   const list = await screen.findByTestId('dock-list')
   const rows = within(list).getAllByTestId('dock-item')
   await user.click(within(rows[rowIndex]).getByTestId('dock-launch-agent'))
@@ -208,7 +209,7 @@ it('console:launch selects each new initialized Agent and keeps failed attempts 
     return jsonResponse(404, {})
   }, undefined, activeAgents)
   render(<App />)
-  await user.click(screen.getByRole('tab', { name: 'task' }))
+  await clickMainTab(user, 'task')
   await user.click(await screen.findByTestId('task-launch-agent'))
   const submit = async () => {
     await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent('Agent · a7f3c2'))
@@ -327,7 +328,7 @@ it('console:auth_errors displays a failed startup in the launch alert, not as an
   })
 
   render(<App />)
-  await user.click(screen.getByRole('tab', { name: 'task' }))
+  await clickMainTab(user, 'task')
   await user.click(await screen.findByTestId('task-launch-agent'))
   const dialog = within(screen.getByTestId('agent-launch-dialog'))
   await vi.waitFor(() => expect(dialog.getByTestId('agent-name-preview')).toHaveTextContent('Agent · a7f3c2'))
@@ -623,7 +624,7 @@ function mockHistoryLaunch(history: Partial<NativeSessionRecord>, getTasks: () =
 
 async function openHistoryRerun(user: UserEvent) {
   render(<App />)
-  await user.click(screen.getByRole('tab', { name: 'agent' }))
+  await clickMainTab(user, 'agent')
   await user.click(screen.getByRole('button', { name: '查看 Agent 历史' }))
   await user.click(await screen.findByRole('button', { name: 'Rerun' }))
   return within(await screen.findByRole('dialog'))
@@ -1122,7 +1123,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     })
 
     render(<App />)
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     const list = await screen.findByTestId('dock-list')
     const rows = within(list).getAllByTestId('dock-item')
 

@@ -39,7 +39,7 @@ test('AH19 Rerun preserves recorded launch settings after Task edits and creates
   await request(`/api/tasks/${encodeURIComponent(taskId)}`, { ...taskInput, prompt: 'Changed Task instruction' }, 'PUT')
 
   await page.goto(server.baseURL)
-  await page.getByRole('tab', { name: 'agent', exact: true }).click()
+  await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   const row = page.getByRole('row').filter({ hasText: '[Rerun source] rerun · Release {task.name}' })
   await row.getByRole('button', { name: 'Rerun', exact: true }).click()

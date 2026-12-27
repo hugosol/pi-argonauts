@@ -3,6 +3,7 @@ import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../../src/app/App'
+import { clickMainTab } from '../../support/navigation'
 import type { BrowseEntry } from '../../../src/controllers/dockBrowserController'
 import { treeResponse } from '../support/treeResponse'
 import type { ChangeDiff, DiffSide, GitChange, GitStatus, DockSummary } from '../../../src/controllers/dockGitController'
@@ -194,7 +195,7 @@ function standardHandler(url: URL): Response | undefined {
 }
 
 async function openDock(user: UserEvent) {
-  await user.click(screen.getByTestId('tab-files'))
+  await clickMainTab(user, 'dock')
   await screen.findByTestId('dock-list')
   await user.click(screen.getByTestId('open-dock'))
   await screen.findByTestId('dock-browser')
@@ -409,8 +410,8 @@ describe('变更审查 diff：HEAD 到最终本地内容', () => {
     )
     expect(screen.getByTestId('changes-list-scroll').scrollTop).toBe(180)
 
-    await user.click(screen.getByTestId('tab-agent'))
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'agent')
+    await clickMainTab(user, 'dock')
     await waitFor(() =>
       expect(screen.getByTestId('diff-view')).toHaveAttribute(
         'data-mode',
@@ -548,8 +549,8 @@ describe('自定义比较', () => {
       await user.click(await dialog.findByText(option))
     }
     const returnToDock = async () => {
-      await user.click(screen.getByTestId('tab-agent'))
-      await user.click(screen.getByTestId('tab-files'))
+      await clickMainTab(user, 'agent')
+      await clickMainTab(user, 'dock')
     }
     await user.click(screen.getByRole('button', { name: /^目标/ }))
     head = next

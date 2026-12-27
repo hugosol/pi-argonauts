@@ -4,6 +4,7 @@ import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { clickMainTab } from '../support/navigation'
 import type { BrowseEntry } from '../../src/controllers/dockBrowserController'
 import { createDockWatchFeed } from '../../src/docks/dockWatch'
 import { FakeDockEventSource, resetFakeDockEventSources } from './support/fakeDockEventSource'
@@ -118,7 +119,7 @@ function emit(source: FakeDockEventSource, type: string, payload: unknown) {
 }
 
 async function openDock(user: UserEvent) {
-  await user.click(screen.getByTestId('tab-files'))
+  await clickMainTab(user, 'dock')
   await waitFor(() => expect(FakeDockEventSource.instances.length).toBeGreaterThan(0))
   const source = FakeDockEventSource.instances.at(-1)!
   emit(source, 'snapshot', liveSnapshot())
@@ -169,7 +170,7 @@ describe('Dock 列表分批加载', () => {
     const last = Promise.withResolvers<Response>()
     const offsets = mockBatches(9, first.promise, last.promise)
     render(<App />)
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     await waitFor(() => expect(offsets()).toEqual(['?offset=0']))
     expect(screen.queryByTestId('dock-list')).toBeNull()
     expect(visibleIds()).toEqual([])
@@ -214,7 +215,7 @@ describe('Dock 列表分批加载', () => {
       jsonResponse(200, { docks: [summaries[3], summaries[2]] }),
     )
     render(<App />)
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     expect(await screen.findByTestId('dock-overview-error')).toBeVisible()
     expect(offsets()).toEqual(['?offset=0', '?offset=2'])
     expect(visibleIds()).toEqual(['test/dock-17', 'test/dock-16'])
@@ -228,7 +229,7 @@ describe('Dock 列表分批加载', () => {
       jsonResponse(500, { code: 'git-command-failed', message: '第二批读取失败' }),
     )
     render(<App />)
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     expect(await screen.findByTestId('dock-overview-error')).toHaveTextContent('第二批读取失败')
     expect(visibleIds()).toEqual(registrations.slice(0, 8).map(dock => dock.id))
     expect(badges()).toEqual(['1', '2', '3', '4', '5', '6', '7', '8'])
@@ -245,7 +246,7 @@ describe('Dock 列表分批加载', () => {
       jsonResponse(200, { docks: summaries.slice(0, 8) }), last.promise, updated.promise,
     )
     render(<App dockWatchFeed={watchFeed()} />)
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     await waitFor(() => expect(offsets()).toEqual(['?offset=0', '?offset=8']))
     const source = FakeDockEventSource.instances.at(-1)!
     emit(source, 'snapshot', liveSnapshot())
@@ -278,7 +279,7 @@ describe('Dock 列表分批加载', () => {
       return jsonResponse(200, { docks: summaries.slice(0, 2) })
     })
     render(<App dockWatchFeed={watchFeed()} />)
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-list')
     const source = FakeDockEventSource.instances.at(-1)!
     emit(source, 'snapshot', liveSnapshot())
@@ -305,13 +306,13 @@ describe('Dock 列表分批加载', () => {
     mockBatches(1, jsonResponse(200, { docks: [summaries[0]] }), late.promise,
       jsonResponse(200, { docks: [{ ...summaries[0], pendingCount: 7 }] }))
     render(<App dockWatchFeed={watchFeed()} />)
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-list')
     const source = FakeDockEventSource.instances.at(-1)!
     emit(source, 'snapshot', liveSnapshot())
     emit(source, 'refresh', { dock: DOCK, at: 1, generation: 1 })
-    await user.click(screen.getByTestId('tab-tasks'))
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'task')
+    await clickMainTab(user, 'dock')
     await screen.findByLabelText('7 项待提交')
     await act(async () => late.resolve(jsonResponse(200, { docks: [{ ...summaries[0], pendingCount: 3 }] })))
     expect(badges()).toEqual(['7'])
@@ -374,7 +375,7 @@ describe('Dock 自动刷新与监听健康', () => {
     const feed = watchFeed()
     render(<App dockWatchFeed={feed} />)
 
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     await waitFor(() => expect(FakeDockEventSource.instances.length).toBeGreaterThan(0))
     const source = FakeDockEventSource.instances.at(-1)!
     emit(source, 'snapshot', liveSnapshot())

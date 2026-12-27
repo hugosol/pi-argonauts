@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { postAsAgent, registerAgent, retireAgent, startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 import { blockHistoryWrites, historySnapshot } from '../../support/history'
 import { beginDockAgent, currentSnapshot, keepControlSessionOnline, launchReporter, readLaunch } from './dockHistoryLaunch'
 
@@ -61,7 +62,7 @@ test('Pi managed startup survives page close and retains history after retiremen
   const reopened = await browser.newPage()
   try {
     await reopened.goto(server!.baseURL)
-    await reopened.getByRole('tab', { name: 'agent', exact: true }).click()
+    await clickMainTab(reopened, 'agent')
     await expect(reopened.getByTestId('session-board')).toContainText('Connect display name')
     await reopened.getByRole('button', { name: '查看 Agent 历史' }).click()
     await expect(reopened.getByRole('row').filter({ hasText: 'Connect display name' })).toBeVisible()

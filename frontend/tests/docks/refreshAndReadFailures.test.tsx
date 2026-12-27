@@ -3,6 +3,7 @@ import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { clickMainTab } from '../support/navigation'
 import type { BrowseEntry } from '../../src/controllers/dockBrowserController'
 import { treeResponse } from './support/treeResponse'
 
@@ -97,7 +98,7 @@ function dockHandler(state: BackendState) {
 }
 
 async function openDock(user: UserEvent) {
-  await user.click(screen.getByTestId('tab-files'))
+  await clickMainTab(user, 'dock')
   await screen.findByTestId('dock-list')
   await user.click(screen.getByTestId('open-dock'))
   await screen.findByTestId('dock-browser')
@@ -130,8 +131,8 @@ describe('Dock 返回刷新与读取失败', () => {
     // 外部改变文件与分支后从会话列表返回：只更新 Git 状态，目录树保持进入时的快照。
     state.entries = [{ name: 'NEXT', path: 'NEXT', kind: 'file', size: 4 }]
     state.branch = 'feature'
-    await user.click(screen.getByTestId('tab-agent'))
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'agent')
+    await clickMainTab(user, 'dock')
     await waitFor(() =>
       expect(screen.getByTestId('browser-branch')).toHaveTextContent('分支：feature'),
     )
@@ -169,7 +170,7 @@ describe('Dock 返回刷新与读取失败', () => {
     const user = userEvent.setup()
     render(<App />)
 
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-list')
     await user.click(screen.getByTestId('open-dock'))
     const browser = await screen.findByTestId('dock-browser')

@@ -15,7 +15,7 @@ test('P1 bot tab opens an empty list in the same page', async ({ page, context }
   const originalURL = page.url()
   const openedPages: unknown[] = []
   context.on('page', (opened) => openedPages.push(opened))
-  await page.getByTestId('tab-bot').click()
+  await clickMainTab(page, 'bot')
   const listing = page.getByRole('region', { name: '共享 Bot 列表', exact: true })
   await expect(listing).toBeVisible()
   await expect(listing).toContainText('共享 Bot 目录没有 Bot JSON 文件。')
@@ -27,7 +27,7 @@ test('P1 bot tab opens an empty list in the same page', async ({ page, context }
   const response = await page.request.get(`${server.baseURL}/api/scheduler/bots`)
   expect(response.status()).toBe(200)
   expect(await response.json()).toEqual({ bots: [] })
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await expect(page.getByRole('complementary', { name: 'Map 文件目录', exact: true })).toBeVisible()
 })
 
@@ -113,9 +113,9 @@ test('Bot target sections count included and excluded groups and remember filter
   await taskSection.click()
   await expect(task).toBeHidden()
   await expect(map).toBeVisible()
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await expect(list).toBeHidden()
-  await page.getByTestId('tab-bot').click()
+  await clickMainTab(page, 'bot')
   await expect(search).toHaveValue('评审组')
   await expect(visibleOnly).toHaveAttribute('aria-pressed', 'true')
   await expect(headings).toHaveText(['Task（1）', 'Map（1）'])
@@ -130,7 +130,7 @@ test('Bot target sections count included and excluded groups and remember filter
   await expect(task).toBeHidden()
   await visibleOnly.click()
   await page.reload()
-  await page.getByTestId('tab-bot').click()
+  await clickMainTab(page, 'bot')
   await expectDefault()
 })
 
@@ -203,8 +203,7 @@ test('P5 P35 selected preview diagnoses missing and damaged files then recovers 
     return catalog
   }
   await page.goto(server.baseURL)
-  await clickMainTab(page, 'scheduler')
-  await page.getByTestId('tab-bot').click()
+  await clickMainTab(page, 'bot')
   await page.getByRole('button', { name: '人工核对能力 · catalog-life', exact: true }).click()
   const preview = page.getByRole('region', { name: 'Bot 预览', exact: true })
   const description = preview.getByRole('region', { name: 'description', exact: true }).getByText('保留原始文本，不执行工作', { exact: true })

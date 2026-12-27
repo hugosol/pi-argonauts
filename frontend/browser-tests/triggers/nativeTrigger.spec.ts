@@ -90,7 +90,7 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
       launch: { harness: 'pi-durable', model: 'native-model', thinking: 'off', prompt: 'CHIEF-FIXED-INSTRUCTIONS' },
     } }
     const triggerFile = path.join(directory, 'meta-data', 'triggers.json')
-    await page.getByRole('tab', { name: 'trigger', exact: true }).click()
+    await clickMainTab(page, 'trigger')
     const triggers = page.getByRole('tabpanel', { name: 'trigger', exact: true })
     await triggers.getByRole('button', { name: '新增 Trigger', exact: true }).click()
     await triggers.getByLabel('启用规则').check()
@@ -206,7 +206,7 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
       await expect(body).toContainText('TRIGGER-NATIVE-RECEIVED')
       await expect(panel.getByRole('button', { name: /^(显示|隐藏)工具详情$/ })).toHaveCount(0)
     }
-    await page.getByRole('tab', { name: 'trigger', exact: true }).click()
+    await clickMainTab(page, 'trigger')
     await expect(triggers.getByRole('switch', { name: 'chief-occupied', exact: true })).toBeChecked()
     await triggers.getByRole('button', { name: 'chief-occupied', exact: true }).click()
     await expect(triggers.getByRole('switch', { name: '停用规则' })).toBeChecked()

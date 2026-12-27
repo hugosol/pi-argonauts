@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fixtureAgentConnection, retireAgent, startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 
 let server: E2EServer | null = null
 
@@ -25,7 +26,7 @@ test('OMP continuation Resume registers the actual native identity without showi
   await retireAgent(server, connection)
   server.setHerdrBehavior({ session_name: 'Continued OMP record', native_session: { agent: 'omp', source: 'herdr:omp', kind: 'path', value: continued } })
   await page.goto(server.baseURL)
-  await page.getByRole('tab', { name: 'agent', exact: true }).click()
+  await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   const row = page.getByRole('row').filter({ hasText: 'Original OMP record' })
   const response = page.waitForResponse(r => r.url().endsWith('/api/agents/resume') && r.request().method() === 'POST')
@@ -72,7 +73,7 @@ test('OMP history Resume confirms identity and focus without input, and exposes 
   await retireAgent(server, connection)
   server.setHerdrBehavior({ native_session: { agent: 'omp', source: 'herdr:omp', kind: 'path', value: native } })
   await page.goto(server.baseURL)
-  await page.getByRole('tab', { name: 'agent', exact: true }).click()
+  await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   const row = page.getByRole('row').filter({ hasText: 'Historical OMP' })
   const response = page.waitForResponse((r) => r.url().endsWith('/api/agents/resume') && r.request().method() === 'POST')

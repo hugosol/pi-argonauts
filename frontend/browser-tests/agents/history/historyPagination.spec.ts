@@ -100,7 +100,7 @@ test('Agent search waits for composition and pages whole groups across the catal
     if (url.pathname === '/api/agents/history') reads.push(url)
   })
   await page.goto(server.baseURL)
-  await page.getByRole('tab', { name: 'agent', exact: true }).click()
+  await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   await names(page, range(123, 74))
   await pager(page).getByRole('button', { name: '下一页' }).click()
@@ -265,7 +265,7 @@ test('history follows membership changes without polling and reopens with fresh 
   const reads: string[] = []
   page.on('request', (request) => { if (new URL(request.url()).pathname === '/api/agents/history') reads.push(request.url()) })
   await page.goto(server.baseURL)
-  await page.getByRole('tab', { name: 'agent', exact: true }).click()
+  await clickMainTab(page, 'agent')
   await expect(page.getByRole('heading', { name: '当前会话', exact: true })).toBeVisible()
   expect(reads).toHaveLength(0)
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
@@ -293,7 +293,7 @@ test('history follows membership changes without polling and reopens with fresh 
   await names(page, ['Added after exit', 'New independent arrival', ...range(123, 76)])
   await page.reload()
   await expect(page.getByRole('tab', { name: 'task', exact: true })).toHaveAttribute('aria-selected', 'true')
-  await page.getByRole('tab', { name: 'agent', exact: true }).click()
+  await clickMainTab(page, 'agent')
   await expect(page.getByRole('heading', { name: 'Agent 历史', exact: true })).toBeVisible()
   await names(page, ['Added after exit', 'New independent arrival', ...range(123, 76)])
 })
@@ -304,7 +304,7 @@ for (const count of [0, 1, 50, 51]) {
   test(`history boundary ${count} has truthful navigation`, async ({ page }) => {
     server = await startServer({ history: conversations(count) })
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'agent', exact: true }).click()
+    await clickMainTab(page, 'agent')
     await page.getByRole('button', { name: '查看 Agent 历史' }).click()
     if (count === 0) {
       await expect(page.getByText('尚无 Agent 历史。已登记的会话会收录在这里。', { exact: true })).toBeVisible()
@@ -345,7 +345,7 @@ test('a history deep link bypasses paging and can reopen the full catalog', asyn
 test('page read failure is explicit and never a fabricated empty page', async ({ page }) => {
   server = await startServer({ history: conversations(51) })
   await page.goto(server.baseURL)
-  await page.getByRole('tab', { name: 'agent', exact: true }).click()
+  await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   await names(page, range(51, 2))
   const restoreReads = blockHistoryReads(server)

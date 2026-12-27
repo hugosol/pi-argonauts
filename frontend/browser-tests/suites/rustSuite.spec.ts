@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { fixtureAgentId, startServer } from '../support/support'
-import { jsonPost, switchToTaskList } from '../support/ui'
+import { clickMainTab, jsonPost, switchToTaskList } from '../support/ui'
 
 // Exercise the shipped package through the editors, public HTTP and the Herdr CLI.
 // The controlled host records delivery, not OMP's execution of the resources.
@@ -43,7 +43,7 @@ codelldb = '${codelldb}'
     fs.writeFileSync(path.join(member, 'Cargo.toml'), '[package]\nname = "member"\nversion = "0.1.0"\n[dependencies]\nserde = "1"\n')
     await server.restart()
     await page.goto(server.baseURL)
-    await page.getByTestId('tab-suite').click()
+    await clickMainTab(page, 'suite')
     await page.getByRole('button', { name: / · rust-omp$/ }).click()
     await page.getByRole('button', { name: '编辑 Suite', exact: true }).click()
     await page.getByRole('button', { name: 'Skills', exact: true }).click()
@@ -54,7 +54,7 @@ codelldb = '${codelldb}'
         ...extraSkills.map(skill => '${features.suite.skills.matt_pocock_skills}/' + skill),
       ].join('\n'))
     await page.getByRole('button', { name: '取消编辑', exact: true }).click()
-    await page.getByTestId('tab-tasks').click()
+    await clickMainTab(page, 'task')
     await page.getByTestId('task-create-open').click()
     await page.getByTestId('task-name').fill('Rust workspace')
     await page.getByTestId('task-skill').selectOption('code-review')

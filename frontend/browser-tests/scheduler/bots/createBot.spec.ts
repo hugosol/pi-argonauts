@@ -12,7 +12,7 @@ async function openTaskList(page: Page, server: E2EServer) {
   })
   const task = (await server.getTasks()).tasks.find(item => item.name === name)!
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await switchToTaskList(page)
   const row = page.getByTestId('task-item').filter({ has: page.getByRole('heading', { name, exact: true }) })
   return { id: task.id, action: row.getByRole('button', { name: '无关联 Bot', exact: true }) }

@@ -3,6 +3,7 @@ import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { clickMainTab } from '../support/navigation'
 import { emptyTaskCatalog } from '../support/taskCatalog'
 import { createSseSessionFeed } from '../../src/sessions/sseSessionFeed'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
@@ -175,7 +176,7 @@ describe('重连首帧覆盖过期视图并保留增量语义（P29、P46）', (
   it('断线期间的会话与安排变化由首帧完整快照覆盖，之后仍是会话增量', () => {
     const calls = recordingFetch(() => jsonResponse(200, {}))
     const { source } = mountPage(0)
-    fireEvent.click(page(0).getByTestId('tab-agent'))
+    clickMainTab(fireEvent, 'agent', page(0))
 
     act(() => {
       source.emit('snapshot', {
@@ -262,8 +263,7 @@ describe('未确认的取消与传输故障（P28、P50）', () => {
     const { source } = mountPage(0)
 
     // 手动入口只在 Service 可见。
-    fireEvent.click(page(0).getByRole('button', { name: '展开更多入口' }))
-    fireEvent.click(page(0).getByTestId('tab-service'))
+    clickMainTab(fireEvent, 'service', page(0))
 
     // 开始意图没有回应：只标记未确认，一次请求。
     fireEvent.click(page(0).getByRole('button', { name: '更多操作' }))
@@ -338,8 +338,7 @@ describe('未确认与明确拒绝互不混淆（P47）', () => {
     const calls = recordingFetch(() => Promise.reject(new Error('传输中断')))
     mountPage(0)
 
-    fireEvent.click(page(0).getByRole('button', { name: '展开更多入口' }))
-    fireEvent.click(page(0).getByTestId('tab-service'))
+    clickMainTab(fireEvent, 'service', page(0))
     fireEvent.click(page(0).getByRole('button', { name: '更多操作' }))
     fireEvent.click(page(0).getByTestId('shutdown-button'))
     fireEvent.click(page(0).getByTestId('shutdown-confirm-button'))
@@ -376,7 +375,7 @@ describe('未确认与明确拒绝互不混淆（P47）', () => {
       source.emit('snapshot', { sessions: [wireSession('sess-a')], shutdown: idle() })
     })
 
-    fireEvent.click(page(0).getByTestId('tab-agent'))
+    clickMainTab(fireEvent, 'agent', page(0))
     expect(page(0).getByTestId('monitor-button')).toBeVisible()
     fireEvent.click(page(0).getByTestId('monitor-button'))
     await flush()

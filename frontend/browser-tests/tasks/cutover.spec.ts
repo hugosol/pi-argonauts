@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer } from '../support/support'
-import { expectDialogInsideViewport, expectNoHorizontalOverflow, jsonPost, openAgentOptions } from '../support/ui'
+import { clickMainTab, expectDialogInsideViewport, expectNoHorizontalOverflow, jsonPost, openAgentOptions } from '../support/ui'
 
 test('Cutover 跨设备预填但不重置草稿，关闭后恢复 Task，模型按当前目录解析', async ({ page, request }, info) => {
   const server = await startServer({ herdr: {} })
@@ -16,7 +16,7 @@ test('Cutover 跨设备预填但不重置草稿，关闭后恢复 Task，模型�
       name: '检查文档', harness: 'omp', model: 'default', thinking: 'default', defaultDock: dock, prompt: '检查文档',
     })
     await page.goto(baseURL)
-    await page.getByTestId('tab-tasks').click()
+    await clickMainTab(page, 'task')
     const cutover = page.getByTestId('task-cutover-open')
     await cutover.click()
     const settings = page.getByTestId('task-cutover-dialog')

@@ -3,7 +3,7 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { expect, test, type Page } from '@playwright/test'
 import { startServer, type E2EServer } from '../support/support'
-import { openAgentOptions, dockRowFor } from '../support/ui'
+import { clickMainTab, openAgentOptions, dockRowFor } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -44,7 +44,7 @@ async function finish(response: Response) {
 }
 async function dialog(page: Page, dock: string) {
   await page.goto(server!.baseURL)
-  await page.getByTestId('tab-files').click()
+  await clickMainTab(page, 'dock')
   await dockRowFor(page, dock).getByTestId('dock-launch-agent').click()
   await expect(page.getByTestId('agent-name-preview')).toHaveAttribute('data-state', 'ready')
   return page.getByTestId('agent-launch-dialog')

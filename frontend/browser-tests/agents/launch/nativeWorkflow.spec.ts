@@ -159,7 +159,7 @@ test('native candidate approval survives page and execution reopen without a sec
     expect((await current()).confirmations[0].confirmationId).toBe(pending.confirmationId)
     expect(captured).toHaveLength(parkedRequests)
     await page.reload()
-    await page.getByRole('tab', { name: 'console', exact: true }).click()
+    await clickMainTab(page, 'console')
     await expect(page.getByRole('button', { name: '确认发起', exact: true })).toBeVisible()
     expect((await current()).confirmations[0].confirmationId).toBe(pending.confirmationId)
     expect(captured).toHaveLength(parkedRequests)

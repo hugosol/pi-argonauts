@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { postAsAgent, registerAgent, startLoopbackHttpServer, startServer } from '../support/support'
+import { clickMainTab } from '../support/ui'
 
 // AH06: the packaged page must consume both the initial snapshot and live
 // increments. A short round can change the sequence without changing state.
@@ -25,7 +26,7 @@ test('AH06 AH11 AH12 接入可投递性与轮次来自公开快照和增量，�
     await report('state', 'idle', 0)
     const stream = page.waitForResponse(response => response.url() === `${server.baseURL}/api/sessions/events`)
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'agent', exact: true }).click()
+    await clickMainTab(page, 'agent')
     expect((await stream).headers()['content-type']).toContain('text/event-stream')
     const observer = page.getByTestId('session-card').filter({ hasText: '仅上报' })
     const card = page.getByTestId('session-card').filter({ hasText: '接收方' })

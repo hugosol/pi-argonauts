@@ -14,6 +14,7 @@ import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { clickMainTab } from '../support/navigation'
 import { emptyTaskCatalog } from '../support/taskCatalog'
 import { createSseSessionFeed } from '../../src/sessions/sseSessionFeed'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
@@ -106,7 +107,7 @@ function mountPage(index = 0) {
     </div>,
   )
   const scope = within(screen.getByTestId(`page-${index}`))
-  fireEvent.click(scope.getByTestId('tab-agent'))
+  clickMainTab(fireEvent, 'agent', scope)
   return { source: FakeSessionEventSource.instances.at(-1)!, unmount: view.unmount, scope }
 }
 
@@ -371,8 +372,7 @@ describe('页面只提交用户明确的关机意图（P49）', () => {
     expect(calls).toEqual([])
 
     // 唯一的业务写意图是用户明确提交的关机操作（手动入口只在 Service 上）。
-    fireEvent.click(page(0).getByRole('button', { name: '展开更多入口' }))
-    fireEvent.click(page(0).getByTestId('tab-service'))
+    clickMainTab(fireEvent, 'service', page(0))
     fireEvent.click(page(0).getByRole('button', { name: '更多操作' }))
     fireEvent.click(page(0).getByTestId('shutdown-button'))
     fireEvent.click(page(0).getByTestId('shutdown-confirm-button'))

@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { startServer, writeSuite, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 import { historyAgent, historySnapshot, seedHistory } from '../../support/history'
 
 let server: E2EServer | null = null
@@ -14,7 +15,7 @@ async function post(endpoint: string, body: unknown) {
 }
 async function resumeOnPage(page: Page, name: string) {
   await page.goto(server!.baseURL)
-  await page.getByRole('tab', { name: 'agent', exact: true }).click()
+  await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   const row = page.getByRole('row').filter({ hasText: name })
   const response = page.waitForResponse(r => r.url().endsWith('/api/agents/resume') && r.request().method() === 'POST')
@@ -183,7 +184,7 @@ test('history reads and page ignore Workspace changes without persistent enrichm
       expect(row).not.toHaveProperty("originalWorkspaceName")
     }
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'agent', exact: true }).click()
+    await clickMainTab(page, 'agent')
     await page.getByRole('button', { name: '查看 Agent 历史' }).click()
     const entry = page.getByRole('row').filter({ hasText: 'Read only legacy' })
     await expect(entry.locator('[data-label="Workspace"]')).toHaveCount(0)

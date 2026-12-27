@@ -1,8 +1,9 @@
 import { render, screen, within } from '@testing-library/react'
-import userEvent, { type UserEvent } from '@testing-library/user-event'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { clickMainTab } from '../support/navigation'
 import type { DockRegistration } from '../../src/controllers/dockController'
 import { emptyTaskCatalog } from '../support/taskCatalog'
 
@@ -52,10 +53,6 @@ function mockDockFetch(
   return { calls, fetchMock }
 }
 
-async function openFileList(user: UserEvent) {
-  await user.click(screen.getByTestId('tab-files'))
-}
-
 afterEach(() => {
   vi.unstubAllGlobals()
 })
@@ -76,7 +73,7 @@ describe('文件列表：Dock 登记', () => {
     expect(calls).toHaveLength(0)
     expect(document.querySelector('input[type="file"]')).toBeNull()
 
-    await openFileList(user)
+    await clickMainTab(user, 'dock')
 
     const list = await screen.findByTestId('dock-list')
     expect(within(list).getAllByTestId('dock-item')).toHaveLength(2)
@@ -103,7 +100,7 @@ describe('文件列表：Dock 登记', () => {
     })
 
     render(<App />)
-    await openFileList(user)
+    await clickMainTab(user, 'dock')
     const list = await screen.findByTestId('dock-list')
 
     expect(within(list).getAllByText('alpha')).toHaveLength(2)
@@ -132,7 +129,7 @@ describe('文件列表：Dock 登记', () => {
     })
 
     render(<App />)
-    await openFileList(user)
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-list')
 
     expect(
@@ -172,7 +169,7 @@ describe('文件列表：Dock 登记', () => {
     })
 
     render(<App />)
-    await openFileList(user)
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-empty')
 
     expect(screen.getByTestId('create-open')).toBeDisabled()
@@ -202,7 +199,7 @@ describe('文件列表：Dock 登记', () => {
     })
 
     render(<App />)
-    await openFileList(user)
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-empty')
 
     await user.click(screen.getByTestId('create-open'))
@@ -261,7 +258,7 @@ describe('文件列表：Dock 登记', () => {
     })
 
     render(<App />)
-    await openFileList(user)
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-list')
 
     await user.click(screen.getByTestId('create-open'))
@@ -294,7 +291,7 @@ describe('文件列表：Dock 登记', () => {
     })
 
     render(<App />)
-    await openFileList(user)
+    await clickMainTab(user, 'dock')
     expect(await screen.findByTestId('dock-empty')).toBeVisible()
 
     await user.click(screen.getByTestId('register-open'))
@@ -338,7 +335,7 @@ describe('文件列表：Dock 登记', () => {
     })
 
     render(<App />)
-    await openFileList(user)
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-list')
 
     await user.click(screen.getByTestId('register-open'))
@@ -371,7 +368,7 @@ describe('文件列表：Dock 登记', () => {
     })
 
     render(<App />)
-    await openFileList(user)
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-list')
 
     await user.click(screen.getByTestId('register-open'))
@@ -403,7 +400,7 @@ describe('文件列表：Dock 登记', () => {
     })
 
     render(<App />)
-    await openFileList(user)
+    await clickMainTab(user, 'dock')
 
     const error = await screen.findByTestId('dock-list-error')
     expect(error).toHaveTextContent('Dock 登记文件内容已损坏')
@@ -430,7 +427,7 @@ describe('文件列表：Dock 登记', () => {
     })
 
     render(<App />)
-    await openFileList(user)
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-list')
 
     const removeButton = screen.getByRole('button', { name: '取消登记 C:\\work\\alpha' })
@@ -470,7 +467,7 @@ describe('文件列表：Dock 登记', () => {
     })
 
     render(<App />)
-    await openFileList(user)
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-empty')
 
     await user.click(screen.getByTestId('register-open'))
@@ -504,14 +501,14 @@ describe('文件列表：Dock 登记', () => {
     })
 
     render(<App />)
-    await openFileList(user)
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-list')
     expect(
       screen.queryByRole('button', { name: '浏览 D:\\projects\\from-phone' }),
     ).toBeNull()
 
-    await user.click(screen.getByTestId('tab-agent'))
-    await openFileList(user)
+    await clickMainTab(user, 'agent')
+    await clickMainTab(user, 'dock')
 
     expect(
       await screen.findByRole('button', { name: '浏览 D:\\projects\\from-phone' }),

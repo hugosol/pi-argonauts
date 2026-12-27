@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fixtureAgentConnection, retireAgent, startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -28,7 +29,7 @@ test('browser presents authoritative busy rejection and only runs again on a fre
     native_session: { source: 'herdr:pi', agent: 'pi', kind: 'path', value: native },
   })
   await page.goto(server.baseURL)
-  await page.getByRole('tab', { name: 'agent', exact: true }).click()
+  await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   const row = page.getByRole('row').filter({ hasText: 'Concurrent Agent' })
   const firstRequest = fetch(`${server.baseURL}/api/agents/resume`, {

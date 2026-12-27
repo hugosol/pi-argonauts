@@ -104,7 +104,7 @@ test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定�
       expect(actual.content).toEqual(content)
 
       await page.goto(server.baseURL)
-      await page.getByTestId('tab-bot').click()
+      await clickMainTab(page, 'bot')
       await page.getByRole('button', { name: '仅显示 visible Bot', pressed: true }).click()
       await page.getByRole('button', { name: `${shipped.name} · ${id}`, exact: true }).click()
       const botPreview = page.getByRole('region', { name: 'Bot 预览', exact: true })

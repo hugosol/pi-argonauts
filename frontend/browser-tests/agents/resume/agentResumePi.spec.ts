@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fixtureAgentConnection, retireAgent, startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 import { historySnapshot } from '../../support/history'
 
 let server: E2EServer | null = null
@@ -24,7 +25,7 @@ test('unavailable selected Pi file is reported without launching by ID', async (
   await retireAgent(server, connection)
   const historyBefore = historySnapshot(server)
   await page.goto(server.baseURL)
-  await page.getByRole('tab', { name: 'agent', exact: true }).click()
+  await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   const row = page.getByRole('row').filter({ hasText: 'Selected Pi history' })
   const offset = server.herdrCalls().length
@@ -58,7 +59,7 @@ test('Pi Resume shows confirmed default-workspace fallback and visible failure, 
   await retireAgent(server, connection)
   server.setHerdrBehavior({ native_session: { agent: 'pi', source: 'herdr:pi', kind: 'path', value: native } })
   await page.goto(server.baseURL)
-  await page.getByRole('tab', { name: 'agent', exact: true }).click()
+  await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   const row = page.getByRole('row').filter({ hasText: 'Historical Pi' })
   const response = page.waitForResponse((r) => r.url().endsWith('/api/agents/resume') && r.request().method() === 'POST')

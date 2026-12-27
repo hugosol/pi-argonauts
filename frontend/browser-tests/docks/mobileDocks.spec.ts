@@ -7,6 +7,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 
 import { startServer, type E2EServer } from '../support/support'
 import {
+  clickMainTab,
   expectDraftAfterDoubleEscape,
   expectNoHorizontalOverflow,
   jsonPost,
@@ -37,7 +38,7 @@ create_parent_directory = '\${core.roots.dock_parent}'
 `)
   await server.restart()
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-files').click()
+  await clickMainTab(page, 'dock')
   await expect(page.getByTestId('create-unavailable')).toContainText('core.roots.dock_parent')
   await expect(page.getByTestId('create-open')).toBeDisabled()
   await expect(page.getByTestId('register-open')).toBeEnabled()
@@ -49,7 +50,7 @@ test('登记与新建 Dock 按 Escape 保留输入，点击取消返回原入口
   fs.appendFileSync(server.localConfigPath, `\n[docks]\ncreate_parent_directory = '${server.cwd}'\n`)
   await server.restart()
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-files').click()
+  await clickMainTab(page, 'dock')
   for (const action of ['register', 'create']) {
     const opener = page.getByTestId(`${action}-open`)
     await opener.click()
@@ -81,7 +82,7 @@ test('Dock 分批显示完整条目，末批返回前首批即可使用', async 
     await route.continue()
   })
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-files').click()
+  await clickMainTab(page, 'dock')
   const names = page.locator('.dock-item__name')
   const handle = page.getByRole('button', { name: '排序 project-1' })
   try {
@@ -117,7 +118,7 @@ test('Dock 文件变化时只更新对应角标，后台读取不禁用新建和
   await jsonPost(server.baseURL, '/api/docks', { id: 'other', path: other })
   await page.goto(server.baseURL)
   const connected = page.waitForResponse(response => new URL(response.url()).pathname === '/api/docks/watch')
-  await page.getByTestId('tab-files').click()
+  await clickMainTab(page, 'dock')
   await connected
   const create = page.getByTestId('create-open')
   await expect(create).toBeEnabled()
@@ -161,7 +162,7 @@ test('手机宽度下同名 Dock 可区分且 Git 状态与操作不溢出', asy
 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-files').click()
+  await clickMainTab(page, 'dock')
   await expect(page.getByTestId('dock-list')).toBeVisible()
 
   const firstRow = dockRowFor(page, 'one/alpha')
@@ -201,7 +202,7 @@ test('工作树插在来源下方，拖动后发起列表沿用顺序，删除�
   await jsonPost(server.baseURL, '/api/docks', { id: 'team/app', path: source })
   await jsonPost(server.baseURL, '/api/docks', { id: 'other', path: server.cwd })
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-files').click()
+  await clickMainTab(page, 'dock')
   const row = dockRowFor(page, 'team/app')
   const names = page.locator('.dock-item__name')
   await expect(dockRowFor(page, 'other').getByRole('button', { name: /创建 Worktree/ })).toHaveCount(0)
@@ -230,7 +231,7 @@ test('工作树插在来源下方，拖动后发起列表沿用顺序，删除�
   const all = page.getByRole('group', { name: '全部 Dock' })
   await expect(all.getByRole('option')).toHaveText(['other', 'team/app', 'team/app-feature-login'])
   await page.reload()
-  await page.getByTestId('tab-files').click()
+  await clickMainTab(page, 'dock')
   await expect(names).toHaveText(['other', 'app', 'app-feature-login'])
   await linked.getByRole('button', { name: /删除 Worktree/ }).click()
   const confirm = page.getByRole('dialog', { name: /删除 Worktree/ })
@@ -254,7 +255,7 @@ test.describe('触摸排序', () => {
       await jsonPost(server.baseURL, '/api/docks', { id, path: directory })
     }
     await page.goto(server.baseURL)
-    await page.getByTestId('tab-files').tap()
+    await clickMainTab(page, 'dock', true)
     const handle = page.getByRole('button', { name: '排序 two' })
     await expect(handle).toBeVisible()
     const first = (await dockRowFor(page, 'one').boundingBox())!
@@ -293,7 +294,7 @@ async function openComparison(page: Page, root: string) {
   server = await startServer()
   await jsonPost(server.baseURL, '/api/docks', { id: 'test/compare', path: root })
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-files').click()
+  await clickMainTab(page, 'dock')
   await dockRowFor(page, 'test/compare').getByTestId('open-dock').click()
   const changes = page.getByTestId('browser-view-changes')
   await changes.click()
@@ -563,7 +564,7 @@ test('桌面分栏、文件标签、预览跳转与独立阅读进度', async ({
   execFileSync('git', ['init', dockRoot], { stdio: 'ignore' })
   await jsonPost(server.baseURL, '/api/docks', { id: 'test/project', path: dockRoot })
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-files').click()
+  await clickMainTab(page, 'dock')
   await dockRowFor(page, 'test/project').getByTestId('open-dock').click()
   const explorer = page.getByTestId('dock-browser')
   const splitter = explorer.getByRole('separator', { name: '调整目录树宽度' })
@@ -632,7 +633,7 @@ test.describe('触屏文件浏览', () => {
     }
 
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'dock', exact: true }).tap()
+    await clickMainTab(page, 'dock', true)
     await dockRowFor(page, 'test/touch').getByTestId('open-dock').tap()
     const browser = page.getByTestId('dock-browser')
     const src = browser.getByTestId('entry:src')

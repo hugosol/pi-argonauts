@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer, writeSuite, type E2EServer } from '../support/support'
-import { expectNoHorizontalOverflow } from '../support/ui'
+import { clickMainTab, expectNoHorizontalOverflow } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -21,7 +21,7 @@ test('OMP edits only the changed native file and can clear it without deleting s
   fs.writeFileSync(file('dap.json'), before)
 
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-suite').click()
+  await clickMainTab(page, 'suite')
   await page.getByRole('button', { name: '调试工具 · debug', exact: true }).click()
   const edit = page.getByRole('button', { name: '编辑 Suite', exact: true })
   const dap = page.getByLabel('dap.json', { exact: true })
@@ -88,7 +88,7 @@ test('same-file conflict keeps the draft and the newer disk version until explic
   const draft = '{"adapters":{"local":{"command":"draft"}}}'
   fs.writeFileSync(target, original)
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-suite').click()
+  await clickMainTab(page, 'suite')
   await page.getByRole('button', { name: '并发编辑 · race', exact: true }).click()
   const edit = page.getByRole('button', { name: '编辑 Suite', exact: true })
   await edit.click()
@@ -117,7 +117,7 @@ test('same-file conflict keeps the draft and the newer disk version until explic
   await cancel.click()
   await expect(edit).toBeVisible()
   await page.reload()
-  await page.getByTestId('tab-suite').click()
+  await clickMainTab(page, 'suite')
   await page.getByRole('button', { name: '并发编辑 · race', exact: true }).click()
   await edit.click()
   await expand.click()

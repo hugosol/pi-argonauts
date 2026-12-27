@@ -311,7 +311,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     // P6: reopening Console after a refresh restores the focused conversation
     // while the run lives, without falling back to the root body.
     await page.reload()
-    await consoleTab.click()
+    await clickMainTab(page, 'console')
     await expect(tree.getByRole('button', { name: 'Map manager Gather results', exact: true }))
       .toHaveAttribute('aria-current', 'true')
     await expect(tree.getByRole('button', { name: 'conversation', exact: true })).not.toHaveAttribute('aria-current')

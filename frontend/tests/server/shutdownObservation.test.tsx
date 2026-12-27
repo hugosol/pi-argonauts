@@ -4,6 +4,7 @@ import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { clickMainTab } from '../support/navigation'
 import { emptyTaskCatalog } from '../support/taskCatalog'
 import { createSseSessionFeed } from '../../src/sessions/sseSessionFeed'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
@@ -54,7 +55,7 @@ describe('会话观察流中的自动关机', () => {
     const feed = createSseSessionFeed({ eventSourceFactory: (url) => new FakeSessionEventSource(url) })
     render(<App sessionFeed={feed} />)
     const user = userEvent.setup()
-    await user.click(screen.getByTestId('tab-agent'))
+    await clickMainTab(user, 'agent')
     const source = FakeSessionEventSource.instances.at(-1)!
     act(() => source.emit('snapshot', {
       sessions: [wireSession('a', '会话甲')],

@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page, type TestInfo, type Locator } from '@playwright/test'
 import { fixtureAgentId, startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 import { historyAgent, historySnapshot, seedHistory } from '../../support/history'
 
 let server: E2EServer | null = null
@@ -61,7 +62,7 @@ async function prepare(harness: 'omp' | 'pi', policy: Policy): Promise<Scenario>
 }
 async function openHistory(page: Page, scenario: Scenario) {
   await page.goto(server!.baseURL)
-  await page.getByRole('tab', { name: 'agent', exact: true }).click()
+  await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   return page.getByRole('row').filter({ hasText: scenario.name })
 }

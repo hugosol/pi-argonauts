@@ -277,6 +277,32 @@ test('linked Bot reveals all groups without replacing the desktop preference', a
   }
 })
 
+test('drawer Home keeps a dirty Bot and its focus until departure is confirmed', async ({ page }) => {
+  server = await startServer({ separateCwd: true })
+  await page.setViewportSize({ width: 900, height: 844 })
+  await page.goto(server.baseURL)
+  const toggle = page.getByRole('button', { name: '展开导航' })
+  const selected = page.getByRole('navigation', { name: '主导航' }).getByRole('tab', { selected: true })
+  await toggle.click()
+  await page.getByRole('tab', { name: 'bot', exact: true }).click()
+  await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
+  const id = page.getByLabel('Bot ID', { exact: true })
+  await id.fill('unsaved-navigation')
+  await toggle.click()
+  await expect(selected).toBeFocused()
+  page.once('dialog', dialog => dialog.dismiss())
+  await page.keyboard.press('Home')
+  await expect(selected).toHaveText('bot')
+  await expect(selected).toBeFocused()
+  await expect(id).toHaveValue('unsaved-navigation')
+  page.once('dialog', dialog => dialog.accept())
+  await page.keyboard.press('Home')
+  await expect(selected).toHaveText('task')
+  await expect(selected).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('tabpanel', { name: 'task', exact: true })).toBeVisible()
+})
+
 test('Agent remembers explicit view changes but not a history link', async ({ page }) => {
   server = await startServer()
   await page.goto(server.baseURL)

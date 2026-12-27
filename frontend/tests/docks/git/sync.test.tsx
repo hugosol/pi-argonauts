@@ -3,6 +3,7 @@ import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../../src/app/App'
+import { clickMainTab } from '../../support/navigation'
 import { createDockWatchFeed } from '../../../src/docks/dockWatch'
 import { FakeDockEventSource, resetFakeDockEventSources } from '../support/fakeDockEventSource'
 import type { BrowseEntry } from '../../../src/controllers/dockBrowserController'
@@ -208,7 +209,7 @@ function standardHandler(
 }
 
 async function openChanges(user: UserEvent) {
-  await user.click(screen.getByTestId('tab-files'))
+  await clickMainTab(user, 'dock')
   await screen.findByTestId('dock-list')
   await user.click(screen.getByTestId('open-dock'))
   await screen.findByTestId('dock-browser')
@@ -249,7 +250,7 @@ describe('按现有 upstream 安全 Sync', () => {
     })
     const requests = mockFetch(standardHandler(() => status))
     render(<App />)
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     const list = await screen.findByTestId('dock-list')
     expect(await within(list).findByTestId('git-ahead')).toHaveTextContent('↑ 3')
     expect(within(list).getByTestId('git-ahead')).toHaveAccessibleName(
@@ -532,8 +533,8 @@ describe('按现有 upstream 安全 Sync', () => {
     await confirmSync(user)
     expect(requests.syncs).toHaveLength(1)
 
-    await user.click(screen.getByTestId('tab-agent'))
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'agent')
+    await clickMainTab(user, 'dock')
     expect(requests.syncs).toHaveLength(1)
     expect(screen.queryByTestId('sync-feedback')).not.toBeInTheDocument()
 
@@ -681,7 +682,7 @@ describe('按现有 upstream 安全 Sync', () => {
     mockFetch(standardHandler(() => plain))
 
     const view = render(<App />)
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-list')
     await user.click(screen.getByTestId('open-dock'))
     await screen.findByTestId('dock-browser')
@@ -704,7 +705,7 @@ describe('按现有 upstream 安全 Sync', () => {
       return standardHandler(() => gitStatus())(url, init)
     })
     render(<App />)
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-list')
     await user.click(screen.getByTestId('open-dock'))
     await screen.findByTestId('dock-browser')

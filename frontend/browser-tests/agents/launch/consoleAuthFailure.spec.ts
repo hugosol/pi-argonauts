@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { startServer } from '../../support/support'
-import { jsonPost, selectAgentOption, dockRowFor } from '../../support/ui'
+import { clickMainTab, jsonPost, selectAgentOption, dockRowFor } from '../../support/ui'
 
 test('console:auth_errors shows a real structured authentication refusal in the launch dialog', async ({ page }, testInfo) => {
   const server = await startServer()
@@ -28,7 +28,7 @@ test('console:auth_errors shows a real structured authentication refusal in the 
     const task = tasks.find(entry => entry.name === 'Auth feedback')!
 
     await page.goto(server.baseURL)
-    await page.getByTestId('tab-files').click()
+    await clickMainTab(page, 'dock')
     await dockRowFor(page, dock).getByTestId('dock-launch-agent').click()
     const dialog = page.getByTestId('agent-launch-dialog')
     await selectAgentOption(dialog.getByTestId('task'), task.id)

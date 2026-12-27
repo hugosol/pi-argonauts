@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { startServer, type E2EServer, type TaskView } from '../support/support'
-import { switchToTaskList, dockRowFor } from '../support/ui'
+import { clickMainTab, switchToTaskList, dockRowFor } from '../support/ui'
 
 test.use({ trace: 'on' })
 let server: E2EServer
@@ -75,7 +75,7 @@ async function setup() {
 }
 async function edit(page: Page, id: string) {
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await switchToTaskList(page)
   await page.locator(`[data-task-id="${id}"]`).getByTestId('task-edit').click()
 }
@@ -172,7 +172,7 @@ for (const scenario of [
     await expect(page.getByTestId('task-thinking')).toHaveValue('high')
     const creator = await context.newPage()
     await creator.goto(server.baseURL)
-    await creator.getByTestId('tab-files').click()
+    await clickMainTab(creator, 'dock')
     await dockRowFor(creator, dock).getByTestId('dock-launch-agent').click()
     await expect(creator.getByTestId('agent-name-preview')).toHaveAttribute('data-state', 'ready')
     const preview = await request('/api/agents/preview', { dock, taskId: saved.id })
@@ -247,7 +247,7 @@ for (const fault of ['损坏', '移走']) {
     await edit(page, saved.id)
     const creator = await context.newPage()
     await creator.goto(server.baseURL)
-    await creator.getByTestId('tab-files').click()
+    await clickMainTab(creator, 'dock')
     await dockRowFor(creator, dock).getByTestId('dock-launch-agent').click()
     await expect(creator.getByTestId('agent-name-preview')).toHaveAttribute('data-state', 'ready')
     if (fault === '损坏') fs.writeFileSync(server.metadataFile, 'models = [not valid TOML')

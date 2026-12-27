@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { startServer, writeSuite, type E2EServer } from '../support/support'
-import { expectNoHorizontalOverflow } from '../support/ui'
+import { clickMainTab, expectNoHorizontalOverflow } from '../support/ui'
 
 function button(page: Page, name: string) {
   return page.getByRole('button', { name, exact: true })
@@ -30,7 +30,7 @@ test('P3 creates, edits and deletes only managed files in one Suite package', as
   const manifest = path.join(directory, 'suite.json')
   const endpoint = `${server.baseURL}/api/suites`
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-suite').click()
+  await clickMainTab(page, 'suite')
   const list = page.getByRole('region', { name: 'Suite 列表', exact: true })
   await expect(list).toContainText('尚未定义 Suite')
   const fixed = page.getByRole('region', { name: 'Task 固定扩展', exact: true })
@@ -221,7 +221,7 @@ for (const harness of ['pi', 'omp']) {
     }
 
     await page.goto(server.baseURL)
-    await page.getByTestId('tab-suite').click()
+    await clickMainTab(page, 'suite')
     await page.getByRole('button', { name: '创建 Suite', exact: true }).click()
     await page.getByLabel('适用宿主', { exact: true }).selectOption(harness)
     await page.getByLabel('Suite ID', { exact: true }).fill(id)
@@ -260,7 +260,7 @@ test('desktop filters by name, ID and host and retains only compatible open capa
   const manifest = path.join(directory, 'suite.json')
   const original = fs.readFileSync(manifest)
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-suite').click()
+  await clickMainTab(page, 'suite')
   const list = page.getByRole('region', { name: 'Suite 列表', exact: true })
   const search = list.getByRole('searchbox', { name: '搜索 Suite', exact: true })
   const alpha = button(page, 'Alpha Tools · alpha')
@@ -338,7 +338,7 @@ test('dense Suite previews keep five entries per capability and narrow screens c
   const manifest = path.join(pi, 'suite.json')
   fs.writeFileSync(manifest, JSON.stringify({ ...JSON.parse(fs.readFileSync(manifest, 'utf8')), prompts: names.map(name => `./${name}.md`) }))
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-suite').click()
+  await clickMainTab(page, 'suite')
   await button(page, '开发环境 · atlas').click()
   await page.setViewportSize({ width: 1280, height: 720 })
   const kinds = ['Skills', 'Extensions', 'MCP', 'LSP', 'DAP']
@@ -396,7 +396,7 @@ test('MCP shortcut opens a service match and saving a replacement updates only t
   for (const folder of [directory, sibling]) fs.writeFileSync(path.join(folder, 'mcp.json'), original)
   writeSuite(server, { id: 'blank', name: 'Blank', harness: 'omp' })
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-suite').click()
+  await clickMainTab(page, 'suite')
   const list = page.getByRole('region', { name: 'Suite 列表', exact: true })
   const search = list.getByRole('searchbox', { name: '搜索 Suite', exact: true })
   await search.fill('archive-index')
@@ -451,7 +451,7 @@ test('setup shows the declaration before optional instructions and stays read-on
   fs.writeFileSync(path.join(directory, 'setup.md'), instructions)
   fs.writeFileSync(path.join(docs, 'setup.md'), '# 仅有说明\n')
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-suite').click()
+  await clickMainTab(page, 'suite')
   const toml = page.getByRole('tab', { name: 'setup.toml', exact: true })
   const markdown = page.getByRole('tab', { name: 'setup.md', exact: true })
   await button(page, 'Both · both').click()
@@ -512,7 +512,7 @@ test('P4 reload and restart both use the configured package directory rather tha
   fs.appendFileSync(server.configPath, "\n[suites]\ndirectory = '${core.roots.authority}/shared definitions with spaces'\n")
   await server.restart()
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-suite').click()
+  await clickMainTab(page, 'suite')
   await page.getByRole('button', { name: '外部定义 · external', exact: true }).click()
   const edit = page.getByRole('button', { name: '编辑 Suite', exact: true })
   const skills = page.getByRole('textbox', { name: 'skill 路径', exact: true })
@@ -526,7 +526,7 @@ test('P4 reload and restart both use the configured package directory rather tha
   fs.writeFileSync(manifest, bytes)
   await expect(button(page, '重新读取 Suite')).toHaveCount(0)
   await page.reload()
-  await page.getByTestId('tab-suite').click()
+  await clickMainTab(page, 'suite')
   const revised = page.getByRole('button', { name: '外部更新 · external', exact: true })
   await revised.click()
   await edit.click()
@@ -534,7 +534,7 @@ test('P4 reload and restart both use the configured package directory rather tha
   await expect(skills).toHaveValue('./collections\n./individual')
   await server.restart()
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-suite').click()
+  await clickMainTab(page, 'suite')
   await revised.click()
   await edit.click()
   await button(page, 'Skills').click()
@@ -555,7 +555,7 @@ test('P25 Pi paths, prompts and explicit codemode round-trip independently of a 
   const directory = path.join(path.dirname(omp), 'first-pi')
   const manifest = path.join(directory, 'suite.json')
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-suite').click()
+  await clickMainTab(page, 'suite')
   const list = page.getByRole('region', { name: 'Suite 列表', exact: true })
   const create = page.getByRole('button', { name: '创建 Suite', exact: true })
   await create.click()
@@ -623,8 +623,7 @@ test('P25 Pi paths, prompts and explicit codemode round-trip independently of a 
   await expect(back).toBeVisible()
   await page.setViewportSize({ width: 760, height: 844 })
   await page.reload()
-  await button(page, '展开导航').click()
-  await page.getByTestId('tab-suite').click()
+  await clickMainTab(page, 'suite')
   await expect(pi).toBeVisible()
   await expect(edit).toBeHidden()
   await page.setViewportSize({ width: 390, height: 844 })

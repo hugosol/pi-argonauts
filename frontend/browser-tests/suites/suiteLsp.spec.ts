@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer, writeSuite, type E2EServer } from '../support/support'
+import { clickMainTab } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -17,7 +18,7 @@ test('检查配置 reports missing declared paths without changing the package',
   const endpoint = `${server.baseURL}/api/suites/check-paths`
   const before = await (await page.request.get(endpoint)).json()
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-suite').click()
+  await clickMainTab(page, 'suite')
   await page.getByRole('button', { name: '检查本地路径 · check-paths', exact: true }).click()
   const lspCard = page.getByRole('button', { name: 'LSP', exact: true })
   await expect(lspCard).toContainText('rust')
@@ -67,7 +68,7 @@ test('malformed LSP stays editable, failed saves retain the draft, and repair re
   fs.writeFileSync(target, malformed)
   const suite = fs.readFileSync(path.join(directory, 'suite.json'))
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-suite').click()
+  await clickMainTab(page, 'suite')
   const repair = page.getByRole('button', { name: '修复 broken-lsp', exact: true })
   const errors = page.locator('summary').filter({ hasText: /配置错误.*1/ })
   await expect(errors).toBeVisible()
@@ -89,7 +90,7 @@ test('malformed LSP stays editable, failed saves retain the draft, and repair re
   await expect(page.getByRole('button', { name: '修复服务 · broken-lsp', exact: true })).toBeVisible()
   expect(fs.readFileSync(target, 'utf8')).toBe(repaired)
   expect(fs.readFileSync(path.join(directory, 'suite.json'))).toEqual(suite)
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await page.getByTestId('task-create-open').click()
   await page.getByTestId('task-name').fill('使用已修复的配置')
   await page.getByTestId('task-next').click()

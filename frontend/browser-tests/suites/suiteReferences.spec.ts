@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer, writeSuite, type E2EServer } from '../support/support'
-import { expectDialogInsideViewport, jsonPost, openAgentOptions, switchToTaskList, dockRowFor } from '../support/ui'
+import { clickMainTab, expectDialogInsideViewport, jsonPost, openAgentOptions, switchToTaskList, dockRowFor } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -22,7 +22,7 @@ test('P1 browser offers only one compatible Suite or none and never silently cha
   server = await startServer()
   definitions(server)
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await page.getByTestId('task-create-open').click()
   await page.getByTestId('task-name').fill('Browser source')
   await page.getByTestId('task-next').click()
@@ -120,7 +120,7 @@ codelldb = '${path.join(root, 'codelldb')}'
   expect(registered.ok(), await registered.text()).toBe(true)
 
   await page.goto(baseURL)
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await page.getByTestId('task-create-open').click()
   await page.getByTestId('task-name').fill('P1 pstack Task')
   await page.getByTestId('task-next').click()
@@ -164,7 +164,7 @@ codelldb = '${path.join(root, 'codelldb')}'
   expect((await (await page.request.get(taskURL)).json()).task).toEqual(saved)
   expect(fs.readFileSync(server.storageFile, 'utf8')).toBe(persisted)
 
-  await page.getByTestId('tab-files').click()
+  await clickMainTab(page, 'dock')
   await dockRowFor(page, dock).getByTestId('dock-launch-agent').click()
   const dialog = page.getByTestId('agent-launch-dialog')
   await dialog.getByTestId('agent-input').fill('P1 owned input')
@@ -237,7 +237,7 @@ test('P33 previews 20 external references once, cancels without writes and remov
   const selection = { dock, taskId: root[0].id }
   const { agentNo, name } = await jsonPost(baseURL, '/api/agents/preview', selection)
   await page.goto(baseURL)
-  await page.getByTestId('tab-suite').click()
+  await clickMainTab(page, 'suite')
   const suite = page.getByRole('button', { name: '共享工具 · shared-omp', exact: true })
   await suite.click()
   await page.getByRole('button', { name: '编辑 Suite', exact: true }).click()
@@ -328,7 +328,7 @@ test('P33 previews 20 external references once, cancels without writes and remov
   expect(failed.status(), await failed.text()).toBe(400)
   expect(await failed.json()).toMatchObject({ code: 'task-suite-invalid', message: expect.stringContaining('shared-omp') })
   expect(server.herdrTabs()).toEqual([])
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await page.getByTestId('task-item').filter({ has: page.getByRole('heading', { name: root[0].name, exact: true }) }).getByTestId('task-launch-agent').click()
   const launch = page.getByTestId('agent-launch-dialog')
   await openAgentOptions(launch)
@@ -354,7 +354,7 @@ test('P18 malformed suite.json isolates one package and raw repair restores the 
   expect(options).toMatchObject({ suites: [piSuite] })
   expect(options).not.toHaveProperty('mcp')
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await switchToTaskList(page)
   await page.getByTestId('task-edit').click()
   await page.getByTestId('task-next').click()
@@ -368,7 +368,7 @@ test('P18 malformed suite.json isolates one package and raw repair restores the 
   expect((await server.getTasks()).tasks).toEqual([saved])
   await page.getByTestId('task-cancel').click()
 
-  await page.getByTestId('tab-suite').click()
+  await clickMainTab(page, 'suite')
   await expect(page.getByRole('button', { name: '共享工具 · shared-pi', exact: true })).toBeVisible()
   await page.locator('summary').filter({ hasText: '配置错误' }).click()
   await page.getByRole('button', { name: '修复 shared-omp', exact: true }).click()
@@ -384,7 +384,7 @@ test('P18 malformed suite.json isolates one package and raw repair restores the 
   const restored = await server.getTasks()
   expect(restored.tasks).toEqual([saved])
   expect(restored.options).toMatchObject({ suites: expect.arrayContaining([ompSuite, piSuite]) })
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await page.getByTestId('task-edit').click()
   await page.getByTestId('task-next').click()
   await expect(picker).toHaveValue('shared-omp')

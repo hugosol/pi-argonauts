@@ -68,7 +68,7 @@ async function readBot(page: Page) {
 }
 async function reopenBot(page: Page) {
   await page.reload()
-  await page.getByTestId('tab-bot').click()
+  await clickMainTab(page, 'bot')
   await page.getByRole('button', { name: '独占脚本能力 · script-page-only', exact: true }).click()
   await page.getByRole('button', { name: '编辑 Bot', exact: true }).click()
 }
@@ -110,7 +110,7 @@ test(`P30 ${capability} is maintained and reloaded without copying Task or Map c
   const first = await readBot(page)
   expect(first.content).toEqual({ ...guides, script: capability })
   await evidence(page, info, 'created-empty-guides', first)
-  await page.getByTestId('tab-agent').click()
+  await clickMainTab(page, 'agent')
   await reopenBot(page)
   expect(JSON.parse(await json.inputValue())).toEqual(first.content)
 
@@ -180,7 +180,7 @@ test('P30 P32 scheduler saves script nodes and reports Agent-only policy on expl
   const before = await (await page.request.get(`${server.baseURL}/api/scheduler/maps/script-page.json`)).json()
   expect(before.nodes.script).toEqual({ title: '文件业务', bot_id: 'script-page-only', input_message: '', inputs: {}, outputs: {}, auto_approved: true, auto_close: false, end_node: false, dock: 'test/script', blocked_by: [] })
   await page.reload()
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '独占脚本 Map', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '文件业务 script', exact: true }).click()
   await expect(detail).toContainText('create-blank-bot.ts')

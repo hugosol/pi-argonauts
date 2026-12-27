@@ -7,7 +7,7 @@ import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
 
 import { startServer, writeSuite, type E2EServer } from '../../support/support'
-import { openAgentOptions, dockRowFor } from '../../support/ui'
+import { clickMainTab, openAgentOptions, dockRowFor } from '../../support/ui'
 
 const TASK = {
   name: '审查',
@@ -66,7 +66,7 @@ async function prepareTask(baseURL: string) {
 }
 
 async function openAgentDialog(page: Page, dockPath: string) {
-  await page.getByTestId('tab-files').click()
+  await clickMainTab(page, 'dock')
   const row = dockRowFor(page, dockPath)
   await expect(row).toHaveCount(1)
   await row.getByTestId('dock-launch-agent').click()
@@ -184,7 +184,7 @@ test('AH07 AH13 同一 Task 仅启动保留环境和登记，启动并发送才�
     input: { name: 'teach', args, instructions: '不会发送的固定指示\n\n第二次原文' } })])
   expect(callsOfKind('agent_prompt')).toHaveLength(0)
   await again.getByTestId('agent-launch-close').click()
-  await page.getByRole('tab', { name: 'agent', exact: true }).click()
+  await clickMainTab(page, 'agent')
   for (const record of records) {
     await expect(page.getByTestId('session-card').filter({ hasText: record.sessionId })).toContainText('可投递')
   }

@@ -3,6 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import App from '../../src/app/App'
+import { clickMainTab } from '../support/navigation'
 import { emptyTaskCatalog } from '../support/taskCatalog'
 import { createSseSessionFeed } from '../../src/sessions/sseSessionFeed'
 import { FakeSessionEventSource } from '../support/fakeSessionEventSource'
@@ -33,7 +34,7 @@ function mockHistoryFetch(reply: (url: string, init?: RequestInit) => Promise<Re
 
 async function openHistory() {
   const user = userEvent.setup()
-  await user.click(screen.getByRole('tab', { name: 'agent' }))
+  await clickMainTab(user, 'agent')
   await user.click(screen.getByRole('button', { name: '查看 Agent 历史' }))
   return user
 }

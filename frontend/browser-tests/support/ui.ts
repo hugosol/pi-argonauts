@@ -64,13 +64,21 @@ export async function activate(locator: Locator, touch: boolean) {
 }
 
 /** 目标入口不可见时，先展开桌面导航或打开窄屏抽屉。 */
-export async function clickMainTab(page: Page, name: string, touch = false) {
+async function activateMainTab(page: Page, name: string, select: (target: Locator) => Promise<void>) {
   const navigation = page.getByRole('navigation', { name: '主导航', exact: true })
   // 收起动画期间所有组仍在抽屉中，不能据此判断紧凑导航的可用入口。
   await expect(navigation).toHaveJSProperty('inert', false)
   const tab = navigation.getByRole('tab', { name, exact: true })
-  if (!await tab.count()) await activate(page.getByRole('button', { name: /^(展开更多入口|展开导航)$/ }), touch)
-  await activate(tab, touch)
+  if (!await tab.count()) await select(page.getByRole('button', { name: /^(展开更多入口|展开导航)$/ }))
+  await select(tab)
+}
+
+export function clickMainTab(page: Page, name: string, touch = false) {
+  return activateMainTab(page, name, target => activate(target, touch))
+}
+
+export function pressMainTab(page: Page, name: string) {
+  return activateMainTab(page, name, target => target.press('Enter'))
 }
 
 export async function swipe(handle: Locator, { x: dx = 0, y: dy = 0 }: { x?: number; y?: number }) {

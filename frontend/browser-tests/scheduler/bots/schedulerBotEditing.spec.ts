@@ -3,15 +3,14 @@ import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { registerAgent, startServer, type E2EServer } from '../../support/support'
-import { clickMainTab } from '../../support/ui'
+import { clickMainTab, pressMainTab } from '../../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 const content = { name: '人工审计', when: '', description: '只核对账目，不查询天气', input_rule: '已授权账目', output_rule: '差异报告' }
 async function open(page: Page) {
   await page.goto(server!.baseURL)
-  await clickMainTab(page, 'scheduler')
-  await page.getByTestId('tab-bot').click()
+  await clickMainTab(page, 'bot')
 }
 const inventory = (root: string) => Object.fromEntries(fs.readdirSync(root).sort().map(name => [name, fs.readFileSync(path.join(root, name), 'utf8')]))
 
@@ -433,8 +432,7 @@ test('modified bot drafts confirm bot selection, return, tab and Service navigat
   const raw = JSON.stringify(content, null, 3)
   const { agentId } = await registerAgent(server, 'navigation-agent', { harness: 'omp', cwd: server.cwd, sessionName: '导航目标会话' })
   for (const action of ['map', 'list', 'return', 'refresh', 'tab', 'keyboard-tab', 'hash', 'service']) {
-    await page.getByTestId('tab-scheduler').click()
-    await page.getByTestId('tab-bot').click()
+    await clickMainTab(page, 'bot')
     await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
     await page.getByLabel('Bot ID', { exact: true }).fill('unsaved-identity')
     await page.getByLabel('Bot 内容 JSON', { exact: true }).fill(raw)
@@ -463,15 +461,13 @@ test('modified bot drafts confirm bot selection, return, tab and Service navigat
     await expect(listing).toBeVisible()
     await expect(destination).toBeEnabled()
     const exit = async () => {
-      if (action === 'keyboard-tab') {
-        await page.getByTestId('tab-scheduler').focus()
-        await page.keyboard.press('Home')
-      } else if (action === 'tab') await page.getByTestId('tab-console').click()
+      if (action === 'keyboard-tab') await pressMainTab(page, 'task')
+      else if (action === 'tab') await clickMainTab(page, 'console')
       else if (action === 'hash') await page.evaluate(id => { window.location.hash = '#agent/history/' + encodeURIComponent(id) }, agentId)
-      else if (action === 'service') await page.getByTestId('tab-service').click()
+      else if (action === 'service') await clickMainTab(page, 'service')
       else if (action === 'list') await destination.click()
       else if (action === 'return') await page.getByRole('button', { name: '← 返回 Bot 列表', exact: true }).click()
-      else if (action === 'map') await page.getByTestId('tab-scheduler').click()
+      else if (action === 'map') await clickMainTab(page, 'scheduler')
       else await page.getByRole('button', { name: '刷新全部', exact: true }).click()
     }
     page.once('dialog', dialog => { expect(dialog.type()).toBe('confirm'); return dialog.dismiss() })
@@ -501,7 +497,7 @@ test('modified bot drafts confirm bot selection, return, tab and Service navigat
     else await expect(page.getByRole('region', { name: '共享 Bot 列表', exact: true })).toBeVisible()
     expect(inventory(root)).toEqual(before)
   }
-  await page.getByTestId('tab-bot').click()
+  await clickMainTab(page, 'bot')
   await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
   await page.getByLabel('Bot ID', { exact: true }).fill('native-refresh-draft')
   await page.getByLabel('Bot 内容 JSON', { exact: true }).fill(raw)
@@ -546,24 +542,24 @@ test('saving a shared capability updates all references and tab refresh invalida
   await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '原 Map', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '核对账目 A', exact: true }).click()
-  await page.getByTestId('tab-bot').click()
+  await clickMainTab(page, 'bot')
   await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: '人工审计 · shared-audit', exact: true }).click()
   await page.getByRole('button', { name: '编辑 Bot', exact: true }).click()
   await page.getByLabel('Bot 内容 JSON', { exact: true }).fill(JSON.stringify({ ...content, name: '共享能力新版', description: '三个引用者均看到新版核对说明' }))
   await page.getByRole('button', { name: '保存 Bot', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Bot 预览', exact: true })).toContainText('三个引用者均看到新版核对说明')
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await expect(page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '核对账目 A', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('region', { name: 'node 详情', exact: true }).getByRole('heading', { name: '核对账目', exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: 'node 详情', exact: true }).getByText('A', { exact: true })).toBeVisible()
   for (const [filename, button] of [['first.json', '核对账目 A'], ['first.json', '复核账目 B'], ['second.json', '跨 Map 核对 C']]) {
     await page.locator(`[data-map-file="${filename}"]`).click()
     await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: button, exact: true }).click()
-    await page.getByTestId('tab-bot').click()
+    await clickMainTab(page, 'bot')
     await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: '共享能力新版 · shared-audit', exact: true }).click()
     await expect(page.getByRole('region', { name: 'Bot 预览', exact: true })).toContainText('共享能力新版')
     await expect(page.getByRole('region', { name: 'Bot 预览', exact: true })).toContainText('三个引用者均看到新版核对说明')
-    await page.getByTestId('tab-scheduler').click()
+    await clickMainTab(page, 'scheduler')
     await expect(page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: button, exact: true })).toHaveAttribute('aria-pressed', 'true')
     const response = await page.request.get(`${server.baseURL}/api/scheduler/maps/${filename}`)
     const actual = await response.json()
@@ -574,18 +570,18 @@ test('saving a shared capability updates all references and tab refresh invalida
   expect(inventory(maps)).toEqual(mapBytes)
   expect(Object.keys(inventory(root))).toEqual(['shared-original.json'])
   expect((await (await page.request.get(`${server.baseURL}/api/scheduler/bots`)).json()).bots).toEqual([{ ...content, id: 'shared-audit', name: '共享能力新版', description: '三个引用者均看到新版核对说明', visible: true }])
-  await page.getByTestId('tab-bot').click()
+  await clickMainTab(page, 'bot')
   await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: '共享能力新版 · shared-audit', exact: true }).click()
   fs.writeFileSync(path.join(maps, 'second.json'), JSON.stringify({ ...second, nodes: {} }))
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await expect(page.getByRole('alert')).toContainText('来源 node C 已移除')
   await expect(page.getByRole('region', { name: 'node 详情', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: '原 Map', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '核对账目 A', exact: true }).click()
-  await page.getByTestId('tab-bot').click()
+  await clickMainTab(page, 'bot')
   await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: '共享能力新版 · shared-audit', exact: true }).click()
   fs.unlinkSync(path.join(maps, 'first.json'))
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await expect(page.getByRole('alert')).toContainText('来源 Map 已失效')
   await expect(page.getByRole('region', { name: 'Map 预览', exact: true })).toHaveCount(0)
   expect(server.herdrCalls()).toEqual([])
