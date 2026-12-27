@@ -24,13 +24,13 @@ implementations.tui.entry = '${core.roots.project}/agent-host/herdr-tui/index.mt
 implementations.tui.config = { workspace_name = 'bot-playground', executable = 'herdr' }
 
 # 构建和测试以 version 为基准，允许更新版本；跨主版本时警告。
-# Node.js 编译目标固定为基准版本。minimum_version 仅是运行时的历史验证下限。
+# Node.js 编译目标使用 version，启动时低于 minimum_version 只警告。Bun 运行时不检查版本。
 [toolchain.node]
-version = "24.24.0"
-minimum_version = "22.19.0"
+version = "26.15.1"
+minimum_version = "26.15.1"
 
 [toolchain.bun]
-version = "1.4.4"
+version = "1.5.0"
 
 [operations.start]
 # 启动批处理；执行工作目录为它所在的目录，脚本内的相对路径按原方式解析。

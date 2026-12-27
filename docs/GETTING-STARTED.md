@@ -5,9 +5,9 @@
 ## 1. 解压并准备 Node.js
 
 1. 新建一个当前账户可写的空目录，例如 `D:\Apps\pi-argonauts`。把安装包完整解压到这里。ZIP 没有外层目录，解压后应直接看到 `pi-argonauts.exe`、`pi-argonauts.toml`、`setup.toml` 和 `setup.md`。首次启动前没有 `config.toml`。不要只复制 EXE。
-2. 安装 [Node.js](https://nodejs.org/)，推荐使用 LTS 版本。在新开的 PowerShell 中运行 `node --version`。即使只用网页，服务启动时也要用 Node.js 加载宿主入口。
+2. 安装 [Node.js](https://nodejs.org/)，版本不低于 `pi-argonauts.toml` 中的 `toolchain.node.minimum_version`。在新开的 PowerShell 中运行 `node --version`。即使只用网页，服务启动时也要用 Node.js 加载宿主入口。
 
-`pi-argonauts.toml` 中的 `toolchain.node.minimum_version` 是历史验证下限，不是当前版本的兼容性保证。运行时低于此版本，Pi-Argonauts 会警告并继续尝试运行。若 Node.js 缺少原生 TypeScript 类型擦除等能力，按报错升级。
+低于支持下限时，Pi-Argonauts 会警告并继续尝试运行，不保证兼容。若 Node.js 缺少原生 TypeScript 类型擦除等能力，按报错升级。
 
 安装包已含网页 `static/`、宿主 SDK 和 `lib/pi-durable.mjs`。无需安装 Rust，也无需在安装目录执行 `npm install`。Node.js、Bun、Git、Pi、OMP、Herdr 和 Pi-Babel 均需自行准备。除 Node.js 外，按下文选择需要的工具。
 
@@ -34,7 +34,7 @@
 
 ### 在终端中使用 Pi 或 OMP
 
-1. 安装 [Bun](https://bun.sh/)。OMP 和脚本型 Bot 运行时需要 Bun，安装 Pi-Babel 的依赖也用 Bun。
+1. 安装 [Bun](https://bun.sh/)，版本不低于 `pi-argonauts.toml` 中的 `toolchain.bun.version`。运行 OMP 和脚本型 Bot、安装 Pi-Babel 依赖都需要 Bun。服务不会在发起 OMP 或执行脚本时检查 Bun 版本。
 2. 在 PowerShell 中按需执行 `npm install -g @earendil-works/pi-coding-agent` 或 `npm install -g @oh-my-pi/pi-coding-agent`。确保 `npm prefix -g` 输出的目录在服务的 `PATH` 中。先单独启动 `pi` 或 `omp`，完成登录并确认模型可用。
 3. 在安装目录之外准备 [Pi-Babel](https://github.com/hugosol/pi-babel)。例如在 `D:\Projects` 下执行以下命令，安装 `connect-argo` 等固定扩展所需的依赖：
 

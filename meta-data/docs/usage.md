@@ -68,7 +68,7 @@ entry = './hosts/local.mts'
 config = { profile = 'work' }
 ```
 
-使用支持原生 TypeScript 类型擦除的 Node.js，推荐使用 LTS 版本。运行时不锁定补丁版本。低于 `toolchain.node.minimum_version` 时服务会警告并继续尝试运行，缺少所需能力时按报错升级。每个实现独立声明 `entry` 与可选的私有 `config` 表。入口默认导出带 `launch(request, config)` 的对象，可提供 `validateConfig(config)` 在启动时检查配置，拒绝时抛出异常或返回 `false`。`request` 包含 `harness`、`args`、`env`、`cwd` 和 `title`；返回的 `effect` 区分 `started`、`not_started` 与 `unknown`。启动回执不等于会话已接入。
+使用支持原生 TypeScript 类型擦除的 Node.js。运行时不锁定补丁版本。低于 `toolchain.node.minimum_version` 时服务会警告并继续尝试运行，缺少所需能力时按报错升级。每个实现独立声明 `entry` 与可选的私有 `config` 表。入口默认导出带 `launch(request, config)` 的对象，可提供 `validateConfig(config)` 在启动时检查配置，拒绝时抛出异常或返回 `false`。`request` 包含 `harness`、`args`、`env`、`cwd` 和 `title`；返回的 `effect` 区分 `started`、`not_started` 与 `unknown`。启动回执不等于会话已接入。
 
 服务监听前只加载 `active` 指定的实现，后续发起复用同一个 Worker；修改配置后需重启。选中项无效时服务拒绝启动，不自动改用其他实现。**仅加载可信本机代码**：Worker 以服务账户运行，不是安全沙箱。使用 AgentHost 不需要 pi-durable 的认证文件或数据目录。
 
@@ -304,7 +304,7 @@ Pi 和 OMP 的 `launch` 是发起 ID，用 `GET /api/agents/{launchId}` 查看�
 
 ## 动态 TypeScript 脚本
 
-脚本功能要求后端进程的 PATH 中已有 Bun；不下载、不安装、不捆绑运行时。脚本放在配置 Bot 目录的同级 scripts 目录，默认是 meta-data/scripts。用户手工编辑文件和 Bot 的 script 字段，不新增脚本管理 UI。
+脚本型 Bot 使用 `core.bun` 指定的 Bun，默认从服务的 PATH 查找。服务不下载、不安装、不捆绑运行时。脚本放在配置 Bot 目录的同级 scripts 目录，默认是 meta-data/scripts。用户手工编辑文件和 Bot 的 script 字段，不新增脚本管理 UI。
 
 例如，把下面的脚本保存为 `meta-data/scripts/export-result.ts`。它按节点本地名打开输入文件，把检查结果写到本次执行的材料目录，不覆盖原稿：
 
