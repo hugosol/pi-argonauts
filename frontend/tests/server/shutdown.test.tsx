@@ -116,8 +116,11 @@ describe('手动关机走后端权威倒计时', () => {
     await user.click(screen.getByTestId('tab-service'))
 
     // 确认页：返回是纯前端事件，不形成安排，也不发送开始／取消／清结果命令（P19、P42）。
+    await user.click(screen.getByRole('button', { name: '更多操作' }))
     await user.click(screen.getByTestId('shutdown-button'))
     expect(screen.getByTestId('shutdown-confirm')).toBeVisible()
+    expect(screen.getByText('此操作将关闭运行 Pi-Argonauts 的 Windows 电脑。')).toBeVisible()
+    expect(screen.getByTestId('shutdown-back')).toHaveFocus()
     await user.click(screen.getByTestId('shutdown-back'))
     expect(screen.queryByTestId('shutdown-takeover')).toBeNull()
     expect(calls).toEqual([])
@@ -125,6 +128,7 @@ describe('手动关机走后端权威倒计时', () => {
     expect(screen.queryByTestId('shutdown-result')).toBeNull()
 
     // 确认：只提交一次开始意图，地址是后端的开始命令（旧的即时关机路径不存在）（P37）。
+    await user.click(screen.getByRole('button', { name: '更多操作' }))
     await user.click(screen.getByTestId('shutdown-button'))
     await user.click(screen.getByTestId('shutdown-confirm-button'))
     expect(calls).toEqual(['/api/shutdown/start'])
@@ -270,6 +274,7 @@ describe('手动关机走后端权威倒计时', () => {
     render(<App sessionFeed={feed} />)
 
     fireEvent.click(screen.getByTestId('tab-service'))
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }))
     fireEvent.click(screen.getByTestId('shutdown-button'))
     fireEvent.click(screen.getByTestId('shutdown-confirm-button'))
     await act(async () => {
@@ -333,6 +338,7 @@ describe('命令回执只反馈归宿，业务展示只随观察流更新（P42�
     await user.click(screen.getByTestId('tab-service'))
 
     // 提交开始意图；它的回执被拖住，观察流先给出更晚的事实：这次安排已经被取消。
+    await user.click(screen.getByRole('button', { name: '更多操作' }))
     await user.click(screen.getByTestId('shutdown-button'))
     await user.click(screen.getByTestId('shutdown-confirm-button'))
     await push(cancelled(Date.now()))
@@ -361,6 +367,7 @@ describe('命令回执只反馈归宿，业务展示只随观察流更新（P42�
     render(<App sessionFeed={feed} />)
 
     await user.click(screen.getByTestId('tab-service'))
+    await user.click(screen.getByRole('button', { name: '更多操作' }))
     await user.click(screen.getByTestId('shutdown-button'))
     await user.click(screen.getByTestId('shutdown-confirm-button'))
 

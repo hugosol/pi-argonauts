@@ -468,6 +468,13 @@ export function fetchGitStatus(dock: string, refresh = false): Promise<GitResult
   )
 }
 
+export function fetchDockSummary(dock: string, signal: AbortSignal): Promise<GitResult<DockSummary>> {
+  return gitRequest(`/api/docks/overview?${new URLSearchParams({ dock })}`, payload => {
+    const summaries = parseOverview(payload)
+    return summaries?.length === 1 && summaries[0].path === dock ? summaries[0] : null
+  }, { signal })
+}
+
 /** 从登记顺序的 offset 开始读取一批，批次大小由服务端的 Git 读取额度决定。 */
 export function fetchDockOverview(offset: number, signal: AbortSignal): Promise<GitResult<DockSummary[]>> {
   return gitRequest(`/api/docks/overview?offset=${offset}`, parseOverview, { signal })

@@ -249,6 +249,7 @@ export default function App({
     }
   }
   const tabRefs = useRef<Partial<Record<TabKey, HTMLButtonElement | null>>>({})
+  const [confirmingShutdown, setConfirmingShutdown] = useState(false)
   const [shutdownTakeover, setShutdownTakeover] = useState(false)
   const interruptedDrawer = useRef(false)
   useLayoutEffect(() => {
@@ -432,12 +433,13 @@ export default function App({
       </div>
 
       <div id="panel-service" role="tabpanel" aria-labelledby="tab-service" className="tabpanel" data-testid="panel-service" hidden={tab !== 'service'}>
-        {tab === 'service' && <ServicePanel disabled={shutdownTakeover} />}
+        {tab === 'service' && <ServicePanel disabled={shutdownTakeover} onShutdown={() => setConfirmingShutdown(true)} />}
       </div>
 
       {/* 关机提醒始终可见，手动入口只在 Service 显示。 */}
       <ShutdownControl
-        showButton={tab === 'service'}
+        confirming={confirmingShutdown}
+        setConfirming={setConfirmingShutdown}
         shutdown={shutdown}
         connection={connection}
         onTakeoverChange={setShutdownTakeover}

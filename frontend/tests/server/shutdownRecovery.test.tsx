@@ -265,6 +265,7 @@ describe('未确认的取消与传输故障（P28、P50）', () => {
     fireEvent.click(page(0).getByTestId('tab-service'))
 
     // 开始意图没有回应：只标记未确认，一次请求。
+    fireEvent.click(page(0).getByRole('button', { name: '更多操作' }))
     fireEvent.click(page(0).getByTestId('shutdown-button'))
     fireEvent.click(page(0).getByTestId('shutdown-confirm-button'))
     await flush()
@@ -337,6 +338,7 @@ describe('未确认与明确拒绝互不混淆（P47）', () => {
     mountPage(0)
 
     fireEvent.click(page(0).getByTestId('tab-service'))
+    fireEvent.click(page(0).getByRole('button', { name: '更多操作' }))
     fireEvent.click(page(0).getByTestId('shutdown-button'))
     fireEvent.click(page(0).getByTestId('shutdown-confirm-button'))
     await flush()

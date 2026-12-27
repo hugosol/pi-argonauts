@@ -2,17 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
+import { useToast, type ToastMessage } from '../app/Toast'
 import {
-  deleteService, fetchServices, ServiceError, serviceLinks, startService, stopService, watchServices, type Service,
+  deleteService, fetchServices, ServiceError, serviceLinks, setServiceProxy, startService, stopService, watchServices, type Service,
 } from '../controllers/serviceController'
+import { SHUTDOWN_BUTTON_VISIBLE } from '../server/shutdown/config'
 import { ServiceEditor } from './ServiceEditor'
 import './service.css'
 
-type Action = '启动' | '停止' | '删除' | '打开网页'
-type Feedback =
-  | { kind: 'pending'; action: Action }
-  | { kind: 'success' | 'error'; message: string }
-  | { kind: 'links'; urls: URL[]; blocked: boolean }
+type Action = '启动' | '停止' | '删除' | '打开' | '修改代理'
+type Links = { urls: URL[]; blocked: boolean }
 
 // 先在点击事件中取得新标签页，异步拿到地址后再导航。直接使用 noopener 会拿不到窗口句柄。
 function reserveTab() {
@@ -21,17 +20,18 @@ function reserveTab() {
   return tab
 }
 
-function ServiceCard({ service, disabled, reload }: {
+function ServiceRow({ service, disabled, reload, setToast }: {
   service: Service
   disabled: boolean
   reload: () => Promise<void>
+  setToast: (message: ToastMessage) => void
 }) {
-  const [feedback, setFeedback] = useState<Feedback>()
+  const [pending, setPending] = useState<Action>()
+  const [links, setLinks] = useState<Links>()
   const [editing, setEditing] = useState(false)
   const reserved = useRef<Window | null>(null)
-  const pending = feedback?.kind === 'pending'
-  const locked = pending || disabled || service.busy
-  const { id, name, managed } = service
+  const locked = !!pending || disabled || service.busy
+  const { id, name, managed, useProxy } = service
 
   useEffect(() => () => {
     reserved.current?.close()
@@ -39,16 +39,17 @@ function ServiceCard({ service, disabled, reload }: {
   }, [])
 
   useEffect(() => {
-    if (!service.canOpen) setFeedback(current => current?.kind === 'links' ? undefined : current)
+    if (!service.canOpen) setLinks(undefined)
   }, [service.canOpen])
 
   async function run(action: Action) {
     if (locked) return
-    if (action === '停止' && !managed && !window.confirm(`“${name}”未受管理。停止命令可能影响外部启动的进程，确定执行吗？`)) return
+    if (action === '停止' && !managed && !window.confirm(`“${name}”未托管。停止命令可能影响外部启动的进程，确定执行吗？`)) return
     if (action === '删除' && !window.confirm(`确定删除服务“${name}”的配置吗？`)) return
-    setFeedback({ kind: 'pending', action })
+    setLinks(undefined)
+    setPending(action)
     try {
-      if (action === '打开网页') {
+      if (action === '打开') {
         const multiple = service.urlMode === 'fixed' && service.urls.length > 1
         if (!multiple) reserved.current = reserveTab()
         const urls = await serviceLinks(id)
@@ -56,64 +57,136 @@ function ServiceCard({ service, disabled, reload }: {
         if (urls.length === 1 && reserved.current && !reserved.current.closed) {
           reserved.current.location.replace(urls[0].href)
           reserved.current = null
-          setFeedback(undefined)
         } else {
-          setFeedback({ kind: 'links', urls, blocked: urls.length === 1 })
+          setLinks({ urls, blocked: urls.length === 1 })
         }
         return
       }
-      if (action === '启动') await startService(id)
+      if (action === '修改代理') await setServiceProxy(id, !useProxy)
+      else if (action === '启动') await startService(id)
       else if (action === '停止') await stopService(id, !managed)
       else await deleteService(id)
+      if (action !== '修改代理') setToast({ kind: 'success', text: `${name}：${action}操作已完成。` })
       await reload()
-      setFeedback({ kind: 'success', message: `${action}操作已完成。` })
     } catch (reason) {
       const message = reason instanceof ServiceError ? reason.message : '无法确认请求结果，请核对后再操作。'
-      setFeedback({ kind: 'error', message: `${action}：${message}` })
+      setToast({ kind: 'error', text: `${name} · ${action}：${message}` })
+      if (action === '修改代理') await reload()
     } finally {
       reserved.current?.close()
       reserved.current = null
+      setPending(undefined)
     }
   }
 
-  return <article className="nier-sheet service-card" aria-label={name} aria-busy={pending || service.busy}>
+  return <article className="service-row" aria-label={name} aria-busy={!!pending || service.busy}>
     <div className="service-summary">
-      <header>
-        <h2>{name}</h2>
-        <span className="service-ownership" data-managed={managed}>{managed ? '管理中' : '未管理'}</span>
-      </header>
+      <h2>{name}</h2>
       {service.description && <p>{service.description}</p>}
     </div>
-    <div className="service-actions">
-      <NierButton disabled={locked || managed} onClick={() => run('启动')}>启动</NierButton>
-      <NierButton disabled={locked || (!managed && !service.stopCommand)} onClick={() => run('停止')}>停止</NierButton>
-      {service.canOpen && <NierButton variant="primary" disabled={locked || feedback?.kind === 'links'} onClick={() => run('打开网页')}>打开网页</NierButton>}
-      <NierButton variant="quiet" disabled={locked} onClick={() => { setFeedback(undefined); setEditing(true) }}>编辑</NierButton>
-      <NierButton variant="danger" disabled={locked || managed} onClick={() => run('删除')}>删除</NierButton>
+    <span className="service-ownership" data-managed={managed}
+      title={managed ? '本次启动的进程仍在运行，不代表服务已就绪。' : '没有本次启动的存活进程，不代表服务已停止。'}>
+      {managed ? '托管中' : '未托管'}
+    </span>
+    <div className="service-proxy">
+      <span className="service-proxy-label">使用代理</span>
+      {managed
+        ? <span className="service-proxy-value" data-enabled={useProxy} title="托管期间不能修改代理设置">{useProxy ? '已开启' : '已关闭'}</span>
+        : <button type="button" role="switch" className="service-switch" disabled={locked} aria-label={`${name} 使用代理`}
+            aria-checked={useProxy} aria-busy={pending === '修改代理'} onClick={() => run('修改代理')}
+            title={pending === '修改代理' ? '正在保存…' : useProxy ? '关闭代理' : '开启代理'} />}
     </div>
-    {pending && <p role="status">正在{feedback.action}…</p>}
-    {!pending && service.busy && <p role="status">操作进行中…</p>}
-    {!service.busy && feedback?.kind === 'success' && <p role="status">{feedback.message}</p>}
-    {feedback?.kind === 'error' && <p role="alert">{feedback.message}</p>}
-    {feedback?.kind === 'links' && service.canOpen && <div className="service-links" role="group" aria-label="选择网页">
-      <p>{feedback.blocked ? '未能打开新标签页，请允许弹出窗口后选择地址。' : '选择要打开的网页'}</p>
-      {feedback.urls.map((url, index) => <NierButton key={index} disabled={locked} onClick={() => {
+    <div className="service-actions">
+      <div className="service-commands">
+        <NierButton className="service-start" disabled={locked || managed} title={managed ? '服务已在托管中' : undefined}
+          aria-busy={pending === '启动'} onClick={() => run('启动')}>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M3 2 14 8 3 14Z" /></svg>启动
+        </NierButton>
+        <NierButton className="service-stop" disabled={locked || (!managed && !service.stopCommand)}
+          title={!managed && !service.stopCommand ? '未托管且未配置停止命令' : undefined}
+          aria-busy={pending === '停止'} onClick={() => run('停止')}>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="1" fill="currentColor" /></svg>停止
+        </NierButton>
+        <NierButton className="service-open" disabled={locked || !service.canOpen || !!links}
+          title={!service.canOpen ? '暂无可用网页地址' : links ? '请在下方选择网页' : undefined}
+          aria-busy={pending === '打开'} onClick={() => run('打开')}>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9" /></svg>打开
+        </NierButton>
+      </div>
+      <NierButton variant="quiet" className="service-icon" title="编辑" aria-label="编辑" disabled={locked}
+        onClick={() => { setLinks(undefined); setEditing(true) }}>
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 13-13 4 4-13 13-5 1 1-5ZM14 6l4 4" /></svg>
+      </NierButton>
+      <NierButton variant="quiet" className="service-icon service-delete" title="删除" aria-label="删除" disabled={locked || managed}
+        aria-busy={pending === '删除'} onClick={() => run('删除')}>
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" /></svg>
+      </NierButton>
+    </div>
+    {(pending || service.busy) && <span role="status" className="nier-title-readable">{pending ? `正在${pending}…` : '操作进行中…'}</span>}
+    {links && service.canOpen && <div className="service-links" role="group" aria-label="选择网页">
+      <p>{links.blocked ? '未能打开新标签页，请允许弹出窗口后选择地址。' : '选择要打开的网页'}</p>
+      {links.urls.map((url, index) => <NierButton key={index} disabled={locked} onClick={() => {
         const tab = reserveTab()
-        if (!tab) return setFeedback({ ...feedback, blocked: true })
+        if (!tab) return setLinks({ ...links, blocked: true })
         tab.location.replace(url.href)
-        setFeedback(undefined)
+        setLinks(undefined)
       }}>地址 {index + 1} · {url.origin}</NierButton>)}
-      <NierButton variant="quiet" onClick={() => setFeedback(undefined)}>取消</NierButton>
+      <NierButton variant="quiet" onClick={() => setLinks(undefined)}>取消</NierButton>
     </div>}
-    {editing && <ServiceEditor service={service} disabled={disabled} onClose={() => setEditing(false)} onSaved={reload} />}
+    {editing && <ServiceEditor service={service} disabled={disabled} onClose={() => setEditing(false)} onSaved={async () => {
+      setToast({ kind: 'success', text: '服务配置已保存。' })
+      await reload()
+    }} />}
   </article>
 }
 
-export function ServicePanel({ disabled }: { disabled: boolean }) {
+function HostMenu({ onShutdown }: { onShutdown: () => void }) {
+  const [open, setOpen] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    function dismissOutside(event: PointerEvent) {
+      if (!root.current?.contains(event.target as Node)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', dismissOutside)
+    return () => document.removeEventListener('pointerdown', dismissOutside)
+  }, [open])
+
+  function close() {
+    setOpen(false)
+    trigger.current?.focus({ preventScroll: true })
+  }
+
+  return <div className="service-more" ref={root} onKeyDown={event => {
+    if (open && event.key === 'Escape') close()
+  }} onBlur={event => {
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+  }}>
+    <NierButton variant="quiet" ref={trigger} aria-label="更多操作" title="更多操作" aria-expanded={open}
+      onClick={() => setOpen(!open)}>
+      <svg width="22" height="6" fill="currentColor" aria-hidden="true">
+        <circle cx="3" cy="3" r="2" /><circle cx="11" cy="3" r="2" /><circle cx="19" cy="3" r="2" />
+      </svg>
+    </NierButton>
+    {open && <div className="service-host-menu nier-sheet" role="group" aria-label="主机操作">
+      <span>主机操作</span>
+      <NierButton variant="danger" data-testid="shutdown-button" onClick={() => { close(); onShutdown() }}>
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+          <path d="M10 2v8M5.5 4.5a7.5 7.5 0 1 0 9 0" />
+        </svg>关闭主机…
+      </NierButton>
+    </div>}
+  </div>
+}
+
+export function ServicePanel({ disabled, onShutdown }: { disabled: boolean; onShutdown: () => void }) {
   const [services, setServices] = useState<Service[]>()
   const [adding, setAdding] = useState(false)
   const [failed, setFailed] = useState(false)
   const [disconnected, setDisconnected] = useState(false)
+  const { toast, setToast } = useToast(true)
   const request = useRef<AbortController | null>(null)
 
   const reload = useCallback(async () => {
@@ -148,10 +221,13 @@ export function ServicePanel({ disabled }: { disabled: boolean }) {
   return <section className="services">
     <div className="nier-toolbar">
       <h1><NierTitleText>Service</NierTitleText></h1>
-      <NierButton variant="primary" disabled={disabled} onClick={() => setAdding(true)}>新增服务</NierButton>
+      <div className="service-toolbar-actions">
+        <NierButton variant="primary" disabled={disabled} onClick={() => setAdding(true)}>新增服务</NierButton>
+        {SHUTDOWN_BUTTON_VISIBLE && <HostMenu onShutdown={onShutdown} />}
+      </div>
     </div>
     {(failed || disconnected) && <div className="watch-warning" role="alert">
-      {failed ? '无法读取服务列表。' : '实时更新已中断，管理状态可能已过期。'}
+      {failed ? '无法读取服务列表。' : '实时更新已中断，托管状态可能已过期。'}
       <NierButton onClick={reload}>刷新列表</NierButton>
     </div>}
     {!services && !failed && <p role="status">正在读取服务列表…</p>}
@@ -159,7 +235,16 @@ export function ServicePanel({ disabled }: { disabled: boolean }) {
       <strong>暂无服务</strong>
       <p>选择“新增服务”配置启动命令和网页地址。</p>
     </div>}
-    {services?.map(service => <ServiceCard key={service.id} service={service} disabled={disabled || failed} reload={reload} />)}
-    {adding && <ServiceEditor disabled={disabled} onClose={() => setAdding(false)} onSaved={reload} />}
+    {!!services?.length && <div className="nier-sheet service-list">
+      <div className="service-columns" aria-hidden="true">
+        <span>服务名称</span><span>托管状态</span><span>使用代理</span><span>操作</span>
+      </div>
+      {services.map(service => <ServiceRow key={service.id} service={service} disabled={disabled || failed} reload={reload} setToast={setToast} />)}
+    </div>}
+    {adding && <ServiceEditor disabled={disabled} onClose={() => setAdding(false)} onSaved={async () => {
+      setToast({ kind: 'success', text: '已新增服务。' })
+      await reload()
+    }} />}
+    {toast}
   </section>
 }

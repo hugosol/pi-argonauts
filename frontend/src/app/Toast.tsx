@@ -2,13 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import './toast.css'
 
 const durations = { success: 2000, info: 3000, error: 5000 }
-type Message = { kind: keyof typeof durations; text: string }
+export type ToastMessage = { kind: keyof typeof durations; text: string }
 
 /** Render the slot inside the active modal, if any, so it isn't behind the backdrop. */
 export function useToast(active: boolean, testId?: string) {
-  const [current, setCurrent] = useState<(Message & { id: number }) | null>(null)
+  const [current, setCurrent] = useState<(ToastMessage & { id: number }) | null>(null)
   const sequence = useRef(0)
-  const setToast = useCallback((message: Message | null) => {
+  const setToast = useCallback((message: ToastMessage | null) => {
     setCurrent(message && { ...message, id: ++sequence.current })
   }, [])
   const dismiss = useCallback(() => setCurrent(null), [])
@@ -24,7 +24,7 @@ export function useToast(active: boolean, testId?: string) {
   return { toast, setToast }
 }
 
-function Toast({ message, onDismiss, testId }: { message: Message; onDismiss: () => void; testId?: string }) {
+function Toast({ message, onDismiss, testId }: { message: ToastMessage; onDismiss: () => void; testId?: string }) {
   const duration = durations[message.kind]
   const remaining = useRef(duration)
   const [hovered, setHovered] = useState(false)

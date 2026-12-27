@@ -82,6 +82,7 @@ async fn owns_descendants_after_launcher_exit_and_never_runs_an_unconfirmed_exte
     request(&app, "PUT", &route, config.clone(), 200).await;
     config["useProxy"] = json!(true);
     request(&app, "PUT", &route, config.clone(), 409).await;
+    request(&app, "PATCH", &route, json!({"useProxy":true}), 409).await;
     assert_eq!(list(&app).await[0]["useProxy"], false);
     config["useProxy"] = json!(false);
     config["stopCommand"] = json!("echo changed");
@@ -91,6 +92,11 @@ async fn owns_descendants_after_launcher_exit_and_never_runs_an_unconfirmed_exte
     assert_eq!(list(&app).await[0]["managed"], false);
     request(&app, "POST", &stop, json!({"confirmUnmanaged":true}), 200).await;
     assert_eq!(fs::read_to_string(dir.path().join("stops")).unwrap().lines().count(), 2);
+    request(&app, "PATCH", &route, json!({"useProxy":true}), 200).await;
+    let updated = list(&app).await;
+    assert_eq!(updated[0]["useProxy"], true);
+    assert_eq!(updated[0]["name"], "renamed");
+    assert_eq!(updated[0]["stopCommand"], "echo stopped>>stops");
     request(&app, "DELETE", &route, Value::Null, 200).await;
     assert_eq!(list(&app).await, json!([]));
 }

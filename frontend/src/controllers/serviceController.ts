@@ -58,7 +58,7 @@ export function watchServices(onChange: () => void, onError: () => void) {
 
 export class ServiceError extends Error {}
 
-async function send(url: string, method: 'POST' | 'PUT' | 'DELETE', body?: object) {
+async function send(url: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', body?: object) {
   const response = await fetch(url, {
     method, cache: 'no-store',
     ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
@@ -73,7 +73,7 @@ async function send(url: string, method: 'POST' | 'PUT' | 'DELETE', body?: objec
         if (safe) throw new ServiceError(error.message)
       }
     }
-    if (response.status === 409) throw new ServiceError('服务正在处理其他操作或管理状态已变化，请核对后再操作。')
+    if (response.status === 409) throw new ServiceError('服务正在处理其他操作或托管状态已变化，请核对后再操作。')
     if (response.status === 404) throw new ServiceError('服务不存在，请刷新列表。')
     throw new ServiceError(`请求失败（HTTP ${response.status}）。`)
   }
@@ -82,6 +82,10 @@ async function send(url: string, method: 'POST' | 'PUT' | 'DELETE', body?: objec
 
 export function saveService(id: string | undefined, config: ServiceConfig) {
   return id ? send(path(id), 'PUT', config) : send(base, 'POST', config)
+}
+
+export function setServiceProxy(id: string, useProxy: boolean) {
+  return send(path(id), 'PATCH', { useProxy })
 }
 
 export function startService(id: string) {

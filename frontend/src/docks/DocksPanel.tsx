@@ -59,8 +59,7 @@ export function DocksPanel({
   const openDock = openRegistration?.path ?? null
   const [initialReader, setInitialReader] = useState(selectedReaderLocation)
   const { list, setList, summaries, progress, refresh } = useDockCatalog(
-    active && openDock === null, ordering || dialog !== null,
-    watch.docks.reduce((sum, entry) => sum + entry.generation, 0),
+    active && openDock === null, ordering || dialog !== null, watch.docks,
   )
   const docks = list?.docks ?? null
   const creation = list?.creation

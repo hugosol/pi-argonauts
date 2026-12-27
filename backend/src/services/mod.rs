@@ -78,7 +78,7 @@ pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/services", get(list).post(create))
         .route("/api/services/events", get(events))
-        .route("/api/services/{id}", put(update).delete(remove))
+        .route("/api/services/{id}", put(update).patch(update_proxy).delete(remove))
         .route("/api/services/{id}/start", post(start))
         .route("/api/services/{id}/stop", post(stop))
         .route("/api/services/{id}/links", post(open_links))
@@ -141,14 +141,44 @@ async fn update(
     Json(mut config): Json<Config>,
 ) -> Result<Json<Value>> {
     config.normalize()?;
-    let store = state.services;
+    apply_update(state.services, id, |mut previous| {
+        previous.name.clone_from(&config.name);
+        previous.description.clone_from(&config.description);
+        let commands_changed = previous != config;
+        (config, commands_changed)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct ProxyChange {
+    use_proxy: bool,
+}
+
+async fn update_proxy(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(change): Json<ProxyChange>,
+) -> Result<Json<Value>> {
+    // Merge under the same reservation as command execution, never from a stale list row.
+    apply_update(state.services, id, |mut current| {
+        let changed = current.use_proxy != change.use_proxy;
+        current.use_proxy = change.use_proxy;
+        (current, changed)
+    })
+    .await
+}
+
+async fn apply_update(
+    store: Arc<Services>,
+    id: String,
+    edit: impl FnOnce(Config) -> (Config, bool),
+) -> Result<Json<Value>> {
     let op = store.claim(id.clone())?;
-    let mut previous = store.get(id.clone()).await?;
-    previous.name.clone_from(&config.name);
-    previous.description.clone_from(&config.description);
-    let commands_changed = previous != config;
+    let (config, commands_changed) = edit(store.get(id.clone()).await?);
     if commands_changed && op.managed() {
-        return Err(Error::Conflict("管理中只能修改名称和说明。"));
+        return Err(Error::Conflict("托管中只能修改名称和说明。"));
     }
     tokio::spawn(async move {
         store.save(Some(id), config).await?;
@@ -165,7 +195,7 @@ async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> Result
     let store = state.services;
     let op = store.claim(id.clone())?;
     if op.managed() {
-        return Err(Error::Conflict("请先停止受管进程。"));
+        return Err(Error::Conflict("请先停止托管进程。"));
     }
     tokio::spawn(async move {
         store.delete(id).await?;

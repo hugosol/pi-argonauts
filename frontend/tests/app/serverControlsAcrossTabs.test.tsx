@@ -139,7 +139,7 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
     ).toBe(false)
   })
 
-  it('从文件切换到 Service 后能启动指定服务，按读回的管理状态禁用重复启动', async () => {
+  it('从文件切换到 Service 后能启动指定服务，托管中禁用启动按钮', async () => {
     let managed = false
     const { feed } = sessionFeed([], {
       phase: 'none',
@@ -175,7 +175,7 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
     await screen.findByTestId('dock-list')
     await user.click(screen.getByTestId('tab-service'))
     await user.click(await screen.findByRole('button', { name: '启动' }))
-    await waitFor(() => expect(screen.getByText('管理中')).toBeVisible())
+    await waitFor(() => expect(screen.getByText('托管中')).toBeVisible())
     expect(screen.getByRole('button', { name: '启动' })).toBeDisabled()
     expect(calls.filter(call => call.method === 'POST')).toHaveLength(1)
   })

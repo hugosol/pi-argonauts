@@ -237,14 +237,12 @@ describe('Dock 列表分批加载', () => {
     expect(offsets()).toEqual(['?offset=0', '?offset=8'])
   })
 
-  it('多次监听通知只在当前批次全部结束后刷新一次，刷新逐批更新并保留未更新行', async () => {
+  it('分批加载期间合并通知，加载后只补读发生变化的 Dock，保留其他行和操作', async () => {
     const user = userEvent.setup()
     const last = Promise.withResolvers<Response>()
-    const refreshFirst = Promise.withResolvers<Response>()
-    const refreshLast = Promise.withResolvers<Response>()
+    const updated = Promise.withResolvers<Response>()
     const offsets = mockBatches(9,
-      jsonResponse(200, { docks: summaries.slice(0, 8) }), last.promise,
-      refreshFirst.promise, refreshLast.promise,
+      jsonResponse(200, { docks: summaries.slice(0, 8) }), last.promise, updated.promise,
     )
     render(<App dockWatchFeed={watchFeed()} />)
     await user.click(screen.getByTestId('tab-files'))
@@ -257,14 +255,66 @@ describe('Dock 列表分批加载', () => {
     expect(offsets()).toEqual(['?offset=0', '?offset=8'])
 
     await act(async () => last.resolve(jsonResponse(200, { docks: [summaries[8]] })))
-    expect(offsets()).toEqual(['?offset=0', '?offset=8', '?offset=0'])
+    expect(offsets()).toEqual(['?offset=0', '?offset=8', `?${new URLSearchParams({ dock: DOCK })}`])
     expect(badges()).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9'])
-    const updated = summaries.map(summary => ({ ...summary, pendingCount: summary.pendingCount + 10 }))
-    await act(async () => refreshFirst.resolve(jsonResponse(200, { docks: updated.slice(0, 8) })))
-    expect(badges()).toEqual(['11', '12', '13', '14', '15', '16', '17', '18', '9'])
-    await act(async () => refreshLast.resolve(jsonResponse(200, { docks: [updated[8]] })))
-    expect(badges()).toEqual(['11', '12', '13', '14', '15', '16', '17', '18', '19'])
-    expect(offsets()).toEqual(['?offset=0', '?offset=8', '?offset=0', '?offset=8'])
+    expect(screen.queryByTestId('dock-loading')).toBeNull()
+    expect(screen.getByRole('button', { name: '排序 test/dock-17' })).toBeEnabled()
+    await act(async () => updated.resolve(jsonResponse(200, { docks: [{ ...summaries[0], pendingCount: 11 }] })))
+    expect(badges()).toEqual(['11', '2', '3', '4', '5', '6', '7', '8', '9'])
+  })
+
+  it('同一 Dock 的连续写入只补读一次，其他 Dock 可独立更新，错误不锁定列表', async () => {
+    const user = userEvent.setup()
+    const first = Promise.withResolvers<Response>()
+    const second = registrations[1].path
+    const replies = [first.promise, jsonResponse(503, { code: 'unavailable', message: '临时故障' }),
+      jsonResponse(200, { docks: [{ ...summaries[0], pendingCount: 13 }] })]
+    const calls = mockFetch(url => {
+      if (url.pathname === '/api/docks') return jsonResponse(200, { docks: registrations.slice(0, 2), creation: { available: true } })
+      if (url.pathname !== '/api/docks/overview') return
+      const path = url.searchParams.get('dock')
+      if (path === DOCK) return replies.shift()
+      if (path === second) return jsonResponse(200, { docks: [{ ...summaries[1], pendingCount: 22 }] })
+      return jsonResponse(200, { docks: summaries.slice(0, 2) })
+    })
+    render(<App dockWatchFeed={watchFeed()} />)
+    await user.click(screen.getByTestId('tab-files'))
+    await screen.findByTestId('dock-list')
+    const source = FakeDockEventSource.instances.at(-1)!
+    emit(source, 'snapshot', liveSnapshot())
+    for (const generation of [1, 2, 3]) emit(source, 'refresh', { dock: DOCK, at: generation, generation })
+    emit(source, 'refresh', { dock: second, at: 4, generation: 1 })
+    await screen.findByLabelText('22 项待提交')
+    expect(badges()).toEqual(['1', '22'])
+    expect(screen.getByTestId('create-open')).toBeEnabled()
+    for (const button of screen.getAllByRole('button', { name: /^取消登记/ })) expect(button).toBeEnabled()
+    expect(screen.getByTestId('dock-list')).toHaveAttribute('aria-busy', 'false')
+    await act(async () => first.resolve(jsonResponse(200, { docks: [{ ...summaries[0], pendingCount: 11 }] })))
+    expect(screen.getByLabelText('待提交状态不可用：临时故障')).toBeVisible()
+    emit(source, 'refresh', { dock: DOCK, at: 5, generation: 4 })
+    await screen.findByLabelText('13 项待提交')
+    expect(badges()).toEqual(['13', '22'])
+    expect(calls.filter(url => url.pathname === '/api/docks')).toHaveLength(1)
+    expect(calls.filter(url => url.pathname === '/api/docks/overview').map(url => url.searchParams.get('dock')))
+      .toEqual([null, DOCK, second, DOCK, DOCK])
+  })
+
+  it('离开列表后迟到的单项答复不能覆盖重新进入时读到的状态', async () => {
+    const user = userEvent.setup()
+    const late = Promise.withResolvers<Response>()
+    mockBatches(1, jsonResponse(200, { docks: [summaries[0]] }), late.promise,
+      jsonResponse(200, { docks: [{ ...summaries[0], pendingCount: 7 }] }))
+    render(<App dockWatchFeed={watchFeed()} />)
+    await user.click(screen.getByTestId('tab-files'))
+    await screen.findByTestId('dock-list')
+    const source = FakeDockEventSource.instances.at(-1)!
+    emit(source, 'snapshot', liveSnapshot())
+    emit(source, 'refresh', { dock: DOCK, at: 1, generation: 1 })
+    await user.click(screen.getByTestId('tab-tasks'))
+    await user.click(screen.getByTestId('tab-files'))
+    await screen.findByLabelText('7 项待提交')
+    await act(async () => late.resolve(jsonResponse(200, { docks: [{ ...summaries[0], pendingCount: 3 }] })))
+    expect(badges()).toEqual(['7'])
   })
 })
 

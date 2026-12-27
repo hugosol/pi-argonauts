@@ -350,19 +350,6 @@ h1 {
   }
 }
 
-.shutdown {
-  width: 100%;
-  margin-top: 1rem;
-  padding: 1rem;
-  font-size: 1.1rem;
-  font-weight: 600;
-  border: 1px solid var(--nier-negative);
-  border-radius: 0;
-  background: transparent;
-  color: var(--nier-negative);
-  cursor: pointer;
-}
-
 .shutdown-takeover {
   position: fixed;
   inset: 0;
@@ -393,6 +380,8 @@ h1 {
   align-items: center;
   justify-content: center;
 }
+
+.shutdown-screen--confirm .shutdown-note { text-wrap: balance; }
 
 /* 倒计时：数字占满剩余高度并居中，取消按钮因此被推到屏幕底部。 */
 .shutdown-screen--counting {

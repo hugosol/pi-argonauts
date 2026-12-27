@@ -227,7 +227,7 @@ impl Operation {
 
     pub fn start(&self, config: &Config) -> Result<()> {
         if self.managed() {
-            return Err(Error::Conflict("已有受管进程，不能重复启动。"));
+            return Err(Error::Conflict("已有托管进程，不能重复启动。"));
         }
         self.run(config, &config.start_command, Command::Start)
     }
@@ -245,13 +245,13 @@ impl Operation {
         })?;
         if owned.is_empty() {
             if config.stop_command.is_empty() {
-                return Err(Error::Conflict("没有受管进程或停止命令。"));
+                return Err(Error::Conflict("没有托管进程或停止命令。"));
             }
             if !confirmed {
-                return Err(Error::Conflict("未管理的服务需要确认后才能执行停止命令。"));
+                return Err(Error::Conflict("未托管的服务需要确认后才能执行停止命令。"));
             }
         } else if confirmed {
-            return Err(Error::Conflict("服务管理状态已变化，请重新确认。"));
+            return Err(Error::Conflict("服务托管状态已变化，请重新确认。"));
         }
         let result = if config.stop_command.is_empty() {
             Ok(())
@@ -261,7 +261,7 @@ impl Operation {
         for job in &owned {
             if job.active().unwrap_or(true) {
                 job.terminate(EXIT_WAIT)
-                    .map_err(|_| Error::Failed("未能确认受管进程全部退出。"))?;
+                    .map_err(|_| Error::Failed("未能确认托管进程全部退出。"))?;
             }
         }
         self.with(|state| {

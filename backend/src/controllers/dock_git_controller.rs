@@ -25,16 +25,21 @@ struct DockOverviewResponse {
 #[serde(deny_unknown_fields)]
 pub(crate) struct DockOverviewQuery {
     offset: Option<usize>,
+    dock: Option<String>,
 }
 
 pub(crate) async fn docks_overview(
     State(state): State<AppState>,
     query: Result<Query<DockOverviewQuery>, QueryRejection>,
 ) -> Response {
-    let Ok(Query(q)) = query else {
-        return rejected_owned(StatusCode::BAD_REQUEST, "invalid-query", "Dock 概览查询参数无效。".into());
+    let result = match query {
+        Ok(Query(DockOverviewQuery { offset, dock: None })) => operations::overview(&state, offset).await,
+        Ok(Query(DockOverviewQuery { offset: None, dock: Some(path) })) if !path.trim().is_empty() => {
+            operations::dock_summary(&state, &path).await.map(|summary| vec![summary])
+        }
+        _ => return rejected_owned(StatusCode::BAD_REQUEST, "invalid-query", "Dock 概览查询参数无效。".into()),
     };
-    match operations::overview(&state, q.offset).await {
+    match result {
         Ok(docks) => (StatusCode::OK, Json(DockOverviewResponse { docks })).into_response(),
         Err(error) => HttpError(error).into_response(),
     }
