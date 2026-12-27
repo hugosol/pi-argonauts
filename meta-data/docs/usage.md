@@ -685,6 +685,7 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 | `web-access-pi` | Pi | 独立网页访问扩展，codemode 为 on |
 | `scrapling-pi` | Pi | 官方 Scrapling MCP，codemode 为 on |
 | `browse-pi` | Pi | 通过 Browse MCP 操作真实 Chrome，codemode 为 only，Browse 提供 plain 工具 |
+| [`daily-work-omp`](../suites/daily-work-omp/setup.md) | OMP | 日常工作：双语对照翻译、PDF 书籍翻译和 `grill-me` 访谈，不附带 Task |
 | `pstack-grilling-suite-omp` | OMP | pstack 生成技能集合、持续模式入口及 persona 生成目录 |
 | [`rust-omp`](#rust-omp) | OMP | Rust mode、固定技能、项目技能、原生子代理、codebase-tools、代码图谱与 Actionbook MCP、Rust LSP 和 CodeLLDB 调试 |
 | `pi-codemode-pi` | Pi | codemode only |

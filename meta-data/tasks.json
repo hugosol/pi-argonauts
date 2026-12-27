@@ -92,7 +92,7 @@
       "thinking": "medium",
       "skill": "expert-translate",
       "prompt": "请使用科技类翻译大师翻译以下文章，生成html结果：",
-      "suite": "codebase-exploration-omp"
+      "suite": "daily-work-omp"
     },
     {
       "id": "task-18e6bf4da8312bbc-0",
@@ -184,7 +184,7 @@
       "thinking": "high",
       "skill": "pdf-book-translate",
       "prompt": "读取项目E:/Developer/myhub/translate-result/the-design-of-design的索引、进度和术语表，沿用用专家 tech，先处理该章缺图疑点。\n请按进度继续翻译下一章的内容",
-      "suite": "codebase-exploration-omp"
+      "suite": "daily-work-omp"
     },
     {
       "id": "task-18ecd1925f9319d0-0",
@@ -221,7 +221,8 @@
       "model": "gpt-6.3-astra",
       "thinking": "medium",
       "skill": "grill-with-docs",
-      "prompt": "请对这个office文件执行翻译工作，先复制一份文件的副本，然后对文件的内容进行翻译，之后把翻译后的内容复制进副本中，这样就能保持文件的格式和原来一致，不需要处理图片"
+      "prompt": "请对这个office文件执行翻译工作，先复制一份文件的副本，然后对文件的内容进行翻译，之后把翻译后的内容复制进副本中，这样就能保持文件的格式和原来一致，不需要处理图片",
+      "suite": "daily-work-omp"
     },
     {
       "id": "pi-durable-test",
@@ -347,7 +348,7 @@
       "thinking": "high",
       "skill": "pdf-book-translate",
       "prompt": "读取项目E:/Developer/myhub/translate-result/a-philosophy-of-software-design的索引、进度和术语表，沿用用专家 tech。\n请按进度继续翻译下一章的内容",
-      "suite": "codebase-exploration-omp"
+      "suite": "daily-work-omp"
     }
   ]
 }
