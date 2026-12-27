@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use common::{
-    FixtureTree, HerdrFixture, OpenJsonRequest, TempDir, TestServer, get_over_tcp,
-    post_json_over_tcp, post_over_tcp, request_json_over_tcp, same_path, wait_until,
+    HerdrFixture, OpenJsonRequest, TempDir, TestServer, get_over_tcp,
+    post_json_over_tcp, request_json_over_tcp, same_path, wait_until,
 };
 use serde_json::{Value, json};
 
@@ -23,23 +23,7 @@ const STAGE_DEADLINE: Duration = Duration::from_secs(20);
 
 /// 与交付配置同一形状；Herdr 可执行文件指向受控副本，目标 Workspace 取显式名称。
 fn config_with(herdr: &HerdrFixture, storage: &TempDir) -> pi_argonauts::Config {
-    let fixtures = common::repo_fixtures_dir();
-    config_with_operations(
-        herdr,
-        storage,
-        &fixtures.join("operations").join("success.bat"),
-        storage.path(),
-    )
-}
-
-/// 同上，但固定操作绑定到调用者给出的真实脚本与工作目录（需要验证互不影响的用例使用）。
-fn config_with_operations(
-    herdr: &HerdrFixture,
-    storage: &TempDir,
-    script: &Path,
-    operations: &Path,
-) -> pi_argonauts::Config {
-    let mut config = common::config(script, operations);
+    let mut config = common::config(storage.path());
     config.docks.registry_file = storage.path().join("docks.json");
     config.tasks.storage_file = storage.path().join("tasks.json");
     config.agent_host = crate::common::tui(herdr.executable());
@@ -1151,70 +1135,6 @@ async fn p37_task_and_metadata_changes_leave_existing_agents_untouched() {
     assert_eq!(herdr.tabs(), before_delete_tabs);
     assert_eq!(launch_view(&server, &id).await, existing);
     assert_eq!(launch_view(&server, &new_id).await, new_agent);
-}
-
-/// P51：发起 Agent 不共享固定操作的执行资格；创建停在提交阶段时，固定操作仍被接受并执行。
-#[tokio::test(flavor = "multi_thread")]
-async fn agent_launch_does_not_take_the_fixed_operation_execution_slot() {
-    let herdr = HerdrFixture::new("task concurrent fixed operations");
-    let blocked_release = release_path(&herdr, "release-fixed-operation");
-    herdr.set_behavior(json!({
-        "prompt_gate": {
-            "match": "与固定操作并行",
-            "wait_for_file": blocked_release.to_string_lossy(),
-            "timeout_ms": 20_000,
-        },
-    }));
-    let fixtures = FixtureTree::new("task concurrent fixed operations fixtures");
-    let storage = TempDir::new("task concurrent fixed operations storage");
-    let server = TestServer::start(&config_with_operations(
-        &herdr,
-        &storage,
-        &fixtures.script("success.bat"),
-        &fixtures.operations(),
-    ))
-    .await;
-
-    let dock = storage.path().join("alpha");
-    fs::create_dir_all(&dock).expect("创建 dock");
-    let dock_path = register(&server, &dock).await;
-    let task = save_task(&server, default_task("并行")).await;
-    let task_id = task["id"].as_str().expect("Task标识");
-    let (launch_id, _) =
-        accept_launch(&server, &dock_path, task_id, "与固定操作并行").await;
-    assert!(
-        wait_until(Duration::from_secs(10), || {
-            calls_of_kind(&herdr, "connect_input").len() == 1
-        })
-        .await
-    );
-    assert_eq!(launch_view(&server, &launch_id).await["stage"], "submitting");
-
-    // 创建仍停在提交阶段时，固定操作得到正常接受与执行，而不是忙碌拒绝。
-    let operation = post_over_tcp(server.addr(), "/api/operations/start").await;
-    assert_eq!(
-        operation.status, 200,
-        "固定操作不应被创建占用执行资格：{}",
-        operation.body
-    );
-    let recorded = fixtures.records();
-    assert_eq!(
-        recorded
-            .iter()
-            .filter(|record| record.stage == "invoke")
-            .count(),
-        1,
-        "固定操作必须真实执行一次：{recorded:#?}"
-    );
-
-    release(&blocked_release);
-    let finished = wait_stage(&server, &launch_id, "succeeded").await;
-    assert_eq!(finished["inputSubmitted"], true);
-    assert_eq!(
-        common::prompt_body(&external_objects(&herdr, &finished).2),
-        "与固定操作并行"
-    );
-    assert_eq!(herdr.tabs().len(), 1);
 }
 
 /// 并发创建的名称仍然遵守各自 Dock ID 的末段，而不是被另一请求覆盖。

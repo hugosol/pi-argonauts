@@ -1,3 +1,4 @@
+import { registerServiceCanary } from './serviceCanary'
 import fs from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
@@ -261,6 +262,7 @@ test('P8 actual unreadable directory reports a read error and can recover', asyn
 // expose the independently seeded outside filename or content.
 test('Map listing rejects path injection and real directory junctions without writes or execution', async ({ page }) => {
   server = await startServer()
+  const service = await registerServiceCanary(server)
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
   const outside = path.join(server.cwd, 'outside')
   fs.mkdirSync(outside)
@@ -308,6 +310,6 @@ test('Map listing rejects path injection and real directory junctions without wr
   expect(fs.existsSync(path.join(outside, 'maps'))).toBe(false)
   expect(fs.readFileSync(path.join(outside, 'outside-secret.json'), 'utf8')).toBe('PRIVATE OUTSIDE BYTES')
   expect(fs.readFileSync(path.join(maps, 'inside.json'), 'utf8')).toBe('KEEP INSIDE BYTES')
-  expect(fs.existsSync(path.join(server.cwd, 'operations'))).toBe(false)
+  expect(fs.existsSync(service.marker)).toBe(false)
   expect(fs.existsSync(path.join(server.cwd, 'extension-executed'))).toBe(false)
 })

@@ -25,12 +25,6 @@ impl Fixture {
         let config = crate::Config::from_toml_at(&format!(r#"core.server.listen_addr = '127.0.0.1:0'
 core.roots.project = '{}'
 core.roots.data = 'data'
-[operations.start]
-script = 'unused.cmd'
-working_directory = '.'
-[operations.stop]
-script = 'unused.cmd'
-working_directory = '.'
 "#, project.display()), &root.0.join("check.toml")).unwrap();
         fs::create_dir_all(&config.scheduler.bot_directory).unwrap();
         fs::create_dir_all(&config.scheduler.map_directory).unwrap();

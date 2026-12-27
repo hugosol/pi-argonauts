@@ -1,4 +1,4 @@
-//! 跨流程验收（08）：文件功能与既有固定操作、会话和关机行为互不破坏；主动查询不受自动刷新节流
+//! 跨流程验收（08）：文件功能与会话和关机行为互不破坏；主动查询不受自动刷新节流
 //! 阻碍；本地文件事件不会变成持续远端检查；独立调用者可浏览并执行约定的 Git 操作，而会话写入的
 //! 同机来源边界保持不变。
 //!
@@ -20,7 +20,7 @@ use axum::body::Body;
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{Request, StatusCode};
 use common::sse::SseConnection;
-use common::{FixtureTree, HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
+use common::{HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
 use pi_argonauts::sessions::SessionsState;
 use pi_argonauts::{PowerOff, PowerOffFailure};
 use serde_json::{Value, json};
@@ -55,8 +55,7 @@ impl PowerOff for RecordingPowerOff {
 
 /// 隔离登记文件，并把自动刷新窗口压到 1 秒；其余配置取交付默认。
 fn config_with(directory: &Path) -> pi_argonauts::Config {
-    let script = common::repo_fixtures_dir().join("operations/success.bat");
-    let mut config = common::config(&script, directory);
+    let mut config = common::config(directory);
     config.docks.refresh_interval_seconds =
         pi_argonauts::config::RefreshIntervalSeconds::new(1).expect("测试窗口必须合法");
     config
@@ -417,10 +416,9 @@ async fn local_file_and_git_metadata_events_never_fetch_the_remote() {
 }
 
 /// P46：独立调用者（这里以受控的局域网来源代表另一台设备）可以浏览登记 Dock 并发起约定的
-/// Git 写操作；同一来源的会话事件写入仍按 ADR-0004 被拒绝且不改动会话。公开操作范围里没有
-/// 任意命令、脚本或终端入口。
+/// Git 写操作；同一来源的会话事件写入仍按 ADR-0004 被拒绝且不改动会话。Dock 不提供命令或终端入口。
 #[tokio::test]
-async fn lan_caller_can_browse_and_commit_but_cannot_write_sessions_or_run_commands() {
+async fn lan_caller_can_browse_and_commit_but_cannot_write_sessions_or_run_dock_commands() {
     let dir = TempDir::new("dock integration lan caller");
     let root = dir.path().join("repository");
     init_repository(&root, "main");
@@ -537,13 +535,11 @@ async fn lan_caller_can_browse_and_commit_but_cannot_write_sessions_or_run_comma
         "提交树必须包含被修改文件：{tree}"
     );
 
-    // 公开操作范围检查：没有任意命令、脚本或终端入口；参数也不能换成别的执行目标。
-    for (method, path, expected) in [
-        ("GET", "/api/terminal", "unknown-endpoint"),
-        ("POST", "/api/command", "unknown-endpoint"),
-        ("POST", "/api/docks/exec", "unknown-endpoint"),
-        ("POST", "/api/operations/run", "unknown-operation"),
-        ("GET", "/api/docks/file/extra", "unknown-endpoint"),
+    for (method, path) in [
+        ("GET", "/api/terminal"),
+        ("POST", "/api/command"),
+        ("POST", "/api/docks/exec"),
+        ("GET", "/api/docks/file/extra"),
     ] {
         let (status, body) = send(lan.clone(), method, path, String::new()).await;
         assert_eq!(
@@ -553,33 +549,20 @@ async fn lan_caller_can_browse_and_commit_but_cannot_write_sessions_or_run_comma
         );
         let rejection: Value = serde_json::from_str(&body).expect("拒绝响应必须是 JSON");
         assert_eq!(
-            rejection["code"], expected,
+            rejection["code"], "unknown-endpoint",
             "{method} {path} 必须被封闭请求面拒绝：{body}"
         );
     }
-    // 固定操作也不能携带命令/参数：带请求体或查询串一律拒绝，且不执行脚本。
-    let (status, body) = send(
-        lan.clone(),
-        "POST",
-        "/api/operations/start?command=calc",
-        String::new(),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::BAD_REQUEST,
-        "固定操作请求面必须封闭：{status} {body}"
-    );
     assert_eq!(power.calls(), 0, "验收过程中不得触发真实关机");
 }
 
-/// P3：文件功能运行期间（真实监听已建立），固定操作、会话写入与全局关机命令仍按原有语义工作；
+/// P3：文件功能运行期间（真实监听已建立），会话写入与全局关机命令仍按原有语义工作；
 /// 关机只建立/取消后端安排，记录型动作零调用。
 #[tokio::test]
-async fn dock_activity_does_not_change_fixed_operations_sessions_or_shutdown() {
-    let fixtures = FixtureTree::new("dock integration fixed operations");
-    let dock = TempDir::new("dock integration fixed operations dock");
-    let config = common::config(&fixtures.script("success.bat"), &fixtures.operations());
+async fn dock_activity_does_not_change_sessions_or_shutdown() {
+    let storage = TempDir::new("dock integration storage");
+    let dock = TempDir::new("dock integration dock");
+    let config = common::config(storage.path());
     let sessions = Arc::new(SessionsState::new());
     let power = RecordingPowerOff::new();
     let server = TestServer::start_app(pi_argonauts::app_with_sessions(
@@ -592,15 +575,6 @@ async fn dock_activity_does_not_change_fixed_operations_sessions_or_shutdown() {
     register(&server, dock.path()).await;
     let mut watch = SseConnection::open(server.addr(), "/api/docks/watch", &[]).await;
     let _ = watch.next_event("snapshot").await;
-
-    // 固定操作仍按名称执行，并且实际调用了配置的脚本一次。
-    let started = common::post_over_tcp(server.addr(), "/api/operations/start").await;
-    assert_eq!(started.status, 200, "固定操作应成功：{}", started.body);
-    assert_eq!(
-        fixtures.records().len(),
-        1,
-        "固定操作必须真实调用一次夹具脚本"
-    );
 
     // 同机会话写入仍被接受，并能从观察流读到。
     let agent = common::AgentCredentials::register(

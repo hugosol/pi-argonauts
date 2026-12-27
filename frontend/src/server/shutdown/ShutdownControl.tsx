@@ -6,13 +6,13 @@ import { NOT_CANCELLABLE, cancelShutdown, startShutdown } from '../../controller
 import { remainingSeconds, type ShutdownView } from './shutdownView'
 
 type ShutdownControlProps = {
-  /** 手动关机按钮只在控制面板显示；全局提醒不受 tab 可见性影响。 */
+  /** 手动关机按钮只在 Service 显示；全局提醒不受 tab 可见性影响。 */
   showButton: boolean
   /** 后端权威的关机状态（共享观察流的首帧与 `shutdown` 事件）。 */
   shutdown: ShutdownView
   /** 观察流健康度：中断时本地显示的剩余时间可能已经过期。 */
   connection: ConnectionStatus
-  /** 整屏接管是否进行中；页面据此让底层“启动/停止”不可操作。 */
+  /** 整屏接管是否进行中；接管期间禁用 Service 操作。 */
   onTakeoverChange: (takeover: boolean) => void
 }
 

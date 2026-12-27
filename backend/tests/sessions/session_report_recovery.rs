@@ -7,7 +7,6 @@
 mod common;
 
 use std::net::SocketAddr;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -74,7 +73,7 @@ impl ReportServer {
     async fn start() -> Self {
         let clock = Arc::new(ManualClock::new());
         let storage = common::TempDir::new("session report history");
-        let config = common::config(Path::new("unused.bat"), storage.path());
+        let config = common::config(storage.path());
         let sessions = Arc::new(SessionsState::with_policy_and_clock(
             SessionPolicy::default(),
             clock.clone(),

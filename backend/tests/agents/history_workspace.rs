@@ -3,13 +3,13 @@
 mod common;
 use common::{AgentCredentials, HerdrFixture, TempDir, TestServer, agent_selection, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 struct NeverPowerOff;
 impl pi_argonauts::PowerOff for NeverPowerOff {
     fn power_off(&self) -> Result<(), pi_argonauts::PowerOffFailure> { panic!("history must not power off") }
 }
 fn config(root: &TempDir, herdr: &HerdrFixture) -> pi_argonauts::Config {
-    let mut config = common::config(Path::new("unused.bat"), root.path());
+    let mut config = common::config(root.path());
     config.agent_host = crate::common::tui(herdr.executable());
     config.tasks.storage_file = root.path().join("tasks.json");
     config.docks.registry_file = root.path().join("docks.json");

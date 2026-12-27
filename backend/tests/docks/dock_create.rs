@@ -14,9 +14,7 @@ use common::{HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp
 use serde_json::{Value, json};
 
 fn config_with_creation(registry: &Path, parent: Option<&Path>) -> pi_argonauts::Config {
-    let fixtures = common::repo_fixtures_dir();
-    let script = fixtures.join("operations").join("success.bat");
-    let mut config = common::config(&script, registry.parent().unwrap());
+    let mut config = common::config(registry.parent().unwrap());
     config.docks.registry_file = registry.to_path_buf();
     config.docks.create_parent_directory = parent.map(Path::to_path_buf);
     config

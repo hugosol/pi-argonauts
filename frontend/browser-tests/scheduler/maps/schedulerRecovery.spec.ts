@@ -1,3 +1,4 @@
+import { registerServiceCanary } from './serviceCanary'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
@@ -203,12 +204,7 @@ for (const failure of ['json', 'trailing-json', 'structure', 'binding', 'file-lo
     fs.mkdirSync(bots, { recursive: true })
     const botBytes = '{"id":"shared","name":"Shared recovery capability","when":"Inspect plans","description":"Read-only recovery evidence","input_rule":"","output_rule":""}'
     fs.writeFileSync(path.join(bots, 'capability.json'), botBytes)
-    const operationScript = path.join(server.cwd, 'record-operation.bat')
-    const operationMarker = path.join(server.cwd, 'operation-executed.txt')
-    fs.writeFileSync(operationScript, '@echo off\r\necho unexpected execution>>"%~dp0operation-executed.txt"\r\nexit /b 0\r\n')
-    const config = fs.readFileSync(server.configPath, 'utf8')
-    fs.writeFileSync(server.configPath, config.replace(/(\[operations\.(?:start|stop)\]\r?\nscript = )'[^']+'/g, `$1'${operationScript}'`))
-    await server.restart()
+    const service = await registerServiceCanary(server)
     const a = '{"title":"Healthy A","description":"First result","variables":[],"nodes":{"A":{"title":"Only A","bot_id":"shared","input_message":"alpha-only","dock":"unregistered-dock","blocked_by":[]}}}'
     const c = '{"title":"Healthy C","description":"Recovery result","variables":[],"nodes":{"C":{"title":"Only C","bot_id":"shared","input_message":"charlie-only","dock":"unregistered-dock","blocked_by":[]}}}'
     const badInputs = {
@@ -264,7 +260,7 @@ for (const failure of ['json', 'trailing-json', 'structure', 'binding', 'file-lo
     expect(fs.readFileSync(path.join(bots, 'capability.json'), 'utf8')).toBe(botBytes)
     expect(server.herdrCalls()).toEqual(callsBefore)
     expect(server.herdrTabs()).toEqual(tabsBefore)
-    expect(fs.existsSync(operationMarker)).toBe(false)
+    expect(fs.existsSync(service.marker)).toBe(false)
     expect(fs.existsSync(path.join(server.cwd, 'extension-executed'))).toBe(false)
   })
 }

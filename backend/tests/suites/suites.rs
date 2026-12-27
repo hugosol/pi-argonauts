@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::{fs, path::Path};
 
 fn config(root: &TempDir) -> pi_argonauts::Config {
-    let mut config = common::config(Path::new("unused.bat"), root.path());
+    let mut config = common::config(root.path());
     config.suites.directory = root.path().join("portable packages");
     config.tasks.storage_file = root.path().join("tasks.json");
     config

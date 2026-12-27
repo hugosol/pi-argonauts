@@ -1,4 +1,0 @@
-ts	phase	decision	why	evidence	result
-2026-12-27T07:21:31Z	design	One optional contextInfo on live and history views	Keep model and usage tied to the conversation, without stored snapshots	GLOSSARY.md:759	open
-2026-12-27T07:24:55Z	history	Read active history only on demand and project in MemoryStorage	SDK SQLite open attempts INSERT during migrations even on read-only databases	pi-durable/node_modules/@earendil-works/chord/dist/sqlite/migrations.js:16	open
-2026-12-27T07:34:19Z	verification	Checked committed usage, child isolation, offline re-estimation and mobile details	The same 80000 tokens should account for 40% live and 20% after changing the configured window	frontend/browser-tests/agents/launch/consoleInteraction.spec.ts:43	Chrome passed; Node, Rust, React, docs green

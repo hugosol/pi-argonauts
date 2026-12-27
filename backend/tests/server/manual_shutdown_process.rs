@@ -248,24 +248,17 @@ fn sessions_of(frame: &Value) -> Vec<Value> {
     frame["sessions"].as_array().cloned().unwrap_or_default()
 }
 
-/// 写一份只发布本地回环、关闭 mDNS、两个固定操作都指向安全夹具的配置。
+/// 写一份只发布本地回环、关闭 mDNS的配置。
 fn write_config(dir: &TempDir, countdown_seconds: u32) -> PathBuf {
-    let fixtures = common::repo_fixtures_dir();
-    let script = fixtures.join("operations").join("success.bat");
-    let operations = fixtures.join("operations");
     let config_path = dir.path().join("pi-argonauts.toml");
     std::fs::write(
         &config_path,
         format!(
             "core.server.listen_addr = \"127.0.0.1:0\"\n\n\
-             [operations.start]\nscript = '{script}'\nworking_directory = '{operations}'\n\n\
-             [operations.stop]\nscript = '{script}'\nworking_directory = '{operations}'\n\n\
              [shutdown]\ncountdown_seconds = {countdown_seconds}\n\n\
              [mdns]\nenabled = false\n\n\
              [core.roots]\nproject = '{project}'\n",
             project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display(),
-            script = script.display(),
-            operations = operations.display(),
         ),
     )
     .expect("写临时配置");

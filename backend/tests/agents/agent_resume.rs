@@ -10,7 +10,7 @@ impl PowerOff for NeverPowerOff {
     fn power_off(&self) -> Result<(), PowerOffFailure> { panic!("resume must not power off") }
 }
 fn config(root: &TempDir, herdr: &HerdrFixture) -> pi_argonauts::Config {
-    let mut config = common::config(Path::new("unused.bat"), root.path());
+    let mut config = common::config(root.path());
     config.agent_host = crate::common::tui(herdr.executable());
     config
 }

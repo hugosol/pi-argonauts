@@ -422,7 +422,7 @@ test('a controlled filesystem write failure preserves the ID and raw JSON until 
 
 // P19 S1: every real exit first cancels (same exact draft), then confirms
 // (original action runs). Native beforeunload is asserted by type, never text.
-test('modified bot drafts confirm bot selection, return, tab and server navigation, app refresh and browser refresh', async ({ page }) => {
+test('modified bot drafts confirm bot selection, return, tab and Service navigation, app refresh and browser refresh', async ({ page }) => {
   server = await startServer({ separateCwd: true })
   const root = path.join(server.cwd, 'meta-data/bots')
   fs.mkdirSync(root, { recursive: true })
@@ -431,8 +431,7 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
   const before = inventory(root)
   const raw = JSON.stringify(content, null, 3)
   const { agentId } = await registerAgent(server, 'navigation-agent', { harness: 'omp', cwd: server.cwd, sessionName: '导航目标会话' })
-  for (const action of ['map', 'list', 'return', 'refresh', 'tab', 'keyboard-tab', 'hash', 'server']) {
-    if (await page.getByTestId('server-back').isVisible()) await page.getByTestId('server-back').click()
+  for (const action of ['map', 'list', 'return', 'refresh', 'tab', 'keyboard-tab', 'hash', 'service']) {
     await page.getByTestId('tab-scheduler').click()
     await page.getByTestId('tab-bot').click()
     await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
@@ -468,7 +467,7 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
         await page.keyboard.press('Home')
       } else if (action === 'tab') await page.getByTestId('tab-console').click()
       else if (action === 'hash') await page.evaluate(id => { window.location.hash = '#agent/history/' + encodeURIComponent(id) }, agentId)
-      else if (action === 'server') await page.getByTestId('server-button').click()
+      else if (action === 'service') await page.getByTestId('tab-service').click()
       else if (action === 'list') await destination.click()
       else if (action === 'return') await page.getByRole('button', { name: '← 返回 Bot 列表', exact: true }).click()
       else if (action === 'map') await page.getByTestId('tab-scheduler').click()
@@ -497,11 +496,10 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
       await expect(page.getByTestId('tab-agent')).toHaveAttribute('aria-selected', 'true')
       await expect(page.getByRole('table', { name: 'Agent 历史目录' })).toContainText('导航目标会话')
     }
-    else if (action === 'server') await expect(page.getByTestId('server-page')).toBeVisible()
+    else if (action === 'service') await expect(page.getByTestId('panel-service')).toBeVisible()
     else await expect(page.getByRole('region', { name: '共享 Bot 列表', exact: true })).toBeVisible()
     expect(inventory(root)).toEqual(before)
   }
-  await page.getByTestId('server-back').click()
   await page.getByTestId('tab-bot').click()
   await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
   await page.getByLabel('Bot ID', { exact: true }).fill('native-refresh-draft')

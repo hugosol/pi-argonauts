@@ -16,7 +16,6 @@
 mod common;
 
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -44,7 +43,7 @@ const LAN_SOURCE: &str = "203.0.113.7:40000";
 
 /// 与会话用例同一份装配：路由注册与交付运行时一致，会话表由用例持有。
 fn app_with(sessions: &Arc<SessionsState>, storage: &common::TempDir) -> Router {
-    let config = common::config(Path::new("unused.bat"), storage.path());
+    let config = common::config(storage.path());
     pi_argonauts::app_with_sessions(&config, Arc::new(NeverPowerOff), Arc::clone(sessions))
 }
 

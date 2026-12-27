@@ -12,16 +12,12 @@ use std::process::Command;
 use std::time::Duration;
 
 use common::sse::{SseConnection, SseFrame};
-use common::{
-    HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp, repo_fixtures_dir,
-};
+use common::{HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
 
 /// 与交付配置同形，但把登记文件放进隔离目录，并把自动刷新窗口压到 1 秒。
 fn config_with_watch(registry: &Path) -> pi_argonauts::Config {
-    let fixtures = repo_fixtures_dir();
-    let script = fixtures.join("operations").join("success.bat");
-    let mut config = common::config(&script, registry.parent().unwrap());
+    let mut config = common::config(registry.parent().unwrap());
     config.docks.registry_file = registry.to_path_buf();
     config.docks.refresh_interval_seconds =
         pi_argonauts::config::RefreshIntervalSeconds::new(1).expect("测试窗口必须合法");
@@ -192,8 +188,7 @@ fn entry_names(response: &HttpResponse) -> Vec<String> {
 async fn default_config_reports_ten_second_interval_at_runtime() {
     let dock = TempDir::new("watch default interval");
     let registry = TempDir::new("watch default interval registry");
-    let fixtures = repo_fixtures_dir();
-    let config = common::config(&fixtures.join("operations").join("success.bat"), registry.path());
+    let config = common::config(registry.path());
     let server = TestServer::start(&config).await;
     register(&server, dock.path()).await;
 
@@ -323,8 +318,7 @@ async fn linked_worktree_external_git_metadata_updates_branch() {
 async fn manual_read_inside_refresh_window_returns_current_facts_immediately() {
     let dock = TempDir::new("watch manual read");
     let registry = TempDir::new("watch manual read registry");
-    let fixtures = repo_fixtures_dir();
-    let config = common::config(&fixtures.join("operations").join("success.bat"), registry.path());
+    let config = common::config(registry.path());
     // 使用缺省 10 秒窗口：窗口内的第二个事件只记待刷新，手动读取仍应立即看到当前事实。
     let server = TestServer::start(&config).await;
     register(&server, dock.path()).await;

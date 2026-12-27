@@ -45,7 +45,7 @@ impl Fixture {
     async fn new() -> Self {
         let root = TempDir::new("chief delegation S1");
         let herdr = HerdrFixture::new("chief delegation CLI");
-        let mut config = common::config(&root.path().join("unused.bat"), root.path());
+        let mut config = common::config(root.path());
         config.base_directory = root.path().to_owned();
         config.tasks.storage_file = root.path().join("tasks.json");
         config.scheduler.bot_directory = root.path().join("bots");

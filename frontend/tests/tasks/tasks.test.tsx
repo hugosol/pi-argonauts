@@ -31,6 +31,7 @@ function mockTaskFetch(
     calls.push({ url, method, body })
     if (url === '/api/agents/console' && method === 'GET') return jsonResponse(200, { agents: [] })
     if (url === '/api/scheduler/bots') return loadBots()
+    if (url === '/api/services' && method === 'GET') return jsonResponse(200, { services: [] })
     return url === '/api/docks' && method === 'GET' ? loadDocks() : reply(url, method, body)
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -694,10 +695,9 @@ describe('Task tab：读取与展示', () => {
     expect(row.textContent).toContain('第二行：保留 "引号" 与反斜杠 \\')
 
     // 既有 tab 仍可操作。
-    await user.click(screen.getByTestId('server-button'))
-    expect(screen.getByTestId('server-page')).toBeVisible()
-    expect(screen.getByTestId('start-button')).toBeEnabled()
-    await user.click(screen.getByTestId('server-back'))
+    await user.click(screen.getByTestId('tab-service'))
+    expect(screen.getByTestId('panel-service')).toBeVisible()
+    expect(screen.getByRole('button', { name: '新增服务' })).toBeEnabled()
     await user.click(screen.getByTestId('tab-files'))
     expect(screen.getByTestId('panel-files')).toBeVisible()
     expect(await screen.findByTestId('dock-list')).toBeVisible()

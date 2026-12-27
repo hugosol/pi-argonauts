@@ -17,9 +17,7 @@ use serde_json::{Value, json};
 
 /// 与交付配置同形，但把登记文件放到隔离临时目录，并显式给出预览上限。
 fn config_with_registry_and_limit(registry: &Path, preview_limit: u64) -> pi_argonauts::Config {
-    let fixtures = common::repo_fixtures_dir();
-    let script = fixtures.join("operations").join("success.bat");
-    let mut config = common::config(&script, registry.parent().unwrap());
+    let mut config = common::config(registry.parent().unwrap());
     config.docks.registry_file = registry.to_path_buf();
     config.docks.preview_limit_bytes =
         pi_argonauts::config::PreviewLimitBytes::new(preview_limit).expect("测试上限必须合法");

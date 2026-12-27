@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::http::StatusCode;
 use common::sse::{SseConnection, SseFrame};
-use common::{FixtureTree, HttpResponse, TestServer, post_json_over_tcp, post_over_tcp};
+use common::{HttpResponse, TestServer, post_json_over_tcp, post_over_tcp};
 use pi_argonauts::{PowerOff, PowerOffFailure};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -145,11 +145,7 @@ impl ShutdownServer {
     /// 用指定的倒计时秒数装配应用（其余取测试缺省配置）。
     async fn start(countdown_seconds: u32, double: Arc<RecordingPowerOff>) -> Self {
         let storage = common::TempDir::new("shutdown");
-        let config = common::config_with_countdown(
-            Path::new("unused.bat"),
-            storage.path(),
-            countdown_seconds,
-        );
+        let config = common::config_with_countdown(storage.path(), countdown_seconds);
         Self::start_with_config(config, double, storage).await
     }
 
@@ -578,14 +574,6 @@ async fn a_legacy_config_without_a_shutdown_section_arranges_the_default_ten_sec
     let legacy = format!(r#"
 core.server.listen_addr = "0.0.0.0:0"
 
-[operations.start]
-script = 'unused.bat'
-working_directory = '.'
-
-[operations.stop]
-script = 'unused.bat'
-working_directory = '.'
-
 [core.roots]
 project = '{}'
 "#, Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display());
@@ -863,7 +851,7 @@ async fn the_shutdown_commands_close_their_request_face_and_keep_no_immediate_al
 #[tokio::test]
 async fn the_production_assembly_registers_both_shutdown_commands() {
     let storage = common::TempDir::new("shutdown routes");
-    let config = common::config(Path::new("unused.bat"), storage.path());
+    let config = common::config(storage.path());
     let app = pi_argonauts::app(&config);
 
     for path in [START, CANCEL] {
@@ -892,80 +880,6 @@ async fn the_production_assembly_registers_both_shutdown_commands() {
         StatusCode::NOT_FOUND,
         "旧的即时关机路径不得在交付装配上残留"
     );
-}
-
-/// 验收 P36：固定操作持有执行资格时，关机安排照样能形成；关机不执行“停止”脚本，也不动执行资格。
-#[tokio::test(flavor = "multi_thread")]
-async fn an_arrangement_forms_while_a_fixed_operation_holds_the_execution_permit() {
-    let tree = FixtureTree::new("manual-shutdown-permit");
-    let mut config =
-        common::config_with_countdown(&tree.script("long-running.bat"), &tree.operations(), 10);
-    // “停止”绑定立即失败的夹具：任何“停止”调用都会留下一条记录。
-    config.operations.stop.script = tree.script("failure.bat");
-
-    let double = RecordingPowerOff::succeeding();
-    let power_off: Arc<dyn PowerOff> = double.clone();
-    let app = pi_argonauts::app_with_power_off(&config, power_off);
-    let server = TestServer::start_app(app).await;
-
-    // 长跑夹具占住执行资格（正对照：单次“启动”确实产生一次调用记录）。
-    let addr = server.addr();
-    let start_request =
-        tokio::spawn(async move { post_over_tcp(addr, "/api/operations/start").await });
-    assert!(
-        common::wait_until(Duration::from_secs(30), || !invokes(&tree, "long-running")
-            .is_empty())
-        .await,
-        "正对照：单次“启动”请求必须真实产生一次长跑夹具调用：{:#?}",
-        tree.records()
-    );
-
-    // 资格被占用时，关机安排照样能形成。
-    let arranged = assert_started(&post_over_tcp(server.addr(), START).await);
-    assert_eq!(arranged["phase"], json!("counting-down"));
-    assert_eq!(double.calls(), 0, "安排形成不等于调用关机能力");
-    assert!(
-        invokes(&tree, "failure.bat").is_empty(),
-        "关机不得执行“停止”脚本：{:#?}",
-        tree.records()
-    );
-
-    // 取消同样可用，且仍然不动执行资格、不执行任何脚本。
-    assert_cancelled(&post_over_tcp(server.addr(), CANCEL).await);
-    assert!(
-        invokes(&tree, "failure.bat").is_empty(),
-        "取消也不得执行“停止”脚本：{:#?}",
-        tree.records()
-    );
-
-    // 资格仍在原持有者手里：同期到达的“停止”请求得到既有忙碌语义。
-    let busy = post_over_tcp(server.addr(), "/api/operations/stop").await;
-    assert_eq!(busy.status, 409, "忙碌语义不变：{}", busy.body);
-
-    // 结束长跑夹具，资格照常释放（关机既没有获取也没有提前释放它）。
-    let stop_output = tree.stop_fixtures();
-    assert!(
-        stop_output.status.success(),
-        "结束脚本必须成功退出：{stop_output:?}"
-    );
-    let ended = tokio::time::timeout(Duration::from_secs(30), start_request)
-        .await
-        .expect("脚本结束后正在执行的请求必须返回")
-        .expect("正在执行的请求任务");
-    assert_eq!(
-        ended.status, 200,
-        "脚本结束后“启动”请求正常返回：{}",
-        ended.body
-    );
-    assert_eq!(double.calls(), 0, "整个过程没有调用关机能力");
-}
-
-/// 某个夹具的真实调用记录（`stage = invoke` 的行）。
-fn invokes(tree: &FixtureTree, fixture: &str) -> Vec<common::CallRecord> {
-    tree.records()
-        .into_iter()
-        .filter(|record| record.fixture == fixture && record.stage == "invoke")
-        .collect()
 }
 
 /// 验收 P38、P47：诊断输出记录到期执行的 `invoked` / `failed` 事实，类别机器可断言。

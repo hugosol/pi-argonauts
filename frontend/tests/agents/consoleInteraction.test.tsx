@@ -832,7 +832,7 @@ it('console:viewport follows keyboard resize and pan, preserves zoom, and releas
   expect(height()).toBe('')
   await user.click(screen.getByRole('tab', { name: '对话' }))
   expect(height()).toBe('844px')
-  await user.click(screen.getByTestId('server-button'))
+  await user.click(screen.getByTestId('tab-service'))
   expect(height()).toBe('')
 })
 

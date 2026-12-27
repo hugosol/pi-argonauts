@@ -17,9 +17,7 @@ use serde_json::{Value, json};
 
 /// 与交付配置同形，但把 Dock 登记文件放到隔离临时目录。
 fn config_with_registry(registry: &Path) -> pi_argonauts::Config {
-    let fixtures = common::repo_fixtures_dir();
-    let script = fixtures.join("operations").join("success.bat");
-    let mut config = common::config(&script, registry.parent().unwrap());
+    let mut config = common::config(registry.parent().unwrap());
     config.docks.registry_file = registry.to_path_buf();
     config
 }

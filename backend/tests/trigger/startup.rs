@@ -47,12 +47,6 @@ impl Fixture {
         let host = HerdrFixture::new("startup trigger external host");
         let config = format!(r#"core.server.listen_addr = '127.0.0.1:0'
 static_directory = 'page'
-[operations.start]
-script = 'unused.bat'
-working_directory = '.'
-[operations.stop]
-script = 'unused.bat'
-working_directory = '.'
 [mdns]
 enabled = false
 [core.agent_host]

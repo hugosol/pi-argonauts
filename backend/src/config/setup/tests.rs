@@ -75,7 +75,8 @@ fn shipped_setup_marks_pi_and_toolkit_config_and_keeps_local_choices() {
     assert_eq!(agent["harnesses"]["omp"].as_str(), Some("/*unset*/"));
     assert_eq!(agent["pi-durable"]["auth_file"].as_str(), Some("${core.agent.harnesses.pi}/auth.json"));
     let sources = keys(&report, "source");
-    for key in ["core.agent.pi-durable.native_workflow.module", "core.operations.streaming", "core.roots.dock_parent", "core.server.proxy"] {
+    assert!(local["core"].get("operations").is_none());
+    for key in ["core.agent.pi-durable.native_workflow.module", "core.roots.dock_parent", "core.server.proxy"] {
         assert!(sources.contains(&key), "{key}");
     }
     let marked: Vec<_> = report.iter().filter(|item| item.kind == "source")

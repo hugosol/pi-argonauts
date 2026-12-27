@@ -14,9 +14,7 @@ use serde_json::{Value, json};
 
 /// 把 Task 存储文件放到隔离的临时目录里；除此之外与交付配置同一形状。
 fn config_with_tasks(storage: &Path) -> pi_argonauts::Config {
-    let fixtures = common::repo_fixtures_dir();
-    let script = fixtures.join("operations").join("success.bat");
-    let mut config = common::config(&script, storage.parent().unwrap());
+    let mut config = common::config(storage.parent().unwrap());
     config.tasks.storage_file = storage.to_path_buf();
     config
 }
@@ -883,7 +881,7 @@ impl Panel {
         use std::process::{Command, Stdio};
 
         let mut child = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
-            .current_dir(common::repo_fixtures_dir().parent().unwrap())
+            .current_dir(common::repo_root())
             .arg("--config")
             .arg(config_path)
             .stdin(Stdio::null())
@@ -950,24 +948,17 @@ impl Drop for Panel {
 
 /// 写一份隔离真实进程的配置：回环临时端口、关闭 mDNS、Task 存储指向临时文件。
 fn write_process_config(dir: &TempDir, storage: &Path) -> std::path::PathBuf {
-    let fixtures = common::repo_fixtures_dir();
-    let script = fixtures.join("operations").join("success.bat");
-    let operations = fixtures.join("operations");
     let config_path = dir.path().join("pi-argonauts.toml");
     std::fs::write(
         &config_path,
         format!(
             "core.server.listen_addr = \"127.0.0.1:0\"\n\n\
-             [operations.start]\nscript = '{script}'\nworking_directory = '{operations}'\n\n\
-             [operations.stop]\nscript = '{script}'\nworking_directory = '{operations}'\n\n\
              [mdns]\nenabled = false\n\n\
              [core.roots]\nproject = '{project}'\n\n\
              [suites]\ndirectory = 'suites'\n\n\
              [tasks]\nstorage_file = '{storage}'\nmetadata_file = '{metadata}'\n",
             project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display(),
             metadata = common::test_metadata_file().display(),
-            script = script.display(),
-            operations = operations.display(),
             storage = storage.display(),
         ),
     )

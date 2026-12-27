@@ -100,10 +100,6 @@ impl Fixture {
             core.agent.harnesses.pi = 'owned-pi'
             core.agent.toolkit = 'owned-toolkit'
             mdns.enabled = false
-            operations.start.script = './unused.bat'
-            operations.start.working_directory = '.'
-            operations.stop.script = './unused.bat'
-            operations.stop.working_directory = '.'
         "#, observer.display(), entries.join("herdr-tui/index.mts").display())).unwrap();
         fs::write(self.path("auth.json"), r#"{"fixture":{"type":"api_key","key":"owned-test-key"}}"#).unwrap();
         source

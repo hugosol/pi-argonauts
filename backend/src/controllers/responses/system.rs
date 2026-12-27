@@ -1,6 +1,6 @@
 use axum::{http::StatusCode, response::{IntoResponse, Response}};
 
-use crate::{MonitorRefusal, operations::ExecutionError, sessions::SessionEventError};
+use crate::{MonitorRefusal, sessions::SessionEventError};
 use crate::controllers::rejected;
 use super::HttpError;
 
@@ -47,15 +47,6 @@ impl IntoResponse for HttpError<MonitorRefusal> {
                 "shutdown-in-progress",
                 "已有活动倒计时：期间不接受新增监听，需要先取消当前安排。",
             ),
-        }
-    }
-}
-
-impl IntoResponse for HttpError<ExecutionError> {
-    fn into_response(self) -> Response {
-        match self.0 {
-            ExecutionError::Busy => rejected(StatusCode::CONFLICT, "operation-in-progress", "已有脚本操作正在执行：本次请求没有被执行，也不会在当前操作结束后被补做。"),
-            ExecutionError::ResultUnavailable => rejected(StatusCode::INTERNAL_SERVER_ERROR, "operation-result-unavailable", "本次操作没有送回结果：脚本的执行结果无法确认。"),
         }
     }
 }

@@ -1,7 +1,7 @@
 //! Approved S2/S3: real TCP requests and the production CLI adapter.
 #[path = "../common/mod.rs"]
 mod common;
-use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 use common::{HerdrFixture, TempDir, TestServer, post_json_over_tcp};
 use pi_argonauts::{PowerOff, PowerOffFailure};
 use serde_json::{Value, json};
@@ -10,7 +10,7 @@ impl PowerOff for NeverPowerOff {
     fn power_off(&self) -> Result<(), PowerOffFailure> { panic!("Resume must not power off") }
 }
 fn setup(root: &TempDir, herdr: &HerdrFixture, kind: &str) -> pi_argonauts::Config {
-    let mut config = common::config(Path::new("unused.bat"), root.path());
+    let mut config = common::config(root.path());
     config.agent_host = crate::common::tui(herdr.executable());
     config.tasks.storage_file = root.path().join("tasks.json");
     common::seed_history(&config.data_directory, json!({"version":1,

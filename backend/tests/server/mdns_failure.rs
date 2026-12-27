@@ -35,33 +35,26 @@ struct Panel {
 }
 
 impl Panel {
-    /// 用指向本机不拥有地址的 `[mdns] address` 启动真实二进制；固定操作绑到夹具里立即成功的脚本，
-    /// 因此“固定操作接口仍然可用”可以在真实进程上被观测到。
-    fn start(address: Ipv4Addr, fixtures: &common::FixtureTree) -> Self {
-        let script = fixtures.script("success.bat");
-        let working_directory = fixtures.operations();
+    /// 用指向本机不拥有地址的 `[mdns] address` 启动真实二进制。
+    fn start(address: Ipv4Addr) -> Self {
         let config_dir = common::TempDir::new("mdns failure");
         let config_path = config_dir.path().join("pi-argonauts.toml");
         std::fs::write(
             &config_path,
             format!(
                 "core.server.listen_addr = \"0.0.0.0:0\"\nstatic_directory = '{static_directory}'\n\n\
-                 [operations.start]\nscript = '{script}'\nworking_directory = '{fixtures}'\n\n\
-                 [operations.stop]\nscript = '{script}'\nworking_directory = '{fixtures}'\n\n\
                  [mdns]\naddress = \"{address}\"\n\n\
                  [tasks]\nmetadata_file = '{metadata}'\n\n\
                  [core.roots]\nproject = '{project}'\n",
                 project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display(),
                 metadata = common::test_metadata_file().display(),
                 static_directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("static").display(),
-                script = script.display(),
-                fixtures = working_directory.display(),
             ),
         )
         .expect("写临时配置");
 
         let mut child = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
-            .current_dir(common::repo_fixtures_dir().parent().unwrap())
+            .current_dir(common::repo_root())
             .arg("--config")
             .arg(&config_path)
             .stdin(Stdio::null())
@@ -249,25 +242,15 @@ fn assert_page_serves(panel: &Panel, entries: &[Ipv4Addr]) {
     }
 }
 
-/// mDNS 失败不阻止启动：固定操作接口照常执行脚本（裸 POST，不带查询串与请求体）。
-fn assert_operation_is_served(panel: &Panel) {
+fn assert_services_are_served(panel: &Panel) {
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), panel.port);
     let (status, body) = http_request(
         addr,
-        &format!(
-            "POST /api/operations/start HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 0\r\n\
-             Connection: close\r\n\r\n"
-        ),
+        &format!("GET /api/services HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
     );
-    assert!(
-        status.contains("200"),
-        "固定操作接口不可用：{status} {body}"
-    );
-    eprintln!("固定操作接口观测：{status} {body}");
-    assert!(
-        body.contains("\"outcome\":\"completed\"") && body.contains("\"exitCode\":0"),
-        "固定操作没有真正执行成功：{body}"
-    );
+    assert!(status.contains("200"), "服务列表接口不可用：{status} {body}");
+    let list: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(list["services"].is_array(), "服务列表格式错误：{body}");
 }
 
 /// 验收 1–4：`[mdns] address` 指向本机不拥有的地址 → 诊断为 `error`（不是 disabled / no-address /
@@ -275,8 +258,7 @@ fn assert_operation_is_served(panel: &Panel) {
 #[test]
 #[ignore = "依赖真实 mDNS 与 Windows 防火墙入站许可；用 --ignored 显式运行"]
 fn unowned_publish_address_only_warns_and_keeps_serving_without_publishing() {
-    let fixtures = common::FixtureTree::new("mdns failure");
-    let mut panel = Panel::start(UNOWNED_ADDRESS, &fixtures);
+    let mut panel = Panel::start(UNOWNED_ADDRESS);
 
     // 验收 1：诊断输出给出失败告警，类别机器可断言且与其他类别互相区分。
     let log = panel.wait_for_log("mDNS 状态：", Duration::from_secs(30));
@@ -300,7 +282,7 @@ fn unowned_publish_address_only_warns_and_keeps_serving_without_publishing() {
         "告警必须指出是哪个地址发布不了：\n{log}"
     );
 
-    // 验收 2：失败不阻止启动——两个入口都能打开页面，固定操作接口照常执行脚本，进程不退出。
+    // 验收 2：两个入口都能打开页面，服务列表可读，进程不退出。
     let mut entries = vec![Ipv4Addr::LOCALHOST];
     match local_publishable_ipv4() {
         Some(address) => entries.push(address),
@@ -308,7 +290,7 @@ fn unowned_publish_address_only_warns_and_keeps_serving_without_publishing() {
     }
     assert_page_serves(&panel, &entries);
     eprintln!("页面入口断言通过：{entries:?}（端口 {}）", panel.port);
-    assert_operation_is_served(&panel);
+    assert_services_are_served(&panel);
     assert!(
         panel.is_running(),
         "mDNS 发布失败不得让进程退出：\n{}",

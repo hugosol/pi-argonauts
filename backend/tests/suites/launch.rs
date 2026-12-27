@@ -1,9 +1,9 @@
 use crate::common::{self, HerdrFixture, TempDir, TestServer};
 use serde_json::{Value, json};
-use std::{path::Path, time::Duration};
+use std::time::Duration;
 
 pub fn config(root: &TempDir, herdr: &HerdrFixture) -> pi_argonauts::Config {
-    let mut config = common::config(Path::new("unused.bat"), root.path());
+    let mut config = common::config(root.path());
     config.agent_host = crate::common::tui(herdr.executable());
     config.tasks.storage_file = root.path().join("tasks.json");
     config

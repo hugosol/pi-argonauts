@@ -12,7 +12,6 @@
 mod common;
 
 use std::net::SocketAddr;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -70,11 +69,7 @@ impl ObservationServer {
     /// 用指定的倒计时秒数装配应用；会话窗口取缺省策略（在线 10 秒、离线保留 30 秒）。
     async fn start(countdown_seconds: u32) -> Self {
         let storage = common::TempDir::new("shared observation");
-        let config = common::config_with_countdown(
-            Path::new("unused.bat"),
-            storage.path(),
-            countdown_seconds,
-        );
+        let config = common::config_with_countdown(storage.path(), countdown_seconds);
         let clock = Arc::new(ManualClock::new());
         let sessions = Arc::new(SessionsState::with_policy_and_clock(
             SessionPolicy::default(),

@@ -1,0 +1,56 @@
+.services {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  color: var(--nier-ink);
+}
+.services .nier-toolbar { margin-bottom: 4px; }
+.services .watch-warning, .service-card, .service-summary header, .service-actions, .service-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.services .watch-warning, .service-card { justify-content: space-between; }
+.service-card {
+  padding: 14px 18px;
+  gap: 12px 20px;
+  overflow-wrap: anywhere;
+}
+.service-summary { flex: 1 1 15rem; min-width: 0; }
+.service-summary h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.service-ownership {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: var(--nier-surface);
+  color: var(--nier-muted);
+  white-space: nowrap;
+}
+.service-ownership[data-managed='true'] { background: var(--nier-positive-bg); color: var(--nier-positive); }
+.service-card p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--nier-muted); }
+.service-summary p { margin-top: 5px; white-space: pre-wrap; }
+.service-card > p, .service-links, .service-links p { flex-basis: 100%; }
+.service-links { border-top: var(--nier-panel-edge); padding-top: 12px; min-width: 0; }
+.service-links .nier-button { min-width: 0; overflow-wrap: anywhere; }
+.services [role='alert']:not(.watch-warning) { color: var(--nier-negative); }
+.service-editor { color: var(--nier-ink); }
+.service-editor::backdrop { background: rgb(63 61 54 / 55%); }
+.service-editor form, .service-editor fieldset, .service-editor label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+.service-editor fieldset { margin: 0; border: 0; padding: 0; }
+.service-editor label { font-size: 14px; gap: 4px; }
+.service-editor textarea { resize: vertical; }
+.service-editor form :disabled:not(.nier-button) { opacity: .7; }
+.service-editor [role='alert'] { margin: 0; }
+html:has(.service-editor[open]) { overflow: hidden; }
+
+@media (max-width: 720px) {
+  .service-card { padding: 12px; }
+  .service-actions { flex-basis: 100%; gap: 4px; }
+  .service-actions .nier-button { flex: 1 0 auto; min-width: 44px; padding-inline: 5px; }
+}

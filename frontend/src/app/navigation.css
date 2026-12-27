@@ -40,7 +40,6 @@
   color: var(--nier-ink);
   background: var(--nier-ground);
 }
-.layout-nav[hidden] { display: none; }
 .layout-nav-group { display: grid; min-width: 0; gap: 5px; }
 .layout-nav-group + .layout-nav-group {
   border-top: 1px solid var(--nier-line);
@@ -110,10 +109,6 @@
 :where([data-viewport='mobile']) .layout-shell {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 56px 1fr;
-}
-.app-layout .layout-shell:has(> .layout-nav[hidden]) {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 1fr;
 }
 
 /* From Uiverse.io by cf2-exe - https://uiverse.io/cf2-exe/silly-panda-87

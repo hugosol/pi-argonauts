@@ -32,13 +32,8 @@ impl Drop for Fixture {
 
 fn config(extra: &str) -> String {
     format!(r#"core.server.listen_addr = '127.0.0.1:0'
+docks.create_parent_directory = '${{core.agent.toolkit}}/projects'
 {extra}
-[operations.start]
-script = '${{core.agent.toolkit}}/start.cmd'
-working_directory = 'work'
-[operations.stop]
-script = 'stop.cmd'
-working_directory = '${{core.roots.checkout}}'
 [core.herdr]
 workspace_name = 'isolated'
 "#)
@@ -57,12 +52,6 @@ core.server.listen_addr = '127.0.0.1:0'
 core.roots.project = '{}'
 core.roots.data = 'data'
 suites.directory = 'meta-data/suites'
-[operations.start]
-script = 'unused.cmd'
-working_directory = '.'
-[operations.stop]
-script = 'unused.cmd'
-working_directory = '.'
 "#, project.display()));
     fixture.write("setup.toml", r#"[core.node.executable]
 type = 'command'
@@ -115,9 +104,7 @@ fn config_load_resolves_each_source_and_keeps_a_root_snapshot() {
     let roots_path = fixture.write("machine/paths.toml", "[core.roots]\ncheckout = '../source'\n[core.agent]\ntoolkit = '${core.roots.checkout}/tools'\n");
     let file = fixture.write("deployment/config.toml", &config("local_file = '../machine/paths.toml'\nstatic_directory = '${core.roots.checkout}/public'\ncore.roots.data = 'state'"));
     let loaded = Config::load(&file).unwrap();
-    assert_eq!(loaded.operations.start.script, fixture.0.join("source/tools/start.cmd"));
-    assert_eq!(loaded.operations.start.working_directory, fixture.0.join("deployment/work"));
-    assert_eq!(loaded.operations.stop.script, fixture.0.join("deployment/stop.cmd"));
+    assert_eq!(loaded.docks.create_parent_directory, Some(fixture.0.join("source/tools/projects")));
     assert_eq!(loaded.static_directory, fixture.0.join("source/public"));
     assert_eq!(loaded.data_directory, fixture.0.join("deployment/state"));
     assert_eq!(loaded.suites.directory, fixture.0.join("deployment/meta-data/suites"));
@@ -132,7 +119,7 @@ fn config_load_resolves_each_source_and_keeps_a_root_snapshot() {
     }
     std::fs::write(&roots_path, "[core.roots]\ncheckout = '../replacement'\n[core.agent]\ntoolkit = '${core.roots.checkout}/new-tools'\n").unwrap();
     assert_eq!(loaded.roots.resolve(Path::new("${core.agent.toolkit}/later.cmd"), &loaded.base_directory).unwrap(), fixture.0.join("source/tools/later.cmd"));
-    assert_eq!(Config::load(&file).unwrap().operations.start.script, fixture.0.join("replacement/new-tools/start.cmd"));
+    assert_eq!(Config::load(&file).unwrap().docks.create_parent_directory, Some(fixture.0.join("replacement/new-tools/projects")));
 }
 
 #[test]
@@ -153,8 +140,6 @@ retained = 'retained'
     fixture.write("machine/local.toml", r#"
 core.server.listen_addr = '127.0.0.1:4321'
 core.roots.data = 'local-state'
-[operations.start]
-working_directory = 'local-work'
 [core.agent]
 toolkit = '${core.roots.checkout}/tools'
 [core.values]
@@ -173,8 +158,7 @@ number = '${core.values.parameters[0]}'
 label = '${core.values.retained}'
 "#);
     let loaded = Config::load(&file).unwrap();
-    assert_eq!(loaded.operations.start.script, fixture.0.join("deployment/project/tools/start.cmd"));
-    assert_eq!(loaded.operations.start.working_directory, fixture.0.join("machine/local-work"));
+    assert_eq!(loaded.docks.create_parent_directory, Some(fixture.0.join("deployment/project/tools/projects")));
     assert_eq!(loaded.static_directory, fixture.0.join("deployment/backend/static"));
     assert_eq!(loaded.data_directory, fixture.0.join("machine/local-state"));
     assert_eq!(loaded.docks.registry_file, fixture.0.join("machine/local-state/docks.json"));
@@ -185,8 +169,8 @@ label = '${core.values.retained}'
     );
     let dictionary = &state.prompts;
     fixture.write("machine/local.toml", "invalid after loading");
-    let script = dictionary.render(TaskPrompt, "${operations.start.script}").unwrap();
-    assert_eq!(Path::new(script.as_ref()), fixture.0.join("deployment/project/tools/start.cmd"));
+    let parent = dictionary.render(TaskPrompt, "${docks.create_parent_directory}").unwrap();
+    assert_eq!(Path::new(parent.as_ref()), fixture.0.join("deployment/project/tools/projects"));
     assert_eq!(dictionary.render(TaskPrompt, "${core.server.listen_addr} ${mdns.enabled} ${shutdown.countdown_seconds} ${core.values.retained} ${core.values.message} ${core.values.parameters[0]} $${unknown}").unwrap(),
         "127.0.0.1:4321 true 10 retained literal $HOME 42 ${unknown}");
     assert_eq!(dictionary.render(TaskPrompt, "${features.translate.label} ${features.translate.number}").unwrap(), "retained 42");
@@ -324,7 +308,7 @@ features.translate.healthy = 'ok'"#));
     for target in ["${features.translate.healthy}", "${static_directory}", "/*unset*/"] {
         let raw = config(&format!("core.roots.checkout = '.'\ncore.agent.toolkit = '{target}'\nstatic_directory = '${{features.translate.healthy}}'\nfeatures.translate.healthy = 'ok'"));
         let config = Config::from_toml_at(&raw, &file).unwrap();
-        let message = config.feature_error("operations.start.script").unwrap();
+        let message = config.feature_error("docks.create_parent_directory").unwrap();
         assert!(message.contains("core.agent.toolkit"), "{message}");
     }
 }
@@ -335,7 +319,7 @@ fn runtime_root_survives_document_reload_without_individual_path_settings() {
     let raw = config("core.roots.checkout = '.'\ncore.agent.toolkit = '${core.roots.data}/tools'\ncore.agent.pi-durable.auth_file = 'auth.json'");
     let mut loaded = Config::load(&fixture.write("deployment/main.toml", &raw)).unwrap();
     assert_eq!(loaded.data_directory, fixture.0.join("deployment/.data"));
-    assert_eq!(loaded.operations.start.script, fixture.0.join("deployment/.data/tools/start.cmd"));
+    assert_eq!(loaded.docks.create_parent_directory, Some(fixture.0.join("deployment/.data/tools/projects")));
     let data = fixture.0.join("isolated runtime");
     loaded.data_directory = data.clone();
     let document = toml::to_string(&loaded.to_document().unwrap()).unwrap();
@@ -415,7 +399,7 @@ fn merged_config_rejects_unknown_fields_and_nested_local_file() {
     for (raw, field) in [
         ("local_file = 'other.toml'", "local_file"),
         ("typo = 1", "typo"),
-        ("[operations.start]\nworking_dir = 'bad'", "working_dir"),
+        ("[docks]\ncreate_parent_dir = 'bad'", "create_parent_dir"),
         ("[shutdown]\ncountdown_seconds = 0", "countdown_seconds"),
         ("core.values = 'not a table'", "values"),
         ("listen_addr = '127.0.0.1:0'", "listen_addr"),
@@ -470,8 +454,6 @@ core.roots.data = 'instance-{index}'
 core.agent_host.active = 'isolated'
 core.agent_host.implementations.isolated.entry = 'host.mjs'
 mdns.enabled = false
-operations.start = {{script = 'unused.cmd', working_directory = '.'}}
-operations.stop = {{script = 'unused.cmd', working_directory = '.'}}
 "#));
         let config = Config::load(&main).unwrap();
         assert_eq!(config.listen_addr, configured);
@@ -631,14 +613,13 @@ entrypoint = '${core.agent.toolkit}/fixed.ts'
     assert_eq!(value(&files[0], "shutdown.countdown_seconds"), &serde_json::json!(10));
     assert_eq!(Path::new(value(&files[0], "core.roots.data").as_str().unwrap()), fixture.0.join("deployment/.data"));
     assert!(find(&source_files[0], "core.roots.data").is_none());
-    assert_eq!(Path::new(value(&files[0], "operations.start.script").as_str().unwrap()), fixture.0.join("source/tools/start.cmd"));
+    assert_eq!(Path::new(value(&files[0], "docks.create_parent_directory").as_str().unwrap()), fixture.0.join("source/tools/projects"));
     assert!(find(&files[0], "tasks.metadata_file").is_none());
     assert_eq!(Path::new(value(&files[1], "tasks.metadata_file").as_str().unwrap()), catalog);
     assert_eq!(Path::new(value(&files[2], "extensions[0].entrypoint").as_str().unwrap()), fixture.0.join("source/tools/fixed.ts"));
 
     assert_eq!(value(&source_files[0], "local_file"), "../machine/local.toml");
-    assert_eq!(value(&source_files[0], "operations.start.script"), "${core.agent.toolkit}/start.cmd");
-    assert_eq!(value(&source_files[0], "operations.start.working_directory"), "work");
+    assert_eq!(value(&source_files[0], "docks.create_parent_directory"), "${core.agent.toolkit}/projects");
     assert_eq!(value(&source_files[0], "core.roots.checkout"), "main-source");
     assert_eq!(value(&source_files[0], "core.values.label"), "main label");
     assert_eq!(value(&source_files[0], "core.values.apiToken"), "[redacted]");
@@ -650,7 +631,7 @@ entrypoint = '${core.agent.toolkit}/fixed.ts'
     assert_eq!(Path::new(value(&files[1], "features.suite.mcp.codebase_memory_mcp").as_str().unwrap()), fixture.0.join("source/tools/mcp"));
     assert_eq!(value(&source_files[1], "core.values.label"), "local label");
     assert_eq!(value(&source_files[1], "tasks.metadata_file"), "catalog.toml");
-    assert!(find(&source_files[1], "operations.start.script").is_none());
+    assert!(find(&source_files[1], "docks.create_parent_directory").is_none());
 
     let updated = original.replace("Original agent", "Updated agent").replace("${core.agent.toolkit}/fixed.ts", "changed.ts");
     std::fs::write(&catalog, updated).unwrap();
@@ -699,31 +680,29 @@ fn config_load_reports_invalid_roots_instead_of_falling_back() {
         fixture.write("paths.toml", roots);
         let file = fixture.write("config.toml", &config("local_file = 'paths.toml'"));
         let loaded = Config::load(&file).unwrap();
-        let error = loaded.feature_error("operations.start.script").unwrap();
+        let error = loaded.feature_error("docks.create_parent_directory").unwrap();
         assert!(error.contains(diagnostic), "{error}");
     }
 }
 
 #[test]
-fn config_load_rejects_missing_local_files_and_defers_unconfigured_operations() {
+fn config_load_rejects_missing_local_files_and_defers_unconfigured_dock_parent() {
     let fixture = Fixture::new();
     let file = fixture.write("config.toml", &config("local_file = 'missing.toml'"));
     let error = format!("{:#}", Config::load(&file).unwrap_err());
     assert!(error.contains("missing.toml"), "{error}");
     fixture.write("config.toml", &config(""));
     let loaded = Config::load(&file).unwrap();
-    assert!(loaded.feature_error("operations.start.script").unwrap().contains("core.agent.toolkit"));
+    assert!(loaded.feature_error("docks.create_parent_directory").unwrap().contains("core.agent.toolkit"));
 }
 
 #[cfg(windows)]
 #[test]
 fn config_load_rejects_drive_relative_paths_but_keeps_absolute_windows_paths() {
     let fixture = Fixture::new();
-    let plain = config("")
-        .replace("${core.agent.toolkit}/start.cmd", "start.cmd")
-        .replace("${core.roots.checkout}", "work");
+    let plain = config("").replace("${core.agent.toolkit}/projects", "projects");
     for raw in [
-        plain.replace("script = 'start.cmd'", "script = 'C:relative.cmd'"),
+        plain.replace("'projects'", "'C:relative'"),
         plain.replace("workspace_name = 'isolated'", "workspace_name = 'isolated'\nexecutable = 'C:herdr.exe'"),
         config("local_file = 'C:paths.toml'"),
     ] {
@@ -734,13 +713,13 @@ fn config_load_rejects_drive_relative_paths_but_keeps_absolute_windows_paths() {
     fixture.write("paths.toml", "[core.roots]\ncheckout = 'C:relative'\n[core.agent]\ntoolkit = '${core.roots.checkout}/tools'\n");
     let file = fixture.write("config.toml", &config("local_file = 'paths.toml'"));
     let loaded = Config::load(&file).unwrap();
-    let error = loaded.feature_error("operations.start.script").unwrap();
+    let error = loaded.feature_error("docks.create_parent_directory").unwrap();
     assert!(error.contains("驱动器相对路径"), "{error}");
 
-    for absolute in ["C:/portable-test/start.cmd", r"\\server\share\portable-test\start.cmd"] {
-        fixture.write("config.toml", &plain.replace("script = 'start.cmd'", &format!("script = '{absolute}'")));
+    for absolute in ["C:/portable-test/projects", r"\\server\share\portable-test\projects"] {
+        fixture.write("config.toml", &plain.replace("'projects'", &format!("'{absolute}'")));
         let loaded = Config::load(&file).unwrap();
-        assert_eq!(loaded.operations.start.script, Path::new(absolute));
+        assert_eq!(loaded.docks.create_parent_directory.as_deref(), Some(Path::new(absolute)));
         assert_eq!(Path::new(loaded.agent_host.implementations["tui"].config["executable"].as_str().unwrap()), Path::new("herdr"));
     }
 }
@@ -748,16 +727,15 @@ fn config_load_rejects_drive_relative_paths_but_keeps_absolute_windows_paths() {
 #[test]
 fn isolated_config_needs_no_local_file_and_resolves_file_not_command_names() {
     let fixture = Fixture::new();
-    let raw = config("[docks]\ncreate_parent_directory = 'new-docks'")
-        .replace("${core.agent.toolkit}/start.cmd", "start.cmd")
-        .replace("${core.roots.checkout}", "work")
+    let raw = config("static_directory = 'assets'")
+        .replace("${core.agent.toolkit}/projects", "new-docks")
         .replace("workspace_name = 'isolated'", "workspace_name = 'isolated'\nexecutable = './bin/herdr'");
     let file = fixture.write("config.toml", &raw);
     let loaded = Config::load(&file).unwrap();
-    assert_eq!(loaded.operations.start.script, fixture.0.join("start.cmd"));
+    assert_eq!(loaded.static_directory, fixture.0.join("assets"));
     assert_eq!(Path::new(loaded.agent_host.implementations["tui"].config["executable"].as_str().unwrap()), fixture.0.join("bin/herdr"));
     assert_eq!(loaded.docks.create_parent_directory, Some(fixture.0.join("new-docks")));
-    let invalid = raw.replace("script = 'start.cmd'", "script = 'prefix/${core.agent.toolkit}'");
+    let invalid = raw.replace("'new-docks'", "'prefix/${core.agent.toolkit}'");
     fixture.write("config.toml", &invalid);
     assert!(Config::load(&file).is_err());
 }

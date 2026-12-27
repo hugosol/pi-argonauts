@@ -1,26 +1,15 @@
-//! pi-argonauts 主界面后端。
-//!
-//! 同一个 Axum 服务提供三件东西：打包后的 React 页面（静态资源）、固定操作 HTTP interface，
-//! 以及会话事件 HTTP interface。页面与接口同源同端口，本机与局域网设备访问同一服务。
+//! pi-argonauts 主界面后端。同一 Axum 服务向本机和局域网设备提供 React 页面与业务接口。
 //!
 //! 会话事件接口（见 [`sessions`]）的写入侧是 `POST /api/sessions/events`：扩展上报会话的
 //! register / heartbeat / state / session / unregister。登记和 token 只存在进程内；后续 agent 请求必须
 //! 来自本机并携带有效 Agent 凭据。浏览器通过同一路径的只读长连接订阅公开状态，不读取 token。
 //! 在线与否只由服务端按**两个窗口**判定
 //! （缺省在线有效期 10 秒、离线保留期 30 秒，见 [`sessions::SessionPolicy`]）：后台维护把超过在线
-//! 有效期的会话翻为离线、把超过两个窗口之和的登记清除，两者都作为可见变化推给浏览器；离线登记在
-//! 保留期内保留，显式 `unregister` 立即移除（维护节奏与启动位置见 [`sessions`]）。会话表与固定操作、
-//! 关机路径完全解耦——写事件既不取执行资格，也不接触任何脚本。
-//!
-//! 操作接口只暴露“启动”和“停止”两个固定操作，它们执行哪个脚本、用什么工作目录只由服务端
-//! 配置决定。客户端只能提交操作名：请求面是封闭的，其他操作名、怪路径，以及携带命令、脚本
-//! 路径或参数的请求都会被拒绝，且拒绝不产生任何脚本执行副作用。
+//! 有效期的会话翻为离线、把超过两个窗口之和的登记清除，两者都作为可见变化推给浏览器。
 //!
 //! 另有两条关机命令：`POST /api/shutdown/start`（手动确认后的开始意图）与
 //! `POST /api/shutdown/cancel`（全局取消）。它们不直接关机：开始意图只在后端建立一个**权威倒计时**
 //! （见 [`shutdown`]），到期后由后端自己调用本机 Windows 优雅关机（见 [`shutdown::power_off`]）。
-//! 关机与固定操作**完全解耦**——不获取执行资格、不排队、不执行“停止”脚本，因此脚本操作执行期间
-//! 它照样被接受；两条命令的请求面同样封闭，带查询串或请求体的调用被拒绝且不产生任何副作用。
 //!
 //! 还有一条 `POST /api/shutdown/monitor`：为某个会话设置或撤销**完成后关机监听**（明确的目标选中值，
 //! 不按当前状态翻转）。集合与自动触发规则同样由 [`shutdown`] 在一把锁内裁定：只有当前在线且工作中的
@@ -28,13 +17,6 @@
 //!
 //! 浏览器读取会话与关机状态用同一条只读长连接（见 [`sessions::observation`]）：首帧同时给出会话快照与关机状态，
 //! 之后关机变化以独立命名事件携带完整状态。没有第二条关机观察连接。
-//!
-//! 同一实例内任意时刻至多一个脚本操作在执行：两个操作共用一个执行资格，资格从操作被接受到脚本
-//! 确认结束一直持有，期间到达的其他请求直接得到忙碌结果（HTTP 409 `operation-in-progress`），
-//! 既不等待也不在之后补做。互斥范围限单个后端实例，覆盖整个脚本执行期间，不覆盖脚本另开的长期进程。
-//!
-//! 执行资格由**执行本身**持有，而不是由提交请求的那条连接持有：客户端中途断开既不取消已接受的操作，
-//! 也不提前释放资格，脚本继续执行到它自己的结束；断线只意味着这一次的结果没有接收者（不恢复、不重放、不留操作历史）。
 
 #[cfg(test)]
 extern crate self as pi_argonauts;
@@ -52,7 +34,8 @@ mod environment;
 mod database;
 pub mod paths;
 pub mod mdns;
-pub mod operations;
+#[cfg(windows)]
+mod services;
 pub mod sessions;
 pub mod scheduler;
 pub mod runs;
@@ -79,12 +62,11 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use axum::Router;
 use axum::routing::{any, get, post};
-use tokio::sync::Mutex;
 use tower_http::services::ServeDir;
 
 pub use config::{
     TasksConfig, CommandTimeoutSeconds, Config, CountdownSeconds, GitConfig,
-    MdnsConfig, OperationBinding, Operations, SessionWindowSeconds, SessionsConfig, ShutdownConfig,
+    MdnsConfig, SessionWindowSeconds, SessionsConfig, ShutdownConfig,
     StatusCacheTtlSeconds, DocksConfig, SchedulerConfig, CollectWaitSeconds,
 };
 use agents::{history, resume};
@@ -92,27 +74,13 @@ use docks::watch;
 use docks::git::{scheduler::GitScheduler, sync};
 
 pub use shutdown::{CancelOutcome, MonitorRefusal, ShutdownPhase, ShutdownState, ShutdownView};
-pub use operations::{ScriptOperation, console_available};
 pub use sessions::SessionPolicy;
 pub use shutdown::power_off::{PowerOff, PowerOffFailure, SystemPowerOff};
 
-/// 提供给 HTTP handler 的运行状态：只有服务端配置绑定的两个固定操作，以及两个操作共用的执行资格。
 #[derive(Clone)]
 pub struct AppState {
-    /// 配置绑定的“启动”操作。
-    pub start_operation: operations::FixedOperation,
-    /// 配置绑定的“停止”操作。
-    pub stop_operation: operations::FixedOperation,
-    /// 两个固定操作共用的执行资格：同一后端实例内任意时刻**至多一个**脚本操作在执行。
-    ///
-    /// 互斥量只表达“至多一个持有者”，并且只做“立即尝试获取、绝不等待”：拿不到资格的请求直接得到
-    /// 忙碌结果，因此不会在当前操作结束后被补做。持有者从操作被接受到脚本确认结束一直持有资格，
-    /// 覆盖整个脚本执行期间（不是只到进程创建完成），而且由**执行这次操作的任务**持有，
-    /// 与提交它的 HTTP 连接无关：连接断开时资格继续被持有到脚本确认结束。
-    execution: Arc<Mutex<()>>,
-    /// 进程内会话表：扩展写事件到这里，浏览器读路径从这里订阅。
-    ///
-    /// 它与固定操作、关机路径完全解耦：会话写入既不取执行资格，也不接触任何脚本。
+    #[cfg(windows)]
+    services: Arc<services::Services>,
     pub sessions: Arc<sessions::SessionsState>,
     /// 持久历史目录，与当前会话登记和临时关机意图独立。
     pub history: Arc<history::History>,
@@ -123,18 +91,11 @@ pub struct AppState {
     pub(crate) topology: Arc<chief_topology::Topology>,
     pub(crate) chief_reports: Arc<chief_reports::Reports>,
     /// 后端权威的关机倒计时：手动开始意图建立安排，到期由后端自己调用 [`PowerOff`]。
-    ///
-    /// 与执行资格完全解耦：既有脚本操作在执行，关机安排照样能被建立，也不执行“停止”脚本。
     /// 实际关机动作接缝由它持有（注入的记录型实现只用于自动化与人工验收的安全外壳）。
     pub shutdown: Arc<shutdown::ShutdownState>,
     /// Dock 登记列表：由后端以文件持久保存，电脑与手机共享同一份。
-    ///
-    /// 与固定操作、关机路径完全解耦：登记只读取与写入登记文件，不执行任何脚本。
     pub docks: Arc<docks::Docks>,
     /// Task：由后端以文件持久保存，电脑与手机共享同一份。
-    ///
-    /// 与固定操作、关机路径完全解耦：Task 管理只读取与写入 Task 存储文件，不执行任何脚本、
-    /// 不创建也不关闭 Agent。
     pub tasks: Arc<tasks::Tasks>,
     pub(crate) cutover: Arc<tasks::cutover::Cutover>,
     pub suites: Arc<suites::Suites>,
@@ -169,7 +130,7 @@ pub struct AppState {
     pub html_preview_limit_bytes: u64,
     /// 每条 Git 命令的执行时限（启动期配置，缺省 300 秒）。
     pub git_timeout: Duration,
-    /// Git 读取额度和工作树写资格；与固定操作的执行资格完全独立。
+    /// Git 读取额度和工作树写资格。
     pub git_scheduler: Arc<GitScheduler>,
     /// 本地状态缓存与远端检查事实；只有显式检查、Sync 与应用成功提交后的后台检查访问远端。
     pub sync_state: Arc<sync::SyncState>,
@@ -248,7 +209,7 @@ fn http_origin(addr: SocketAddr) -> String {
     format!("http://{}", SocketAddr::new(ip, addr.port()))
 }
 
-/// 构造使用真实关机动作、新建空会话表的应用：固定操作接口 + 关机端点 + 会话事件接口 + 打包页面。
+/// 构造使用真实关机动作、新建空会话表的应用：Service + 关机端点 + 会话事件接口 + 打包页面。
 ///
 /// 本函数固定空表，供不执行 workflow 脚本或提示词模板的调用方使用。需要这些能力时使用
 /// [`app_with_state`] 并在开始服务前通过 [`AppState::attach_listener`] 登记已绑定的监听器。
@@ -330,7 +291,6 @@ pub fn try_prepared_app(
     ));
     let chief = Arc::new(chief::Authority::new(config.data_directory.join("session-history.chief.json")));
     sessions.attach_chief(Arc::clone(&chief));
-    let (start_operation, stop_operation) = operations::selected(config);
     let (config_view, prompt_values) = config::StartupView::capture(config);
     let bound_service = Arc::new(ServiceListener::default());
     let prompts = prompts::PromptDictionary::new(prompt_values, Arc::clone(&bound_service));
@@ -339,6 +299,8 @@ pub fn try_prepared_app(
     let selection = tasks::cutover::Cutover::load(&database)?;
     let database: tokio_rusqlite::Connection = database.into();
     let state = AppState {
+        #[cfg(windows)]
+        services: Arc::new(services::Services::new(database.clone(), config)),
         cutover: Arc::new(tasks::cutover::Cutover::new(database.clone(), selection)),
         bound_service,
         proxy: match config.feature_error("core.server.proxy") {
@@ -346,9 +308,6 @@ pub fn try_prepared_app(
             None => Ok(config.proxy.as_deref().map(Arc::from)),
         },
         agent: None,
-        start_operation,
-        stop_operation,
-        execution: Arc::new(Mutex::new(())),
         history: Arc::new(history::History::new(database.clone(), sessions.clock())),
         chief,
         delegations: Arc::new(chief_delegation::Delegations::new(&config.data_directory)),
@@ -405,12 +364,9 @@ pub fn try_prepared_app(
     let router = {
         let host = Arc::new(state.clone());
         state.pi_durable.attach(&host);
-        router.merge(pi_durable::routes()).layer(axum::Extension(host))
+        router.merge(services::routes()).merge(pi_durable::routes()).layer(axum::Extension(host))
     };
     let router = router
-        // 只有这两个操作名可用；执行目标与工作目录只来自服务端配置。
-        .route("/api/operations/start", post(controllers::server_controller::start_operation))
-        .route("/api/operations/stop", post(controllers::server_controller::stop_operation))
         // 关机命令永远注册：开始意图只建立后端权威倒计时，取消是全局清空意图。
         // 两条命令都不直接关机，也没有绕过倒计时的即时关机别名。
         .route("/api/shutdown/start", post(controllers::shutdown_controller::start_shutdown))

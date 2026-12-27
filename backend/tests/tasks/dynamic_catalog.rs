@@ -6,26 +6,15 @@ use serde_json::{Value, json};
 use std::{fs, path::Path};
 
 fn configuration(root: &Path) -> pi_argonauts::Config {
-    let fixtures = common::repo_fixtures_dir().join("operations");
     pi_argonauts::Config::from_toml_at(&format!(
         r#"
 core.server.listen_addr = "127.0.0.1:0"
-[operations.start]
-script = '{}'
-working_directory = '{}'
-[operations.stop]
-script = '{}'
-working_directory = '{}'
 [core.roots]
 project = '{}'
 [tasks]
 storage_file = '{}'
 metadata_file = '{}'
 "#,
-        fixtures.join("success.bat").display(),
-        fixtures.display(),
-        fixtures.join("success.bat").display(),
-        fixtures.display(),
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display(),
         root.join("tasks.json").display(),
         root.join("options.toml").display()
@@ -40,7 +29,6 @@ fn startup_rejects_missing_unreadable_syntax_duplicate_and_contradictory_metadat
     let dir = TempDir::new("catalog startup rejection");
     let metadata = dir.path().join("options.toml");
     let config = dir.path().join("pi-argonauts.toml");
-    let fixtures = common::repo_fixtures_dir().join("operations");
     fs::write(
         &config,
         format!(
@@ -48,21 +36,11 @@ fn startup_rejects_missing_unreadable_syntax_duplicate_and_contradictory_metadat
 core.server.listen_addr = '127.0.0.1:0'
 [mdns]
 enabled = false
-[operations.start]
-script = '{}'
-working_directory = '{}'
-[operations.stop]
-script = '{}'
-working_directory = '{}'
 [core.roots]
 project = '{}'
 [tasks]
 metadata_file = '{}'
 "#,
-            fixtures.join("success.bat").display(),
-            fixtures.display(),
-            fixtures.join("success.bat").display(),
-            fixtures.display(),
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display(),
             metadata.display()
         ),
@@ -153,7 +131,7 @@ async fn configuration_reads_its_metadata_directory_from_an_unrelated_process_cw
     fs::write(dir.path().join("meta-data/task-options.toml"), CATALOG).unwrap();
     // A decoy beside the config must not be used.
     fs::write(dir.path().join("agent-options.toml"), "not TOML").unwrap();
-    let delivered = format!("core.server.listen_addr = '127.0.0.1:0'\n[operations.start]\nscript = 'unused.bat'\nworking_directory = '.'\n[operations.stop]\nscript = 'unused.bat'\nworking_directory = '.'\n[core.roots]\nproject = '{}'\n[tasks]\nmetadata_file = 'meta-data/task-options.toml'\n", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display());
+    let delivered = format!("core.server.listen_addr = '127.0.0.1:0'\n[core.roots]\nproject = '{}'\n[tasks]\nmetadata_file = 'meta-data/task-options.toml'\n", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display());
     let unrelated_cwd = TempDir::new("metadata unrelated cwd");
     let config_path = dir.path().join("pi-argonauts.toml");
     let defaulted = delivered.replace("metadata_file = 'meta-data/task-options.toml'", "");

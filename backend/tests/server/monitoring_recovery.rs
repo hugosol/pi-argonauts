@@ -29,7 +29,6 @@
 mod common;
 
 use std::net::SocketAddr;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -87,11 +86,7 @@ impl RecoveryServer {
     async fn start(countdown_seconds: u32) -> Self {
         let clock = Arc::new(ManualClock::new());
         let storage = common::TempDir::new("monitoring recovery");
-        let config = common::config_with_countdown(
-            Path::new("unused.bat"),
-            storage.path(),
-            countdown_seconds,
-        );
+        let config = common::config_with_countdown(storage.path(), countdown_seconds);
         let sessions = Arc::new(SessionsState::with_policy_and_clock(
             SessionPolicy::default(),
             clock.clone(),

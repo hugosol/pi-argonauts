@@ -67,6 +67,7 @@ function recordingFetch(reply: (url: string) => Promise<Response> | Response) {
     const url = String(input)
     const catalog = emptyTaskCatalog(input, init)
     if (catalog) return catalog
+    if (url === '/api/services' && !init?.method) return Response.json({ services: [] })
     calls.push(url)
     return reply(url)
   })
@@ -260,8 +261,8 @@ describe('未确认的取消与传输故障（P28、P50）', () => {
     )
     const { source } = mountPage(0)
 
-    // 手动入口只在控制面板可见。
-    fireEvent.click(page(0).getByTestId('server-button'))
+    // 手动入口只在 Service 可见。
+    fireEvent.click(page(0).getByTestId('tab-service'))
 
     // 开始意图没有回应：只标记未确认，一次请求。
     fireEvent.click(page(0).getByTestId('shutdown-button'))
@@ -335,7 +336,7 @@ describe('未确认与明确拒绝互不混淆（P47）', () => {
     const calls = recordingFetch(() => Promise.reject(new Error('传输中断')))
     mountPage(0)
 
-    fireEvent.click(page(0).getByTestId('server-button'))
+    fireEvent.click(page(0).getByTestId('tab-service'))
     fireEvent.click(page(0).getByTestId('shutdown-button'))
     fireEvent.click(page(0).getByTestId('shutdown-confirm-button'))
     await flush()

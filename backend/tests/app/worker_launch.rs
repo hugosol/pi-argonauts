@@ -24,8 +24,6 @@ fn configure_host(root: &Path, selection: &str) {
     fs::write(root.join("pi-argonauts.toml"), format!(r#"
         core.server.listen_addr = '127.0.0.1:0'
         mdns.enabled = false
-        operations.start = {{script='unused.bat', working_directory='.'}}
-        operations.stop = {{script='unused.bat', working_directory='.'}}
         [core.agent_host]
         {selection}
     "#)).unwrap();
@@ -475,8 +473,6 @@ async fn direct_accepts_the_supervised_omp_process_but_not_its_tool() {
         core.server.listen_addr = '127.0.0.1:0'
         core.roots.project = '{}'
         mdns.enabled = false
-        operations.start = {{script='unused.bat', working_directory='.'}}
-        operations.stop = {{script='unused.bat', working_directory='.'}}
     "#, project.display())).unwrap();
     let path = std::env::var_os("PATH").unwrap();
     let paths = std::env::join_paths(std::iter::once(root.to_owned()).chain(std::env::split_paths(&path))).unwrap();

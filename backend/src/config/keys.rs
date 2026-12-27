@@ -15,7 +15,7 @@ const FIELDS: [(&str, &str); 5] = [
 ];
 const PATH_GROUPS: [&str; 2] = ["core.roots", "core.agent.harnesses"];
 const TOOLKIT: &str = "core.agent.toolkit";
-const STREAMING: &str = "core.operations.streaming";
+const DOCK_PARENT: &str = "docks.create_parent_directory";
 pub(crate) const AUTH_FILE: &str = "core.agent.pi-durable.auth_file";
 pub(crate) const NATIVE_MODULE: &str = "core.agent.pi-durable.native_workflow.module";
 const PROXY: &str = "core.server.proxy";
@@ -27,7 +27,7 @@ pub(super) fn runtime_key(key: &str) -> bool {
 }
 
 pub(crate) fn core_path(key: &str) -> bool {
-    matches!(key, TOOLKIT | STREAMING | NATIVE_MODULE) || PATH_GROUPS.iter().any(|group| {
+    matches!(key, TOOLKIT | NATIVE_MODULE) || PATH_GROUPS.iter().any(|group| {
         key.strip_prefix(group).is_some_and(|rest| rest.starts_with(['.', '[']))
     })
 }
@@ -43,7 +43,7 @@ pub(crate) fn parse(raw: &str) -> Result<Table> {
             bail!("配置键 {key} 已移除，指定 Node.js 时请使用 environment.core.node.executable");
         }
     }
-    for key in ["operations.streaming", "roots.dock_parent", "agent.pi-durable.native_workflow.module", "server.proxy"] {
+    for key in ["roots.dock_parent", "agent.pi-durable.native_workflow.module", "server.proxy"] {
         if table.get("features").and_then(|v| key.split('.').try_fold(v, |v, part| v.get(part))).is_some() {
             bail!("配置键 features.{key} 已迁移到 core.{key}，请先离线迁移配置和引用");
         }
@@ -95,22 +95,15 @@ pub(crate) fn feature(key: &str) -> bool {
 
 const GROUPS: &[&str] = &[
     "core", "features", "core.agent", "core.roots", "core.agent.harnesses", "core.server",
-    "core.values", "core.agent_host", "core.agent.pi-durable", "core.operations",
+    "core.values", "core.agent_host", "core.agent.pi-durable",
 ];
 
 pub(super) fn service_input(key: &str) -> bool {
-    if binding_path(key) { return false; }
+    if key == DOCK_PARENT { return false; }
     GROUPS.contains(&key)
         || matches!(key, "core.server.listen_addr" | "core.roots.data" | "static_directory" | "local_file")
         || key.starts_with("core.agent_host.")
         || matches!(key.split('.').next(), Some("mdns" | "shutdown" | "sessions" | "tasks" | "suites" | "toolchain" | "git" | "scheduler" | "docks"))
-}
-
-fn binding_path(key: &str) -> bool {
-    if key == "docks.create_parent_directory" { return true; }
-    let Some(operation) = key.strip_prefix("operations.") else { return false; };
-    matches!(operation.strip_prefix("app.").unwrap_or(operation),
-        "start.script" | "start.working_directory" | "stop.script" | "stop.working_directory")
 }
 
 struct Input<'a> {
@@ -177,8 +170,8 @@ impl<'a> Inputs<'a> {
         let value = self.follow(key, base_for, &mut base, &mut sensitive, &mut chain)
             .map_err(|error| format!("{}：{error}", chain.join(" → ")));
         // Only consumers needed to construct the service can block startup.
-        // A referenced operation path is checked when that operation is used.
-        let deferred = if binding_path(key) {
+        // An unresolved Dock parent reference only disables Dock creation.
+        let deferred = if key == DOCK_PARENT {
             chain.len() > 1
         } else {
             !service_input(key)
@@ -192,7 +185,7 @@ impl<'a> Inputs<'a> {
         base: &mut &'b Path, sensitive: &mut bool, chain: &mut Vec<&'s str>) -> Result<Value>
     {
         let mut suffixes = Vec::new();
-        let mut needs_path = binding_path(key) || key == NATIVE_MODULE;
+        let mut needs_path = matches!(key, DOCK_PARENT | NATIVE_MODULE);
         let mut core = chain.iter().any(|ancestor| ancestor.starts_with("core."));
         let first = key;
         loop {
@@ -310,7 +303,7 @@ pub(super) fn snapshot<'a>(table: &mut Table, base_for: impl Fn(&str) -> &'a Pat
     for (key, input) in &inputs.0 {
         if input.value.is_table() && !core_path(key) && !matches!(key.as_str(), PROXY | NATIVE_MODULE | "core.server.listen_addr") { continue; }
         let mut setting = inputs.resolve(key, &base_for);
-        if (binding_path(key) || key == NATIVE_MODULE) && setting.sensitive {
+        if matches!(key.as_str(), DOCK_PARENT | NATIVE_MODULE) && setting.sensitive {
             let chain = setting.chain.as_deref().unwrap_or(key);
             setting.value = Err(format!("{chain}：不能将敏感值用作公开路径"));
         }
@@ -343,7 +336,7 @@ fn apply(table: &mut Table, prefix: &str, roots: &Roots) {
         if let Some(setting) = roots.0.get(&key) {
             match &setting.value {
                 Ok(resolved) => *value = resolved.clone(),
-                Err(_) => return binding_path(&key) || !setting.deferred,
+                Err(_) => return key == DOCK_PARENT || !setting.deferred,
             }
         } else if let Value::Table(children) = value {
             apply(children, &key, roots);
@@ -414,7 +407,7 @@ pub(super) fn deserialize(table: Table) -> Result<Config, Diagnostic> {
 fn take_extra(table: &mut Table) -> Result<Table> {
     let mut extra = Table::new();
     if let Some(value) = table.remove("environment") { extra.insert("environment".into(), value); }
-    for key in PATH_GROUPS.into_iter().chain([TOOLKIT, STREAMING, NATIVE_MODULE]) {
+    for key in PATH_GROUPS.into_iter().chain([TOOLKIT, NATIVE_MODULE]) {
         if let Some(value) = take(table, key)? {
             if PATH_GROUPS.contains(&key) {
                 let entries = value.as_table().with_context(|| format!("配置 {key} 必须是表"))?;

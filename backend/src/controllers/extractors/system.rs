@@ -10,7 +10,7 @@ use serde::Deserialize;
 
 use crate::{controllers::{MAX_REQUEST_BODY_BYTES, rejected, responses::HttpError}, sessions::{self, SessionEvent}};
 
-/// Fixed operations accept neither parameters nor a body, including unreadable bodies.
+/// Reject query parameters and any nonempty or unreadable body.
 pub(crate) struct ClosedOperation;
 
 impl<S: Send + Sync> FromRequest<S> for ClosedOperation {
@@ -21,7 +21,7 @@ impl<S: Send + Sync> FromRequest<S> for ClosedOperation {
             return Err(rejected(
                 StatusCode::BAD_REQUEST,
                 "unexpected-parameters",
-                "操作请求不接受查询参数：执行哪个脚本、用什么命令和参数只由服务端配置决定。",
+                "此请求不接受查询参数。",
             ));
         }
         match to_bytes(request.into_body(), MAX_REQUEST_BODY_BYTES).await {
@@ -29,7 +29,7 @@ impl<S: Send + Sync> FromRequest<S> for ClosedOperation {
             _ => Err(rejected(
                 StatusCode::BAD_REQUEST,
                 "unexpected-parameters",
-                "操作请求不接受请求体：执行哪个脚本、用什么命令和参数只由服务端配置决定。",
+                "此请求不接受请求体。",
             )),
         }
     }

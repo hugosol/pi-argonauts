@@ -221,7 +221,7 @@ test('first launch stays in Config until Node is repaired, then starts with unse
     const blockers = page.getByRole('group', { name: '阻止正常启动' })
     await expect(blockers.getByText('environment.core.node', { exact: true })).toBeVisible()
     await expect(page.getByRole('navigation', { name: '主导航' })).toHaveCount(0)
-    await expect(page.getByRole('button', { name: 'server', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('tab', { name: 'service', exact: true })).toHaveCount(0)
     await expect(page.getByRole('textbox')).toHaveCount(0)
     const local = page.getByRole('region', { name: /config\.toml$/ })
     await showFile(page, path.basename(server.localConfigPath))
@@ -236,9 +236,9 @@ test('first launch stays in Config until Node is repaired, then starts with unse
     const data = sources.getByRole('group', { name: 'core.roots.data' })
     await expect(sources.getByText('当前生效值')).toBeVisible()
     await expect(data).toContainText('未生效（仅配置模式）')
-    const operation = await page.request.post(`${server.baseURL}/api/operations/start`)
-    expect(operation.ok()).toBe(false)
-    expect(fs.existsSync(path.join(path.dirname(server.configPath), 'operations', 'calls.tsv'))).toBe(false)
+    const services = `${server.baseURL}/api/services`
+    expect((await page.request.get(services)).status()).toBe(404)
+    expect((await page.request.post(services, { data: {} })).status()).toBe(404)
     expect(fs.existsSync(path.join(server.dataDirectory, 'pi-argonauts.db'))).toBe(false)
     expect(requests).toEqual(['GET /api/config/mode', 'GET /api/config/source'])
 

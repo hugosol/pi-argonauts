@@ -21,10 +21,6 @@ impl TestServer {
         let mut input = json!({
             "static_directory":config.static_directory,
             "mdns":{"enabled":false},
-            "operations":{
-                "start":{"script":config.operations.start.script,"working_directory":root},
-                "stop":{"script":config.operations.stop.script,"working_directory":root}
-            },
             "core": {
                 "server": {"listen_addr":"127.0.0.1:0"},
                 "roots":{"data":config.data_directory},

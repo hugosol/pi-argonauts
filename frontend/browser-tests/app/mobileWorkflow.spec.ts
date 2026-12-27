@@ -253,7 +253,7 @@ for (const profile of PROFILES) {
           expect(field.x + field.width).toBeLessThanOrEqual(action.x)
         }
         // Even a direct focus request cannot move focus behind a native modal.
-        await page.getByTestId('server-button').focus()
+        await opener.focus()
         await expect(title).toBeFocused()
         await expectDialogInsideViewport(dialog)
         const appearance = await dialog.locator('form, [data-testid="agent-launch-submit"], [data-testid="agent-launch-close"], [data-testid="agent-quick-title"]').evaluateAll(nodes => nodes.map(node => {

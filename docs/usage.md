@@ -10,7 +10,7 @@
 
 停止服务和其他写入进程，备份 `config.toml`、定义目录和运行数据目录。发布版按[升级并保留数据](GETTING-STARTED.md#升级并保留数据)更新，源码版按[从源码运行](../README.cn.md#从源码运行)重新构建。启动前核对 `core.roots.meta_data` 和 `core.roots.data`，避免从空目录加载定义或新建空库。
 
-服务只支持结构版本 6 的 `pi-argonauts.db`。缺库时新建空库，已有库损坏或版本不兼容时拒绝启动，不会覆盖原库。
+服务只支持结构版本 8 的 `pi-argonauts.db`。缺库时新建空库，已有库损坏或版本不兼容时拒绝启动，不会覆盖原库。
 
 ## Console 平台支持与工具权限
 
@@ -120,7 +120,7 @@ chief 委派时，按 Bot 的目标打开 **发起 Agent** 或 **发起 Map**。
 
 `core.roots` 保存基础目录，`core.server` 保存监听地址，`core.agent_host` 保存宿主设置，`core.agent` 保存固定接入工具与 Harness 数据目录。Suite 资源按 `features.suite.skills`、`mcp`、`lsp`、`dap`、`extensions`、`repositories` 分类，也可自行命名 `features` 分组。清理参考目录位于 `features.cleanup.temp`。
 
-streaming 启停、新建 Dock、代理和 pi-durable 原生编排使用 `core.operations.streaming`、`core.roots.dock_parent`、`core.server.proxy` 和 `core.agent.pi-durable.native_workflow.module`。按[本机填写说明](../setup.md)设置。Suite 直接引用共享代理，不在包内重复声明。
+新建 Dock、代理和 pi-durable 原生编排使用 `core.roots.dock_parent`、`core.server.proxy` 和 `core.agent.pi-durable.native_workflow.module`。按[本机填写说明](../setup.md)设置。Suite 直接引用共享代理，不在包内重复声明。
 
 ### 随包配置声明
 
@@ -205,7 +205,7 @@ features.suite.dap.codelldb = "/*unset*/"
 
 主界面根据浏览器可用宽度自动选择布局，不区分设备型号。旧链接中的 `layout` 参数不再影响布局。
 
-- **桌面布局（大于 900px）**：左侧常驻导航，同时显示第一组 `Task / Dock / Scheduler / Console` 和第二组 `Agent / Suite / Bot / Trigger / Config`。
+- **桌面布局（大于 900px）**：左侧常驻导航，同时显示第一组 `Task / Dock / Scheduler / Console / Service` 和第二组 `Agent / Suite / Bot / Trigger / Config`。
 - **手机布局（不超过 900px）**：顶部横向导航显示当前组。在导航条内左滑打开第二组，右滑回到第一组；内容区滑动不切组。点击左上角菜单按钮可展开全部入口，选择入口、点击遮罩或按 Esc 收起。
 
 调整窗口宽度或旋转屏幕不重新加载页面，保留当前入口、编辑内容和筛选状态。同一页面期间切换分组会记住每组上次访问的入口。系统启用“减少动态效果”时，标题栏和导航不播放装饰动画。
@@ -222,7 +222,7 @@ Task 列表名称、Bot 明细名称和 Scheduler 的 Map 明细标题旁均提�
 
 改名允许重名，不改变稳定 ID、文件名、引用关系或既有 Agent／Run 名称；修改 Map 标题也不修改 Bot 自身名称，Bot 的目标名称从 Map 读取，不另存副本。保存后以服务端返回值更新列表与明细。Map 并发修改造成版本冲突时需重新加载后编辑，不覆盖他人的修改。Bot 与 Scheduler 保留各自的刷新操作。
 
-右上角的 `server` 按钮在同一页面打开独立内容页，不打开新窗口；右上角原按钮变为“返回”，点击后回到进入前的入口并恢复为 `server`，内容区不另设返回按钮。键盘可用 Tab／Shift+Tab 聚焦可见入口，Enter／Space 激活，方向键及 Home／End 在可见入口之间导航。进入 server 后焦点移到返回按钮，返回后恢复到此前入口。紧凑导航切组使用横向滑动及回弹过渡，布局展开／收起保留淡入效果；减少动态效果的系统设置会关闭自动过渡，但保留手指直接拖动反馈。
+键盘可用 Tab／Shift+Tab 聚焦可见入口，Enter／Space 激活，方向键及 Home／End 在可见入口之间导航。紧凑导航切组使用横向滑动及回弹过渡，布局展开／收起保留淡入效果；减少动态效果的系统设置会关闭自动过渡，但保留手指直接拖动反馈。
 
 ### Dock 目录浏览与管理
 
@@ -295,21 +295,27 @@ TUI 的 Task 固定扩展向对应 Pane 报告 agent 状态；App 的 OMP／Pi �
 
 声音只由当前宿主决定。TUI 使用自己的 `[ui.sound]`，App 使用自己的 `settings.json` 中的 `sounds`；两端各自处理自定义声音和焦点抑制。Pi-Argonauts 不播放声音；初始化 ready、connect-argo 会话状态和报告投递不是播音指令。复现和取证步骤见[原生提醒专项](agents/testing.md#原生提醒专项p47p48)。
 
-### server 固定操作
+### Service 后台服务
 
-在 `server` 内容页点击“启动”或“停止”，调用服务端预先配置的脚本。`[operations.start]`／`[operations.stop]` 可作为两端共享的固定绑定；如果两端需要不同脚本，另外成对声明 `[operations.app.start]`／`[operations.app.stop]`（两段均指定 `script` 与 `working_directory`），仅 App 模式使用该对绑定。
+**能访问主界面的设备都能配置并执行本机 CMD 命令，也能请求登录链接。** 只在可信网络开放访问，不在命令或固定地址里保存密码和临时凭据。
 
-请求未结束时两个按钮都禁用。返回其他页面再进入 server，仍可查看最近一次反馈。`POST /api/operations/start` 和 `POST /api/operations/stop` 不接受自定义命令、路径或参数。已结束的调用返回 `operation`、`ended:true` 和下列结果：
+在 **Service** 中点 **新增服务**，填写名称、启动命令和可选的停止命令。命令按 Windows CMD 语法执行，不支持交互输入。工作目录留空时使用主配置所在目录。服务不会随 Pi-Argonauts 自动启动。
 
-| 响应 | 含义 |
-| --- | --- |
-| `outcome:"completed"`、`started:true`、`exitCode:0` | 脚本成功退出，无 `failure`。不证明后台程序已启动、就绪或彻底停止。 |
-| `outcome:"failed"`、`failure:"not-started"`、`started:false`、`exitCode:null` | 未创建脚本进程。检查配置目录、脚本路径和 Windows 进程创建错误。 |
-| `outcome:"failed"`、`failure:"failed-exit"`、`started:true` | 脚本进程已创建，但未观察到成功退出。`exitCode` 为非零或 `null`。 |
-| HTTP 409 `operation-in-progress` | 忙碌拒绝，本次没有执行脚本，不排队。 |
-| 无可用回执 | 结果无法确认。先核实现场，不把断线当作未执行。 |
+**使用代理** 默认关闭，命令继承 Pi-Argonauts 启动时的环境，不强制直连。勾选后，启动、停止和获取链接命令使用 `core.server.proxy` 的 HTTP 代理地址覆盖 `HTTP_PROXY` 和 `HTTPS_PROXY`，设置 `NODE_USE_ENV_PROXY=1`，保留 `NO_PROXY` 并补充 `localhost`、IPv4 和 IPv6 回环地址。设置只影响该命令及继承其环境的子进程。程序若自行配置网络客户端，仍可能不使用这些变量。
 
-操作失败或结果不明都不会自动重试。手动关机从 server 页确认；手动与监听完成触发共用同一个后端倒计时。监听中的会话离线但登记尚未清除时，仍阻塞自动倒计时。倒计时一旦开始，后续会话变化不会撤销安排；返回 tab、刷新或关闭页面也不会取消。
+代理未配置、格式无效或不是 HTTP 代理时，勾选了「使用代理」的服务不能启动或执行获取链接命令。停止命令仍可按原环境执行，固定地址和已提取的链接仍可打开。修改 `core.server.proxy` 后需重启 Pi-Argonauts。若 `pi-roam` 等命令复用了外部已运行的服务，新设置不会改变原进程的环境。
+
+**管理中** 表示该服务还有本次启动的进程或子进程，不能重复启动和删除，只能修改名称与说明。**未管理** 不代表服务已停止。页面不探测外部进程、端口或网页健康状态。手机、电脑和刷新后的页面共享管理状态。
+
+**停止** 先执行已配置的停止命令，再终止仍受管的进程。未管理时，只有配置了停止命令才能在确认后执行它。请核对脚本的作用范围，按端口停止的脚本可能误停其他程序。关闭页面不停止服务。后端退出或按 Ctrl+C 时只清理自己启动的进程树，不执行停止命令，也不接管原已运行的进程。
+
+网页入口可以留空、填写固定地址、从启动输出提取，或在点击时执行获取链接命令。默认从标准输出和标准错误提取 HTTP 和 HTTPS 地址；自定义正则时取首个捕获组，没有捕获组则取完整匹配。多个地址可选择打开。动态地址只保存在内存，不进入配置或日志。
+
+例如，手动添加 `pi-roam` 时填写启动命令 `pi-roam`、停止命令 `pi-roam stop`，选择命令获取并填写 `pi-roam login --link`。每次获取会生成一次性登录链接，旧链接失效。该命令也可能启动服务，新启动的进程同样受管。手机上的回环地址不指向电脑，请使用 Pi Roam 支持的远程访问方式。
+
+### 关机
+
+手动关机从 Service 页确认。手动与监听完成触发共用同一个后端倒计时。监听中的会话离线但登记尚未清除时，仍阻塞自动倒计时。倒计时一旦开始，后续会话变化不会撤销安排；切换 tab、刷新或关闭页面也不会取消。
 
 倒计时出现时，导航抽屉自动收起，焦点移至“取消关机”。点击该按钮或按 Enter、空格键提交取消，再等待后端明确确认。Esc 不会关闭提醒或取消关机。无响应不表示已经取消，电脑仍可能关机。执行已开始时取消会被拒绝。后端重启会清空尚未执行的安排，不会撤回已发出的关机指令。指令已发出不代表已经观察到断电；失败不会自动重试。参见[后端关机倒计时](adr/0005-backend-authoritative-shutdown-countdown.md)与[会话生命周期](adr/0006-server-authoritative-session-lifecycle.md)。
 

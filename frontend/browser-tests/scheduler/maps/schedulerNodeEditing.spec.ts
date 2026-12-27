@@ -594,8 +594,7 @@ test('modified node drafts confirm return, Map and page switches, application re
   for (const create of [true, false]) {
     await page.setViewportSize({ width: create ? 1280 : 390, height: create ? 900 : 844 })
     if (!create) await expect(page.getByRole('button', { name: '展开导航' })).toBeVisible()
-    for (const action of ['map', 'file', 'bot-tab', 'refresh', 'tab', 'keyboard-tab', 'server', 'browser']) {
-      if (await page.getByTestId('server-back').isVisible()) await page.getByTestId('server-back').click()
+    for (const action of ['map', 'file', 'bot-tab', 'refresh', 'tab', 'keyboard-tab', 'service', 'browser']) {
       await clickMainTab(page, 'scheduler')
       const back = page.getByRole('button', { name: '返回 Map', exact: true })
       if (await back.isVisible()) await back.click()
@@ -628,7 +627,7 @@ test('modified node drafts confirm return, Map and page switches, application re
           if (action === 'file' || action === 'refresh') await showMapDirectory(page)
           if (action === 'keyboard-tab') { await page.getByTestId('tab-scheduler').focus(); await page.keyboard.press('Home') }
           else if (action === 'tab') await page.getByTestId('tab-console').click()
-          else if (action === 'server') await page.getByTestId('server-button').click()
+          else if (action === 'service') await page.getByTestId('tab-service').click()
           else if (action === 'bot-tab') await clickMainTab(page, 'bot')
           else if (action === 'file') await page.locator('[data-map-file="untouched.json"]').click()
           else await page.getByRole('button', { name: ({ map: '返回 Map', refresh: '刷新全部' } as Record<string, string>)[action], exact: true }).click()
@@ -648,7 +647,7 @@ test('modified node drafts confirm return, Map and page switches, application re
         else if (action === 'bot-tab') await expect(page.getByRole('region', { name: '共享 Bot 列表', exact: true })).toBeVisible()
         else if (action === 'tab') await expect(page.getByTestId('tab-console')).toHaveAttribute('aria-selected', 'true')
         else if (action === 'keyboard-tab') await expect(page.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
-        else if (action === 'server') await expect(page.getByTestId('server-page')).toBeVisible()
+        else if (action === 'service') await expect(page.getByTestId('panel-service')).toBeVisible()
         else await expect(page.getByRole('region', { name: 'Map 预览', exact: true })).toBeVisible()
       }
       expect(inventory(root)).toEqual(before)

@@ -41,12 +41,6 @@ fn configure(root: &Path, herdr: &HerdrFixture) -> PathBuf {
     herdr.set_workspaces(json!([{"workspace_id":"w-target","label":root.file_name().unwrap().to_str().unwrap()}]));
     fs::write(root.join("panel.toml"), format!(r#"core.server.listen_addr = '127.0.0.1:0'
 core.roots.data = '{}'
-[operations.start]
-script = 'unused.bat'
-working_directory = '.'
-[operations.stop]
-script = 'unused.bat'
-working_directory = '.'
 [mdns]
 enabled = false
 [core.agent_host]

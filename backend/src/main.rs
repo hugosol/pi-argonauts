@@ -1,4 +1,4 @@
-//! 手动启动入口：读取配置，绑定监听地址，提供页面与操作接口。
+//! 手动启动入口：读取配置，绑定监听地址，提供页面与 API。
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -91,14 +91,6 @@ async fn main() -> anyhow::Result<()> {
 
     // TCP 监听绑定成功后发布 mDNS：端口取实际监听端口，局域网设备于是能用固定主机名访问。
     let mdns = pi_argonauts::mdns::publish(&config.mdns, local_addr.port());
-
-    if !pi_argonauts::console_available() {
-        eprintln!(
-            "[pi-argonauts] 提示：本次启动没有连接控制台。脚本中依赖控制台输入的命令（例如现有脚本末尾的 \
-             timeout）会以非交互方式失败，操作结果会如实显示为该退出码；要与手动运行脚本一致，\
-             请在控制台窗口中启动 Pi-Argonauts 主界面。"
-        );
-    }
 
     state.attach_listener(&listener).context("登记服务地址失败")?;
     // 时钟驱动的会话维护跟随进程的生命周期：句柄不保留（丢弃句柄只是让任务脱管，任务本身继续跑），

@@ -1,7 +1,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 
-use std::{path::Path, sync::{Arc, atomic::{AtomicU64, Ordering}}};
+use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
 use common::{AgentCredentials, HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
 use pi_argonauts::{Config, PowerOff, PowerOffFailure};
 use serde_json::{Value, json};
@@ -12,7 +12,7 @@ impl PowerOff for NeverPowerOff {
 }
 
 fn config(root: &TempDir) -> Config {
-    common::config(Path::new("unused.bat"), root.path())
+    common::config(root.path())
 }
 
 async fn start(config: &Config) -> TestServer {

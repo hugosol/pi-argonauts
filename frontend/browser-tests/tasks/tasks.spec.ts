@@ -329,9 +329,8 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
   // 既有 tab 仍可操作。
   await page.getByTestId('tab-files').click()
   await expect(page.getByTestId('panel-files')).toBeVisible()
-  await page.getByTestId('server-button').click()
-  await expect(page.getByTestId('start-button')).toBeEnabled()
-  await page.getByTestId('server-back').click()
+  await page.getByTestId('tab-service').click()
+  await expect(page.getByRole('button', { name: '新增服务', exact: true })).toBeEnabled()
   await page.getByTestId('tab-tasks').click()
   await expect(page.getByTestId('task-empty')).toBeVisible()
 

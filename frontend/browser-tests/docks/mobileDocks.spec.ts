@@ -28,6 +28,22 @@ test.afterEach(async () => {
   }
 })
 
+test('未配置父目录时说明新建 Dock 不可用，仍可登记已有目录', async ({ page }, info) => {
+  server = await startServer()
+  fs.appendFileSync(server.localConfigPath, `
+dock_parent = '/*unset*/'
+[docks]
+create_parent_directory = '\${core.roots.dock_parent}'
+`)
+  await server.restart()
+  await page.goto(server.baseURL)
+  await page.getByTestId('tab-files').click()
+  await expect(page.getByTestId('create-unavailable')).toContainText('core.roots.dock_parent')
+  await expect(page.getByTestId('create-open')).toBeDisabled()
+  await expect(page.getByTestId('register-open')).toBeEnabled()
+  await page.screenshot({ path: info.outputPath('missing-dock-parent.png') })
+})
+
 test('登记与新建 Dock 按 Escape 保留输入，点击取消返回原入口', async ({ page }) => {
   server = await startServer()
   fs.appendFileSync(server.localConfigPath, `\n[docks]\ncreate_parent_directory = '${server.cwd}'\n`)

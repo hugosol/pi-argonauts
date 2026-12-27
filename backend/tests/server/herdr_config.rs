@@ -27,8 +27,6 @@ fn write_config(dir: &TempDir, herdr_section: &str) -> PathBuf {
             "core.server.listen_addr = \"127.0.0.1:0\"\n\
              static_directory = '{}'\n\n\
              [tasks]\nmetadata_file = '{}'\n\n\
-             [operations.start]\nscript = 'unused.bat'\nworking_directory = '.'\n\n\
-             [operations.stop]\nscript = 'unused.bat'\nworking_directory = '.'\n\n\
              [mdns]\nenabled = false\n\n\
              {herdr_section}",
             page.display(),
@@ -63,7 +61,6 @@ fn shipped_setup_needs_only_machine_inputs_and_respects_overrides_across_restart
     let core = settings["core"].as_table_mut().unwrap();
     assert_eq!(core["roots"]["dock_parent"].as_str(), Some("/*unset*/"));
     assert_eq!(core["agent"]["toolkit"].as_str(), Some("/*unset*/"));
-    assert_eq!(core["operations"]["streaming"].as_str(), Some("/*unset*/"));
     assert_eq!(core["server"]["proxy"].as_str(), Some("/*unset*/"));
     for (toolkit, omp, pi) in [("/*unset*/", "omp", "pi"), ("tools", "/*unset*/", "pi"), ("tools", "omp", "/*unset*/")] {
         fs::write(&local, format!("[core.agent]\ntoolkit = '{toolkit}'\n[core.agent.harnesses]\nomp = '{omp}'\npi = '{pi}'")).unwrap();
@@ -111,12 +108,6 @@ core.values.listen = '0.0.0.0:0'
 core.roots.data = 'state'
 core.roots.packages = 'packages'
 suites.directory = '${core.roots.packages}'
-[operations.start]
-script = 'unused.cmd'
-working_directory = '.'
-[operations.stop]
-script = 'unused.cmd'
-working_directory = '.'
 "#).unwrap();
     fs::write(root.join("setup.toml"), r#"[core.toolkit]
 required = true
@@ -145,7 +136,7 @@ check_params = ['--version']
     let Startup::ConfigOnly(page) = Config::load_for_startup(&main).unwrap() else { panic!("invalid listener") };
     assert!(page.listen_addr.ip().is_loopback());
     let app = page.into_router();
-    for (method, route) in [("GET", "/api/config"), ("GET", "/api/tasks"), ("GET", "/api/sessions/events"), ("POST", "/api/operations/start")] {
+    for (method, route) in [("GET", "/api/config"), ("GET", "/api/tasks"), ("GET", "/api/sessions/events"), ("POST", "/api/services")] {
         let request = Request::builder().method(method).uri(route).body(Body::empty()).unwrap();
         assert_eq!(app.clone().oneshot(request).await.unwrap().status(), 404);
     }
@@ -240,7 +231,7 @@ fn assert_startup_rejected(label: &str, section: &str) {
     let dir = TempDir::new(&format!("herdr config {label}"));
     let config_path = write_config(&dir, section);
     let output = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
-        .current_dir(common::repo_fixtures_dir().parent().unwrap())
+        .current_dir(common::repo_root())
         .arg("--config")
         .arg(&config_path)
         .stdin(Stdio::null())
@@ -401,7 +392,7 @@ fn start(config_path: &Path, active: &str) {
     let observed = config_path.with_extension("imports");
     std::fs::write(&observed, "").unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
-        .current_dir(common::repo_fixtures_dir().parent().unwrap())
+        .current_dir(common::repo_root())
         .arg("--config")
         .arg(&config_path)
         .stdin(Stdio::null())

@@ -1,8 +1,7 @@
-//! 服务端配置：监听地址、固定脚本操作的绑定、会话登记的两个窗口与关机倒计时时长。
+//! 服务端配置：监听地址、会话登记的两个窗口与关机倒计时时长。
 //!
-//! 脚本目标与工作目录只来自这里的配置，不作为 HTTP 请求参数，客户端无法替换。
 //! 会话登记的两个窗口（`[sessions] online_timeout_seconds` / `offline_retention_seconds`）与关机倒计时
-//! 时长（`[shutdown] countdown_seconds`）同样是启动期配置：配置在进程启动时读取一次，运行中改写文件
+//! 时长（`[shutdown] countdown_seconds`）是启动期配置：配置在进程启动时读取一次，运行中改写文件
 //! 不会被重新读取（没有热加载），非法值在启动时就被拒绝。
 
 pub(crate) mod keys;
@@ -56,8 +55,6 @@ pub struct Config {
     /// Optional proxy URL supplied to trusted TypeScript scripts and pi-durable hosts.
     #[serde(default, deserialize_with = "deserialize_proxy")]
     pub proxy: Option<String>,
-    /// 固定脚本操作绑定。
-    pub operations: Operations,
     /// mDNS 发布设置；整个 `[mdns]` 段可缺省，缺省等于默认（启用、地址自动选择）。
     #[serde(default)]
     pub mdns: MdnsConfig,
@@ -815,34 +812,6 @@ fn mdns_enabled_by_default() -> bool {
     true
 }
 
-/// pi-argonauts 主界面允许执行的固定操作集合：只有“启动”与“停止”两个，目标只能来自配置。
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Operations {
-    /// “启动”操作。
-    pub start: OperationBinding,
-    /// “停止”操作。
-    pub stop: OperationBinding,
-    /// App 专用绑定。省略表示两个宿主共用顶层绑定。
-    #[serde(default)]
-    pub app: Option<AppOperationBindings>,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct AppOperationBindings {
-    pub start: OperationBinding,
-    pub stop: OperationBinding,
-}
-
-/// 一个固定操作的服务端绑定：批处理文件与其执行工作目录。
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct OperationBinding {
-    pub script: PathBuf,
-    pub working_directory: PathBuf,
-}
-
 impl Config {
     /// 从 TOML 配置文件读取配置。
     pub fn load(path: &Path) -> anyhow::Result<Config> {
@@ -1028,14 +997,6 @@ mod tests {
     /// 旧配置（没有任何 `[mdns]` 段）必须仍能解析，且缺段等于默认启用、地址自动选择。
     const LEGACY_CONFIG: &str = r#"
 core.server.listen_addr = "0.0.0.0:8787"
-
-[operations.start]
-script = 'C:\start.bat'
-working_directory = 'C:\work'
-
-[operations.stop]
-script = 'C:\stop.bat'
-working_directory = 'C:\work'
 
 "#;
 

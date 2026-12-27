@@ -30,7 +30,6 @@
 mod common;
 
 use std::net::SocketAddr;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -148,11 +147,7 @@ impl CountdownServer {
     async fn start_with(countdown_seconds: u32, double: Arc<RecordingPowerOff>) -> Self {
         let clock = Arc::new(ManualClock::new());
         let storage = common::TempDir::new("countdown persistence");
-        let config = common::config_with_countdown(
-            Path::new("unused.bat"),
-            storage.path(),
-            countdown_seconds,
-        );
+        let config = common::config_with_countdown(storage.path(), countdown_seconds);
         let sessions = Arc::new(SessionsState::with_policy_and_clock(
             SessionPolicy::default(),
             clock.clone(),

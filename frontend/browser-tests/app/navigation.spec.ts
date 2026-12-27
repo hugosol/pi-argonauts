@@ -4,56 +4,47 @@ import { startServer, type E2EServer } from '../support/support'
 import { swipe } from '../support/ui'
 
 const menuLabel = /^(展开|收起)导航$/
-const workTabs = ['task', 'dock', 'scheduler', 'console']
+const workTabs = ['task', 'dock', 'scheduler', 'console', 'service']
 const configTabs = ['agent', 'suite', 'bot', 'trigger', 'config']
 const allTabs = [...workTabs, ...configTabs]
 
-// S1/P2 + owned P4: keyboard events exercise native focus/activation. Keeping
-// server inline alongside tabs, returning to agent unconditionally, or losing
-// focus on return must fail, even though a click handler might otherwise work.
-test('P2/P4: keyboard opens a same-page server view and returns to each originating tab', async ({ page, context }) => {
+test('keyboard navigation keeps focus and selection together across Service and the other tabs', async ({ page, context }) => {
   server = await startServer({ safeShutdown: true })
   await page.goto(server.baseURL)
-  await expect(page.getByRole('button', { name: 'chief bot', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: menuLabel })).toHaveCount(0)
-  await page.keyboard.press('Tab')
-  await expect(page.getByRole('button', { name: 'chief bot', exact: true })).toBeFocused()
-  await page.keyboard.press('Tab')
-  await expect(page.getByRole('button', { name: 'server', exact: true })).toBeFocused()
-  // Traverse the visible native controls rather than assuming an old tab count.
+  const originalURL = page.url()
   const navigation = page.getByRole('tablist', { name: 'Pi-Argonauts 主界面分区' })
   const selectedTab = navigation.getByRole('tab', { selected: true })
-  const scheduler = navigation.getByRole('tab', { name: 'scheduler', exact: true })
-  const controls = await page.locator('button').count()
-  for (let i = 0; i < controls && !await scheduler.evaluate(node => node === document.activeElement); i++) await page.keyboard.press('Tab')
-  await expect(scheduler).toBeFocused()
+  const chief = page.getByRole('button', { name: 'chief bot', exact: true })
+  await expect(chief).toBeVisible()
+  await expect(page.getByRole('button', { name: menuLabel })).toHaveCount(0)
+  await page.keyboard.press('Tab')
+  await expect(chief).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(selectedTab).toBeFocused()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
   await page.keyboard.press('Space')
   await expect(selectedTab).toHaveText('scheduler')
   await page.keyboard.press('Home')
-  const originalURL = page.url()
-  for (const [index, label] of allTabs.entries()) {
-    if (index > 0) await page.keyboard.press('ArrowRight')
+  for (const label of allTabs) {
     await expect(selectedTab).toHaveText(label)
-    for (let i = 0; i <= index; i++) await page.keyboard.press('Shift+Tab')
-    await expect(page.getByRole('button', { name: 'server', exact: true })).toBeFocused()
-    await page.keyboard.press(index % 2 === 0 ? 'Enter' : 'Space')
-    await expect(page.getByRole('region', { name: 'Server', exact: true })).toBeVisible()
-    await expect(page.getByRole('tablist')).toHaveCount(0)
-    await expect(page.getByRole('tabpanel')).toHaveCount(0)
-    await expect(page.getByTestId('server-back')).toHaveAccessibleName('返回')
-    await expect(page.getByTestId('server-button')).toHaveCount(0)
-    await expect(page.getByTestId('server-back')).toBeFocused()
-    expect(page.url()).toBe(originalURL)
-    expect(context.pages()).toHaveLength(1)
-    await page.keyboard.press('Tab')
-    await expect(page.getByTestId('start-button')).toBeFocused()
-    await page.keyboard.press('Shift+Tab')
-    await page.keyboard.press('Enter')
-    await expect(navigation.getByRole('tab', { name: label, exact: true })).toBeFocused()
-    await expect(selectedTab).toHaveText(label)
-    await expect(page.getByRole('region', { name: 'Server', exact: true })).toHaveCount(0)
+    await expect(selectedTab).toBeFocused()
+    if (label === 'service') {
+      await expect(page.getByRole('tabpanel', { name: 'service', exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: '新增服务', exact: true })).toBeEnabled()
+      expect(page.url()).toBe(originalURL)
+      expect(context.pages()).toHaveLength(1)
+    }
+    await page.keyboard.press('ArrowRight')
   }
-  await page.getByRole('button', { name: 'server', exact: true }).click()
+  await expect(selectedTab).toHaveText('task')
+  await page.getByTestId('tab-service').press('Enter')
+  await expect(selectedTab).toHaveText('service')
+  await page.getByTestId('shutdown-button').click()
+  await expect(page.getByTestId('shutdown-confirm')).toBeVisible()
+  await page.getByTestId('shutdown-back').click()
+  await expect(page.getByTestId('shutdown-confirm')).toBeHidden()
+  await expect(page.getByTestId('panel-service')).toBeVisible()
   await page.reload()
   await expect(selectedTab).toHaveText('task')
 })
@@ -134,7 +125,7 @@ test.describe('mobile navigation interruption', () => {
     })
   }
 
-  test('touch swipes restore each group’s selection and Server hides the menu', async ({ page }) => {
+  test('touch swipes restore each group’s selection including Service', async ({ page }) => {
     server = await startServer({ safeShutdown: true })
     await page.goto(server.baseURL)
     const navigation = page.getByRole('navigation', { name: '主导航' })
@@ -150,16 +141,17 @@ test.describe('mobile navigation interruption', () => {
     await expect(selected).toHaveText('suite')
     await swipe(navigation, { x: 165 })
     await expect(selected).toHaveText('dock')
-    await page.getByRole('button', { name: 'server', exact: true }).tap()
-    await expect(page.getByRole('region', { name: 'Server', exact: true })).toBeVisible()
-    await expect(navigation).toBeHidden()
-    await expect(page.getByRole('button', { name: menuLabel })).toHaveCount(0)
-    await page.getByTestId('server-back').tap()
-    await expect(toggle).toBeVisible()
-    await expect(selected).toBeFocused()
-    await expect(selected).toHaveText('dock')
+    const service = navigation.getByRole('tab', { name: 'service', exact: true })
+    await expect(service).toBeInViewport({ ratio: 1 })
+    await service.tap()
+    await expect(page.getByTestId('panel-service')).toBeVisible()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(selected).toHaveText('service')
     await swipe(navigation, { x: -165 })
     await expect(selected).toHaveText('suite')
+    await swipe(navigation, { x: 165 })
+    await expect(selected).toHaveText('service')
+    await expect(page.getByRole('button', { name: '新增服务', exact: true })).toBeInViewport()
     await expect(page).toHaveURL(new URL(server.baseURL).href)
   })
 
@@ -226,7 +218,7 @@ test('the full product name fits beside the header controls on desktop and mobil
   for (const width of [1280, 431, 390, 360, 320]) {
     await page.setViewportSize({ width, height: 800 })
     await expect(brand).toBeInViewport({ ratio: 1 })
-    await expect(page.getByTestId('server-button')).toBeInViewport({ ratio: 1 })
+    await expect(page.getByRole('button', { name: 'chief bot', exact: true })).toBeInViewport({ ratio: 1 })
   }
 })
 

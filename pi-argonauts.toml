@@ -1,8 +1,4 @@
 # pi-argonauts 主界面运行配置。
-#
-# 脚本目标与工作目录只来自这份服务端配置，不作为 HTTP 请求参数：
-# 客户端只能请求执行“启动”这个固定操作，无法替换命令、脚本路径或工作目录。
-
 # 共享默认值由本机配置逐项覆盖。首次启动按 setup.toml 生成本机文件，填写方法见 setup.md。
 local_file = "config.toml"
 static_directory = "${core.roots.project}/backend/static"
@@ -32,20 +28,6 @@ minimum_version = "26.15.1"
 [toolchain.bun]
 version = "1.5.0"
 
-[operations.start]
-# 启动批处理；执行工作目录为它所在的目录，脚本内的相对路径按原方式解析。
-script = '${core.operations.streaming}/start-all.bat'
-working_directory = '${core.operations.streaming}'
-
-[operations.stop]
-# 关闭批处理；同样以它所在的目录为执行工作目录。
-script = '${core.operations.streaming}/shutdown-all.bat'
-working_directory = '${core.operations.streaming}'
-
-# 上面的启动／停止脚本只控制 streaming，TUI 和 App 可以共用。
-# 仅当 core.agent_host.active 为 app 且有专用脚本时，改用以下成对配置
-# [operations.app.start] 和 [operations.app.stop]（各有 script / working_directory）。
-# server 页反馈脚本调用，不检测宿主就绪或退出。
 
 # 关机倒计时（可选，缺省 10 秒）：手动关机与完成后关机监听共用同一个时长。
 # 合法整数范围 1..=4294967295；零、负数、小数、超过上界或拼错的字段名会让启动明确失败。

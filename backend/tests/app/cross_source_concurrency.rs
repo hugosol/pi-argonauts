@@ -5,7 +5,7 @@ mod common;
 use common::{HerdrFixture, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
 use pi_argonauts::{PowerOff, PowerOffFailure, clock::ManualClock, sessions::SessionsState};
 use serde_json::{Value, json};
-use std::{fs, path::Path, sync::{Arc, atomic::{AtomicUsize, Ordering}}, time::Duration};
+use std::{fs, sync::{Arc, atomic::{AtomicUsize, Ordering}}, time::Duration};
 
 #[derive(Default)]
 struct RecordingPowerOff(AtomicUsize);
@@ -78,7 +78,7 @@ async fn cross_source_write_failures_preserve_keep_alive_monitoring_and_countdow
     for (harness, id) in [("pi", "pi-357dc800-2546-4095-baaa-000000000011"), ("omp", "omp-357dc800-2546-4095-baaa-000000000012")] {
         let root = TempDir::new("cross-source-intent");
         let fixture = HerdrFixture::new("cross-source-herdr");
-        let mut config = common::config(Path::new("unused.bat"), root.path());
+        let mut config = common::config(root.path());
         config.agent_host = crate::common::tui(fixture.executable());
         config.tasks.storage_file = root.path().join("tasks.json");
         config.shutdown.countdown_seconds = pi_argonauts::CountdownSeconds::new(3600).unwrap();
