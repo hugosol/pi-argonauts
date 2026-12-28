@@ -3,6 +3,7 @@ import { NierButton } from '../app/NierButton'
 import {
   checkSuite, harnessLabels, readSuite, suiteRequest, SuiteRequestError, type Suite, type SuiteList,
 } from '../controllers/suiteController'
+import { EditableBricks } from './Bricks'
 import { byHost, SuiteCapabilities, type Capability } from './SuiteCapabilities'
 import { createEditor, editPackage, hasChanges, packageChanges, type Editor } from './suiteDraft'
 import { SuiteGuide } from './SuiteDialog'
@@ -84,6 +85,10 @@ export function SuitesPanel({ active }: { active: boolean }) {
     readSuite(selected.id).then(source => {
       if (!current) return
       const saved = editPackage(source, false)
+      if (saved.fields && !!saved.fields.bricks.length !== !!(source.composition || source.brickError)) {
+        setFeedback({ kind: 'error', message: 'Suite 组合结果无效，请重新读取。' })
+        return
+      }
       setSnapshot(saved)
       if (!saved.fields) setFeedback({ kind: 'error', message: 'suite.json 已损坏，请刷新页面后修复。' })
     }, error => {
@@ -121,7 +126,7 @@ export function SuitesPanel({ active }: { active: boolean }) {
     void run(async () => {
       const source = await readSuite(id)
       showDetail()
-      setDraft(editPackage(source, true))
+      setDraft(editPackage(source, !source.brickError && !source.composition))
     })
   }
 
@@ -217,6 +222,11 @@ export function SuitesPanel({ active }: { active: boolean }) {
                 </>}
               </header>
               {feedbackNode}
+              {editor.source?.brickError && <p className="suites-alert" role="alert">已保存的 Suite 无法组合。{editor.source.brickError}</p>}
+              {!identity && fields && <section className="suite-bricks" aria-label="Brick 引用">
+                <h3>Brick 引用</h3>
+                {draft ? <EditableBricks key={editor.id} editor={draft} onChange={setDraft} suites={data} /> : fields.bricks.length ? <ol>{fields.bricks.map((id, index) => <li key={index}><code>{id}</code></li>)}</ol> : <span>未引用 Brick</span>}
+              </section>}
               {!identity && fields?.harness === 'pi' && <label className="suite-mode">
                 <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
                   <path d="m7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18" />

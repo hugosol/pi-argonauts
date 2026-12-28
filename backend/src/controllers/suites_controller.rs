@@ -13,6 +13,10 @@ pub(crate) async fn list(State(state): State<AppState>) -> Response {
     response(suites::listing(&state, CatalogAction::List))
 }
 
+pub(crate) async fn bricks(State(state): State<AppState>) -> Response {
+    response(state.suites.brick_catalog())
+}
+
 pub(crate) async fn get(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     response(state.suites.editor(id))
 }

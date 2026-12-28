@@ -32,6 +32,16 @@ impl Suite {
         [(Source::Skill, self.skills()), (Source::Extension, self.extensions())].into_iter().chain(prompts)
     }
 
+    fn entries<'a>(&'a self, source: Source, entries: &'a [String], base: &'a Path) -> impl Iterator<Item = (&'a str, &'a Path)> {
+        entries.iter().enumerate().map(move |(index, entry)| {
+            let directory = match source {
+                Source::Skill => self.origins.skills.get(index).map_or(base, |&i| self.origins.directories[i].as_path()),
+                _ => base,
+            };
+            (entry.as_str(), directory)
+        })
+    }
+
     fn assembly_error(&self, error: anyhow::Error) -> TaskError {
         TaskError::InvalidSuite(format!("Suite「{}」资源装配失败：{error:#}", self.id()))
     }
@@ -43,8 +53,8 @@ impl Suites {
         suite.require_harness(harness)?;
         let base = self.directory.join(suite.id());
         for (source, entries) in suite.sources() {
-            for entry in entries {
-                source.resolve(entry, roots, &base, None).map_err(|error| suite.assembly_error(error))?;
+            for (entry, directory) in suite.entries(source, entries, &base) {
+                source.resolve(entry, roots, directory, None).map_err(|error| suite.assembly_error(error))?;
             }
         }
         for document in suite.documents() {
@@ -105,8 +115,8 @@ impl Suites {
             };
             let start = args.len();
             args.reserve(2 * entries.len());
-            for entry in entries {
-                let Some(path) = source.resolve(entry, roots, &base, Some(cwd))
+            for (entry, directory) in suite.entries(source, entries, &base) {
+                let Some(path) = source.resolve(entry, roots, directory, Some(cwd))
                     .with_context(|| format!("{flag} {entry}"))? else { continue; };
                 let path = path.to_string_lossy();
                 if matches!(source, Source::Extension) && args[start..].chunks_exact(2).any(|pair| pair[1] == path) {

@@ -1,8 +1,7 @@
 {
   "name": "Windows 桌面自动化",
   "harness": "omp",
-  "skills": [
-    "${features.suite.repositories.ok_use}/.build/skills/ok-use"
-  ],
+  "bricks": ["ok-use"],
+  "skills": [],
   "extensions": []
 }

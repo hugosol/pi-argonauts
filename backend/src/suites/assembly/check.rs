@@ -15,8 +15,8 @@ impl Suite {
                 Source::Prompt => "prompts",
             };
             let file_only = matches!(source, Source::Extension) && self.harness() == Harness::Pi;
-            for entry in entries {
-                match source.resolve(entry, roots, &base, None) {
+            for (entry, directory) in self.entries(source, entries, &base) {
+                match source.resolve(entry, roots, directory, None) {
                     Ok(None) => continue,
                     Err(error) => warnings.push(format!("{label}「{entry}」：{error}")),
                     Ok(Some(_)) if !check => continue,

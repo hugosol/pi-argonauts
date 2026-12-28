@@ -829,6 +829,71 @@ async fn cwd_skills_use_the_selected_resume_directory_even_when_the_header_diffe
     }
 }
 
+#[tokio::test]
+async fn brick_paths_follow_the_declaring_directory_and_resume_reads_current_definitions() {
+    for harness in ["pi", "omp"] {
+        let root = TempDir::new("brick launch and resume");
+        let herdr = HerdrFixture::new("brick host");
+        configure(root.path(), &herdr);
+        catalog(root.path(), harness, "current", true);
+        let a = root.path().join("bricks").join("first");
+        let b = root.path().join("bricks").join("second");
+        for dir in [&a, &b] {
+            fs::create_dir_all(dir.join("skills")).unwrap();
+            fs::write(dir.join("brick.json"), r#"{"name":"Library","harnesses":["pi","omp"],"skills":["./skills"]}"#).unwrap();
+        }
+        fs::write(a.join("mcp.json"), r#"{"mcpServers":{"search":{"command":"obsolete","args":["--old"]},"first":{"command":"./bin/tool"}}}"#).unwrap();
+        let write_second = |command: &str| fs::write(b.join("mcp.json"), json!({"mcpServers":{
+            "search":{"command":command,"cwd":"./skills"},"own":{"command":"shadowed"}
+        }}).to_string()).unwrap();
+        write_second("./bin/initial");
+        let mut definition = json!({"name":"Project","harness":harness,"bricks":["first","second"],"skills":["./skills"]});
+        if harness == "pi" { definition["codemode"] = json!("on"); }
+        let package = common::write_suite(&root.path().join("suites"), "project", definition);
+        fs::create_dir(package.join("skills")).unwrap();
+        fs::write(package.join("mcp.json"), r#"{"mcpServers":{"own":{"command":"./bin/project","args":["./literal"]}}}"#).unwrap();
+        let session = "brick-native-001";
+        native(root.path(), &herdr, harness, session);
+        let panel = Panel::start(root.path(), &herdr);
+        let docks = post(&panel, "/api/docks", json!({"id":"work","path":root.path()})).await;
+        let mut preset = task(harness, "Work");
+        preset["suite"] = json!("project");
+        let saved = post(&panel, "/api/tasks", preset).await;
+        let observe = |start: &Value, skill: &str, command: &str| {
+            let args = start["args"].as_array().unwrap();
+            let skills = args.windows(2).filter(|p| p[0] == "--skill").map(|p| PathBuf::from(p[1].as_str().unwrap())).collect::<Vec<_>>();
+            assert_eq!(skills, [a.join("skills"), b.join(skill), package.join("skills")]);
+            let config = args.windows(2).find_map(|p| {
+                let path = PathBuf::from(p[1].as_str()?);
+                if p[0] == "--pi-suite-config" { Some(path) }
+                else if p[0] == "--extension" && path.ends_with("mcp") { Some(path.join(".mcp.json")) }
+                else { None }
+            }).unwrap();
+            let raw = fs::read(&config).unwrap();
+            let doc: Value = serde_json::from_slice(&raw).unwrap();
+            assert_eq!(doc["mcpServers"], json!({
+                "first":{"command":a.join("bin").join("tool")},
+                "search":{"command":b.join("bin").join(command),"cwd":b.join("skills")},
+                "own":{"command":package.join("bin").join("project"),"args":["./literal"]}
+            }));
+            (config, raw)
+        };
+        launch_agent(&panel, docks["docks"][0]["id"].as_str().unwrap(), saved["tasks"][0]["id"].as_str().unwrap()).await;
+        history(&panel, 1).await;
+        let (old, bytes) = observe(herdr.calls().iter().find(|c| c["kind"] == "agent_start").unwrap(), "skills", "initial");
+        let agent = herdr.agent_registration(session);
+        unregister(&panel, &agent).await;
+        fs::create_dir(b.join("next")).unwrap();
+        fs::write(b.join("brick.json"), r#"{"name":"New","harnesses":["pi","omp"],"skills":["./next"]}"#).unwrap();
+        write_second("./bin/new");
+        let offset = herdr.calls().len();
+        let restored = post(&panel, "/api/agents/resume", agent.selection(session, harness)).await;
+        assert_eq!(restored["outcome"], "restored");
+        observe(herdr.calls()[offset..].iter().find(|c| c["kind"] == "agent_start").unwrap(), "next", "new");
+        assert_eq!(fs::read(old).unwrap(), bytes);
+    }
+}
+
 // Resume must reject a broken native document but leave extension discovery to the harness.
 #[tokio::test]
 async fn resume_rejects_unavailable_declared_suite_resources_before_starting() {

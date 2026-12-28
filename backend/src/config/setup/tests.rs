@@ -168,6 +168,20 @@ fn shipped_suites_resolve_from_their_own_declarations_and_share_local_choices() 
                 fs::copy(source.join(file), directory.join(id).join(file)).unwrap();
             }
         }
+        let definition: serde_json::Value = serde_json::from_slice(&fs::read(source.join("suite.json")).unwrap()).unwrap();
+        if let Some(bricks) = definition["bricks"].as_array() {
+            for brick in bricks {
+                let relative = PathBuf::from("bricks").join(brick.as_str().unwrap());
+                let origin = shipped.parent().unwrap().join(&relative);
+                let destination = single.0.join(&relative);
+                fs::create_dir_all(&destination).unwrap();
+                for file in ["brick.json", "mcp.json"] {
+                    if origin.join(file).is_file() {
+                        fs::copy(origin.join(file), destination.join(file)).unwrap();
+                    }
+                }
+            }
+        }
         let roots = Roots::load_with_suites(&single.0.join("filled.toml"), &directory).unwrap();
         let suites = Suites::new(directory, single.0.join("generated"));
         let list = suites.list().unwrap();

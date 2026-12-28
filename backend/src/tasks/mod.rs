@@ -452,7 +452,7 @@ impl Tasks {
 
     pub(crate) fn resolve_environment_suite(&self, suite: Option<&str>, harness: Harness) -> Result<Option<crate::suites::Suite>, TaskError> {
         if suite.is_none() { return Ok(None); }
-        self.files.with(std::slice::from_ref(&self.suites.directory), |access| {
+        self.files.with(&self.suites.resource_paths(), |access| {
             self.suites.resolve_selection(access, suite, harness)
         }).map_err(TaskError::Unreadable)?
     }

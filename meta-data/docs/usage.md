@@ -497,6 +497,17 @@ Suite 页面统一展示全局只读的 **Task 固定扩展**，各 Suite 的扩
 
 在 **suite** 创建或打开一个 Suite。ID 和宿主保存后不能更改。显示名称可以修改，也可以重名，页面单独标出宿主。重命名只改 `name`，不要移动原目录。分享前见[复制一个 Suite 到另一台机器](../../docs/usage.md#复制一个-suite-到另一台机器)。
 
+### Brick 定义
+
+在 Suite 根目录旁的 `bricks/<id>/` 维护 Brick，默认位置为 `meta-data/bricks/<id>/`。目录名是稳定 ID，遵守 Suite ID 的命名规则。参见 [ok-use 的组件声明](../bricks/ok-use/brick.json)和 [MCP 声明](../bricks/ok-use/mcp.json)。
+
+- `brick.json` 中填写显示名称 `name` 和适用宿主数组 `harnesses`，至少选择 `pi`、`omp` 之一。可用 `description` 说明用途，`source` 记录上游地址。来源仅作文本展示，不参与安装。Brick 不可嵌套。
+- 可选 `skills` 沿用 Suite 的路径数组。跨宿主使用时，建议填写单技能目录，或把技能放在集合目录的直接子目录中。Pi 和 OMP 的[目录发现规则](#按宿主选择技能源路径)不同。
+- 可选 `mcp.json` 沿用 `mcpServers` 映射。高级字段不会自动转换，例如 `timeout` 在 Pi 中为秒，在 OMP 中为毫秒。请参考 [MCP 字段对照表](../../docs/research/brick-mcp.md#创建-brick-时的-mcp-字段对照表)验证目标宿主。
+- 技能、路径式命令和工作目录的普通相对路径以声明它们的 Brick 或 Suite 目录为基准。依赖仍由每个使用方在自己的 `setup.toml` 中声明。
+
+在 `suite.json` 中加入 `"bricks": ["ok-use"]` 即可整体引用该组件。省略等同空数组。保留原有自有资源，按[组合顺序](../../docs/usage.md#用-brick-组合-suite)合并。
+
 ### Suite 包格式
 
 `pi-argonauts.toml` 的 `[suites]` 只有两个路径。普通相对路径以服务 TOML 所在目录为基准。默认值如下：
@@ -651,8 +662,9 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 
 | 请求 | 内容 |
 | --- | --- |
-| `GET /api/suites` | 返回 `{suites,errors,fixedExtensions}`。`suites` 与 Task 选项格式相同。`errors` 逐包提供 `{id,message}`。只读固定扩展包含 `id`、`label`、`harness`、`kind`、`entrypoint` 和 `roles`。 |
-| `GET /api/suites/{id}` | 返回 `{id,files}`。`files` 以实际存在的 `suite.json` 和原生配置文件名为键，每项含 UTF-8 原文 `text` 和内容摘要 `hash`，包括格式损坏的 JSON。 |
+| `GET /api/bricks` | 返回 `{bricks,errors}`。每项包含组件定义、`id`、`mcpServers` 和引用它的 Suite ID 数组 `suites`。 |
+| `GET /api/suites` | 返回 `{suites,errors,fixedExtensions}`，另有可选的 `nativeNames`。技能路径和服务名称来自组合结果。`suites` 与 Task 选项格式相同。`errors` 逐包提供 `{id,message}`。只读固定扩展包含 `id`、`label`、`harness`、`kind`、`entrypoint` 和 `roles`。 |
+| `GET /api/suites/{id}` | 返回 `id` 和 `files`。引用 Brick 时另有带来源的 `composition`（`skills` 和 `mcpServers`），组合失败则提供 `brickError` 供修复。`files` 以实际存在的 `suite.json` 和原生配置文件名为键，每项含 UTF-8 原文 `text` 和内容摘要 `hash`，包括格式损坏的 JSON。 |
 | `GET /api/suites/{id}/setup` | 只读，返回 `{files}`。`files` 仅以包内的 `setup.toml` 和 `setup.md` 为键，值为 UTF-8 原文字符串。缺失的文件省略，空文件保留为 `""`。 |
 | `POST /api/suites`、`PUT /api/suites/{id}` | 创建或更新。请求体为 `{id,files}`，只传改动的文件。创建须含 `suite.json`，更新的 ID 必须与路径一致。浏览器请求的 `Origin` 必须与服务主机和端口匹配。 |
 | `GET /api/suites/{id}/removal` | 预览删除影响。`removed` 为包内定义，`retained` 为包外引用，每项含 `name`、`id`、`path` 和从 0 开始的 `index`。`unreadable` 列出无法读取的来源。`revision` 用于确认。 |

@@ -86,7 +86,7 @@ bun run build:native-workflow -- --outfile D:/Tools/pi-babel/native/durable-work
 
 ## 管理 Suite 和 Task
 
-将可信的 Suite 放在 `meta-data/suites/<id>/`。创建 Suite 不会生成声明。作者可手建 `setup.toml`，按 `features` 依赖声明程序和关联配置，在 `setup.md` 说明安装和填写方法。重启后只补缺，不覆盖已填值。工具需要单独安装。
+将可信的 Suite 放在 `meta-data/suites/<id>/`。如果 Suite 引用了 Brick，还要把对应的定义放在 `meta-data/bricks/<Brick ID>/`。在 **Suite** 页切换到 **Brick**，可查看全部组件和使用它们的 Suite。创建 Suite 不会生成声明。作者可手建 `setup.toml`，按 `features` 依赖声明程序和关联配置，在 `setup.md` 说明安装和填写方法。重启后只补缺，不覆盖已填值。工具需要单独安装。
 
 例如，下列 Suite 额外需要 Git，并使用一个 Python 解释器：
 

@@ -3,6 +3,8 @@
 - 状态：accepted
 - 部分取代：[ADR 0013](0013-rename-node-template-to-bot.md) 后续导航调整中 Bot 归入配置组的决定。Bot 保留独立入口和从 Scheduler 关联访问的能力。
 
+> [ADR 0041](0041-brick-as-reusable-suite-capability.md) 取代下文不增加中间能力对象的决定。Brick 清单从 Suite 页面切换进入，不改变主导航。
+
 ## 决策
 
 桌面与移动端共用三个有序分组：Task、Dock、Agent、Suite；Scheduler、Console、Bot、Trigger；Service、Config。分组用于导航，不引入新的领域对象或可见组名。

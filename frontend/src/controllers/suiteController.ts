@@ -1,5 +1,6 @@
 export type SuiteDefinition = {
   name: string
+  bricks?: string[]
   skills: string[]
   extensions: string[]
 } & (
@@ -12,6 +13,18 @@ export const harnessLabels = { omp: 'OMP', pi: 'Pi' } as const
 export function suiteOption(suite: Suite) {
   return `${suite.name} · ${harnessLabels[suite.harness]} · ${suite.id}`
 }
+
+export type Brick = {
+  id: string
+  name: string
+  description?: string
+  source?: string
+  harnesses: Suite['harness'][]
+  skills: string[]
+  mcpServers: Record<string, Record<string, unknown>>
+  suites: string[]
+}
+export type BrickList = { bricks: Brick[]; errors: SuiteList['errors'] }
 
 export type SuiteFixedExtension = {
   id: string
@@ -31,7 +44,15 @@ export type SuiteList = {
 export const nativeFiles = ['mcp.json', 'lsp.json', 'dap.json'] as const
 export type SuiteFile = 'suite.json' | typeof nativeFiles[number]
 type Package<Hash> = { id: string; files: Partial<Record<SuiteFile, { text: string; hash: Hash }>> }
-export type SuitePackage = Package<string> & { files: { 'suite.json': { text: string; hash: string } } }
+type Composition = {
+  skills: { path: string; brickId?: string }[]
+  mcpServers: Record<string, { config: Record<string, unknown>; brickId?: string }>
+}
+export type SuitePackage = Package<string> & {
+  files: { 'suite.json': { text: string; hash: string } }
+  composition?: Composition
+  brickError?: string
+}
 export type SuiteChanges = Package<string | null>
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -39,12 +60,38 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every(item => typeof item === 'string')
 
+function isBrick(value: unknown): value is Brick {
+  return isObject(value) && typeof value.id === 'string' && /^[a-zA-Z0-9_-]+$/.test(value.id)
+    && typeof value.name === 'string' && !!value.name.trim()
+    && (value.description === undefined || typeof value.description === 'string')
+    && (value.source === undefined || typeof value.source === 'string')
+    && Array.isArray(value.harnesses) && value.harnesses.length > 0
+    && value.harnesses.every(host => host === 'pi' || host === 'omp')
+    && isStringArray(value.skills) && isStringArray(value.suites)
+    && isObject(value.mcpServers) && Object.values(value.mcpServers).every(isObject)
+}
+
+function isErrors(value: unknown): value is SuiteList['errors'] {
+  return Array.isArray(value) && value.every(error => isObject(error) && typeof error.id === 'string' && typeof error.message === 'string')
+}
+
+export async function readBricks(): Promise<BrickList> {
+  const response = await fetch('/api/bricks')
+  if (!response.ok) throw new Error('无法读取 Brick 清单。')
+  const result: unknown = await response.json()
+  if (!isObject(result) || !Array.isArray(result.bricks) || !result.bricks.every(isBrick) || !isErrors(result.errors)) {
+    throw new Error('Brick 清单格式无效。')
+  }
+  return { bricks: result.bricks, errors: result.errors }
+}
+
 function isDefinition(value: Record<string, unknown>, withId = false): value is Record<string, unknown> & SuiteDefinition {
   const { name, harness, skills, extensions, prompts, codemode } = value
   if (typeof name !== 'string' || !name.trim() || !isStringArray(skills) || !isStringArray(extensions)) return false
+  if (value.bricks !== undefined && !isStringArray(value.bricks)) return false
   if (harness !== 'omp' && harness !== 'pi') return false
   if (harness === 'pi' && (!isStringArray(prompts) || (codemode !== 'on' && codemode !== 'only'))) return false
-  return Object.keys(value).every(key => key === 'name' || key === 'harness' || key === 'skills' || key === 'extensions'
+  return Object.keys(value).every(key => key === 'name' || key === 'harness' || key === 'skills' || key === 'extensions' || key === 'bricks'
     || (withId && key === 'id') || (harness === 'pi' && (key === 'prompts' || key === 'codemode')))
 }
 
@@ -112,7 +159,7 @@ export async function suiteRequest(...args: [] | ['GET'] | ['DELETE', string, { 
   const result = await request(method, id === undefined ? '' : `/${encodeURIComponent(id)}`, changes)
   const { suites, errors, fixedExtensions, nativeNames } = result
   if (!Array.isArray(suites) || !suites.every(isSuite)
-    || !Array.isArray(errors) || !errors.every(error => isObject(error) && typeof error.id === 'string' && typeof error.message === 'string')
+    || !isErrors(errors)
     || !Array.isArray(fixedExtensions) || !fixedExtensions.every(isFixedExtension)
     || (nativeNames !== undefined && !isNativeNames(nativeNames))
     || Object.keys(result).some(key => !['suites', 'errors', 'fixedExtensions', 'nativeNames'].includes(key))) {
@@ -133,10 +180,23 @@ function isPackageFiles(value: unknown): value is SuitePackage['files'] {
     typeof file.hash === 'string' && file.hash.length > 0 && Object.keys(file).length === 2)
 }
 
+function isComposition(value: unknown): value is Composition {
+  function hasOrigin(item: unknown): item is Record<string, unknown> {
+    return isObject(item) && (item.brickId === undefined || (typeof item.brickId === 'string' && !!item.brickId.trim()))
+  }
+  return isObject(value) && Array.isArray(value.skills)
+    && value.skills.every(skill => hasOrigin(skill) && typeof skill.path === 'string')
+    && isObject(value.mcpServers) && Object.values(value.mcpServers).every(server => hasOrigin(server) && isObject(server.config))
+}
+
 export async function readSuite(id: string): Promise<SuitePackage> {
-  const { id: returnedId, files } = await request('GET', `/${encodeURIComponent(id)}`)
+  const { id: returnedId, files, composition, brickError } = await request('GET', `/${encodeURIComponent(id)}`)
   if (returnedId !== id || !isPackageFiles(files)) throw new Error('Suite 文件响应无效，请重新读取。')
-  return { id, files }
+  if (composition !== undefined && !isComposition(composition)) throw new Error('Suite 组合结果无效，请重新读取。')
+  if (brickError !== undefined && (typeof brickError !== 'string' || !brickError.trim() || composition !== undefined)) {
+    throw new Error('Suite 组合结果无效，请重新读取。')
+  }
+  return { id, files, composition, brickError }
 }
 
 export type SuiteSetup = Partial<Record<'setup.toml' | 'setup.md', string>>

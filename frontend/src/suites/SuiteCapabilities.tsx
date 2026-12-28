@@ -32,7 +32,8 @@ function nativeConfig(kind: Native, raw: string): Record<string, unknown> | null
   return null
 }
 
-type Summary = { items: string[]; count: string; changed: boolean; invalid?: boolean }
+type SampleItem = string | { path: string; brickId?: string }
+type Summary = { items: SampleItem[]; count: string; changed: boolean; invalid?: boolean }
 
 // In the 1000 × 600 chart, the orbit occupies (250, 60) through (750, 460).
 // The elbow is also the inner end of the caption rule, independent of sample length.
@@ -48,6 +49,18 @@ const positions = {
 function describe(kind: Capability, editor: Editor): Summary {
   const fields = editor.fields!
   const unit = capabilities[kind][1]
+  if (editor.source?.brickError && (kind === 'skills' || kind === 'mcp')) {
+    return { items: [], count: '组合失败', changed: false, invalid: true }
+  }
+  const composition = editor.source?.composition
+  if (kind === 'mcp' && composition) {
+    const items = Object.entries(composition.mcpServers).map(([path, { brickId }]) => ({ path, brickId }))
+    return { items, count: items.length ? `${items.length} ${unit}` : '未配置', changed: editor.edits['mcp.json'] !== undefined }
+  }
+  if (kind === 'skills' && composition) {
+    const items = composition.skills
+    return { items, count: items.length ? `${items.length} ${unit}` : '未配置', changed: fields.skills !== editor.original?.skills }
+  }
   if (kind === 'mcp' || kind === 'lsp' || kind === 'dap') {
     const file = `${kind}.json` as const
     const changed = editor.edits[file] !== undefined
@@ -69,14 +82,19 @@ export function shortPath(path: string) {
   return last.match(/^\$\{.*\.([^.}]+)\}$/)?.[1] ?? last
 }
 
-function Sample({ kind, items, changed }: { kind: Capability; items: string[]; changed: boolean }) {
+function Origin({ id }: { id?: string }) {
+  return <span className="suite-origin" data-brick={id}>{id ? `Brick · ${id}` : 'Suite 自有'}</span>
+}
+
+function Sample({ kind, items, changed }: { kind: Capability; items: SampleItem[]; changed: boolean }) {
   const paths = kind === 'skills' || kind === 'extensions' || kind === 'prompts'
   const visible = Math.min(items.length, 5)
   const remaining = items.length - visible
   const names = []
   for (let i = 0; i < visible; i++) {
     const item = items[i]
-    names.push(<code key={i} title={item}>{paths ? shortPath(item) : item}</code>)
+    const label = typeof item === 'string' ? item : item.path
+    names.push(<code key={i} title={label}>{typeof item !== 'string' && <Origin id={item.brickId} />}{paths ? shortPath(label) : label}</code>)
   }
   return <>
     {visible > 0 && <span className="suite-sample">{names}</span>}
@@ -113,13 +131,47 @@ function NativeDetail({ kind, text }: { kind: Native; text: string }) {
   </>
 }
 
+function ComposedMcp({ editor, onChange, editing }: EditProps & { editing: boolean }) {
+  const [raw, setRaw] = useState(false)
+  const file = editor.source!.files['mcp.json']
+  const entries = Object.entries(editor.source!.composition!.mcpServers)
+  return <>
+    {!editing && file && <div className="work-actions suite-source-actions">
+      <code>Suite 自有 · mcp.json</code>
+      <NierButton onClick={() => setRaw(!raw)}>{raw ? '查看明细' : '查看原文'}</NierButton>
+      <CopyText text={file.text} />
+    </div>}
+    {!editing && raw && file ? <pre>{file.text}</pre> : entries.map(([name, { config, brickId }]) =>
+      editing && !brickId ? null : <details key={name} className="suite-entry" open>
+        <summary>{name}<Origin id={brickId} /></summary><pre>{JSON.stringify(config, null, 2)}</pre>
+      </details>)}
+    {!editing && !entries.length && !raw && <p>未声明 MCP 服务。</p>}
+    {editing && <><h3>Suite 自有</h3><FileEditor name="mcp.json" editor={editor} onChange={onChange} /></>}
+  </>
+}
+
 function Detail({ kind, editor, onChange, editing }: EditProps & { kind: Capability; editing: boolean }) {
   const fields = editor.fields!
+  if (editor.source?.brickError && (kind === 'skills' || kind === 'mcp')) {
+    if (!editing) return <p>无法组合资源。请编辑 Suite，修复 Brick 引用。</p>
+    return <><h3>Suite 自有</h3>{kind === 'skills' ? <ResourceEditor kind={kind} editor={editor} onChange={onChange} /> :
+      <FileEditor name="mcp.json" editor={editor} onChange={onChange} />}</>
+  }
   if (kind === 'mcp' || kind === 'lsp' || kind === 'dap') {
     const name = `${kind}.json` as const
+    if (kind === 'mcp' && editor.source?.composition) return <ComposedMcp key={String(editing)} editor={editor} onChange={onChange} editing={editing} />
     if (editing) return <FileEditor name={name} editor={editor} onChange={onChange} />
     const file = editor.source?.files[name]
     return file ? <NativeDetail kind={kind} text={file.text} /> : <p>未配置 {name}。</p>
+  }
+  if (kind === 'skills' && editor.source?.composition) {
+    const { skills } = editor.source.composition
+    return <>
+      <p>技能来源由宿主发现，不代表已加载的技能。{fields.harness === 'pi' ? 'Pi 递归查找。' : 'OMP 只检查指定目录和直接子目录。'}</p>
+      {skills.length ? <ul className="suite-paths">{skills.map(({ path, brickId }, index) => editing && !brickId ? null :
+        <li key={index}><Origin id={brickId} /><code>{path}</code><CopyText text={path} /></li>)}</ul> : !editing && <p>未配置</p>}
+      {editing && <><h3>Suite 自有</h3><ResourceEditor kind={kind} editor={editor} onChange={onChange} /></>}
+    </>
   }
   if (editing) return <ResourceEditor kind={kind} editor={editor} onChange={onChange} />
   return <>

@@ -384,6 +384,7 @@ pub fn try_prepared_app(
         // Dock 登记列表：同一条路径读取与登记，取消登记是另一条明确命令。
         // 请求只携带服务器上的目录路径；执行目标仍只来自服务端配置。
         .route("/api/docks", get(controllers::docks_controller::list_docks).post(controllers::docks_controller::register_dock).put(controllers::docks_controller::rebind_dock).delete(controllers::docks_controller::unregister_dock))
+        .route("/api/bricks", get(controllers::suites_controller::bricks))
         .route("/api/suites", get(controllers::suites_controller::list).post(controllers::suites_controller::create))
         .route("/api/suites/{id}/setup", get(controllers::suites_controller::setup))
         .route("/api/suites/{id}/removal", get(controllers::suites_controller::removal))

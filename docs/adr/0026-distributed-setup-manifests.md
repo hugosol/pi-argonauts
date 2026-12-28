@@ -250,7 +250,7 @@ type = "directory"
 contains = [".venv/Scripts/python.exe", ".build/skills/ok-use/SKILL.md"]
 ```
 
-[原生 MCP](../../meta-data/suites/ok-use-pi/mcp.json) 需要仓库内解释器，[技能来源](../../meta-data/suites/ok-use-pi/suite.json) 需要生成后的技能。只克隆仓库或全局安装同名工具不满足这两个条件。如何生成技能、为何不要套用会修改其他客户端的安装流程，可由作者写进包内 `setup.md`；没有文档时也能定位具体缺口，但不承诺 Agent 能推断出未公开的构建步骤。
+[原生 MCP](../../meta-data/bricks/ok-use/mcp.json) 需要仓库内解释器，[技能来源](../../meta-data/bricks/ok-use/brick.json) 需要生成后的技能。只克隆仓库或全局安装同名工具不满足这两个条件。如何生成技能、为何不要套用会修改其他客户端的安装流程，可由作者写进包内 `setup.md`；没有文档时也能定位具体缺口，但不承诺 Agent 能推断出未公开的构建步骤。
 
 ### 6.4 其他声明的归类
 

@@ -44,10 +44,28 @@ test('standalone Windows install and in-place upgrade', async t => {
     assert.match(system, /^listen_addr = '127\.0\.0\.1:18787'/m);
     assert.deepEqual(readdirSync(join(dir, 'lib')).sort(), ['agent-host-sdk.d.mts', 'agent-host-sdk.mjs', 'pi-durable.mjs']);
 
+    const { tasks } = JSON.parse(read('meta-data/tasks.json'));
+    for (const harness of ['pi', 'omp']) {
+        const id = `ok-use-${harness}`;
+        assert.equal(tasks.find(task => task.id === id)?.suite, id);
+        const suite = JSON.parse(read(`meta-data/suites/${id}/suite.json`));
+        assert.equal(suite.harness, harness);
+        assert.deepEqual(suite.bricks, ['ok-use'], id);
+        assert.deepEqual(suite.skills, []);
+        assert.ok(!installation.includes(`meta-data/suites/${id}/mcp.json`));
+        if (harness === 'pi') assert.equal(suite.codemode, 'on');
+    }
+    const brick = JSON.parse(read('meta-data/bricks/ok-use/brick.json'));
+    assert.deepEqual(brick.harnesses, ['pi', 'omp']);
+    assert.deepEqual(brick.skills, ['${features.suite.repositories.ok_use}/.build/skills/ok-use']);
+    assert.deepEqual(JSON.parse(read('meta-data/bricks/ok-use/mcp.json')).mcpServers, {
+        'ok-use': { command: '${environment.features.ok-use.python}', args: ['-m', 'ok_use'] },
+    });
+
     const defaults = join(temp, 'defaults.tar');
     execFileSync('git', ['archive', '--format=tar', '-o', defaults, 'HEAD', '--', 'setup.toml', 'setup.md',
         'meta-data/tasks.json', 'meta-data/task-options.toml', 'meta-data/triggers.json', 'meta-data/bots',
-        'meta-data/workflow-maps', 'meta-data/suites', 'meta-data/scripts', 'meta-data/docs'], { cwd: root });
+        'meta-data/workflow-maps', 'meta-data/suites', 'meta-data/bricks', 'meta-data/scripts', 'meta-data/docs'], { cwd: root });
     execFileSync(tar, ['-xf', defaults], { cwd: expected });
     assert.deepEqual(files(join(dir, 'meta-data')), files(join(expected, 'meta-data')));
     for (const file of files(expected)) {

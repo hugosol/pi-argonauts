@@ -26,7 +26,7 @@ out.write_text(skill.render(sys.executable, current_version()), encoding='utf-8'
 '@ | .\.venv\Scripts\python.exe -
 ```
 
-`mcp.json` 默认用 `.venv/Scripts/python.exe -m ok_use` 启动服务。`suite.json` 加载刚生成的技能。技能里写有解释器绝对路径和版本，移动仓库或升级后要重新生成。Pi 和 OMP 可以共用同一份目录。
+本 Suite 引用 `meta-data/bricks/ok-use/` 中的共享声明。`brick.json` 指向刚生成的技能，`mcp.json` 默认用 `.venv/Scripts/python.exe -m ok_use` 启动服务。技能里写有解释器绝对路径和版本，移动仓库或升级后要重新生成。Pi 和 OMP 可以共用同一份目录。
 
 ## 检查依赖
 

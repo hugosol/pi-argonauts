@@ -1,0 +1,42 @@
+.suite-bricks, .suite-bricks ol { display: flex; align-items: center; gap: 8px 18px; flex-wrap: wrap; }
+.suite-bricks { margin-bottom: 14px; padding: 10px 16px; border-left: 3px solid var(--suite-tone); background: var(--nier-surface); font-size: 14px; }
+.suite-bricks h3 { font-size: 15px; }
+.suite-bricks ol { margin: 0; padding: 0; list-style-position: inside; }
+.suite-bricks .brick-order { width: 100%; gap: 6px 16px; }
+.brick-order li { background: var(--nier-raised); padding-left: 8px; }
+.brick-order code { margin-right: 8px; }
+.brick-problem { color: var(--nier-negative); }
+.brick-order .nier-button { padding-inline: 8px; }
+.brick-picker { display: flex; gap: 8px 14px; align-items: start; flex-wrap: wrap; width: 100%; }
+.brick-picker input { max-width: 22rem; flex: 1 1 14rem; }
+.brick-picker > div { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; flex: 2 1 16rem; max-height: 9rem; min-height: 44px; overflow: auto; padding: 4px; }
+.brick-picker .nier-button { white-space: normal; overflow-wrap: anywhere; }
+.suite-bricks li::marker { color: var(--nier-muted); }
+.suite-origin { font: 12px/1.5 sans-serif; color: var(--nier-muted); }
+.suite-origin[data-brick] { color: var(--suite-tone); background: var(--nier-control); border-inline-start: 2px solid currentColor; padding-inline: 5px; }
+.suite-sample .suite-origin { margin-right: 6px; }
+.suite-entry .suite-origin { margin-left: 10px; }
+.suite-body h3 { font-size: 15px; margin-block: 16px 8px; }
+.suite-paths .suite-origin { flex: none; max-width: 46%; }
+.suite-paths .suite-origin + code { margin-right: auto; }
+.brick-catalog {
+  display: grid; grid-template-columns: minmax(220px, 30%) minmax(0, 1fr);
+  align-items: start; gap: 22px; margin-top: 20px;
+}
+.brick-options { max-height: max(260px, calc(var(--suite-height) - 135px)); overflow: auto; padding: 4px; }
+.brick-options .work-option { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; }
+.brick-options .work-option + .work-option { margin-top: 10px; }
+.brick-options code { grid-column: 1 / -1; }
+.brick-detail { background: var(--nier-surface); padding: clamp(14px, 3vw, 26px); border-top: 2px solid var(--suite-tone); line-height: 1.6; }
+.brick-detail dl { display: grid; grid-template-columns: minmax(5em, auto) minmax(0, 1fr); gap: 8px 20px; }
+.brick-detail dt, .brick-detail p { color: var(--nier-muted); font-size: 14px; }
+.brick-detail dd { margin: 0; white-space: pre-wrap; }
+.brick-detail h3 { padding-top: 14px; margin-block: 16px 8px; border-top: 1px solid var(--nier-line); }
+.brick-detail code { display: block; white-space: pre-wrap; }
+.brick-detail pre { background: var(--nier-raised); padding: 12px; white-space: pre-wrap; margin: 0; }
+@media (max-width: 760px) {
+  .brick-catalog { display: block; }
+  .brick-options { max-height: 32dvh; margin-bottom: 14px; }
+  .brick-detail dl { display: block; }
+  .brick-detail dt { margin-top: 8px; }
+}

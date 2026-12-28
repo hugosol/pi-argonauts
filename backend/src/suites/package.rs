@@ -5,6 +5,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 mod removal;
+mod brick;
 
 use super::{BrokenSuite, Definition, Native, Suite, SuiteError, SuiteErrorKind, Suites};
 use crate::{files::{FileAccess, PublishMode}, docks::browse::is_link_like};
@@ -105,6 +106,7 @@ impl Package {
         let suite = Suite {
             id: id.to_owned(),
             definition: definition(raw)?,
+            origins: Default::default(),
             native: Native {
                 mcp: native(Part::Mcp, Native::MCP_GROUP, self.0.get(&Part::Mcp))?,
                 lsp: native(Part::Lsp, Native::LSP_GROUP, self.0.get(&Part::Lsp))?,
@@ -120,6 +122,10 @@ impl Package {
 pub(crate) struct Editor {
     id: String,
     files: BTreeMap<Part, Source>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    composition: Option<brick::Composition>,
+    #[serde(rename = "brickError", skip_serializing_if = "Option::is_none")]
+    brick_error: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -171,11 +177,11 @@ impl Suites {
     }
 
     pub(super) fn load(&self, access: &FileAccess, id: &str) -> Result<Suite, SuiteError> {
-        self.source(access, id)?.parse(id)
+        self.source(access, id)?.parse(id)?.compose(access, &self.directory)
     }
 
     pub(super) fn catalog(directory: &std::path::PathBuf) -> Result<(Vec<Suite>, Vec<BrokenSuite>), SuiteError> {
-        crate::files::FileStore.with(std::slice::from_ref(directory), |access| {
+        crate::files::FileStore.with(&[directory.clone(), directory.with_file_name("bricks")], |access| {
             access.check_directory_path(directory).map_err(SuiteError::storage)?;
             let mut entries = match access.read_dir(directory) {
                 Ok(entries) => entries,
@@ -193,7 +199,7 @@ impl Suites {
                     if is_link_like(&meta) { return Err(SuiteError::invalid("Suite 目录不能是链接。")); }
                     let package = Package::read(access, &dir)?;
                     valid_id(&id)?;
-                    package.parse(&id)
+                    package.parse(&id)?.compose(access, directory)
                 });
                 match result {
                     Ok(suite) => suites.push(suite),
@@ -220,10 +226,18 @@ impl Suites {
     }
 
     pub(crate) fn editor(&self, id: String) -> Result<Editor, SuiteError> {
-        let package = self.files.with(std::slice::from_ref(&self.directory), |access| self.source(access, &id))
-            .map_err(SuiteError::storage)??;
+        let (package, result) = self.files.with(&self.resource_paths(), |access| {
+            let package = self.source(access, &id)?;
+            let composition = package.parse(&id).ok().filter(|suite| !suite.definition.bricks().is_empty())
+                .map(|suite| suite.compose(access, &self.directory).map(Suite::composition)).transpose();
+            Ok::<_, SuiteError>((package, composition))
+        }).map_err(SuiteError::storage)??;
         let files = package.0.into_iter().map(|(part, text)| (part, Source { hash: hash(&text), text })).collect();
-        Ok(Editor { id, files })
+        let (composition, brick_error) = match result {
+            Ok(value) => (value, None),
+            Err(error) => (None, Some(error.message)),
+        };
+        Ok(Editor { id, files, composition, brick_error })
     }
 
     pub(crate) fn save(&self, target: Option<&str>, edit: Edit) -> Result<(), SuiteError> {
@@ -231,7 +245,7 @@ impl Suites {
         valid_id(&id)?;
         if target.is_some_and(|value| value != id) { return Err(SuiteError::invalid("编辑不能更改 Suite ID。")); }
         let dir = self.directory.join(&id);
-        self.files.with(std::slice::from_ref(&self.directory), |access| {
+        self.files.with(&self.resource_paths(), |access| {
             let mut package = if target.is_some() {
                 self.source(access, &id)?
             } else {
@@ -254,7 +268,7 @@ impl Suites {
                 }
                 changes.push((part, change.hash));
             }
-            let suite = package.parse(&id)?;
+            let suite = package.parse(&id)?.compose(access, &self.directory)?;
             if previous.is_some_and(|harness| harness != suite.harness()) {
                 return Err(SuiteError::invalid("编辑不能更改 Suite 宿主。"));
             }
@@ -296,7 +310,7 @@ impl Suites {
     }
 
     pub(crate) fn check(&self, id: &str, roots: &crate::paths::Roots) -> Result<Vec<String>, SuiteError> {
-        let suite = self.files.with(std::slice::from_ref(&self.directory), |access| self.load(access, id)).map_err(SuiteError::storage)?;
+        let suite = self.files.with(&self.resource_paths(), |access| self.load(access, id)).map_err(SuiteError::storage)?;
         match suite {
             Ok(suite) => Ok(suite.warnings(&self.directory, roots, super::Inspection::Standalone)),
             Err(error) if matches!(error.kind, SuiteErrorKind::Invalid) => Ok(vec![error.message]),

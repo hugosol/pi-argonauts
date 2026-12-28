@@ -1,9 +1,8 @@
 {
   "name": "Windows 桌面自动化",
   "harness": "pi",
-  "skills": [
-    "${features.suite.repositories.ok_use}/.build/skills/ok-use"
-  ],
+  "bricks": ["ok-use"],
+  "skills": [],
   "extensions": [],
   "prompts": [],
   "codemode": "on"

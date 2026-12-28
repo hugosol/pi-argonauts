@@ -5,6 +5,7 @@ import {
 type Fields = {
   name: string
   harness: Suite['harness']
+  bricks: string[]
   skills: string
   extensions: string
   prompts: string
@@ -20,7 +21,7 @@ export type Editor = {
 
 function fieldsOf(suite: SuiteDefinition): Fields {
   return {
-    name: suite.name, harness: suite.harness,
+    name: suite.name, harness: suite.harness, bricks: suite.bricks ?? [],
     skills: suite.skills.join('\n'), extensions: suite.extensions.join('\n'),
     prompts: suite.harness === 'pi' ? suite.prompts.join('\n') : '',
     codemode: suite.harness === 'pi' ? suite.codemode : 'on',
@@ -29,7 +30,7 @@ function fieldsOf(suite: SuiteDefinition): Fields {
 
 export function createEditor(harness: Suite['harness']): Editor {
   return { id: '', source: null, original: null, edits: {},
-    fields: { harness, name: '', skills: '', extensions: '', prompts: '', codemode: 'on' } }
+    fields: { harness, name: '', bricks: [], skills: '', extensions: '', prompts: '', codemode: 'on' } }
 }
 
 export function editPackage(source: SuitePackage, repair: boolean): Editor {
@@ -54,6 +55,7 @@ export function updateFile(editor: Editor, name: SuiteFile, text: string): Edito
 
 function fieldsChanged({ fields, original }: Editor) {
   return fields !== null && fields !== original && (!original || fields.name !== original.name ||
+    fields.bricks.length !== original.bricks.length || fields.bricks.some((id, index) => id !== original.bricks[index]) ||
     fields.skills !== original.skills || fields.extensions !== original.extensions ||
     fields.prompts !== original.prompts || fields.codemode !== original.codemode)
 }
@@ -73,7 +75,7 @@ function serialize(fields: Fields, original: Fields | null) {
     return text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
   }
   const definition = {
-    name, harness, skills: paths('skills'), extensions: paths('extensions'),
+    name, harness, ...(fields.bricks.length && { bricks: fields.bricks }), skills: paths('skills'), extensions: paths('extensions'),
     ...(harness === 'pi' && { prompts: paths('prompts'), codemode }),
   }
   return JSON.stringify(definition, null, 2) + '\n'

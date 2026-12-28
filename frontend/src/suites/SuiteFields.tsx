@@ -54,7 +54,7 @@ export function ResourceEditor({ editor, onChange, kind }: EditProps & { kind: k
   const fields = editor.fields!
   return <>
     <p id="suite-path-note">每行一个路径。相对路径基于当前 Suite 目录，也可使用本机配置变量。
-      {kind === 'skills' && <>可填目录或 SKILL.md；Pi 递归查找，OMP 只检查当前目录和直接子目录。留空不加载 skill。
+      {kind === 'skills' && <>可填目录或 SKILL.md；Pi 递归查找，OMP 只检查当前目录和直接子目录。留空不添加自有技能来源。
         仅技能来源可用 <code>{'${cwd}'}</code> 表示本次发起或恢复的工作目录，入口不存在时跳过。</>}
       {kind === 'extensions' && <>{harnessLabels[fields.harness]} extension 填写源入口文件{fields.harness === 'omp' && '或原生 extension 目录'}。</>}
     </p>

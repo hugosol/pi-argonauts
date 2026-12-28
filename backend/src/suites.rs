@@ -26,11 +26,13 @@ pub enum Definition {
     Omp {
         name: String,
         #[serde(default)] skills: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")] bricks: Vec<String>,
         #[serde(default)] extensions: Vec<String>,
     },
     Pi {
         name: String,
         #[serde(default)] skills: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")] bricks: Vec<String>,
         #[serde(default)] extensions: Vec<String>,
         #[serde(default)] prompts: Vec<String>,
         codemode: Codemode,
@@ -51,6 +53,16 @@ pub struct Suite {
     pub definition: Definition,
     #[serde(skip)]
     native: Native,
+    #[serde(skip)]
+    origins: Origins,
+}
+
+// Only the prefix supplied by Bricks needs provenance. Suite-owned entries are implicit.
+#[derive(Debug, Default, Clone)]
+struct Origins {
+    directories: Vec<PathBuf>,
+    skills: Vec<usize>,
+    mcp: BTreeMap<String, usize>,
 }
 
 pub struct Suites {
@@ -85,6 +97,9 @@ impl SuiteError {
 }
 
 impl Definition {
+    fn bricks(&self) -> &[String] {
+        match self { Self::Omp { bricks, .. } | Self::Pi { bricks, .. } => bricks }
+    }
     fn harness(&self) -> Harness {
         match self { Self::Omp { .. } => Harness::Omp, Self::Pi { .. } => Harness::Pi }
     }
@@ -137,6 +152,10 @@ fn validate_entries(name: &str, entries: &[String]) -> Result<(), SuiteError> {
 impl Suites {
     pub fn new(directory: PathBuf, generated_directory: PathBuf) -> Self {
         Self { directory, generated_directory, files: FileStore::default() }
+    }
+
+    pub(crate) fn resource_paths(&self) -> [PathBuf; 2] {
+        [self.directory.clone(), self.directory.with_file_name("bricks")]
     }
 
     pub(crate) fn resolve_selection(&self, access: &FileAccess, id: Option<&str>, harness: Harness) -> Result<Option<Suite>, TaskError> {

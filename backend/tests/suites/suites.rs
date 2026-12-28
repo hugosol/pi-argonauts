@@ -28,6 +28,96 @@ fn definition(id: &str, value: Value, hash: &Value) -> Value {
     json!({"id":id, "files":{"suite.json":{"text":value.to_string(), "hash":hash}}})
 }
 
+fn write_brick(root: &TempDir, id: &str, definition: Value, servers: Value) {
+    let dir = root.path().join("bricks").join(id);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("brick.json"), definition.to_string()).unwrap();
+    if !servers.is_null() {
+        fs::write(dir.join("mcp.json"), json!({"mcpServers": servers}).to_string()).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn brick_catalog_includes_unused_and_damaged_entries_and_reports_actual_references() {
+    let root = TempDir::new("brick catalog");
+    let config = config(&root);
+    write_brick(&root, "free", json!({"name":"Unused","harnesses":["pi"],"source":"local notes","description":"Not selected"}), Value::Null);
+    write_brick(&root, "tool", json!({"name":"Tool","harnesses":["omp"]}), json!({"search":{"command":"shared"}}));
+    write_brick(&root, "broken", json!({"name":"Broken","harnesses":["omp"],"bricks":["tool"]}), Value::Null);
+    for id in ["user", "copy"] {
+        let refs = if id == "user" { vec!["tool"] } else { vec![] };
+        let dir = write_suite(&config.suites.directory, id, json!({"harness":"omp","name":"Tools","bricks":refs}));
+        fs::write(dir.join("mcp.json"), r#"{"mcpServers":{"search":{"command":"own"}}}"#).unwrap();
+    }
+    let server = TestServer::start(&config).await;
+    let list = get(&server, "/api/bricks").await;
+    assert_eq!(list["bricks"], json!([
+        {"id":"free","name":"Unused","harnesses":["pi"],"source":"local notes","description":"Not selected","skills":[],"mcpServers":{},"suites":[]},
+        {"id":"tool","name":"Tool","harnesses":["omp"],"skills":[],"mcpServers":{"search":{"command":"shared"}},"suites":["user"]}
+    ]));
+    assert_eq!(list["errors"][0]["id"], "broken");
+    assert!(list["errors"][0]["message"].as_str().unwrap().contains("brick.json"));
+}
+
+#[tokio::test]
+async fn brick_resources_are_composed_but_not_copied_into_the_editable_suite() {
+    let root = TempDir::new("shared brick");
+    let config = config(&root);
+    write_brick(&root, "ok-use", json!({"name":"Desktop", "harnesses":["pi","omp"],"skills":["./desktop"]}),
+        json!({"ok-use":{"command":"python","args":["-m","ok_use"]}}));
+    let raw = json!({"name":"Tools", "harness":"omp", "bricks":["ok-use"]});
+    write_suite(&config.suites.directory, "work", raw.clone());
+    let server = TestServer::start(&config).await;
+    let editor = get(&server, "/api/suites/work").await;
+    assert_eq!(editor["composition"], json!({
+        "skills":[{"path":"./desktop","brickId":"ok-use"}],
+        "mcpServers":{"ok-use":{"config":{"command":"python","args":["-m","ok_use"]},"brickId":"ok-use"}}
+    }), "{editor}");
+    assert_eq!(serde_json::from_str::<Value>(editor["files"]["suite.json"]["text"].as_str().unwrap()).unwrap(), raw);
+    assert!(editor["files"].get("mcp.json").is_none());
+    let list = get(&server, "/api/suites").await;
+    assert_eq!(list["suites"][0]["skills"], json!(["./desktop"]));
+    assert_eq!(list["nativeNames"]["work"]["mcp"], json!(["ok-use"]));
+    assert!(!list.to_string().contains("python"));
+}
+
+#[tokio::test]
+async fn broken_brick_references_block_selection_but_keep_the_suite_repairable() {
+    let root = TempDir::new("brick repair");
+    let config = config(&root);
+    let raw = json!({"name":"Work","harness":"omp","bricks":["tools"]});
+    write_suite(&config.suites.directory, "work", raw.clone());
+    write_suite(&config.suites.directory, "safe", json!({"name":"Safe","harness":"omp"}));
+    let server = TestServer::start(&config).await;
+    let dir = root.path().join("bricks/tools");
+    for issue in ["missing", "brick.json", "mcp.json", "pi only"] {
+        match issue {
+            "missing" => (),
+            "pi only" => write_brick(&root, "tools", json!({"name":"Tools","harnesses":["pi"]}),json!({})),
+            file => {
+                write_brick(&root, "tools", json!({"name":"Tools","harnesses":["omp"]}),json!({}));
+                fs::write(dir.join(file), "{").unwrap();
+            }
+        }
+        let list = get(&server, "/api/suites").await;
+        assert_eq!(list["errors"][0]["id"], "work", "{issue}: {list}");
+        assert_eq!(list["suites"][0]["id"], "safe");
+        let options = get(&server, "/api/tasks").await;
+        assert_eq!(options["options"]["suites"], list["suites"]);
+        let editor = get(&server, "/api/suites/work").await;
+        let error = editor["brickError"].as_str().unwrap();
+        assert!(error.contains("work") && error.contains("tools"), "{error}");
+        assert!(editor.get("composition").is_none());
+        let change = definition("work", raw.clone(), &editor["files"]["suite.json"]["hash"]);
+        api(&server, "PUT", "/api/suites/work", Some(change), 400).await;
+    }
+    let editor = get(&server, "/api/suites/work").await;
+    let change = definition("work", json!({"name":"Work","harness":"omp"}), &editor["files"]["suite.json"]["hash"]);
+    let repaired = api(&server, "PUT", "/api/suites/work", Some(change), 200).await;
+    assert_eq!(repaired["errors"], json!([]));
+    assert_eq!(repaired["suites"][1]["id"], "work");
+}
+
 #[tokio::test]
 async fn malformed_packages_are_isolated_and_raw_text_can_be_repaired_without_migration() {
     let root = TempDir::new("isolated Suite packages");

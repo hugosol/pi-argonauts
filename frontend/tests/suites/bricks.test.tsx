@@ -1,0 +1,263 @@
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { SuitesPanel } from '../../src/suites/SuitesPanel'
+
+const empty = { suites: [], errors: [], fixedExtensions: [] }
+const desktop = {
+  id: 'desktop', name: '桌面', harnesses: ['pi', 'omp'], description: '操作窗口', source: 'https://example.org/project',
+  skills: ['./skills'], mcpServers: { click: { command: '${environment.example.python}', args: ['-m', 'click'] } }, suites: [],
+}
+const catalog = {
+  bricks: [desktop, { id: 'debug', name: '调试', harnesses: ['omp'], skills: [], mcpServers: {}, suites: ['dev-omp'] }],
+  errors: [{ id: 'broken', message: '无法解析 brick.json' }],
+}
+
+type Changes = { id: string; files: Record<string, { text: string; hash: string | null }> }
+
+function openPanel(routes: Record<string, () => unknown> = {}, save?: (body: Changes) => unknown) {
+  vi.stubGlobal('scrollTo', vi.fn())
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => queueMicrotask(() => callback(performance.now())))
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() })
+  const reads: Record<string, () => unknown> = { '/api/suites': () => empty, '/api/bricks': () => catalog, ...routes }
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (init?.method === 'PUT' && url === '/api/suites/dev' && save) return Response.json(save(JSON.parse(String(init.body))))
+    if ((!init?.method || init.method === 'GET') && reads[url]) return Response.json(reads[url]())
+    throw new Error(`Unexpected request: ${init?.method} ${url}`)
+  })
+  render(<SuitesPanel active />)
+}
+
+afterEach(() => {
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+  vi.unstubAllGlobals()
+})
+
+const button = (name: string) => screen.getByRole('button', { name })
+const region = (name: string) => within(screen.getByRole('region', { name }))
+
+const owned = { name: '开发', harness: 'omp', bricks: ['desktop', 'debug'], skills: ['./skills'], extensions: [] }
+const suite = { id: 'dev', ...owned, skills: ['./skills', './skills', './skills'] }
+const list = { ...empty, suites: [suite], nativeNames: { dev: { mcp: ['click'] } } }
+const files = { 'suite.json': { text: JSON.stringify(owned), hash: 'v1' } }
+const composition = {
+  skills: [{ path: './skills', brickId: 'desktop' }, { path: './skills', brickId: 'debug' }, { path: './skills' }],
+  mcpServers: { click: { config: { command: 'debug-click' }, brickId: 'debug' } },
+}
+const routes = { '/api/suites': () => list, '/api/suites/dev': () => ({ id: 'dev', files, composition }) }
+
+it('keeps every saved Skill source in order and edits only the Suite paths', async () => {
+  openPanel(routes)
+  fireEvent.change(await screen.findByRole('searchbox', { name: '搜索 Suite' }), { target: { value: './skills' } })
+  expect(button('开发 · dev · Skills')).toHaveTextContent('3')
+  fireEvent.click(button('开发 · dev'))
+  await screen.findByRole('button', { name: '编辑 Suite' })
+  expect(region('Brick 引用').getAllByRole('listitem').map(row => row.textContent)).toEqual(['desktop', 'debug'])
+  expect(button('Skills')).toHaveAccessibleDescription('3 个来源')
+  for (const source of ['Brick · desktop', 'Brick · debug', 'Suite 自有']) expect(button('Skills')).toHaveTextContent(source)
+  fireEvent.click(button('Skills'))
+  const entries = region('Skills').getAllByRole('listitem')
+  expect(entries).toHaveLength(3)
+  for (const [i, source] of ['Brick · desktop', 'Brick · debug', 'Suite 自有'].entries()) {
+    expect(entries[i]).toHaveTextContent(source)
+    expect(entries[i]).toHaveTextContent('./skills')
+  }
+  fireEvent.click(button('编辑 Suite'))
+  expect(region('Skills').getByRole('textbox')).toHaveValue('./skills')
+  expect(region('Skills').getByText('Brick · desktop')).toBeVisible()
+  expect(region('Skills').getByText('Brick · debug')).toBeVisible()
+})
+
+it('shows only the winning MCP declarations and keeps raw viewing, copying and editing tied to the Suite file', async () => {
+  const writeText = vi.fn()
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const text = '{"mcpServers":{"click":{"command":"suite-click"}}}\n'
+  openPanel({ ...routes, '/api/suites/dev': () => ({ id: 'dev', files: { ...files, 'mcp.json': { text, hash: 'v2' } },
+    composition: { ...composition, mcpServers: {
+      click: { config: { command: 'suite-click' } }, lookup: { config: { command: 'debug-lookup' }, brickId: 'debug' },
+    } } }) })
+  fireEvent.click(await screen.findByRole('button', { name: '开发 · dev' }))
+  const mcp = await screen.findByRole('button', { name: 'MCP' })
+  expect(mcp).toHaveAccessibleDescription('2 个服务')
+  expect(mcp).toHaveTextContent('Brick · debug')
+  expect(mcp).toHaveTextContent('Suite 自有')
+  fireEvent.click(mcp)
+  const detail = region('MCP')
+  expect(detail.getByText('click')).toHaveTextContent('Suite 自有')
+  expect(detail.getByText('lookup')).toHaveTextContent('Brick · debug')
+  expect(detail.getByText(/debug-lookup/)).toBeVisible()
+  expect(detail.queryByText(/debug-click/)).toBeNull()
+  fireEvent.click(button('查看原文'))
+  expect(detail.getByText(/suite-click/).textContent).toBe(text)
+  expect(detail.queryByText(/debug-lookup/)).toBeNull()
+  fireEvent.click(button('复制'))
+  expect(writeText).toHaveBeenCalledWith(text)
+  fireEvent.click(button('编辑 Suite'))
+  expect(await detail.findByRole('textbox', { name: 'mcp.json' })).toHaveValue(text)
+  expect(detail.getByText(/debug-lookup/)).toBeVisible()
+  expect(detail.getByText('Brick · debug')).toBeVisible()
+})
+
+it('offers only compatible new Bricks, saves ordered IDs and refreshes inherited MCP only after save', async () => {
+  const pi = { name: '窗口', harness: 'pi', codemode: 'only', prompts: [], skills: [], extensions: [], bricks: ['desktop'] }
+  const before = { id: 'dev', files: { 'suite.json': { hash: 'v1', text: JSON.stringify(pi) } },
+    composition: { skills: [{ path: './skills', brickId: 'desktop' }], mcpServers: { click: { config: { command: 'old' }, brickId: 'desktop' } } } }
+  const after = { ...pi, bricks: ['play', 'desktop'] }
+  const save = vi.fn((_body: Changes) => ({ ...empty, suites: [{ ...after, id: 'dev', skills: ['./skills'] }] }))
+  openPanel({
+    '/api/suites': () => ({ ...empty, suites: [{ ...pi, id: 'dev', skills: ['./skills'] }] }),
+    '/api/bricks': () => ({ ...catalog, bricks: [...catalog.bricks,
+      { ...desktop, name: '播放', id: 'play', harnesses: ['pi'] }, { ...desktop, name: '画图', id: 'draw' }] }),
+    '/api/suites/dev': () => !save.mock.calls.length ? before : { id: 'dev',
+      files: { 'suite.json': { hash: 'v2', text: JSON.stringify(after) } }, composition: { skills: before.composition.skills,
+        mcpServers: { click: { config: { command: 'new' }, brickId: 'desktop' }, extra: { config: {}, brickId: 'play' } } } },
+  }, save)
+  fireEvent.click(await screen.findByRole('button', { name: '窗口 · dev' }))
+  fireEvent.click(await screen.findByRole('button', { name: '编辑 Suite' }))
+  fireEvent.click(button('MCP'))
+  const refs = region('Brick 引用')
+  expect(await refs.findByRole('button', { name: '添加 Brick play' })).toBeVisible()
+  expect(refs.queryByRole('button', { name: '添加 Brick desktop' })).toBeNull()
+  expect(refs.queryByRole('button', { name: '添加 Brick debug' })).toBeNull()
+  expect(button('添加 Brick draw')).toBeVisible()
+  fireEvent.change(refs.getByRole('searchbox'), { target: { value: '播放' } })
+  expect(refs.queryByRole('button', { name: '添加 Brick draw' })).toBeNull()
+  fireEvent.click(button('添加 Brick play'))
+  fireEvent.click(button('上移 Brick play'))
+  expect(refs.getByRole('list')).toHaveTextContent(/play.*desktop/)
+  expect(refs.getByText(/保存后更新资源/)).toBeVisible()
+  expect(region('MCP').getByText(/"old"/)).toBeVisible()
+  expect(region('MCP').queryByText('Brick · play')).toBeNull()
+  expect(await screen.findByRole('textbox', { name: 'mcp.json' })).toHaveValue('')
+  fireEvent.click(button('保存 Suite'))
+  expect(await screen.findByText(/"new"/)).toBeVisible()
+  expect(region('MCP').getByText('Brick · play')).toBeVisible()
+  expect(region('MCP').queryByRole('button', { name: '查看原文' })).toBeNull()
+  expect(region('MCP').queryByRole('button', { name: '复制' })).toBeNull()
+  expect(save).toHaveBeenCalledWith({ id: 'dev', files: { 'suite.json': { text: expect.any(String), hash: 'v1' } } })
+  expect(JSON.parse(save.mock.calls[0][0].files['suite.json'].text)).toEqual(after)
+})
+
+it('repairs missing, damaged and incompatible references without claiming a partial composition', async () => {
+  const brickError = 'Suite dev 引用的 Brick missing 不存在。'
+  const bad = { ...owned, bricks: ['missing', 'broken', 'pi-only'] }
+  const save = vi.fn((_body: Changes) => ({ ...empty, suites: [{ ...suite, bricks: ['desktop'] }] }))
+  openPanel({
+    '/api/suites': () => ({ ...empty, errors: [{ id: 'dev', message: brickError }] }),
+    '/api/bricks': () => ({ ...catalog, bricks: [...catalog.bricks, { ...desktop, id: 'pi-only', harnesses: ['pi'] }] }),
+    '/api/suites/dev': () => !save.mock.calls.length ? { id: 'dev', brickError,
+      files: { 'suite.json': { hash: 'v0', text: JSON.stringify(bad) } } } : { id: 'dev',
+      files: { 'suite.json': { hash: 'v1', text: JSON.stringify({ ...owned, bricks: ['desktop'] }) } },
+      composition: { skills: [composition.skills[0], composition.skills[2]], mcpServers: {} } },
+  }, save)
+  fireEvent.click(await screen.findByText(/配置错误/))
+  fireEvent.click(button('修复 dev'))
+  const form = within(await screen.findByRole('form', { name: 'Suite 编辑' }))
+  expect(form.getByRole('alert')).toHaveTextContent(brickError)
+  expect(form.queryByRole('textbox', { name: 'suite.json' })).toBeNull()
+  expect(button('Skills')).toHaveAccessibleDescription('组合失败')
+  expect(button('MCP')).toHaveAccessibleDescription('组合失败')
+  const refs = region('Brick 引用')
+  await refs.findByRole('button', { name: '添加 Brick desktop' })
+  const items = refs.getAllByRole('listitem')
+  expect(items[0]).toHaveTextContent(/missing.*不存在/)
+  expect(items[1]).toHaveTextContent(/broken.*无法解析 brick.json/)
+  expect(items[2]).toHaveTextContent(/pi-only.*不适用于 OMP/)
+  for (const id of bad.bricks) fireEvent.click(button('移除 Brick ' + id))
+  fireEvent.click(button('添加 Brick desktop'))
+  fireEvent.click(button('保存 Suite'))
+  expect(await screen.findByRole('button', { name: '编辑 Suite' })).toBeVisible()
+  expect(JSON.parse(save.mock.calls[0][0].files['suite.json'].text)).toEqual({ ...owned, bricks: ['desktop'] })
+  expect(button('Skills')).toHaveAccessibleDescription('2 个来源')
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it.each([
+  {},
+  { composition: { ...composition, skills: [{ path: './skills', brickId: 7 }] } },
+  { composition: { ...composition, mcpServers: { click: { config: [] } } } },
+  { composition, brickError: 'missing' },
+])('does not present a missing or malformed composition as the saved Suite: %j', async response => {
+  openPanel({ ...routes, '/api/suites/dev': () => ({ id: 'dev', files, ...response }) })
+  fireEvent.click(await screen.findByRole('button', { name: '开发 · dev' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(/组合结果无效/)
+  expect(screen.queryByRole('button', { name: 'Skills' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '编辑 Suite' })).toBeNull()
+})
+
+it('treats reordering alone as a change and keeps the saved order after cancel and rename', async () => {
+  const save = vi.fn((_body: Changes) => ({ ...list, suites: [{ ...suite, name: '新名称' }] }))
+  const renamed = { ...owned, name: '新名称' }
+  vi.stubGlobal('confirm', () => true)
+  openPanel({ ...routes, '/api/suites/dev': () => save.mock.calls.length ? {
+    id: 'dev', files: { 'suite.json': { text: JSON.stringify(renamed), hash: 'v2' } }, composition,
+  } : routes['/api/suites/dev']() }, save)
+  fireEvent.click(await screen.findByRole('button', { name: '开发 · dev' }))
+  fireEvent.click(await screen.findByRole('button', { name: '编辑 Suite' }))
+  fireEvent.click(button('下移 Brick desktop'))
+  expect(button('保存 Suite')).toBeEnabled()
+  expect(region('Brick 引用').getByRole('list')).toHaveTextContent(/debug.*desktop/)
+  fireEvent.click(button('取消编辑'))
+  expect(region('Brick 引用').getByRole('list')).toHaveTextContent(/desktop.*debug/)
+  expect(save).not.toHaveBeenCalled()
+  fireEvent.click(button('编辑 Suite'))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Suite 名称' }), { target: { value: '新名称' } })
+  fireEvent.click(button('保存 Suite'))
+  expect(await screen.findByRole('heading', { name: '新名称' })).toBeVisible()
+  expect(save).toHaveBeenCalledWith({ id: 'dev', files: { 'suite.json': { hash: 'v1', text: expect.any(String) } } })
+  expect(JSON.parse(save.mock.calls[0][0].files['suite.json'].text)).toEqual(renamed)
+})
+
+it('deletes only the Suite MCP file and shows the newly exposed Brick service after rereading', async () => {
+  const save = vi.fn((_body: Changes) => list)
+  const raw = { text: '{"mcpServers":{"click":{"command":"override"}}}', hash: 'v4' }
+  openPanel({ ...routes, '/api/suites/dev': () => save.mock.calls.length ? routes['/api/suites/dev']() : {
+    id: 'dev', files: { ...files, 'mcp.json': raw },
+    composition: { ...composition, mcpServers: { click: { config: { command: 'override' } } } },
+  } }, save)
+  fireEvent.click(await screen.findByRole('button', { name: '开发 · dev · MCP' }))
+  fireEvent.click(await screen.findByRole('button', { name: '编辑 Suite' }))
+  fireEvent.click(button('删除 mcp.json'))
+  expect(region('MCP').queryByText('Brick · debug')).toBeNull()
+  fireEvent.click(button('保存 Suite'))
+  expect(await screen.findByText(/debug-click/)).toBeVisible()
+  expect(region('MCP').getByText('Brick · debug')).toBeVisible()
+  expect(save).toHaveBeenCalledWith({ id: 'dev', files: { 'mcp.json': { hash: 'v4', text: '' } } })
+})
+
+it('uses the current composition if the Brick was restored before opening repair', async () => {
+  openPanel({ ...routes, '/api/suites': () => ({ ...empty, errors: [{ id: 'dev', message: 'Brick desktop 不存在。' }] }) })
+  fireEvent.click(await screen.findByText(/配置错误/))
+  fireEvent.click(button('修复 dev'))
+  await screen.findByRole('form', { name: 'Suite 编辑' })
+  expect(button('Skills')).toHaveAccessibleDescription('3 个来源')
+  expect(button('MCP')).toHaveTextContent('Brick · debug')
+  expect(screen.queryByRole('region', { name: '原文修复' })).toBeNull()
+  expect(screen.queryByText(/不存在/)).toBeNull()
+})
+
+it('browses unreferenced and broken Bricks independently of the Suite list and shows only declared users', async () => {
+  openPanel()
+  await screen.findByRole('region', { name: 'Suite 列表' })
+  fireEvent.click(button('查看 Brick 清单'))
+  expect(await screen.findByText('broken')).toBeVisible()
+  expect(screen.getByText('无法解析 brick.json')).toBeVisible()
+  fireEvent.click(button('调试 · debug'))
+  expect(region('Brick 详情').getByText('dev-omp')).toBeVisible()
+  fireEvent.click(button('Pi'))
+  expect(screen.queryByRole('button', { name: '调试 · debug' })).toBeNull()
+  fireEvent.click(button('全部'))
+  fireEvent.change(screen.getByRole('searchbox', { name: '搜索 Brick' }), { target: { value: '窗口' } })
+  expect(screen.queryByRole('button', { name: '调试 · debug' })).toBeNull()
+  fireEvent.click(button('桌面 · desktop'))
+  const detail = region('Brick 详情')
+  for (const text of ['桌面', 'desktop', '操作窗口', 'https://example.org/project', 'Pi、OMP', './skills', '暂无 Suite 引用。']) {
+    expect(detail.getByText(text)).toBeVisible()
+  }
+  expect(detail.getByText(/environment.example.python/)).toHaveTextContent('"click"')
+  expect(detail.getByText(/Pi 会递归查找技能/)).toHaveTextContent('OMP 只检查指定目录和直接子目录。')
+  expect(detail.queryByRole('link')).toBeNull()
+  expect(detail.queryByRole('button')).toBeNull()
+  expect(detail.queryByRole('textbox')).toBeNull()
+  fireEvent.click(button('查看 Suite 列表'))
+  expect(button('创建 Suite')).toBeVisible()
+})
