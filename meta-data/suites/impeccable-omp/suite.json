@@ -1,9 +1,15 @@
 {
   "name": "Impeccable",
   "harness": "omp",
-  "skills": [
-    "${features.suite.repositories.impeccable}/.omp/skills/impeccable"
+  "bricks": [
+    "impeccable",
+    "codebase-memory-mcp",
+    "jdtls",
+    "pyright",
+    "rust-analyzer",
+    "typescript-language-server"
   ],
+  "skills": [],
   "extensions": [
     "${core.agent.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
   ]

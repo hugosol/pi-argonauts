@@ -10,6 +10,8 @@
 
 停止服务和其他写入进程，备份 `config.toml`、定义目录和运行数据目录。发布版按[升级并保留数据](GETTING-STARTED.md#升级并保留数据)更新，源码版按[从源码运行](../README.cn.md#从源码运行)重新构建。启动前核对 `core.roots.meta_data` 和 `core.roots.data`，避免从空目录加载定义或新建空库。
 
+将 `brick.json` 中旧的 `source` 改成 `sources` 数组。例如，ok-use 的来源写为 `"sources": [{"role": "upstream", "url": "https://github.com/ok-oldking/ok-use"}]`。没有链接时可省略 `sources`。旧字段会导致该 Brick 和引用它的 Suite 不可用。采用新版 Suite 时，一并复制它引用的 Brick，更新各 Suite 的 `setup.toml`，移除已迁往 Brick 的旧自有声明，避免重复加载或覆盖共享配置。
+
 Suite 和 Brick 中的普通相对路径现在从主配置文件所在目录解析，不再从各自的包目录解析。升级前核对路径，优先改用本机配置键或绝对路径。Brick 原生配置只能包含对应的资源映射，其他顶层选项应放在 Suite 中。见[Brick 定义](../meta-data/docs/usage.md#brick-定义)。
 
 服务只支持结构版本 8 的 `pi-argonauts.db`。缺库时新建空库，已有库损坏或版本不兼容时拒绝启动，不会覆盖原库。
@@ -346,7 +348,7 @@ Pi 的 **Codemode only** 开关位于能力区顶部。关闭时为 `on`，开�
 
 ### 用 Brick 组合 Suite
 
-在 **Suite** 列表切换到 **Brick**，可搜索全部组件、按宿主筛选并查看引用它的 Suite。清单也包含尚未被引用的组件。Brick 只能[通过文件维护](../meta-data/docs/usage.md#brick-定义)。
+在 **Suite** 列表切换到 **Brick**，可按名称、ID 或任一来源地址搜索，按宿主筛选并查看引用它的 Suite。详情按声明顺序展示「原始仓库」和「二次开发」链接。清单也包含尚未被引用的组件。Brick 只能[通过文件维护](../meta-data/docs/usage.md#brick-定义)。
 
 编辑 Suite 时，在 **Brick 引用** 中添加、移除或调整顺序。保存后，各资源区域显示组合结果和来源。只能编辑 Suite 自有的条目。先按引用顺序加入 Brick，再加入 Suite 自有资源。技能、扩展和提示模板按顺序追加，跨来源保留重复声明。启动时，解析后路径相同的扩展入口只传第一次。MCP、LSP、DAP 各自按 ID 组合，同名时后一项整体替换前一项，不逐字段合并。
 
@@ -366,7 +368,7 @@ Suite 导航入口的数字提示定义错误。进入页面查看原因和受�
 
 1. 从 [CodeLLDB v1.12.3 发布页](https://github.com/vadimcn/codelldb/releases/tag/v1.12.3) 下载完整 `codelldb-win32-x64.vsix`，不是 bootstrap 包。按 ZIP 解压，保留整个 `extension` 目录及其 LLDB、DLL 和脚本，不要只复制 exe。
 2. 在本机配置 `[features.suite.dap]` 中设置 `codelldb = 'E:/实际解压目录'`，使 `${features.suite.dap.codelldb}/extension/adapter/codelldb.exe` 指向真实程序。启动补缺只添加配置项，不安装工具。修改配置后重启服务。
-3. 打开 `code-implementation-omp`，核对包内的 [dap.json](../meta-data/suites/code-implementation-omp/dap.json)。其他 OMP Suite 合并 `adapters.codelldb` 时，也要在自己的 `setup.toml` 中[声明 `features.codelldb`](#随包配置声明)。保存并重启服务。用所选 Suite 发起新的 Agent。
+3. 打开 `code-implementation-omp`，核对引用的 [CodeLLDB 配置](../meta-data/bricks/codelldb/dap.json)。其他 OMP Suite 引用 `codelldb` Brick 时，也要在自己的 `setup.toml` 中[声明 `features.codelldb`](#随包配置声明)。保存并重启服务。用所选 Suite 发起新的 Agent。
 4. 用带调试符号的 Rust 构建产物，例如 `cargo build` 后的 `target/debug/app.exe`。明确让 OMP 使用 `adapter: "codelldb"`，以该 exe 为 `program`，在源码设置断点，再继续、单步和读取变量；不是以 `.rs` 文件充当可执行程序。
 
 [Suite 配置与装配检查](agents/testing.md#suite-配置与-task-api-格式)覆盖保存、修复和原生配置交付。它不启动 CodeLLDB，不能代替下面的原生调试验收。
@@ -381,7 +383,7 @@ Suite 导航入口的数字提示定义错误。进入页面查看原因和受�
 
 ### Scrapling MCP 安装与更新
 
-`scrapling-pi` 在 [mcp.json](../meta-data/suites/scrapling-pi/mcp.json) 声明 `scrapling` MCP，并加载 `pi-web-access` 扩展。扩展安装和随包 Task 的本机设置见 [Scrapling 配置说明](../meta-data/suites/scrapling-pi/setup.md)。本包使用 `codemode: "on"`，不会修改现有 Task 的 Suite 选择。
+`scrapling-pi` 引用 [Scrapling MCP](../meta-data/bricks/scrapling/mcp.json) 和 [pi-web-access 扩展](../meta-data/bricks/pi-web-access/brick.json) 两个 Brick。扩展安装和随包 Task 的本机设置见 [Scrapling 配置说明](../meta-data/suites/scrapling-pi/setup.md)。本包使用 `codemode: "on"`，不会修改现有 Task 的 Suite 选择。
 
 通过 uv 安装官方 PyPI 包并准备浏览器依赖：
 

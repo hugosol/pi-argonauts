@@ -1,0 +1,13 @@
+{
+  "name": "CodeLLDB",
+  "description": "调试 C、C++、Rust 和 Zig 程序。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/vadimcn/codelldb"
+    }
+  ],
+  "harnesses": [
+    "omp"
+  ]
+}

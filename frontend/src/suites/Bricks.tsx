@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { harnessLabels, readBricks, type Brick, type BrickList, type Suite, type SuiteList } from '../controllers/suiteController'
+import { brickSourceLabels, harnessLabels, readBricks, type Brick, type BrickList, type Suite, type SuiteList } from '../controllers/suiteController'
 import { NierButton } from '../app/NierButton'
 import type { EditProps } from './SuiteFields'
 import './bricks.css'
@@ -20,7 +20,7 @@ function useBricks(refresh: SuiteList) {
 function matches(brick: Brick, needle: string) {
   if (!needle) return true
   const contains = (value: string) => value.toLowerCase().includes(needle)
-  return contains(brick.name) || contains(brick.id) || contains(brick.description ?? '') || contains(brick.source ?? '')
+  return contains(brick.name) || contains(brick.id) || contains(brick.description ?? '') || brick.sources.some(source => contains(source.url))
     || brick.skills.some(contains) || brick.extensions.some(contains) || brick.prompts.some(contains)
     || Object.keys(brick.mcpServers).some(contains) || Object.keys(brick.lspServers).some(contains)
     || Object.keys(brick.dapAdapters).some(contains) || brick.suites.some(contains)
@@ -82,7 +82,9 @@ function BrickDetail({ brick }: { brick: Brick }) {
     <dl>
       <dt>Brick ID</dt><dd><code>{brick.id}</code></dd>
       <dt>描述</dt><dd>{brick.description || '未填写'}</dd>
-      <dt>来源</dt><dd>{brick.source || '未填写'}</dd>
+      <dt>来源</dt><dd>{brick.sources.length ? brick.sources.map(({ role, url }, index) =>
+        <a key={index} href={url} target="_blank" rel="noopener noreferrer"><span>{brickSourceLabels[role]}</span> {url}</a>
+      ) : '未填写'}</dd>
       <dt>适用宿主</dt><dd>{hosts(brick)}</dd>
       <dt>引用此 Brick 的 Suite</dt><dd>{brick.suites.length ? brick.suites.map(id => <code key={id}>{id}</code>) : '暂无 Suite 引用。'}</dd>
     </dl>
@@ -116,7 +118,7 @@ export function BrickCatalog({ suites }: { suites: SuiteList }) {
   const selected = visible.find(brick => brick.id === id) ?? visible[0]
   return <>
     <div className="suite-search">
-      <input className="suite-input" type="search" aria-label="搜索 Brick" placeholder="搜索名称、ID、描述或资源…"
+      <input className="suite-input" type="search" aria-label="搜索 Brick" placeholder="搜索名称、ID、描述、来源或资源…"
         value={query} onChange={event => setQuery(event.target.value)} />
       <div className="suites-filters" role="group" aria-label="按宿主筛选">
         {(['all', 'omp', 'pi'] as const).map(host => <button type="button" key={host} aria-pressed={scope === host} onClick={() => setScope(host)}>

@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
-import { startServer } from '../support/support'
+import { installShippedSuite, startServer } from '../support/support'
 import { clickMainTab } from '../support/ui'
 import { installCreateBot, mapFile, release, stages } from './bots/createBot'
 
@@ -12,12 +12,7 @@ test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定�
   const record: Record<string, unknown> = { browser: browser.version(), passed: false, processesExited: false }
   try {
     fs.copyFileSync(path.join(release, 'tasks.json'), server.storageFile)
-    const suite = 'codebase-exploration-omp'
-    const suiteRoot = path.join(path.dirname(server.configPath), 'meta-data', 'suites', suite)
-    fs.mkdirSync(suiteRoot, { recursive: true })
-    for (const file of ['suite.json', 'tasks.json']) {
-      fs.copyFileSync(path.join(release, 'suites', suite, file), path.join(suiteRoot, file))
-    }
+    installShippedSuite(server, 'codebase-exploration-omp')
     await server.restart()
     installCreateBot(server)
 

@@ -24,6 +24,42 @@ async function expectOverview(page: Page, harness: 'omp' | 'pi') {
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 
+test('Brick sources show ordered repository links and match the second URL', async ({ page }, testInfo) => {
+  server = await startServer({ separateCwd: true })
+  const dir = path.join(path.dirname(server.configPath), 'meta-data', 'bricks', 'capture')
+  fs.mkdirSync(dir, { recursive: true })
+  const upstream = 'https://example.org/tools/window-capture'
+  const adaptation = 'https://example.org/community-fork/window-capture-for-desktop'
+  fs.writeFileSync(path.join(dir, 'brick.json'), JSON.stringify({
+    name: '窗口截图', harnesses: ['pi', 'omp'],
+    sources: [{ role: 'upstream', url: upstream }, { role: 'adaptation', url: adaptation }],
+  }))
+  await reloadSuiteDefinitions(server.baseURL)
+  await page.goto(server.baseURL)
+  await clickMainTab(page, 'suite')
+  await button(page, '查看 Brick 清单').click()
+  const search = page.getByRole('searchbox', { name: '搜索 Brick', exact: true })
+  await search.fill('unrelated')
+  await expect(page.getByText('没有匹配的 Brick。')).toBeVisible()
+  await search.fill('community-fork')
+  await button(page, '窗口截图 · capture').click()
+  const links = page.getByRole('region', { name: 'Brick 详情' }).getByRole('link')
+  await expect(links).toHaveText([`原始仓库 ${upstream}`, `二次开发 ${adaptation}`])
+  for (const [index, url] of [upstream, adaptation].entries()) {
+    const link = links.nth(index)
+    await expect(link).toHaveAttribute('href', url)
+    await expect(link).toHaveAttribute('target', '_blank')
+    await expect(link).toHaveAttribute('rel', /\bnoopener\b/)
+    await expect(link).toHaveAttribute('rel', /\bnoreferrer\b/)
+    await link.click({ trial: true })
+  }
+  await page.screenshot({ animations: 'disabled', path: testInfo.outputPath('brick-sources.png') })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await links.last().scrollIntoViewIfNeeded()
+  await expectNoHorizontalOverflow(page)
+  await page.screenshot({ animations: 'disabled', path: testInfo.outputPath('brick-sources-mobile.png') })
+})
+
 test('Brick selection persists only references and shows the winning source after save', async ({ page }, testInfo) => {
   server = await startServer({ separateCwd: true })
   const suite = writeSuite(server, { id: 'lab', name: '研究', harness: 'omp', skills: ['./mine'] })

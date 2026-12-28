@@ -47,9 +47,16 @@ describe('Suite package HTTP responses', () => {
     await expect(suiteRequest()).rejects.toThrow()
   })
 
-  it.each([{ extensions: null }, { prompts: [false] }, { lspServers: [] }, { dapAdapters: { cpp: 'invalid' } }])(
-    'rejects broken Brick resources instead of presenting partial capabilities: %j', async invalid => {
-      respond({ bricks: [{ id: 'test', name: 'Test', harnesses: ['omp'], suites: [], skills: [], extensions: [],
+  it.each([
+    { extensions: null }, { prompts: [false] }, { lspServers: [] }, { dapAdapters: { cpp: 'invalid' } },
+    { sources: undefined, source: 'https://example.org/project' }, { sources: null },
+    { sources: [{ role: 'mirror', url: 'https://example.org/project' }] },
+    { sources: [{ role: 'upstream', url: 'javascript:alert(1)' }] },
+    { sources: [{ role: 'adaptation', url: 'https:///missing-host' }] },
+    { sources: [{ role: 'upstream', url: 'https://invalid host' }] },
+  ])(
+    'rejects malformed Brick data instead of presenting partial capabilities: %j', async invalid => {
+      respond({ bricks: [{ id: 'test', name: 'Test', harnesses: ['omp'], suites: [], sources: [], skills: [], extensions: [],
         prompts: [], mcpServers: {}, lspServers: {}, dapAdapters: {}, ...invalid }], errors: [] })
       await expect(readBricks()).rejects.toThrow()
     },

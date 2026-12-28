@@ -1,0 +1,17 @@
+{
+  "name": "PDF Book Translate",
+  "description": "翻译 PDF 书籍。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/hugosol/pdf-book-translate"
+    }
+  ],
+  "harnesses": [
+    "pi",
+    "omp"
+  ],
+  "skills": [
+    "${features.suite.skills.pdf_book_translate}"
+  ]
+}

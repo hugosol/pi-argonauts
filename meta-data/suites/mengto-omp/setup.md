@@ -12,7 +12,7 @@
 ## 准备技能
 
 - 保留 MengTo 仓库的目录结构和配套资源。Suite 只引用该仓库的 `agent-skills/web-design` 和 `agent-skills/ui`。仓库根目录不要填成 `agent-skills`。
-- 保留 `features.suite.skills.matt_pocock_skills` 的引用。它会在 `matt_pocock` 后追加 `/skills`。Suite 从该目录加载 `grill-with-docs`、`improve-codebase-architecture` 及其依赖 `grilling`、`domain-modeling`、`codebase-design`。
+- 保留 `features.suite.skills.matt_pocock_skills` 的引用。它会在 `matt_pocock` 后追加 `/skills`。`grill-me` Brick 从该目录加载 `grill-me`、`grill-with-docs`、`improve-codebase-architecture` 及其依赖 `grilling`、`domain-modeling`、`codebase-design`。
 
 ## 准备开发工具
 

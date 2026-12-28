@@ -1,0 +1,17 @@
+{
+  "name": "Impeccable",
+  "description": "审查和改进前端界面设计。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/pbakaus/impeccable"
+    }
+  ],
+  "harnesses": [
+    "pi",
+    "omp"
+  ],
+  "skills": [
+    "${features.suite.repositories.impeccable}/.omp/skills/impeccable"
+  ]
+}

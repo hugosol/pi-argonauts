@@ -20,11 +20,13 @@ const nativeMaps = Object.values(nativeResources)
 type Resources<Path, Native> = Record<typeof pathResources[number], Path[]> & Record<typeof nativeMaps[number], Record<string, Native>>
 type NativeConfig = Record<string, unknown>
 
+export const brickSourceLabels = { upstream: '原始仓库', adaptation: '二次开发' } as const
+type BrickSource = { role: keyof typeof brickSourceLabels; url: string }
 export type Brick = Resources<string, NativeConfig> & {
   id: string
   name: string
   description?: string
-  source?: string
+  sources: BrickSource[]
   harnesses: Suite['harness'][]
   suites: string[]
 }
@@ -62,11 +64,16 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every(item => typeof item === 'string')
 
+function isBrickSource(value: unknown): value is BrickSource {
+  return isObject(value) && typeof value.role === 'string' && Object.hasOwn(brickSourceLabels, value.role)
+    && typeof value.url === 'string' && /^https?:\/\/[^/\\\s]/i.test(value.url) && !!URL.parse(value.url)?.hostname
+}
+
 function isBrick(value: unknown): value is Brick {
   return isObject(value) && typeof value.id === 'string' && /^[a-zA-Z0-9_-]+$/.test(value.id)
     && typeof value.name === 'string' && !!value.name.trim()
     && (value.description === undefined || typeof value.description === 'string')
-    && (value.source === undefined || typeof value.source === 'string')
+    && Array.isArray(value.sources) && value.sources.every(isBrickSource)
     && Array.isArray(value.harnesses) && value.harnesses.length > 0
     && value.harnesses.every(host => host === 'pi' || host === 'omp')
     && isStringArray(value.suites) && pathResources.every(key => isStringArray(value[key]))

@@ -1,7 +1,17 @@
 {
   "name": "ok-use",
   "description": "通过截图、鼠标和键盘操作实现 Windows 桌面自动化",
-  "source": "https://github.com/ok-oldking/ok-use",
-  "harnesses": ["pi", "omp"],
-  "skills": ["${features.suite.repositories.ok_use}/.build/skills/ok-use"]
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/ok-oldking/ok-use"
+    }
+  ],
+  "harnesses": [
+    "pi",
+    "omp"
+  ],
+  "skills": [
+    "${features.suite.repositories.ok_use}/.build/skills/ok-use"
+  ]
 }

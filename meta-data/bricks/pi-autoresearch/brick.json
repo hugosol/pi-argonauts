@@ -1,0 +1,19 @@
+{
+  "name": "pi-autoresearch",
+  "description": "在 Pi 中运行和继续以指标为目标的自动优化实验。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/davebcn87/pi-autoresearch"
+    }
+  ],
+  "harnesses": [
+    "pi"
+  ],
+  "skills": [
+    "${features.suite.extensions.pi_extensions}/pi-autoresearch/skills"
+  ],
+  "extensions": [
+    "${features.suite.extensions.pi_extensions}/pi-autoresearch/extensions/pi-autoresearch/index.ts"
+  ]
+}

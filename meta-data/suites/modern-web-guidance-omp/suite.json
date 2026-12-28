@@ -1,8 +1,11 @@
 {
   "name": "Modern Web Guidance",
   "harness": "omp",
-  "skills": [
-    "${features.suite.repositories.modern_web_guidance}/dist/skills-cli/skills/modern-web-guidance"
+  "bricks": [
+    "modern-web-guidance",
+    "codebase-memory-mcp",
+    "typescript-language-server"
   ],
+  "skills": [],
   "extensions": []
 }

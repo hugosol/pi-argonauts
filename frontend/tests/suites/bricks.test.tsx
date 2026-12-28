@@ -5,12 +5,17 @@ import { SuitesPanel } from '../../src/suites/SuitesPanel'
 const empty = { suites: [], errors: [], fixedExtensions: [] }
 const extraResources = { extensions: [], prompts: [], lspServers: {}, dapAdapters: {} }
 const desktop = {
-  ...extraResources, id: 'desktop', name: '桌面', harnesses: ['pi', 'omp'], description: '操作窗口', source: 'https://example.org/project',
+  ...extraResources, id: 'desktop', name: '桌面', harnesses: ['pi', 'omp'], description: '操作窗口',
+  sources: [
+    { role: 'upstream', url: 'https://example.org/project' },
+    { role: 'adaptation', url: 'https://example.org/window-fork' },
+    { role: 'upstream', url: 'http://example.org/capture' },
+  ],
   skills: ['./skills'], mcpServers: { click: { command: '${environment.example.python}', args: ['-m', 'click'] } }, suites: [],
 }
 const catalog = {
   bricks: [desktop, {
-    id: 'debug', name: '调试', harnesses: ['omp'], skills: [], mcpServers: {}, suites: ['dev-omp'],
+    id: 'debug', name: '调试', description: '原生调试', sources: [], harnesses: ['omp'], skills: [], mcpServers: {}, suites: ['dev-omp'],
     extensions: ['tools/debugger.ts'], prompts: [], lspServers: { rustAnalyzer: { command: 'rust-analyzer' } },
     dapAdapters: { codeLLDB: { command: 'codelldb' } },
   }],
@@ -382,11 +387,17 @@ it('browses unreferenced and broken Bricks independently of the Suite list and s
   expect(screen.getByText('无法解析 brick.json')).toBeVisible()
   fireEvent.click(button('调试 · debug'))
   expect(region('Brick 详情').getByText('dev-omp')).toBeVisible()
+  expect(region('Brick 详情').getByText('未填写')).toBeVisible()
+  expect(region('Brick 详情').queryByRole('link')).toBeNull()
   fireEvent.click(button('Pi'))
   expect(screen.queryByRole('button', { name: '调试 · debug' })).toBeNull()
   fireEvent.click(button('全部'))
-  fireEvent.change(screen.getByRole('searchbox', { name: '搜索 Brick' }), { target: { value: '窗口' } })
-  expect(screen.queryByRole('button', { name: '调试 · debug' })).toBeNull()
+  const search = screen.getByRole('searchbox', { name: '搜索 Brick' })
+  for (const value of ['窗口', 'example.org/project', 'WINDOW-FORK', '/capture']) {
+    fireEvent.change(search, { target: { value } })
+    expect(button('桌面 · desktop')).toBeVisible()
+    expect(screen.queryByRole('button', { name: '调试 · debug' })).toBeNull()
+  }
   fireEvent.click(button('桌面 · desktop'))
   const detail = region('Brick 详情')
   for (const text of ['桌面', 'desktop', '操作窗口', 'https://example.org/project', 'Pi、OMP', './skills', '暂无 Suite 引用。']) {
@@ -394,7 +405,13 @@ it('browses unreferenced and broken Bricks independently of the Suite list and s
   }
   expect(detail.getByText(/environment.example.python/)).toHaveTextContent('"click"')
   expect(detail.getByText(/Pi 会递归查找技能/)).toHaveTextContent('OMP 只检查指定目录和直接子目录。')
-  expect(detail.queryByRole('link')).toBeNull()
+  const links = detail.getAllByRole('link')
+  expect(links.map(link => link.getAttribute('href'))).toEqual([
+    'https://example.org/project', 'https://example.org/window-fork', 'http://example.org/capture',
+  ])
+  expect(links[0]).toHaveAccessibleName('原始仓库 https://example.org/project')
+  expect(links[1]).toHaveAccessibleName('二次开发 https://example.org/window-fork')
+  expect(links[2]).toHaveAccessibleName('原始仓库 http://example.org/capture')
   expect(detail.queryByRole('button')).toBeNull()
   expect(detail.queryByRole('textbox')).toBeNull()
   fireEvent.click(button('查看 Suite 列表'))

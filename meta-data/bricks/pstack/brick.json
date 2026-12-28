@@ -1,0 +1,24 @@
+{
+  "name": "pstack",
+  "description": "加载工程工作流、持续模式和 OMP 子代理。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/cursor/plugins"
+    },
+    {
+      "role": "adaptation",
+      "url": "https://github.com/hugosol/pi-babel"
+    }
+  ],
+  "harnesses": [
+    "omp"
+  ],
+  "skills": [
+    "${core.agent.toolkit}/pstack-suite/generated/skills"
+  ],
+  "extensions": [
+    "${core.agent.toolkit}/pstack-suite/omp.ts",
+    "${core.agent.toolkit}/pstack-suite/generated"
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "servers": {
+    "jdtls": {
+      "args": [],
+      "command": "${environment.features.jdtls}",
+      "fileTypes": [
+        ".java"
+      ],
+      "rootMarkers": [
+        "pom.xml",
+        "build.gradle",
+        "build.gradle.kts",
+        "settings.gradle",
+        ".project"
+      ]
+    }
+  }
+}

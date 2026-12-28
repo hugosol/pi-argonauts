@@ -1,0 +1,13 @@
+{
+  "name": "Pyright",
+  "description": "为 Python 项目提供类型检查和代码导航。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/microsoft/pyright"
+    }
+  ],
+  "harnesses": [
+    "omp"
+  ]
+}

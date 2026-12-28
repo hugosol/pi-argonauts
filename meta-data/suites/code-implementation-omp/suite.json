@@ -1,12 +1,20 @@
 {
   "name": "代码实现",
   "harness": "omp",
-  "skills": [
-    "${features.suite.skills.wayfinder_skills}",
-    "${features.suite.skills.wayfinder}/dependent-skills/code-implementation"
+  "bricks": [
+    "oh-my-wayfinder",
+    "grill-me",
+    "matt-toolkit",
+    "hyper-auto-coding",
+    "codebase-memory-mcp",
+    "jdtls",
+    "pyright",
+    "rust-analyzer",
+    "typescript-language-server",
+    "codelldb"
   ],
+  "skills": [],
   "extensions": [
-    "${core.agent.toolkit}/entrypoints/omp-auto/codebase-tools.ts",
-    "${features.suite.skills.wayfinder}/extensions"
+    "${core.agent.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
   ]
 }

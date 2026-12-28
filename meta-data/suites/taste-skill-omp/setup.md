@@ -4,14 +4,15 @@
 
 | 配置键 | 填写目标 | 示例 |
 | --- | --- | --- |
-| `features.suite.skills.wayfinder` | [hugosol/oh-my-wayfinder](https://github.com/hugosol/oh-my-wayfinder) 仓库根目录，保留 `skills` 和 `dependent-skills` | `D:/skills/oh-my-wayfinder` |
+| `features.suite.skills.matt_pocock` | [mattpocock/skills](https://github.com/mattpocock/skills) 仓库根目录，保留 `matt_pocock_skills` 的派生值 | `D:/skills/matt-pocock` |
+| `features.suite.skills.wayfinder` | [hugosol/oh-my-wayfinder](https://github.com/hugosol/oh-my-wayfinder) 仓库根目录，保留 `skills` | `D:/skills/oh-my-wayfinder` |
 | `features.suite.repositories.taste_skill` | [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill) 仓库根目录 | `E:/repos/taste-skill` |
 | `features.suite.mcp.codebase_memory_mcp` | [codebase-memory-mcp 发布包](https://github.com/DeusData/codebase-memory-mcp/releases) 中包含 `codebase-memory-mcp.exe` 的目录 | `D:/tools/codebase-memory-mcp` |
 | `features.suite.lsp.jdtls` | Java 启动文件。官方入口与自建并行入口见下文 | `D:/tools/lsp/jdtls.cmd` |
 | `features.suite.lsp.pyright` | [Pyright](https://github.com/microsoft/pyright) 的语言服务器启动文件，不是 `pyright.cmd` | `D:/tools/lsp/node_modules/.bin/pyright-langserver.cmd` |
 | `features.suite.lsp.typescript_language_server` | [TypeScript Language Server](https://github.com/typescript-language-server/typescript-language-server) 的启动文件 | `D:/tools/lsp/node_modules/.bin/typescript-language-server.cmd` |
 
-保留 `features.suite.skills.wayfinder_skills` 的引用。它会在 `wayfinder` 后追加 `/skills`。
+`grill-me` 和 `matt-toolkit` 从 Matt Pocock 仓库直接加载技能。保留 `features.suite.skills.wayfinder_skills` 的引用。它会在 `wayfinder` 后追加 `/skills`。
 
 ## 准备依赖
 

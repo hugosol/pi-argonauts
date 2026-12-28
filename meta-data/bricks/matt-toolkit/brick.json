@@ -1,0 +1,20 @@
+{
+  "name": "Matt Toolkit",
+  "description": "提供调研、教学、面向 Agent 的写作和复盘技能。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/mattpocock/skills"
+    }
+  ],
+  "harnesses": [
+    "pi",
+    "omp"
+  ],
+  "skills": [
+    "${features.suite.skills.matt_pocock_skills}/engineering/research",
+    "${features.suite.skills.matt_pocock_skills}/productivity/teach",
+    "${features.suite.skills.matt_pocock_skills}/productivity/writing-for-agents",
+    "${features.suite.skills.matt_pocock_skills}/engineering/retro"
+  ]
+}

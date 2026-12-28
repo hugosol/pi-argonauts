@@ -77,7 +77,7 @@ You can work on Pi-Argonauts itself, too. Register its checkout as a Dock and ru
 
 ## Share your workflows
 
-To share a Suite, copy its directory, such as [`pstack-grilling-suite-omp/`](./meta-data/suites/pstack-grilling-suite-omp/), into `meta-data/suites/` on the other machine. Keep the directory name so existing Tasks can find it. The recipient supplies the tools and sets their local paths.
+To share a Suite, copy its directory, such as [`pstack-grilling-suite-omp/`](./meta-data/suites/pstack-grilling-suite-omp/), into `meta-data/suites/` on the other machine. Copy each Brick directory referenced by `suite.json` into `meta-data/bricks/` as well. Keep the directory names so existing Tasks and Suites can find them. The recipient supplies the tools and sets their local paths.
 
 For a whole workflow, put the [Map and its supporting files](./meta-data/workflow-maps/), referenced [Bots](./meta-data/bots/), [scripts](./meta-data/scripts/) and Suites in a Git repository or archive. Include entries from the [root Task file](./meta-data/tasks.json) only if they are not already in a Suite’s `tasks.json`. Keep each Task ID in exactly one file. List the Dock IDs and dependencies they'll need to configure.
 
@@ -166,7 +166,7 @@ Suite authors can [declare an executable and settings per dependency](./docs/usa
 
 For Rust, run `bun run rust:build` in Pi-Babel and select [Rust](./meta-data/suites/rust-omp/) for an OMP Task. You don't need pstack or Claude Code. Use `/rust-mode` to toggle automatic routing and `/sync-crate-skills` to generate project skills on demand. See the [Rust Suite setup](./meta-data/docs/usage.md#rust-omp) for optional tools and workspace discovery.
 
-For pstack, run `bun run pstack:build` in Pi-Babel. In `config.toml`, set the paths for [codebase-memory-mcp](./meta-data/suites/pstack-grilling-suite-omp/mcp.json), the [language servers](./meta-data/suites/pstack-grilling-suite-omp/lsp.json) and [CodeLLDB](./meta-data/suites/pstack-grilling-suite-omp/dap.json). Set `features.suite.dap.codelldb` to the extracted VSIX directory.
+For pstack, run `bun run pstack:build` in Pi-Babel. In `config.toml`, set the paths for [codebase-memory-mcp](./meta-data/bricks/codebase-memory-mcp/mcp.json), the [language servers](./meta-data/suites/pstack-grilling-suite-omp/setup.md) and [CodeLLDB](./meta-data/bricks/codelldb/dap.json). Set `features.suite.dap.codelldb` to the extracted VSIX directory.
 
 The pstack Suite also requires [Matt Pocock's skills](https://github.com/mattpocock/skills) and [Oh My Wayfinder](https://github.com/hugosol/oh-my-wayfinder). In `config.toml`, set `features.suite.skills.matt_pocock` and `features.suite.skills.wayfinder` to their respective repository roots.
 

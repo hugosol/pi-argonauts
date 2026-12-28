@@ -31,6 +31,7 @@
 .brick-detail dl { display: grid; grid-template-columns: minmax(5em, auto) minmax(0, 1fr); gap: 8px 20px; }
 .brick-detail dt, .brick-detail p { color: var(--nier-muted); font-size: 14px; }
 .brick-detail dd { margin: 0; white-space: pre-wrap; }
+.brick-detail a { display: block; width: fit-content; overflow-wrap: anywhere; color: var(--nier-resource); text-underline-offset: 2px; }
 .brick-detail h3 { padding-top: 14px; margin-block: 16px 8px; border-top: 1px solid var(--nier-line); }
 .brick-detail code { display: block; white-space: pre-wrap; }
 .brick-detail pre { background: var(--nier-raised); padding: 12px; white-space: pre-wrap; margin: 0; }

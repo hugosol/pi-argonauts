@@ -90,6 +90,16 @@ export type E2EServer = {
   cleanup: () => Promise<void>
 }
 
+export function installShippedSuite(server: E2EServer, id: string) {
+  const metadata = path.join(path.dirname(server.configPath), 'meta-data')
+  const copy = (folder: string, name: string) => {
+    fs.cpSync(path.join(repoRoot, 'meta-data', folder, name), path.join(metadata, folder, name), { recursive: true })
+  }
+  copy('suites', id)
+  const suite = JSON.parse(fs.readFileSync(path.join(metadata, 'suites', id, 'suite.json'), 'utf8'))
+  for (const brick of suite.bricks ?? []) copy('bricks', brick)
+}
+
 export function writeSuite(server: E2EServer, suite: {
   id: string; name: string; harness: 'omp' | 'pi'; skills?: string[]; extensions?: string[]; bricks?: string[]
 }) {

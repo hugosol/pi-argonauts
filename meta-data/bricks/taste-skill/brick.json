@@ -1,0 +1,17 @@
+{
+  "name": "taste-skill",
+  "description": "为前端页面选择排版、布局与交互风格。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/Leonxlnx/taste-skill"
+    }
+  ],
+  "harnesses": [
+    "pi",
+    "omp"
+  ],
+  "skills": [
+    "${features.suite.repositories.taste_skill}/skills/taste-skill"
+  ]
+}

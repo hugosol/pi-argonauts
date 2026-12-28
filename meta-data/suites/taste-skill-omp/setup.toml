@@ -1,3 +1,9 @@
+[features.suite.skills.matt_pocock.config]
+features.suite.skills.matt_pocock = "/*unset*/"
+
+[features.suite.skills.matt_pocock_skills.config]
+features.suite.skills.matt_pocock_skills = "${features.suite.skills.matt_pocock}/skills"
+
 [features.suite.skills.wayfinder.config]
 features.suite.skills.wayfinder = "/*unset*/"
 

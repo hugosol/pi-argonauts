@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
-import { startServer, writeSuite, type E2EServer } from '../support/support'
+import { installShippedSuite, startServer, writeSuite, type E2EServer } from '../support/support'
 import { clickMainTab, reloadSuiteDefinitions, expectDialogInsideViewport, jsonPost, openAgentOptions, switchToTaskList, dockRowFor } from '../support/ui'
 
 let server: E2EServer | null = null
@@ -84,8 +84,7 @@ test('pstack P1: only OMP can select, save and launch the shipped pstack Suite',
   server = await startServer({ herdr: {} })
   const root = path.dirname(server.configPath)
   const suiteId = 'pstack-grilling-suite-omp'
-  fs.cpSync(new URL(`../../../meta-data/suites/${suiteId}`, import.meta.url),
-    path.join(root, 'meta-data', 'suites', suiteId), { recursive: true })
+  installShippedSuite(server, suiteId)
   // Isolate the CLI boundary: P1 exercises host compatibility, not native
   // consumption of the delivered toolkit (which has separate acceptance).
   const toolkit = path.join(root, 'toolkit')

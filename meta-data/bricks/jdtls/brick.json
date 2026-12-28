@@ -1,0 +1,13 @@
+{
+  "name": "JDTLS",
+  "description": "为 Java 项目提供语言服务。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/eclipse-jdtls/eclipse.jdt.ls"
+    }
+  ],
+  "harnesses": [
+    "omp"
+  ]
+}

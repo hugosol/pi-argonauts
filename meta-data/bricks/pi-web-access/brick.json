@@ -1,0 +1,16 @@
+{
+  "name": "pi-web-access",
+  "description": "在 Pi 中搜索网页并读取网页内容。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/nicobailon/pi-web-access"
+    }
+  ],
+  "harnesses": [
+    "pi"
+  ],
+  "extensions": [
+    "${features.suite.extensions.pi_extensions}/pi-web-access/index.ts"
+  ]
+}

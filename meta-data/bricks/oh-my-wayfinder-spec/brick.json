@@ -1,0 +1,18 @@
+{
+  "name": "oh-my-wayfinder-spec",
+  "description": "仅使用 Wayfinder 的 to-spec 和 to-contract 编写规格和契约。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/hugosol/oh-my-wayfinder"
+    }
+  ],
+  "harnesses": [
+    "pi",
+    "omp"
+  ],
+  "skills": [
+    "${features.suite.skills.wayfinder}/skills/to-spec",
+    "${features.suite.skills.wayfinder}/skills/to-contract"
+  ]
+}

@@ -43,7 +43,12 @@ fn write_brick(root: &TempDir, id: &str, definition: Value, servers: Value) {
 async fn brick_catalog_includes_unused_and_damaged_entries_and_reports_actual_references() {
     let root = TempDir::new("brick catalog");
     let config = config(&root);
-    write_brick(&root, "free", json!({"name":"Unused","harnesses":["pi"],"source":"local notes","description":"Not selected"}), Value::Null);
+    let sources = json!([
+        {"role":"upstream","url":"https://example.org/tool#readme"},
+        {"role":"adaptation","url":"http://localhost:8080/fork?ref=main"},
+        {"role":"upstream","url":"https://example.org/another"}
+    ]);
+    write_brick(&root, "free", json!({"name":"Unused","harnesses":["pi"],"sources":sources,"description":"Not selected"}), Value::Null);
     write_brick(&root, "tool", json!({"name":"Tool","harnesses":["omp"]}), json!({"search":{"command":"shared"}}));
     write_brick(&root, "broken", json!({"name":"Broken","harnesses":["omp"],"bricks":["tool"]}), Value::Null);
     for id in ["user", "copy"] {
@@ -54,12 +59,61 @@ async fn brick_catalog_includes_unused_and_damaged_entries_and_reports_actual_re
     let server = TestServer::start(&config).await;
     let list = get(&server, "/api/bricks").await;
     assert_eq!(list["bricks"], json!([
-        {"id":"free","name":"Unused","harnesses":["pi"],"source":"local notes","description":"Not selected","skills":[],"extensions":[],"prompts":[],"lspServers":{},"dapAdapters":{},"mcpServers":{},"suites":[]},
-        {"id":"tool","name":"Tool","harnesses":["omp"],"skills":[],"extensions":[],"prompts":[],"lspServers":{},"dapAdapters":{},"mcpServers":{"search":{"command":"shared"}},"suites":["user"]}
+        {"id":"free","name":"Unused","harnesses":["pi"],"sources":sources,"description":"Not selected","skills":[],"extensions":[],"prompts":[],"lspServers":{},"dapAdapters":{},"mcpServers":{},"suites":[]},
+        {"id":"tool","name":"Tool","harnesses":["omp"],"sources":[],"skills":[],"extensions":[],"prompts":[],"lspServers":{},"dapAdapters":{},"mcpServers":{"search":{"command":"shared"}},"suites":["user"]}
     ]));
     assert_eq!(list["errors"][0]["id"], "broken");
     assert_eq!(list["errors"][0]["suites"], json!([]));
     assert!(list["errors"][0]["message"].as_str().unwrap().contains("brick.json"));
+}
+
+#[tokio::test]
+async fn invalid_brick_sources_only_block_suites_that_reference_them() {
+    let root = TempDir::new("Brick sources");
+    let config = config(&root);
+    let cases = [
+        ("null-list", Value::Null),
+        ("not-list", json!({"role":"upstream","url":"https://example.org"})),
+        ("positional", json!([["upstream","https://example.org"]])),
+        ("extra-field", json!([{"role":"upstream","url":"https://example.org","label":"Tool"}])),
+        ("no-role", json!([{"url":"https://example.org"}])),
+        ("unknown-role", json!([{"role":"fork","url":"https://example.org"}])),
+        ("object-role", json!([{"role":{"upstream":null},"url":"https://example.org"}])),
+        ("no-url", json!([{"role":"upstream"}])),
+        ("empty", json!([{"role":"upstream","url":""}])),
+        ("relative", json!([{"role":"upstream","url":"/repo"}])),
+        ("no-host", json!([{"role":"upstream","url":"https://:443/repo"}])),
+        ("bad-host", json!([{"role":"upstream","url":"https://[not-ip]/"}])),
+        ("bad-port", json!([{"role":"upstream","url":"https://example.org:99999/"}])),
+        ("whitespace", json!([{"role":"upstream","url":"https://example.org/#bad link"}])),
+        ("backslash", json!([{"role":"upstream","url":"https://example.org/\\repo"}])),
+        ("unsafe", json!([
+            {"role":"upstream","url":"https://example.org"},
+            {"role":"adaptation","url":"javascript:alert(1)"}
+        ])),
+    ];
+    for (id, sources) in &cases {
+        write_brick(&root, id, json!({"name":id,"harnesses":["pi"],"sources":sources}), Value::Null);
+    }
+    write_brick(&root, "legacy", json!({"name":"Legacy","harnesses":["pi"],"source":"https://example.org"}), Value::Null);
+    write_brick(&root, "valid", json!({"name":"Valid","harnesses":["pi"],"sources":[]}), Value::Null);
+    write_suite(&config.suites.directory, "work", json!({"harness":"pi","codemode":"on","name":"Work","bricks":["unsafe"]}));
+    write_suite(&config.suites.directory, "safe", json!({"harness":"pi","codemode":"on","name":"Safe","bricks":["valid"]}));
+
+    let server = TestServer::start(&config).await;
+    let catalog = get(&server, "/api/bricks").await;
+    let bricks = catalog["bricks"].as_array().unwrap();
+    assert_eq!(bricks.len(), 1, "{catalog}");
+    assert_eq!(bricks[0]["id"], "valid");
+    assert_eq!(bricks[0]["sources"], json!([]));
+    let errors = catalog["errors"].as_array().unwrap();
+    for id in cases.iter().map(|(id, _)| *id).chain(["legacy"]) {
+        let issue = errors.iter().find(|error| error["id"] == id).unwrap_or_else(|| panic!("{id}: {catalog}"));
+        assert_eq!(issue["suites"], if id == "unsafe" { json!(["work"]) } else { json!([]) });
+    }
+    let list = get(&server, "/api/suites").await;
+    assert_eq!(list["suites"][0]["id"], "safe");
+    assert_eq!(list["errors"][0]["id"], "work");
 }
 
 #[tokio::test]

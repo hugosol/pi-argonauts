@@ -1,0 +1,14 @@
+{
+  "name": "codebase-memory-mcp",
+  "description": "索引和查询代码图谱，追踪符号之间的关系。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/DeusData/codebase-memory-mcp"
+    }
+  ],
+  "harnesses": [
+    "pi",
+    "omp"
+  ]
+}

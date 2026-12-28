@@ -1,13 +1,20 @@
 {
   "name": "代码库探索",
   "harness": "omp",
-  "skills": [
-    "${features.suite.skills.wayfinder_skills}",
-    "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration",
-    "${features.suite.skills.expert_translate}",
-    "${features.suite.skills.pdf_book_translate}",
-    "${features.suite.skills.zephinel}"
+  "bricks": [
+    "oh-my-wayfinder",
+    "grill-me",
+    "matt-toolkit",
+    "expert-translate",
+    "pdf-book-translate",
+    "zephinel",
+    "codebase-memory-mcp",
+    "jdtls",
+    "pyright",
+    "rust-analyzer",
+    "typescript-language-server"
   ],
+  "skills": [],
   "extensions": [
     "${core.agent.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
   ]

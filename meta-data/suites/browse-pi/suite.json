@@ -1,6 +1,9 @@
 {
   "name": "Browse 浏览器自动化",
   "harness": "pi",
+  "bricks": [
+    "browse"
+  ],
   "skills": [],
   "extensions": [],
   "prompts": [],

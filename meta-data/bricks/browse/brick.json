@@ -1,0 +1,14 @@
+{
+  "name": "Browse",
+  "description": "通过已配对的浏览器扩展操作 Chromium 浏览器。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/anomalyco/browse"
+    }
+  ],
+  "harnesses": [
+    "pi",
+    "omp"
+  ]
+}

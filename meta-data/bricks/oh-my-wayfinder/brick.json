@@ -1,0 +1,17 @@
+{
+  "name": "oh-my-wayfinder",
+  "description": "使用完整的 Wayfinder 技能集探索代码、编写规格和契约、审查实现并解决合并冲突。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/hugosol/oh-my-wayfinder"
+    }
+  ],
+  "harnesses": [
+    "pi",
+    "omp"
+  ],
+  "skills": [
+    "${features.suite.skills.wayfinder_skills}"
+  ]
+}

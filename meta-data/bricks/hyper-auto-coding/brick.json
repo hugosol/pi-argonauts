@@ -1,0 +1,16 @@
+{
+  "name": "hyper-auto-coding",
+  "description": "在 OMP 中按规格和契约执行自动编码工作流。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/hugosol/oh-my-wayfinder"
+    }
+  ],
+  "harnesses": [
+    "omp"
+  ],
+  "extensions": [
+    "${features.suite.skills.wayfinder}/extensions"
+  ]
+}

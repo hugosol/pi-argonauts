@@ -1,7 +1,8 @@
 //! Only the definition loader reads Brick files. Composition uses the loaded directory.
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
-use serde::{Deserialize, Serialize};
+use axum::http::Uri;
+use serde::{Deserialize, Serialize, de::IntoDeserializer};
 use serde_json::{Map, Value, json};
 
 use super::{Definition, FileAccess, Native, Part, Suite, SuiteError, native, read_text, valid_id};
@@ -10,13 +11,56 @@ use crate::{suites::validate_entries, tasks::Harness};
 pub(super) type Bricks = BTreeMap<String, Result<Arc<Brick>, String>>;
 
 #[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum SourceRole {
+    Upstream,
+    Adaptation,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct BrickSource {
+    #[serde(deserialize_with = "source_role")]
+    role: SourceRole,
+    #[serde(deserialize_with = "source_url")]
+    url: String,
+}
+
+// Serde also accepts a unit variant as an object, such as {"upstream": null}.
+fn source_role<'de, D: serde::Deserializer<'de>>(d: D) -> Result<SourceRole, D::Error> {
+    SourceRole::deserialize(String::deserialize(d)?.into_deserializer())
+}
+
+fn source_url<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let url = String::deserialize(d)?;
+    if !valid_source_url(&url) {
+        return Err(serde::de::Error::custom("sources 的 url 必须是含主机名的 HTTP 或 HTTPS 地址。"));
+    }
+    Ok(url)
+}
+
+fn valid_source_url(url: &str) -> bool {
+    if url.chars().any(|c| c == '\\' || c.is_whitespace() || c.is_control()) { return false; }
+    let Ok(uri) = url.split('#').next().unwrap().parse::<Uri>() else { return false };
+    let (Some("http" | "https"), Some(authority)) = (uri.scheme_str(), uri.authority()) else { return false };
+    let host = authority.host();
+    if host.is_empty() { return false; }
+    if let Some(ip) = host.strip_prefix('[') {
+        if !ip.strip_suffix(']').is_some_and(|s| s.parse::<std::net::Ipv6Addr>().is_ok()) { return false; }
+    }
+    // Uri accepts a non-numeric or out-of-range port, but a browser cannot open it.
+    authority.as_str().rsplit('@').next() == Some(host)
+        || authority.port().is_some_and(|port| port.as_str().bytes().all(|b| b.is_ascii_digit()))
+}
+
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Brick {
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    source: Option<String>,
+    #[serde(default, deserialize_with = "crate::scheduler::object_array")]
+    sources: Vec<BrickSource>,
     harnesses: Vec<Harness>,
     #[serde(default)]
     skills: Vec<String>,
