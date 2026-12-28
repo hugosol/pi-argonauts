@@ -4,7 +4,8 @@
   "bricks": [
     "expert-translate",
     "pdf-book-translate",
-    "grill-me"
+    "grill-me",
+    "browse"
   ],
   "skills": [],
   "extensions": []

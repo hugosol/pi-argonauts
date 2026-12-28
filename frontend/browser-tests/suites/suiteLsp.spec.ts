@@ -24,6 +24,7 @@ test('Brick checks report missing declared paths without checking or changing th
   fs.writeFileSync(path.join(suite, 'lsp.json'), owned)
   const probe = path.join(path.dirname(server.configPath), 'probe-ran')
   const args = ['-e', `require('node:fs').writeFileSync(${JSON.stringify(probe)}, 'confirmed')`]
+  fs.writeFileSync(path.join(directory, 'setup.md'), ' \n\t')
   fs.writeFileSync(path.join(directory, 'setup.toml'), `[features.lsp.executable]
 type = 'file'
 entry = '${process.execPath}'
@@ -56,7 +57,11 @@ check_params = ${JSON.stringify(args)}
   await expect(page.getByRole('button', { name: /检查配置|检查资源入口/ })).toHaveCount(0)
   await page.getByRole('button', { name: '查看 Brick check-paths 详情' }).click()
   const dialog = page.getByRole('dialog', { name: 'Brick 详情' })
-  const check = dialog.getByRole('button', { name: '检查资源入口' })
+  const detail = dialog.getByRole('region', { name: 'Brick 详情' })
+  await expect(detail.getByRole('region', { name: 'setup.toml' })).toContainText('[features.lsp.executable]')
+  await expect(detail.getByRole('region', { name: 'setup.md' })).toHaveCount(0)
+  await expect(detail.getByRole('heading', { name: /DAP|Prompt Templates|MCP/ })).toHaveCount(0)
+  const check = detail.getByRole('button', { name: '检查资源入口' })
   const response = page.waitForResponse(r => r.url() === endpoint && r.request().method() === 'POST')
   await check.click()
   const result = await response
@@ -66,7 +71,7 @@ check_params = ${JSON.stringify(args)}
   expect(warnings).toEqual(expect.arrayContaining([
     expect.stringContaining('missing-extension.ts'), expect.stringContaining('never-installed-language-server.exe'),
   ]))
-  const feedback = page.getByRole('status').filter({ hasText: '本次检查发现以下问题' })
+  const feedback = detail.getByRole('status').filter({ hasText: '本次检查发现以下问题' })
   for (const warning of warnings) await expect(feedback).toContainText(warning)
   await expect(feedback).not.toContainText('SKILL.md')
   await expect(feedback).not.toContainText('suite-only')

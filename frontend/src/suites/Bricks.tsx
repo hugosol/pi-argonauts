@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react'
-import { brickSourceLabels, checkBrick, harnessLabels, readBricks, type Brick, type BrickList, type Suite, type SuiteList } from '../controllers/suiteController'
-import { brickCheckLabels, requestEnvironment, type BrickCheck } from '../controllers/environmentController'
-import { BrickGuide, SuiteDialog } from './SuiteDialog'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { harnessLabels, nativeResources, readBricks, type Brick, type BrickList, type SuiteList } from '../controllers/suiteController'
+import { requestEnvironment, type BrickCheck } from '../controllers/environmentController'
+import { BrickDetail, BrickStatus } from './BrickDetail'
+import { capabilities } from './SuiteCapabilities'
+import { SuiteDialog } from './SuiteDialog'
 import { NierButton } from '../app/NierButton'
 import type { EditProps } from './SuiteFields'
 import './bricks.css'
@@ -36,11 +38,12 @@ function useBricks(refresh: SuiteList) {
   return { list, failed, checks }
 }
 
+function checkFor(checks: Checks, id: string) {
+  return typeof checks === 'string' ? checks : checks.get(id)
+}
+
 function CheckStatus({ checks, id }: { checks: Checks; id: string }) {
-  const state = typeof checks === 'string' ? undefined : checks.get(id)?.state
-  return <span className="brick-status" data-state={state}>
-    {typeof checks === 'string' ? checks : state ? brickCheckLabels[state] : '暂无检测结果'}
-  </span>
+  return <BrickStatus result={checkFor(checks, id)} />
 }
 
 function matches(brick: Brick, needle: string) {
@@ -53,10 +56,6 @@ function matches(brick: Brick, needle: string) {
 }
 
 const brickTypes = { builtin: 'Builtin', feature: 'Feature' }
-
-function hosts(brick: Brick) {
-  return brick.harnesses.map(host => harnessLabels[host]).join('、')
-}
 
 export function BrickReferences({ editor, editing, onChange, suites }: EditProps & { suites: SuiteList; editing: boolean }) {
   const { list, failed, checks } = useBricks(suites)
@@ -99,7 +98,7 @@ export function BrickReferences({ editor, editing, onChange, suites }: EditProps
       })}</ol>
     </>}
     {selected && <SuiteDialog title="Brick 详情" onClose={() => setSelected(undefined)}>
-      <BrickDetail brick={selected} checks={checks} />
+      <BrickDetail brick={selected} result={checkFor(checks, selected.id)} />
     </SuiteDialog>}
     {failed ? <p role="alert" className="suites-alert">无法读取 Brick 清单。请重新打开 Suite。</p> : !editing ? null : !candidates ?
       <span role="status">正在读取 Brick…</span> : <div className="brick-picker">
@@ -113,99 +112,189 @@ export function BrickReferences({ editor, editing, onChange, suites }: EditProps
   </>
 }
 
-type Inspection = 'checking' | { warnings: string[] } | { error: string }
+const types = ['feature', 'builtin'] as const
+const hosts = ['shared', 'omp', 'pi'] as const
+type Host = typeof hosts[number]
+const hostNames = { shared: '通用', ...harnessLabels }
+const kinds = ['skills', 'extensions', 'prompts', 'mcp', 'lsp', 'dap'] as const
 
-function BrickDetail({ brick, checks }: { brick: Brick; checks: Checks }) {
-  const [guide, setGuide] = useState(false)
-  const [inspection, setInspection] = useState<Inspection>()
-  const result = typeof checks === 'string' ? undefined : checks.get(brick.id)
+function hostOf(brick: Brick): Host {
+  return brick.harnesses.length > 1 ? 'shared' : brick.harnesses[0]
+}
 
-  async function inspect() {
-    setInspection('checking')
-    try { setInspection(await checkBrick(brick.id)) }
-    catch (error) { setInspection({ error: error instanceof Error ? error.message : '无法检查资源入口。' }) }
+function groupBricks(list: BrickList, needle: string) {
+  const groups = types.map(type => {
+    const rows: Record<Host, Brick[]> = { shared: [], omp: [], pi: [] }
+    return { type, rows, count: 0 }
+  })
+  for (const brick of list.bricks) {
+    if (!matches(brick, needle)) continue
+    const group = groups.find(item => item.type === brick.brickType)!
+    group.rows[hostOf(brick)].push(brick)
+    group.count++
   }
+  for (const { rows } of groups) {
+    for (const host of hosts) rows[host].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN') || a.id.localeCompare(b.id))
+  }
+  return groups.filter(group => group.count)
+}
 
-  return <>
-    <section aria-label="Brick 详情" className="brick-detail">
-      <header className="work-actions">
-        <h2>{brick.name}</h2>
-        <NierButton variant="quiet" aria-haspopup="dialog" onClick={() => setGuide(true)}>配置说明</NierButton>
-        <NierButton disabled={inspection === 'checking'} onClick={inspect}>{inspection === 'checking' ? '检查中…' : '检查资源入口'}</NierButton>
-      </header>
-      <div>Config 检测结果 <CheckStatus checks={checks} id={brick.id} /></div>
-      {!!result?.dependencies.length && <div>所需依赖：{result.dependencies.join('、')}</div>}
-      {!!result?.issues.length && <ul className="brick-problem">{result.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>}
-      <p>检查资源入口不会运行探测命令，也不会更新 Config 检测结果。修改 setup.toml 或 config.toml 后需重启服务。</p>
-      {inspection && inspection !== 'checking' && ('error' in inspection ? <p className="suites-alert" role="alert">{inspection.error}</p> :
-        <div className="suite-notice" role="status">
-          {inspection.warnings.length ? <><strong>本次检查发现以下问题</strong><ul>{inspection.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></> : '本次检查未发现入口问题。'}
-          <div>只检查资源入口和声明，不检查技能目录内容，不代表宿主已加载或依赖可用。</div>
-        </div>)}
-      <dl>
-        <dt>Brick ID</dt><dd><code>{brick.id}</code></dd>
-        <dt>类型</dt><dd>{brickTypes[brick.brickType]} Brick · {brick.brickType === 'builtin' ? '产品内置' : '用户维护的文件'}</dd>
-        {brick.condition && <><dt>适用条件</dt><dd>{brick.condition}</dd></>}
-        <dt>描述</dt><dd>{brick.description || '未填写'}</dd>
-        <dt>来源</dt><dd>{brick.sources.length ? brick.sources.map(({ role, url }, index) =>
-          <a key={index} href={url} target="_blank" rel="noopener noreferrer"><span>{brickSourceLabels[role]}</span> {url}</a>
-        ) : '未填写'}</dd>
-        <dt>适用宿主</dt><dd>{hosts(brick)}</dd>
-        <dt>引用此 Brick 的 Suite</dt><dd>{brick.suites.length ? brick.suites.map(id => <code key={id}>{id}</code>) : '暂无 Suite 引用。'}</dd>
-      </dl>
-      <p>相对路径基于部署根目录（主配置 pi-argonauts.toml 所在目录）。</p>
-      <h3>Skills</h3>
-      {brick.skills.length ? brick.skills.map(path => <code key={path}>{path}</code>) : '未声明'}
-      <p>Pi 会递归查找技能。OMP 只检查指定目录和直接子目录。要同时支持两者，建议使用单个技能目录，或将技能放在集合目录的直接子目录中。</p>
-      <h3>Extensions</h3>
-      {brick.extensions.length ? brick.extensions.map(path => <code key={path}>{path}</code>) : '未声明'}
-      <h3>Prompt Templates</h3>
-      {brick.prompts.length ? brick.prompts.map(path => <code key={path}>{path}</code>) : '未声明'}
-      <h3>MCP</h3>
-      {Object.keys(brick.mcpServers).length ? <pre>{JSON.stringify({ mcpServers: brick.mcpServers }, null, 2)}</pre> : '未声明'}
-      <h3>LSP</h3>
-      {Object.keys(brick.lspServers).length ? <pre>{JSON.stringify({ servers: brick.lspServers }, null, 2)}</pre> : '未声明'}
-      <h3>DAP</h3>
-      {Object.keys(brick.dapAdapters).length ? <pre>{JSON.stringify({ adapters: brick.dapAdapters }, null, 2)}</pre> : '未声明'}
-    </section>
-    {guide && <BrickGuide id={brick.id} onClose={() => setGuide(false)} />}
-  </>
+function BrickCard({ brick, checks, onOpen }: { brick: Brick; checks: Checks; onOpen: () => void }) {
+  const label = `${brick.name} · ${brick.id}`
+  return <button type="button" className="suite-plate brick-card" data-host={hostOf(brick)} data-brick-id={brick.id}
+    aria-label={label} title={label} onClick={onOpen}
+    aria-describedby={`brick-state-${brick.id} brick-capabilities-${brick.id}${brick.description ? ` brick-summary-${brick.id}` : ''}`}>
+    <span className="brick-caption">
+      <strong>{brick.name}</strong>
+      <span id={`brick-state-${brick.id}`}><CheckStatus checks={checks} id={brick.id} /></span>
+    </span>
+    {brick.id !== brick.name && <code>{brick.id}</code>}
+    {brick.description && <span id={`brick-summary-${brick.id}`} className="brick-description">{brick.description}</span>}
+    <span id={`brick-capabilities-${brick.id}`} className="brick-capabilities">
+      {kinds.map(kind => {
+        const present = kind === 'mcp' || kind === 'lsp' || kind === 'dap'
+          ? Object.keys(brick[nativeResources[kind]]).length : brick[kind].length
+        if (!present) return null
+        const [name, , icon] = capabilities[kind]
+        return <span key={kind} data-kind={kind}>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true"><path d={icon} /></svg>
+          {kind === 'prompts' ? 'Prompts' : name}
+        </span>
+      })}
+      <small>引用 {brick.suites.length}</small>
+    </span>
+  </button>
+}
+
+function BrickNavigation({ groups, checks, search, id, onSelect, onBack }: {
+  groups: ReturnType<typeof groupBricks>; checks: Checks; search: ReactNode
+  id: string; onSelect: (id: string) => void; onBack: () => void
+}) {
+  const [scope, setScope] = useState<Host | 'all'>('all')
+  const [drawer, setDrawer] = useState(false)
+  const sidebar = useRef<HTMLDivElement>(null)
+  const active = useRef<HTMLButtonElement>(null)
+  const detail = useRef<HTMLDivElement>(null)
+  const visible = useMemo(() => groups.map(({ type, rows }) => ({
+    type, bricks: scope === 'all' ? hosts.flatMap(host => rows[host]) : rows[scope],
+  })).filter(group => group.bricks.length), [groups, scope])
+  let selected: Brick | undefined
+  for (const { bricks } of visible) {
+    selected = bricks.find(brick => brick.id === id)
+    if (selected) break
+  }
+  selected ??= visible[0]?.bricks[0]
+
+  useLayoutEffect(() => {
+    detail.current?.focus({ preventScroll: true })
+  }, [])
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0)
+    if (selected) onSelect(selected.id)
+  }, [selected, onSelect])
+  useLayoutEffect(() => {
+    const list = sidebar.current
+    const row = active.current
+    if (!list || !row || !list.clientHeight) return
+    // Only scroll the switcher, not the page containing the detail.
+    const top = row.offsetTop - list.scrollTop
+    if (top < 0 || top + row.offsetHeight > list.clientHeight) {
+      list.scrollTop = row.offsetTop - (list.clientHeight - row.offsetHeight) / 2
+    }
+  }, [selected, drawer, visible])
+
+  const switcher = <section className="suite-switcher brick-switcher" aria-label="Brick 切换">
+    {search}
+    <div className="suites-filters" role="group" aria-label="按宿主筛选">
+      {(['all', ...hosts] as const).map(host => <button type="button" key={host} aria-pressed={scope === host} onClick={() => setScope(host)}>
+        {host === 'all' ? '全部' : hostNames[host]}
+      </button>)}
+    </div>
+    <div className="suite-switch-list" ref={sidebar}>
+      {!selected && drawer && <p>没有匹配的 Brick。</p>}
+      {visible.map(({ type, bricks }) => <section key={type}>
+        <h3>{brickTypes[type]} <small>{bricks.length}</small></h3>
+        {bricks.map(brick => <button key={brick.id} type="button" className="work-option suite-row"
+          aria-label={brick.name + ' · ' + brick.id} title={brick.id} aria-pressed={brick === selected}
+          ref={brick === selected ? active : undefined} onClick={() => { onSelect(brick.id); setDrawer(false) }}>
+          <span>{brick.name}{brick.id !== brick.name && <code>{brick.id}</code>}</span>
+          <small>{hostNames[hostOf(brick)]}</small>
+        </button>)}
+      </section>)}
+    </div>
+  </section>
+
+  return <div className="brick-workspace">
+    <aside className="suite-rail">
+      <div className="work-actions">
+        <NierButton className="suite-back" variant="quiet" aria-label="返回 Brick 清单" onClick={onBack}>
+          <span aria-hidden="true">‹</span>全部 Brick
+        </NierButton>
+        <NierButton variant="quiet" className="suite-mobile-switch" aria-haspopup="dialog" onClick={() => setDrawer(true)}>切换 Brick</NierButton>
+      </div>
+      {drawer ? <SuiteDialog drawer title="切换 Brick" onClose={() => setDrawer(false)}>{switcher}</SuiteDialog> : switcher}
+    </aside>
+    <div className="suite-workspace" tabIndex={-1} ref={detail}>
+      {selected ? <BrickDetail key={selected.id} brick={selected} result={checkFor(checks, selected.id)} /> :
+        <p role="status">没有匹配的 Brick。</p>}
+    </div>
+  </div>
 }
 
 export function BrickCatalog({ suites }: { suites: SuiteList }) {
   const { list, failed, checks } = useBricks(suites)
   const [query, setQuery] = useState('')
-  const [scope, setScope] = useState<Suite['harness'] | 'all'>('all')
-  const [id, setId] = useState('')
+  const [id, setId] = useState<string>()
+  const origin = useRef({ id: '', scroll: 0, query: '' })
+  const catalog = useRef<HTMLDivElement>(null)
+  const needle = query.trim().toLowerCase()
+  const groups = useMemo(() => list ? groupBricks(list, needle) : [], [list, needle])
   if (failed) return <p role="alert" className="suites-alert">无法读取 Brick 清单。请重新打开清单。</p>
   if (!list) return <p role="status">正在读取 Brick…</p>
-  const needle = query.trim().toLowerCase()
-  const visible = list.bricks.filter(brick => (scope === 'all' || brick.harnesses.includes(scope)) && matches(brick, needle))
-  const errors = list.errors.filter(error => scope === 'all' && `${error.id} ${error.message} ${error.suites.join(' ')}`.toLowerCase().includes(needle))
-  const selected = visible.find(brick => brick.id === id) ?? visible[0]
-  return <>
-    <div className="suite-search">
-      <input className="suite-input" type="search" aria-label="搜索 Brick" placeholder="搜索名称、ID、描述、来源或资源…"
-        value={query} onChange={event => setQuery(event.target.value)} />
-      <div className="suites-filters" role="group" aria-label="按宿主筛选">
-        {(['all', 'omp', 'pi'] as const).map(host => <button type="button" key={host} aria-pressed={scope === host} onClick={() => setScope(host)}>
-          {host === 'all' ? '全部' : harnessLabels[host]}
-        </button>)}
-      </div>
+  const search = <input className="suite-input" type="search" aria-label="搜索 Brick" placeholder={id ? '搜索 Brick…' : '搜索名称、ID、描述、来源或资源…'}
+    value={query} onChange={event => setQuery(event.target.value)} />
+  function open(brick: Brick) {
+    origin.current = { id: brick.id, scroll: window.scrollY, query }
+    setId(brick.id)
+  }
+
+  function back() {
+    setId(undefined)
+    requestAnimationFrame(() => {
+      if (!catalog.current) return
+      const from = origin.current
+      const card = from.query === query && catalog.current.querySelector<HTMLButtonElement>(`[data-brick-id="${from.id}"]`)
+      const target = card || catalog.current.querySelector('input')
+      target?.focus({ preventScroll: true })
+      window.scrollTo(0, card ? from.scroll : 0)
+    })
+  }
+
+  if (id) return <BrickNavigation groups={groups} checks={checks} search={search} id={id} onSelect={setId} onBack={back} />
+  const count = groups.reduce((sum, group) => sum + group.count, 0)
+  const errors = list.errors.filter(error => !needle || [error.id, error.message, ...error.suites].some(text => text.toLowerCase().includes(needle)))
+  return <div ref={catalog}>
+    <div className="suite-search brick-search">
+      {search}
+      <span role="status">{needle ? '匹配 ' + count + ' / ' + list.bricks.length : '共 ' + count + ' 项'}</span>
     </div>
-    {!visible.length && !errors.length && <p>{needle || scope !== 'all' ? '没有匹配的 Brick。' : '尚未定义 Brick。'}</p>}
-    <div className="brick-catalog">
-      <div className="brick-options">
-        {errors.map(error => <div className="suites-alert" key={error.id}>
-          <code>{error.id}</code><div>{error.message}</div>
-          <div>{error.suites.length ? `引用 Suite：${error.suites.join('、')}` : '暂无 Suite 引用。'}</div>
-        </div>)}
-        {visible.map(brick => <button className="work-option" type="button" key={brick.id} aria-label={`${brick.name} · ${brick.id}`}
-          aria-pressed={selected === brick} onClick={() => setId(brick.id)}>
-          <strong>{brick.name}</strong><small>{brickTypes[brick.brickType]} · {hosts(brick)}</small><code>{brick.id}</code>
-        </button>)}
-      </div>
-      {selected && <BrickDetail key={selected.id} brick={selected} checks={checks} />}
-    </div>
-  </>
+    {!!errors.length && <section aria-label="定义错误" className="brick-errors">
+      <h3>定义错误 · {errors.length}</h3>
+      {errors.map(error => <div key={error.id}>
+        <code>{error.id}</code><span>{error.message}</span>
+        <span>{error.suites.length ? '引用 Suite：' + error.suites.join('、') : '暂无 Suite 引用。'}</span>
+      </div>)}
+    </section>}
+    {!count && !errors.length && <p>{needle ? '没有匹配的 Brick。' : '尚未定义 Brick。'}</p>}
+    {groups.map(({ type, rows, count }) => <section className="brick-group" key={type} aria-label={brickTypes[type]}>
+      <h3>{brickTypes[type]} <small>{count}</small></h3>
+      {hosts.map(host => rows[host].length > 0 && <section key={host}>
+        <h4>{hostNames[host]} <small>{rows[host].length}</small></h4>
+        <div className="suite-plates">
+          {rows[host].map(brick => <BrickCard key={brick.id} brick={brick} checks={checks}
+            onOpen={() => open(brick)} />)}
+        </div>
+      </section>)}
+    </section>)}
+  </div>
 }

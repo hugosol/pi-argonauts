@@ -1,0 +1,37 @@
+.brick-detail {
+  container: brick-detail / inline-size;
+  min-width: 0;
+  padding: clamp(14px, 2vw, 24px);
+  background: var(--nier-surface);
+  border-top: 2px solid var(--suite-tone);
+  color: var(--nier-ink);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.brick-detail__overview { display: grid; gap: 8px; padding-bottom: 18px; border-bottom: var(--nier-panel-edge); }
+.brick-detail__title, .brick-detail__meta, .brick-detail__sources, .brick-detail__actions {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 16px;
+}
+.brick-detail__title code, .brick-detail__title > div, .brick-detail__meta, .brick-detail__note { color: var(--nier-muted); }
+.brick-detail__title code { margin-right: auto; user-select: all; }
+.brick-detail__title > div { font-size: 13px; }
+.brick-detail__overview p { margin: 0; white-space: pre-wrap; font-size: 16px; }
+.brick-detail__overview ul, .brick-detail .suite-notice ul { margin: 0; padding-inline-start: 1.5em; }
+.brick-detail__sources a { color: var(--nier-resource); text-underline-offset: 3px; }
+.brick-detail__columns { display: grid; gap: 24px; margin-top: 16px; }
+.brick-detail__columns > div { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; align-content: start; gap: 24px; }
+.brick-detail__columns h3 { font-size: 17px; font-weight: 600; margin: 0 0 10px; }
+.brick-detail__resources h4 { margin: 16px 0 6px; color: var(--suite-tone); font-size: 14px; }
+.brick-detail__resources pre { margin: 0; padding: 12px; background: var(--nier-raised); white-space: pre-wrap; }
+.brick-detail__paths { display: grid; gap: 4px; white-space: pre-wrap; }
+.brick-detail__note { margin: 8px 0 0; }
+.brick-detail__actions { align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.brick-detail__actions h3 { margin: 0; }
+.brick-detail .suite-notice, .brick-detail .suites-alert { margin: 10px 0 0; background: var(--nier-raised); }
+.brick-detail .suites-alert { color: var(--nier-negative); }
+@container brick-detail (min-width: 51rem) {
+  .brick-detail__columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .brick-detail__columns > div + div { border-inline-start: var(--nier-panel-edge); padding-inline-start: 24px; }
+  .brick-detail__resources > h3 { min-height: 44px; display: flex; align-items: center; }
+}

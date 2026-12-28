@@ -1,8 +1,5 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { NierButton } from '../app/NierButton'
-import { readBrickSetup, type BrickSetup } from '../controllers/suiteController'
-
-const SetupDocuments = lazy(() => import('./SuiteDocuments').then(module => ({ default: module.SetupDocuments })))
 
 type Props = { title: string; drawer?: boolean; onClose: () => void; children: ReactNode }
 
@@ -22,21 +19,4 @@ export function SuiteDialog({ title, drawer, onClose, children }: Props) {
     </header>
     <div className="suite-dialog-content">{children}</div>
   </dialog>
-}
-
-export function BrickGuide({ id, onClose }: { id: string; onClose: () => void }) {
-  const [files, setFiles] = useState<BrickSetup>()
-  const [error, setError] = useState('')
-  useEffect(() => {
-    let current = true
-    readBrickSetup(id).then(result => { if (current) setFiles(result) }, reason => {
-      if (current) setError(`无法读取配置说明：${reason.message}`)
-    })
-    return () => { current = false }
-  }, [id])
-  const loading = <p role="status">正在读取配置说明…</p>
-  return <SuiteDialog title="配置说明" onClose={onClose}>
-    {error ? <p role="alert">{error}</p> : !files ? loading :
-      <Suspense fallback={loading}><SetupDocuments files={files} /></Suspense>}
-  </SuiteDialog>
 }

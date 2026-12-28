@@ -83,7 +83,7 @@ export function SuiteNavigation({ data, brickIssues, notice, current, workspace,
 
   const header = <header className="work-actions">
     <h1><NierTitleText>Suite</NierTitleText></h1>
-    {bricks && <h2>Brick 清单</h2>}
+    {bricks && <h2 className="brick-title">Brick 清单</h2>}
     {reload}
     <NierButton disabled={busy} aria-label={bricks ? '查看 Suite 列表' : '查看 Brick 清单'} onClick={() => setBricks(!bricks)}>
       {bricks ? 'Suite' : 'Brick'}

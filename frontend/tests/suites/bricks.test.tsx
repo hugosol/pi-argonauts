@@ -38,6 +38,8 @@ function openPanel(routes: Record<string, () => unknown> = {}, save?: (body: Cha
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() })
   const reads: Record<string, () => unknown> = {
     '/api/suites': () => empty, '/api/bricks': () => catalog, '/api/config/environment': () => environment,
+    '/api/bricks/desktop/setup': () => ({ files: {} }), '/api/bricks/debug/setup': () => ({ files: {} }),
+    '/api/bricks/writer/setup': () => ({ files: {} }),
     '/api/suite-definitions/issues': () => ({ suites: [], bricks: catalog.errors }), ...routes,
   }
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
@@ -422,17 +424,106 @@ it('uses the current composition if the Brick was restored before opening repair
   expect(screen.queryByText(/不存在/)).toBeNull()
 })
 
+const writer = {
+  ...resources, id: 'writer', name: '写作', brickType: 'feature', harnesses: ['pi'], sources: [], suites: [], prompts: ['templates/outline.md'],
+}
+
+it('groups Brick cards by ownership then exclusive host scope, sorting by name within each scope', async () => {
+  const builtin = { ...resources, brickType: 'builtin', sources: [], suites: [], extensions: ['entry.mjs'] }
+  const bricks = [
+    { ...builtin, id: 'native', name: 'native', harnesses: ['pi'] },
+    { ...writer, id: 'a', name: 'Zulu' },
+    { ...builtin, id: 'shell', name: 'Shell', harnesses: ['omp'] },
+    ...catalog.bricks,
+    { ...builtin, id: 'cost', name: 'Cost', harnesses: ['omp', 'pi'] },
+    { ...writer, id: 'z', name: 'Alpha' },
+  ]
+  openPanel({ '/api/bricks': () => ({ ...catalog, bricks }) })
+  fireEvent.click(await screen.findByRole('button', { name: '查看 Brick 清单' }))
+  const panel = region('Brick 清单')
+  const groups = await panel.findAllByRole('region', { name: /^(定义错误|Feature|Builtin)$/ })
+  expect(groups.map(group => group.getAttribute('aria-label'))).toEqual(['定义错误', 'Feature', 'Builtin'])
+  expect(groups[0]).toHaveTextContent(/broken.*无法解析 brick.json.*dev-omp/)
+  expect(panel.queryByRole('button', { name: /broken/ })).toBeNull()
+  expect(panel.queryByRole('region', { name: 'Brick 详情' })).toBeNull()
+  expect(panel.queryByRole('group', { name: '按宿主筛选' })).toBeNull()
+  expect(panel.queryByRole('tab')).toBeNull()
+  for (const [group, count, names] of [
+    ['Feature', 4, ['桌面 · desktop', '调试 · debug', 'Alpha · z', 'Zulu · a']],
+    ['Builtin', 3, ['Cost · cost', 'Shell · shell', 'native · native']],
+  ] as const) {
+    const cards = region(group)
+    expect(cards.getByRole('heading', { name: new RegExp('^' + group) })).toHaveTextContent(String(count))
+    const headings = cards.getAllByRole('heading', { name: /^(通用|OMP|Pi)/ })
+    expect(headings).toHaveLength(3)
+    expect(headings[0]).toHaveTextContent(/通用\D*1/)
+    expect(headings[1]).toHaveTextContent(/OMP\D*1/)
+    expect(headings[2]).toHaveTextContent(group === 'Feature' ? /Pi\D*2/ : /Pi\D*1/)
+    expect(cards.getAllByRole('button').map(card => card.getAttribute('aria-label'))).toEqual(names)
+  }
+  const card = button('桌面 · desktop')
+  for (const text of ['桌面', 'desktop', '操作窗口', 'Skills', 'MCP', '检查项有误']) expect(card).toHaveTextContent(text)
+  expect(card).toHaveTextContent(/引用\s*0/)
+  expect(card).not.toHaveTextContent(/Extensions|LSP|DAP|Prompts|Skills\s*\d|MCP\s*\d/)
+  const debug = button('调试 · debug')
+  for (const text of ['Extensions', 'LSP', 'DAP', '已知检查项通过']) expect(debug).toHaveTextContent(text)
+  expect(debug).toHaveTextContent(/引用\s*1/)
+  expect(button('Alpha · z')).toHaveTextContent('Prompts')
+  expect(button('native · native').textContent?.match(/native/g)).toHaveLength(1)
+  fireEvent.change(panel.getByRole('searchbox'), { target: { value: 'DEV-OMP' } })
+  expect(panel.queryByRole('region', { name: 'Builtin' })).toBeNull()
+  expect(region('Feature').queryByRole('heading', { name: /^(通用|Pi)/ })).toBeNull()
+  expect(region('Feature').getByRole('button')).toHaveAccessibleName('调试 · debug')
+})
+
+it('shares Brick search with the workspace, replaces filtered selections and clears only the host scope on return', async () => {
+  openPanel({ '/api/bricks': () => ({ errors: [], bricks: [writer, ...catalog.bricks] }) })
+  fireEvent.click(await screen.findByRole('button', { name: '查看 Brick 清单' }))
+  const search = () => screen.getByRole('searchbox', { name: '搜索 Brick' })
+  const filter = (name: string) => within(screen.getByRole('group', { name: '按宿主筛选' })).getByRole('button', { name })
+  await screen.findByRole('button', { name: '写作 · writer' })
+  fireEvent.change(search(), { target: { value: '窗口' } })
+  fireEvent.click(button('桌面 · desktop'))
+  expect(search()).toHaveValue('窗口')
+  fireEvent.change(search(), { target: { value: '' } })
+  for (const [host, card, title] of [
+    ['OMP', '调试 · debug', '调试'], ['Pi', '写作 · writer', '写作'], ['通用', '桌面 · desktop', '桌面'],
+  ]) {
+    fireEvent.click(filter(host))
+    expect(filter(host)).toHaveAttribute('aria-pressed', 'true')
+    expect(region('Brick 切换').getAllByRole('button', { name: / · / }).map(row => row.getAttribute('aria-label'))).toEqual([card])
+    expect(region('Brick 详情').getByRole('heading', { name: title })).toBeVisible()
+  }
+  fireEvent.change(search(), { target: { value: 'outline.md' } })
+  expect(screen.queryByRole('region', { name: 'Brick 详情' })).toBeNull()
+  expect(screen.getAllByText('没有匹配的 Brick。')[0]).toBeVisible()
+  fireEvent.click(filter('Pi'))
+  const detail = region('Brick 详情')
+  expect(detail.getByText('templates/outline.md')).toBeVisible()
+  expect(detail.queryByText(/未填写|未声明|^描述$|^来源$/)).toBeNull()
+  expect(detail.queryByRole('heading', { name: /Skills|Extensions|MCP|LSP|DAP/ })).toBeNull()
+  fireEvent.click(button('返回 Brick 清单'))
+  expect(search()).toHaveValue('outline.md')
+  expect(screen.queryByRole('group', { name: '按宿主筛选' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '桌面 · desktop' })).toBeNull()
+  fireEvent.change(search(), { target: { value: '' } })
+  fireEvent.click(button('桌面 · desktop'))
+  expect(filter('全部')).toHaveAttribute('aria-pressed', 'true')
+  expect(button('调试 · debug')).toBeVisible()
+})
+
 it('searches declared paths and native names and refreshes the open Brick catalog on explicit reload', async () => {
   const reload = vi.fn(() => empty)
   openPanel({
     '/api/bricks': () => ({ ...catalog, bricks: [...catalog.bricks, {
-      ...desktop, id: 'writer', name: '写作', harnesses: ['pi'], prompts: ['templates/outline.md'],
+      ...writer,
       extensions: [reload.mock.calls.length ? 'writer/v2.ts' : 'writer/v1.ts'],
     }] }),
     '/api/suite-definitions/reload': reload,
   })
   fireEvent.click(await screen.findByRole('button', { name: '查看 Brick 清单' }))
-  const search = await screen.findByRole('searchbox', { name: '搜索 Brick' })
+  fireEvent.click(await screen.findByRole('button', { name: '桌面 · desktop' }))
+  const search = screen.getByRole('searchbox', { name: '搜索 Brick' })
   for (const value of ['debugger.ts', 'RustAnalyzer', 'CodeLLDB']) {
     fireEvent.change(search, { target: { value } })
     expect(button('调试 · debug')).toBeVisible()
@@ -492,10 +583,23 @@ it('shows a declaration failure on the referenced Brick without treating the Sui
   expect(vi.mocked(fetch).mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true)
 })
 
+it('keeps declared resources available when setup files cannot be read and clears the error on selection', async () => {
+  openPanel({ '/api/bricks/desktop/setup': () => Response.json({ message: 'setup.md 读取失败' }, { status: 400 }) })
+  fireEvent.click(await screen.findByRole('button', { name: '查看 Brick 清单' }))
+  fireEvent.click(await screen.findByRole('button', { name: '桌面 · desktop' }))
+  const detail = region('Brick 详情')
+  expect(await detail.findByRole('alert')).toHaveTextContent('setup.md 读取失败')
+  expect(detail.getByText('./skills')).toBeVisible()
+  expect(detail.getByRole('button', { name: '检查资源入口' })).toBeEnabled()
+  fireEvent.click(button('调试 · debug'))
+  expect(region('Brick 详情').queryByRole('alert')).toBeNull()
+})
+
 it('keeps resource checks separate from Config and clears feedback when selecting another Brick', async () => {
   openPanel({ '/api/bricks/desktop/check': () => ({ warnings: ['找不到窗口扩展'] }) })
   fireEvent.click(await screen.findByRole('button', { name: '查看 Brick 清单' }))
-  fireEvent.click(await screen.findByRole('button', { name: '检查资源入口' }))
+  fireEvent.click(await screen.findByRole('button', { name: '桌面 · desktop' }))
+  fireEvent.click(button('检查资源入口'))
   expect(await screen.findByText('找不到窗口扩展')).toBeVisible()
   expect(region('Brick 详情').getByText('检查项有误')).toBeVisible()
   fireEvent.click(button('调试 · debug'))
@@ -520,16 +624,12 @@ it('browses unreferenced and broken Bricks independently of the Suite list and s
   openPanel()
   await screen.findByRole('region', { name: 'Suite 列表' })
   fireEvent.click(button('查看 Brick 清单'))
-  expect(await screen.findByText('broken')).toBeVisible()
-  expect(screen.getByText('无法解析 brick.json')).toBeVisible()
+  expect(await screen.findByRole('region', { name: '定义错误' })).toHaveTextContent(/broken.*无法解析 brick.json/)
   fireEvent.click(button('调试 · debug'))
   expect(region('Brick 详情').getByText('dev-omp')).toBeVisible()
   expect(region('Brick 详情').getByText(/Feature Brick/)).toBeVisible()
-  expect(region('Brick 详情').getByText('未填写')).toBeVisible()
+  expect(region('Brick 详情').queryByText(/未填写|^来源$/)).toBeNull()
   expect(region('Brick 详情').queryByRole('link')).toBeNull()
-  fireEvent.click(button('Pi'))
-  expect(screen.queryByRole('button', { name: '调试 · debug' })).toBeNull()
-  fireEvent.click(button('全部'))
   const search = screen.getByRole('searchbox', { name: '搜索 Brick' })
   for (const value of ['窗口', 'example.org/project', 'WINDOW-FORK', '/capture']) {
     fireEvent.change(search, { target: { value } })
@@ -550,7 +650,8 @@ it('browses unreferenced and broken Bricks independently of the Suite list and s
   expect(links[0]).toHaveAccessibleName('原始仓库 https://example.org/project')
   expect(links[1]).toHaveAccessibleName('二次开发 https://example.org/window-fork')
   expect(links[2]).toHaveAccessibleName('原始仓库 http://example.org/capture')
-  expect(detail.getByRole('button', { name: '配置说明' })).toBeEnabled()
+  expect(detail.queryByRole('button', { name: '配置说明' })).toBeNull()
+  expect(detail.queryByRole('tab')).toBeNull()
   expect(detail.getByRole('button', { name: '检查资源入口' })).toBeEnabled()
   expect(detail.queryByRole('button', { name: /保存|编辑|删除/ })).toBeNull()
   expect(detail.queryByRole('textbox')).toBeNull()
