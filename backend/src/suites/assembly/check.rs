@@ -4,10 +4,9 @@ use crate::{paths::Roots, suites::Inspection, tasks::Harness};
 use super::{Source, Suite};
 
 impl Suite {
-    pub(in crate::suites) fn warnings(&self, directory: &Path, roots: &Roots, inspection: Inspection) -> Vec<String> {
+    pub(in crate::suites) fn warnings(&self, root: &Path, roots: &Roots, inspection: Inspection) -> Vec<String> {
         let check = inspection != Inspection::References;
         let mut warnings = Vec::new();
-        let base = directory.join(self.id());
         for (source, entries) in self.sources() {
             let label = match source {
                 Source::Skill => "skills",
@@ -15,8 +14,8 @@ impl Suite {
                 Source::Prompt => "prompts",
             };
             let file_only = matches!(source, Source::Extension) && self.harness() == Harness::Pi;
-            for (entry, directory) in self.entries(source, entries, &base) {
-                match source.resolve(entry, roots, directory, None) {
+            for entry in entries {
+                match source.resolve(entry, roots, root, None) {
                     Ok(None) => continue,
                     Err(error) => warnings.push(format!("{label}「{entry}」：{error}")),
                     Ok(Some(_)) if !check => continue,
@@ -28,7 +27,7 @@ impl Suite {
         }
         for document in self.documents() {
             for field in document.fields() {
-                let problem = match field.resolve(roots, &base) {
+                let problem = match field.resolve(roots, root) {
                     Err(error) => error.to_string(),
                     Ok(_) if !check || (field.environment.is_some() && inspection == Inspection::Resources) => continue,
                     Ok(path) if field.key == "command" => {

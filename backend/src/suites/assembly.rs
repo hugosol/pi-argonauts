@@ -32,16 +32,6 @@ impl Suite {
         [(Source::Skill, self.skills()), (Source::Extension, self.extensions())].into_iter().chain(prompts)
     }
 
-    fn entries<'a>(&'a self, source: Source, entries: &'a [String], base: &'a Path) -> impl Iterator<Item = (&'a str, &'a Path)> {
-        entries.iter().enumerate().map(move |(index, entry)| {
-            let directory = match source {
-                Source::Skill => self.origins.skills.get(index).map_or(base, |&i| self.origins.directories[i].as_path()),
-                _ => base,
-            };
-            (entry.as_str(), directory)
-        })
-    }
-
     fn assembly_error(&self, error: anyhow::Error) -> TaskError {
         TaskError::InvalidSuite(format!("Suite「{}」资源装配失败：{error:#}", self.id()))
     }
@@ -51,15 +41,14 @@ impl Suites {
     pub(crate) fn validate_environment(&self, suite: Option<&Suite>, harness: Harness, roots: &Roots) -> Result<(), TaskError> {
         let Some(suite) = suite else { return Ok(()); };
         suite.require_harness(harness)?;
-        let base = self.directory.join(suite.id());
         for (source, entries) in suite.sources() {
-            for (entry, directory) in suite.entries(source, entries, &base) {
-                source.resolve(entry, roots, directory, None).map_err(|error| suite.assembly_error(error))?;
+            for entry in entries {
+                source.resolve(entry, roots, &self.root, None).map_err(|error| suite.assembly_error(error))?;
             }
         }
         for document in suite.documents() {
             for field in document.fields() {
-                field.resolve(roots, &base).map_err(|error| suite.assembly_error(error))?;
+                field.resolve(roots, &self.root).map_err(|error| suite.assembly_error(error))?;
             }
         }
         Ok(())
@@ -79,16 +68,15 @@ impl Suites {
     }
 
     fn assemble(&self, suite: &Suite, roots: &Roots, cwd: &Path, publish: bool) -> Result<Vec<String>> {
-        let base = self.directory.join(suite.id());
         let mut files = Vec::new();
         match &suite.definition {
             Definition::Pi { codemode, .. } => {
-                let mcp = suite.documents().next().map(|doc| doc.resolve(roots, &base)).transpose()?;
+                let mcp = suite.documents().next().map(|doc| doc.resolve(roots, &self.root)).transpose()?;
                 files.push(("pi-suite.json", pi::config(codemode, mcp.as_deref())?));
             }
             Definition::Omp { .. } => {
                 for document in suite.documents() {
-                    let value = document.resolve(roots, &base)?;
+                    let value = document.resolve(roots, &self.root)?;
                     files.push((document.file, serde_json::to_string(value.as_ref())?));
                 }
             }
@@ -115,8 +103,8 @@ impl Suites {
             };
             let start = args.len();
             args.reserve(2 * entries.len());
-            for (entry, directory) in suite.entries(source, entries, &base) {
-                let Some(path) = source.resolve(entry, roots, directory, Some(cwd))
+            for entry in entries {
+                let Some(path) = source.resolve(entry, roots, &self.root, Some(cwd))
                     .with_context(|| format!("{flag} {entry}"))? else { continue; };
                 let path = path.to_string_lossy();
                 if matches!(source, Source::Extension) && args[start..].chunks_exact(2).any(|pair| pair[1] == path) {
@@ -138,3 +126,4 @@ impl Suites {
         Ok(args)
     }
 }
+

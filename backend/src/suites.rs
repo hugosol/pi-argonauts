@@ -7,14 +7,15 @@ mod package;
 #[cfg(test)]
 mod tests;
 
-use std::{collections::{BTreeMap, HashSet}, path::PathBuf};
+use std::{collections::{BTreeMap, HashSet}, path::PathBuf, sync::{Arc, RwLock}};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{AppState, files::{FileAccess, FileStore}, tasks::{Harness, TaskError}};
+use crate::{AppState, files::FileStore, tasks::{Harness, TaskError}};
 pub use package::valid_id;
 pub(crate) use package::Edit;
+use package::{Catalog, Origins};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -57,24 +58,18 @@ pub struct Suite {
     origins: Origins,
 }
 
-// Only the prefix supplied by Bricks needs provenance. Suite-owned entries are implicit.
-#[derive(Debug, Default, Clone)]
-struct Origins {
-    directories: Vec<PathBuf>,
-    skills: Vec<usize>,
-    mcp: BTreeMap<String, usize>,
-}
-
 pub struct Suites {
     pub directory: PathBuf,
     pub generated_directory: PathBuf,
+    root: PathBuf,
     files: FileStore,
+    catalog: RwLock<Result<Catalog, SuiteError>>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum SuiteErrorKind { Invalid, Storage, NotFound, Conflict }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct SuiteError {
     pub kind: SuiteErrorKind,
     pub code: &'static str,
@@ -127,57 +122,54 @@ impl Suite {
                 if self.native.lsp.is_some() || self.native.dap.is_some() {
                     return Err(SuiteError::invalid("Pi Suite 不支持 lsp.json 或 dap.json。"));
                 }
-                validate_entries("prompts", prompts)?;
+                validate_entries("suite.json", "prompts", prompts)?;
                 name
             }
         };
         if name.trim().is_empty() { return Err(SuiteError::invalid("suite.json 的名称不能为空。")); }
         if name.contains("${environment.") { return Err(SuiteError::invalid("suite.json 的名称不支持环境依赖引用。")); }
-        validate_entries("skills", self.skills())?;
-        validate_entries("extensions", self.extensions())
+        validate_entries("suite.json", "skills", self.skills())?;
+        validate_entries("suite.json", "extensions", self.extensions())
     }
 }
 
-fn validate_entries(name: &str, entries: &[String]) -> Result<(), SuiteError> {
+fn validate_entries(file: &str, name: &str, entries: &[String]) -> Result<(), SuiteError> {
     if entries.iter().any(|entry| entry.contains("${environment.")) {
-        return Err(SuiteError::invalid(format!("suite.json 的 {name} 不支持环境依赖引用。")));
+        return Err(SuiteError::invalid(format!("{file} 的 {name} 不支持环境依赖引用。")));
     }
     let mut seen = HashSet::new();
     if entries.iter().any(|value| value.trim().is_empty() || !seen.insert(value)) {
-        return Err(SuiteError::invalid(format!("suite.json 的 {name} 声明不能包含空值或重复项。")));
+        return Err(SuiteError::invalid(format!("{file} 的 {name} 声明不能包含空值或重复项。")));
     }
     Ok(())
 }
 
 impl Suites {
-    pub fn new(directory: PathBuf, generated_directory: PathBuf) -> Self {
-        Self { directory, generated_directory, files: FileStore::default() }
+    pub fn new(directory: PathBuf, generated_directory: PathBuf, root: PathBuf) -> Self {
+        let files = FileStore::default();
+        let catalog = files.with(&[directory.clone(), directory.with_file_name("bricks")], |access| {
+            Catalog::read(access, &directory)
+        }).map_err(SuiteError::storage).and_then(|catalog| catalog);
+        Self { directory, generated_directory, root, files, catalog: RwLock::new(catalog) }
     }
 
-    pub(crate) fn resource_paths(&self) -> [PathBuf; 2] {
-        [self.directory.clone(), self.directory.with_file_name("bricks")]
-    }
-
-    pub(crate) fn resolve_selection(&self, access: &FileAccess, id: Option<&str>, harness: Harness) -> Result<Option<Suite>, TaskError> {
+    pub(crate) fn resolve_selection(&self, id: Option<&str>, harness: Harness) -> Result<Option<Arc<Suite>>, TaskError> {
         let Some(id) = id else { return Ok(None) };
-        let suite = self.load(access, id).map_err(|error| TaskError::InvalidSuite(format!("Suite「{id}」：{}", error.message)))?;
+        let suite = self.load(id).map_err(|error| TaskError::InvalidSuite(format!("Suite「{id}」：{}", error.message)))?;
         suite.require_harness(harness)?;
         Ok(Some(suite))
     }
 
-    pub fn list(&self) -> Result<Vec<Suite>, SuiteError> {
-        Self::catalog(&self.directory).map(|(suites, _)| suites)
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Inspection { References, Resources, Standalone }
 
-pub(crate) fn environment_suites(directory: &std::path::Path, roots: &crate::paths::Roots, check: bool) -> Vec<crate::environment::SuiteStatus> {
+pub(crate) fn environment_suites(catalog: &Suites, roots: &crate::paths::Roots, check: bool) -> Vec<crate::environment::SuiteStatus> {
     use crate::environment::{State, SuiteStatus};
 
     // Directory-level discovery errors belong to the setup manifest scan.
-    let Ok((suites, broken)) = Suites::catalog(&directory.to_path_buf()) else { return Vec::new(); };
+    let Ok((suites, broken)) = catalog.listing() else { return Vec::new(); };
     let mut statuses = Vec::with_capacity(suites.len() + broken.len());
     for suite in suites {
         let harness = match suite.definition {
@@ -189,9 +181,9 @@ pub(crate) fn environment_suites(directory: &std::path::Path, roots: &crate::pat
             keys.extend(document.fields().filter_map(|field| field.environment));
         }
         let dependencies = keys.into_iter().map(str::to_owned).collect();
-        let issues = suite.warnings(directory, roots, if check { Inspection::Resources } else { Inspection::References });
-        let (Definition::Omp { name, .. } | Definition::Pi { name, .. }) = suite.definition;
-        statuses.push(SuiteStatus { id: suite.id, name, dependencies, issues, state: State::Unchecked });
+        let issues = suite.warnings(&catalog.root, roots, if check { Inspection::Resources } else { Inspection::References });
+        let (Definition::Omp { name, .. } | Definition::Pi { name, .. }) = &suite.definition;
+        statuses.push(SuiteStatus { id: suite.id.clone(), name: name.clone(), dependencies, issues, state: State::Unchecked });
     }
     for BrokenSuite { id, message } in broken {
         statuses.push(SuiteStatus {
@@ -216,16 +208,14 @@ impl Native {
     const LSP_GROUP: &str = "servers";
     const DAP_GROUP: &str = "adapters";
 
-    // Only the list response can discard the validated settings and move out their keys.
-    fn take_names(&mut self) -> Option<NativeNames> {
-        fn keys(document: Option<Value>, group: &str) -> Vec<String> {
-            let Some(mut document) = document else { return Vec::new() };
-            let Value::Object(entries) = document[group].take() else { unreachable!() };
-            entries.into_iter().map(|(name, _)| name).collect()
+    fn names(&self) -> Option<NativeNames> {
+        fn keys(document: &Option<Value>, group: &str) -> Vec<String> {
+            let Some(document) = document else { return Vec::new() };
+            document[group].as_object().unwrap().keys().cloned().collect()
         }
-        let mcp = keys(self.mcp.take(), Self::MCP_GROUP);
-        let lsp = keys(self.lsp.take(), Self::LSP_GROUP);
-        let dap = keys(self.dap.take(), Self::DAP_GROUP);
+        let mcp = keys(&self.mcp, Self::MCP_GROUP);
+        let lsp = keys(&self.lsp, Self::LSP_GROUP);
+        let dap = keys(&self.dap, Self::DAP_GROUP);
         if mcp.is_empty() && lsp.is_empty() && dap.is_empty() { return None; }
         Some(NativeNames { mcp, lsp, dap })
     }
@@ -234,7 +224,7 @@ impl Native {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SuiteList {
-    suites: Vec<Suite>,
+    suites: Vec<Arc<Suite>>,
     errors: Vec<BrokenSuite>,
     fixed_extensions: Vec<crate::tasks::catalog::FixedExtensionOption>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -243,6 +233,7 @@ pub(crate) struct SuiteList {
 
 pub(crate) enum CatalogAction<'a> {
     List,
+    Reload,
     Save(Option<&'a str>, Edit),
     Delete { id: &'a str, revision: &'a str },
 }
@@ -253,12 +244,13 @@ pub(crate) fn listing(state: &AppState, action: CatalogAction<'_>) -> Result<Sui
     })?;
     match action {
         CatalogAction::List => {},
+        CatalogAction::Reload => state.suites.reload()?,
         CatalogAction::Save(target, edit) => state.suites.save(target, edit)?,
         CatalogAction::Delete { id, revision } => state.suites.delete(id, revision, &state.tasks)?,
     }
-    let (mut suites, errors) = Suites::catalog(&state.suites.directory)?;
-    let native_names = suites.iter_mut().filter_map(|suite| {
-        let names = suite.native.take_names()?;
+    let (suites, errors) = state.suites.listing()?;
+    let native_names = suites.iter().filter_map(|suite| {
+        let names = suite.native.names()?;
         Some((suite.id.clone(), names))
     }).collect();
     Ok(SuiteList { suites, errors, fixed_extensions, native_names })

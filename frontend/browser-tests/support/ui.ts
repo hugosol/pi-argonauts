@@ -152,6 +152,10 @@ export async function scrollToDialogAction(dialog: Locator, action: Locator) {
   )
 }
 
+export async function reloadSuiteDefinitions(baseURL: string) {
+  await jsonPost(baseURL, '/api/suite-definitions/reload', {})
+}
+
 /** 通过公开 HTTP 接口提交 JSON；不经页面缓存或页面状态。 */
 export async function jsonPost(baseURL: string, endpoint: string, body: unknown) {
   const response = await fetch(`${baseURL}${endpoint}`, {

@@ -15,7 +15,7 @@ export function suiteCompatibility(value: Pick<TaskSelection, 'suite' | 'harness
   let issue: string | null = null
   if (value.suite != null) {
     if (value.harness === 'pi-durable') issue = `pi-durable 不支持 Suite「${value.suite}」；请显式移除该选择。`
-    else if (!suite) issue = `Suite「${value.suite}」不存在或配置有误；请修复 Suite 或显式修正引用。`
+    else if (!suite) issue = `Suite「${value.suite}」不存在或配置有误；请修复 Suite、改选其他 Suite 或明确选择“不选 Suite”。`
     else if (harnessMismatch) issue = `Suite「${value.suite}」不适用于 ${value.harness}；请选择匹配的 Suite 或不选 Suite。`
   }
   return { suite, harnessMismatch, issue }

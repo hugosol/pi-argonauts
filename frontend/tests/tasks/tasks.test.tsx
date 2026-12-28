@@ -214,6 +214,37 @@ it('只有未关联的普通 Task 能创建 Bot，关联冲突和管理角色不
   for (const role of roles) expect(action(role.name)).toBeDisabled()
 })
 
+it('重新加载定义在返回 Task 后才完成时，更新可选 Suite 并保留默认引用', async () => {
+  const user = userEvent.setup()
+  const task = { ...TASK, suite: 'shared' }
+  const suite = { id: 'shared', name: '共享工具', harness: 'omp', skills: [], extensions: ['tools/shared.ts'], bricks: ['tools'] }
+  const errors = [{ id: 'shared', message: '缺少 tools' }]
+  const reload = Promise.withResolvers<Response>()
+  let repaired = false
+  const { calls } = mockTaskFetch((url, method) => {
+    if (url === '/api/tasks') return jsonResponse(200, { tasks: [task], options: { ...OPTIONS, suites: repaired ? [suite] : [] } })
+    if (url === '/api/suite-definitions/issues') return jsonResponse(200, { suites: repaired ? [] : errors, bricks: [] })
+    if (url === '/api/suites') return jsonResponse(200, { suites: [], errors, fixedExtensions: [] })
+    if (url === '/api/suite-definitions/reload' && method === 'POST') return reload.promise
+    return jsonResponse(404, {})
+  })
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: '切换到列表视图' }))
+  expect(await screen.findByRole('button', { name: '发起 Agent' })).toBeEnabled()
+  expect(screen.getByText(/Suite「shared」不存在或配置有误/)).toBeVisible()
+  await clickMainTab(user, 'suite')
+  await user.click(await screen.findByRole('button', { name: '重新加载定义' }))
+  await clickMainTab(user, 'task')
+  expect(await screen.findByText(/Suite「shared」不存在或配置有误/)).toBeVisible()
+  await act(async () => {
+    repaired = true
+    reload.resolve(jsonResponse(200, { suites: [suite], errors: [], fixedExtensions: [] }))
+  })
+  expect((await screen.findAllByText('共享工具 · OMP · shared'))[0]).toBeVisible()
+  expect(screen.queryByText(/Suite「shared」不存在或配置有误/)).toBeNull()
+  expect(calls.filter(call => call.url.startsWith('/api/tasks') && call.method !== 'GET')).toEqual([])
+})
+
 it('从创建 Bot 窗口去管理 Task 后，另一条快捷发起不沿用之前的目标或要求', async () => {
   const user = userEvent.setup()
   const fields = ['target_type', 'target_ref']

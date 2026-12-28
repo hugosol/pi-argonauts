@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { startServer, writeSuite, type E2EServer } from '../../support/support'
-import { clickMainTab } from '../../support/ui'
+import { clickMainTab, reloadSuiteDefinitions } from '../../support/ui'
 import { historyAgent, historySnapshot, seedHistory } from '../../support/history'
 
 let server: E2EServer | null = null
@@ -100,7 +100,10 @@ for (const harness of ['pi', 'omp'] as const) {
       const suite = invalidSuite || missingExtension ? `original-suite-${harness}` : null
       const entry = path.join(root, 'declared-suite-extension.ts')
       const directory = suite && writeSuite(server, { id: suite, name: 'Original Suite', harness, extensions: [entry] })
-      if (suite) fs.writeFileSync(entry, 'export default function () {}\n')
+      if (suite) {
+        fs.writeFileSync(entry, 'export default function () {}\n')
+        await reloadSuiteDefinitions(server.baseURL)
+      }
       const source = (await post('/api/tasks', { ...preset(harness), suite })).tasks[0].id
       const id = `${harness}-error-independent-001`
       const native = path.join(root, `${id}.jsonl`)
@@ -119,6 +122,7 @@ for (const harness of ['pi', 'omp'] as const) {
         fs.mkdirSync(affected)
         fs.writeFileSync(path.join(affected, 'preserve.txt'), 'Do not repair')
       } else fs.writeFileSync(affected, damaged)
+      if (invalidSuite) await reloadSuiteDefinitions(server.baseURL)
       const requiredCatalogMissing = mechanism.startsWith('catalog')
       server.setHerdrBehavior({ native_session: { agent: harness, source: `herdr:${harness}`, kind: 'path', value: native } })
       const { row, response } = await resumeOnPage(page, 'Source read error')

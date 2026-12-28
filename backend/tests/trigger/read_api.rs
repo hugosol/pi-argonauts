@@ -2,7 +2,7 @@ use std::{fs, time::Duration};
 
 use serde_json::{Value, json};
 
-use crate::common::{get_over_tcp, request_json_over_tcp, wait_until};
+use crate::common::{get_over_tcp, post_json_over_tcp, request_json_over_tcp, wait_until};
 
 use super::startup::{Fixture, ok};
 
@@ -354,7 +354,7 @@ async fn ah19_save_checks_live_suite_resources_without_assembling_or_starting() 
     let package = crate::common::write_suite(&fixture.path().join("meta-data/suites"), "validation-only", json!({
         "name":"Validation fixture","harness":"omp","extensions":["validation-only.ts"]
     }));
-    let extension = package.join("validation-only.ts");
+    let extension = fixture.path().join("validation-only.ts");
     fs::write(&extension, "// owned validation fixture").unwrap();
     let mcp = package.join("mcp.json");
     fs::write(&mcp, r#"{"mcpServers":{"validator":{"command":"validation-only"}}}"#).unwrap();
@@ -377,9 +377,10 @@ async fn ah19_save_checks_live_suite_resources_without_assembling_or_starting() 
     snapshot["file_inputs"] = json!([{"id":"brief","dock_id":"selected","path":"missing.txt"}]);
     assert_eq!(ok(backend.save(&silent, Some(0)).await)["items"][0]["definition"], silent);
     fs::remove_file(extension).unwrap();
+    fs::write(mcp, r#"{"mcpServers":[]}"#).unwrap();
     let saved = ok(backend.save(&rule, Some(0)).await);
     assert_eq!(saved["items"][0]["definition"], rule);
-    fs::write(mcp, r#"{"mcpServers":[]}"#).unwrap();
+    ok(post_json_over_tcp(backend.addr, "/api/suite-definitions/reload", "{}").await);
     for candidate in [&silent, &rule] {
         let response = backend.save(candidate, Some(0)).await;
         assert_eq!(response.status, 400, "{}", response.body);

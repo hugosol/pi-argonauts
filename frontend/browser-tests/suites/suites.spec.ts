@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { startServer, writeSuite, type E2EServer } from '../support/support'
-import { clickMainTab, expectNoHorizontalOverflow } from '../support/ui'
+import { clickMainTab, reloadSuiteDefinitions, expectNoHorizontalOverflow } from '../support/ui'
 
 function button(page: Page, name: string) {
   return page.getByRole('button', { name, exact: true })
@@ -36,6 +36,7 @@ test('Brick selection persists only references and shows the winning source afte
     }))
     fs.writeFileSync(path.join(dir, 'mcp.json'), JSON.stringify({ mcpServers: { search: { command: `run-${id}` } } }))
   }
+  await reloadSuiteDefinitions(server.baseURL)
   await page.goto(server.baseURL)
   await clickMainTab(page, 'suite')
   await button(page, '查看 Brick 清单').click()
@@ -78,7 +79,9 @@ test('Brick selection persists only references and shows the winning source afte
   fs.rmSync(path.join(bricks, 'alpha'), { recursive: true })
   await page.reload()
   await clickMainTab(page, 'suite')
-  await page.getByText(/配置错误 · 1/).click()
+  await expect(button(page, '研究 · lab')).toBeVisible()
+  await button(page, '重新加载定义').click()
+  await page.locator('summary').filter({ hasText: '配置错误 · 1' }).click()
   await button(page, '修复 lab').click()
   await button(page, '移除 Brick alpha').click()
   await button(page, '保存 Suite').click()
@@ -89,6 +92,74 @@ test('Brick selection persists only references and shows the winning source afte
   await page.setViewportSize({ width: 390, height: 844 })
   await expectNoHorizontalOverflow(page)
   await page.screenshot({ animations: 'disabled', path: testInfo.outputPath('suite-bricks-mobile.png') })
+})
+
+test('重新加载定义 isolates invalid Bricks, updates valid siblings and restores composed resources', async ({ page }) => {
+  server = await startServer({ separateCwd: true })
+  const root = path.dirname(server.configPath)
+  const bricks = path.join(root, 'meta-data', 'bricks')
+  const developer = path.join(bricks, 'dev-tools')
+  const templates = path.join(bricks, 'templates')
+  const orphan = path.join(bricks, 'unused')
+  for (const dir of [developer, templates, orphan]) fs.mkdirSync(dir, { recursive: true })
+  const manifest = path.join(developer, 'brick.json')
+  const tools = { name: '开发工具', harnesses: ['omp'], extensions: ['./build.ts'] }
+  fs.writeFileSync(manifest, JSON.stringify(tools))
+  fs.writeFileSync(path.join(developer, 'lsp.json'), '{"servers":{"rust":{"command":"rust-analyzer"}}}')
+  fs.writeFileSync(path.join(developer, 'dap.json'), '{"adapters":{"debug":{"command":"./debugger.exe"}}}')
+  fs.writeFileSync(path.join(templates, 'brick.json'), JSON.stringify({
+    name: '审阅模板', harnesses: ['pi'], prompts: ['./review.md'],
+  }))
+  const unused = path.join(orphan, 'brick.json')
+  const standalone = '{"name":"独立工具","harnesses":["pi"]}'
+  fs.writeFileSync(unused, standalone)
+  writeSuite(server, { id: 'work', name: '开发', harness: 'omp', bricks: ['dev-tools'], extensions: ['./local.ts'] })
+  const review = { id: 'review', harness: 'pi' as const, bricks: ['templates'] }
+  writeSuite(server, { ...review, name: '审阅' })
+  await reloadSuiteDefinitions(server.baseURL)
+
+  fs.writeFileSync(manifest, JSON.stringify({ ...tools, prompts: ['./pi-only.md'] }))
+  fs.writeFileSync(unused, '{')
+  writeSuite(server, { ...review, name: '新版审阅' })
+  await page.goto(server.baseURL)
+  await clickMainTab(page, 'suite')
+  const work = button(page, '开发 · work')
+  const reload = button(page, '重新加载定义')
+  const tab = page.getByRole('tab', { name: 'suite', exact: true })
+  await expect(work).toBeVisible()
+  await expect(button(page, '审阅 · review')).toBeVisible()
+  await reload.click()
+  await expect(tab).toHaveAccessibleDescription('配置错误 · 3')
+  await expect(work).toHaveCount(0)
+  const summary = page.locator('summary').filter({ hasText: '配置错误 · 3' })
+  await summary.click()
+  const issues = page.locator('details').filter({ has: summary })
+  await expect(issues).toContainText('Brick · dev-tools')
+  await expect(issues).toContainText('引用 Suite：work')
+  await expect(issues).toContainText('Brick · unused')
+  await expect(issues).toContainText('暂无 Suite 引用。')
+  await expect(button(page, '修复 work')).toBeVisible()
+  await button(page, '新版审阅 · review · Prompt Templates').click()
+  const prompts = page.getByRole('region', { name: 'Prompt Templates', exact: true })
+  await expect(prompts).toContainText('Brick · templates')
+  await expect(prompts).toContainText('./review.md')
+  await button(page, '返回 Suite 列表').click()
+
+  fs.writeFileSync(manifest, JSON.stringify({ ...tools, extensions: ['./repaired.ts'] }))
+  fs.writeFileSync(unused, standalone)
+  await reload.click()
+  await expect(work).toBeVisible()
+  await expect(tab).toHaveAccessibleDescription('')
+  await expect(page.locator('summary').filter({ hasText: '配置错误' })).toHaveCount(0)
+  await button(page, '开发 · work · Extensions').click()
+  const extensions = page.getByRole('region', { name: 'Extensions', exact: true })
+  await expect(extensions.getByRole('listitem')).toHaveText([/Brick · dev-tools.*repaired\.ts/, /Suite 自有.*local\.ts/])
+  for (const [kind, command] of [['LSP', 'rust-analyzer'], ['DAP', './debugger.exe']]) {
+    await switchCapability(page, kind)
+    const resource = page.getByRole('region', { name: kind, exact: true })
+    await expect(resource).toContainText('Brick · dev-tools')
+    await expect(resource).toContainText(command)
+  }
 })
 
 test('P3 creates, edits and deletes only managed files in one Suite package', async ({ page }, testInfo) => {
@@ -308,8 +379,9 @@ for (const harness of ['pi', 'omp']) {
     await page.getByRole('button', { name: '取消编辑', exact: true }).click()
 
     const before = fs.readFileSync(manifest, 'utf8')
-    expect(await check()).toEqual({ warnings: [expect.stringContaining('./team skills')] })
     fs.mkdirSync(path.join(directory, 'team skills'))
+    expect(await check()).toEqual({ warnings: [expect.stringContaining('./team skills')] })
+    fs.mkdirSync(path.join(path.dirname(server.configPath), 'team skills'))
     expect(await check()).toEqual({ warnings: [] })
     const decoy = path.join(server.cwd, '.omp', 'rust-skills', 'server-only')
     fs.mkdirSync(decoy, { recursive: true })
@@ -324,6 +396,7 @@ test('desktop filters by name, ID and host and retains only compatible open capa
   const paths = ['./first', './second', './third', './fourth', './fifth', './hidden/sixth']
   const directory = writeSuite(server, { id: 'alpha', name: 'Alpha Tools', harness: 'omp', skills: paths })
   writeSuite(server, { id: 'beta', name: 'Review Tools', harness: 'pi', skills: ['./review'] })
+  await reloadSuiteDefinitions(server.baseURL)
   const manifest = path.join(directory, 'suite.json')
   const original = fs.readFileSync(manifest)
   await page.goto(server.baseURL)
@@ -404,6 +477,7 @@ test('dense Suite previews keep five entries per capability and narrow screens c
   const pi = writeSuite(server, { id: 'light', name: '轻量审阅', harness: 'pi', skills: ['./review'] })
   const manifest = path.join(pi, 'suite.json')
   fs.writeFileSync(manifest, JSON.stringify({ ...JSON.parse(fs.readFileSync(manifest, 'utf8')), prompts: names.map(name => `./${name}.md`) }))
+  await reloadSuiteDefinitions(server.baseURL)
   await page.goto(server.baseURL)
   await clickMainTab(page, 'suite')
   await button(page, '开发环境 · atlas').click()
@@ -462,6 +536,7 @@ test('MCP shortcut opens a service match and saving a replacement updates only t
   const original = '{"mcpServers":{"archive-index":{"command":"./probe"}}}'
   for (const folder of [directory, sibling]) fs.writeFileSync(path.join(folder, 'mcp.json'), original)
   writeSuite(server, { id: 'blank', name: 'Blank', harness: 'omp' })
+  await reloadSuiteDefinitions(server.baseURL)
   await page.goto(server.baseURL)
   await clickMainTab(page, 'suite')
   const list = page.getByRole('region', { name: 'Suite 列表', exact: true })
@@ -517,6 +592,7 @@ test('setup shows the declaration before optional instructions and stays read-on
   fs.writeFileSync(path.join(directory, 'setup.toml'), declaration)
   fs.writeFileSync(path.join(directory, 'setup.md'), instructions)
   fs.writeFileSync(path.join(docs, 'setup.md'), '# 仅有说明\n')
+  await reloadSuiteDefinitions(server.baseURL)
   await page.goto(server.baseURL)
   await clickMainTab(page, 'suite')
   const toml = page.getByRole('tab', { name: 'setup.toml', exact: true })
@@ -591,9 +667,10 @@ test('P4 reload and restart both use the configured package directory rather tha
   const changed = { name: '外部更新', harness: 'omp', skills: ['./collections', './individual'], extensions: ['./agent.ts'] }
   const bytes = JSON.stringify(changed, null, 4) + '\n'
   fs.writeFileSync(manifest, bytes)
-  await expect(button(page, '重新读取 Suite')).toHaveCount(0)
   await page.reload()
   await clickMainTab(page, 'suite')
+  await expect(button(page, '外部定义 · external')).toBeVisible()
+  await button(page, '重新加载定义').click()
   const revised = page.getByRole('button', { name: '外部更新 · external', exact: true })
   await revised.click()
   await edit.click()
@@ -619,6 +696,7 @@ test('P25 Pi paths, prompts and explicit codemode round-trip independently of a 
   server = await startServer({ separateCwd: true })
   const omp = writeSuite(server, { id: 'first-omp', name: '同名工具', harness: 'omp', extensions: ['./omp.ts'] })
   const sibling = fs.readFileSync(path.join(omp, 'suite.json'))
+  await reloadSuiteDefinitions(server.baseURL)
   const directory = path.join(path.dirname(omp), 'first-pi')
   const manifest = path.join(directory, 'suite.json')
   await page.goto(server.baseURL)

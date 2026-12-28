@@ -97,7 +97,8 @@ async fn required_is_display_only_and_dependencies_do_not_inherit_it() {
     let suite = directory.join("owner");
     std::fs::create_dir_all(&suite).unwrap();
     std::fs::write(suite.join("suite.json"), r#"{"name":"Owner","harness":"pi","codemode":"on"}"#).unwrap();
-    let router = routes(load(&files, ""), Some(directory.clone()));
+    let suites = crate::suites::Suites::new(directory.clone(), directory.join("generated"), directory.clone());
+    let router = routes(load(&files, ""), Some(Arc::new(suites)));
     std::fs::remove_dir_all(directory).unwrap();
     let report = request(&router, None, "127.0.0.1:3000").await.1;
     let git = &report["dependencies"][0];
@@ -148,7 +149,7 @@ async fn explicit_missing_path_does_not_fall_back_and_parent_still_runs() {
     let report = Arc::new(Report::initial(&roots, None));
     let checks = Checks {
         roots,
-        directory: None,
+        suites: None,
         latest: Mutex::new(Snapshot { running: false, report: report.clone() }),
     };
     let done = checks.run().await;

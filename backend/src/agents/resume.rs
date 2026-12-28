@@ -63,7 +63,7 @@ impl EnvironmentSelection<'_> {
 // Admission needs the fixed extensions before recovery has selected a directory.
 struct SelectedEnvironment {
     harness: crate::tasks::Harness,
-    suite: Option<crate::suites::Suite>,
+    suite: Option<std::sync::Arc<crate::suites::Suite>>,
     env: crate::tasks::catalog::ResolvedEnvConfig,
 }
 
@@ -82,7 +82,7 @@ impl PlannedEnvironment {
         let business = self.business();
         let args = match self.selected {
             Some(SelectedEnvironment { harness, suite, mut env }) => {
-                env.suite_args = state.tasks.prepare_selected_environment(suite.as_ref(), harness, cwd)?;
+                env.suite_args = state.tasks.prepare_selected_environment(suite.as_deref(), harness, cwd)?;
                 let model = options.and_then(|options| options.provider_model.as_deref());
                 let thinking = options.map(|options| options.trigger.thinking.as_str()).filter(|value| *value != "default");
                 super::agent_args(&env, model, thinking)

@@ -138,7 +138,7 @@ fn native(root: &Path, herdr: &HerdrFixture, harness: &str, id: &str) -> PathBuf
 }
 fn assert_suite_args(harness: &str, args: &[Value], suite: &Path, root: &Path, revision: &str) {
     let mut expected = vec![json!("--no-extensions"), json!("--no-skills"),
-        json!("--skill"), json!(suite.parent().unwrap().join("native skill")), json!("--skill"), json!(root)];
+        json!("--skill"), json!(root.join("native skill")), json!("--skill"), json!(root)];
     if harness == "pi" {
         let config = args.windows(2).find(|pair| pair[0] == "--pi-suite-config").unwrap()[1].as_str().unwrap();
         let manifest: Value = serde_json::from_slice(&fs::read(config).unwrap()).unwrap();
@@ -166,25 +166,21 @@ async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
         let herdr = HerdrFixture::new("source latest environment herdr");
         let data_directory = configure(root.path(),&herdr);
         catalog(root.path(),harness,"old",true);
-        let write_entry = |id: &str, entry: &str| {
+        let write_entry = |id: &str, entry: &str, adapter: &str| {
             let mut definition = json!({"name":id,"harness":harness,"skills":["native skill", "${cwd}/absent", "${cwd}"],"extensions":[entry]});
             if harness == "pi" { definition["codemode"] = json!("on"); }
             let package = common::write_suite(&root.path().join("suites"), &format!("{id}-{harness}"), definition);
-            let path = package.join(entry);
+            if harness == "omp" {
+                fs::write(package.join("dap.json"), json!({"adapters":{
+                    "resume-adapter":{"command":adapter,"languages":["rust"]}
+                }}).to_string()).unwrap();
+            }
+            let path = root.path().join(entry);
             fs::write(&path, "export default function () {}\n").unwrap();
             path
         };
-        let write_dap = |entry: &Path, command: &str| {
-            fs::write(entry.with_file_name("dap.json"), json!({"adapters":{
-                "resume-adapter":{"command":command,"languages":["rust"]}
-            }}).to_string()).unwrap();
-        };
-        let old_suite_entry = write_entry("first-suite", "first-suite.ts");
-        let current_suite_entry = write_entry("current-suite", "current-suite.ts");
-        if harness == "omp" {
-            write_dap(&old_suite_entry, "adapter-old");
-            write_dap(&current_suite_entry, "adapter-current");
-        }
+        let old_suite_entry = write_entry("first-suite", "first-suite.ts", "adapter-old");
+        let current_suite_entry = write_entry("current-suite", "current-suite.ts", "adapter-current");
         let file = native(root.path(),&herdr,harness,"native-full-identity-001");
         let panel = Panel::start(root.path(), &herdr);
         let docks = post(&panel,"/api/docks",json!({"id": root.path(), "path":root.path()})).await;
@@ -209,10 +205,9 @@ async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
         let edited = request_json_over_tcp(panel.addr,"PUT",&format!("/api/tasks/{id}"),Some(&preset.to_string())).await;
         assert_eq!(edited.status,200,"{}",edited.body);
         drop(panel);
-        let updated_suite_entry = write_entry("first-suite", "updated-first-suite.ts");
+        let updated_suite_entry = write_entry("first-suite", "updated-first-suite.ts", "adapter-current");
         catalog(root.path(),harness,"current",true);
         let panel = Panel::start(root.path(), &herdr);
-        if harness == "omp" { write_dap(&updated_suite_entry, "adapter-current"); }
         let offset = herdr.calls().len();
         let agent = herdr.agent_registration("native-full-identity-001");
         let result = post(&panel,"/api/agents/resume",agent.selection("native-full-identity-001", harness)).await;
@@ -257,10 +252,10 @@ async fn manual_harness_and_suite_overrides_survive_switch_and_restart() {
     catalog(root.path(), "omp", "saved", true);
     let suites = root.path().join("suites");
     common::write_suite(&suites, "saved-omp", json!({"name":"Saved","harness":"omp"}));
-    let pi = common::write_suite(&suites, "chosen-pi", json!({
+    common::write_suite(&suites, "chosen-pi", json!({
         "name":"Chosen","harness":"pi","codemode":"on","extensions":["chosen-pi-suite.ts"]
     }));
-    let pi_extension = pi.join("chosen-pi-suite.ts");
+    let pi_extension = root.path().join("chosen-pi-suite.ts");
     fs::write(&pi_extension, "export default function () {}\n").unwrap();
     let panel = Panel::start(root.path(), &herdr);
     post(&panel, "/api/docks", json!({"id":"agent-dock","path":root.path()})).await;
@@ -797,8 +792,8 @@ async fn cwd_skills_use_the_selected_resume_directory_even_when_the_header_diffe
         let mut definition = json!({"name":"Project", "harness":harness,
             "skills":["fixed", "${cwd}/absent", "${cwd}/.skills"]});
         if harness == "pi" { definition["codemode"] = json!("on"); }
-        let package = common::write_suite(&root.path().join("suites"), "project", definition);
-        fs::create_dir(package.join("fixed")).unwrap();
+        common::write_suite(&root.path().join("suites"), "project", definition);
+        fs::create_dir(root.path().join("fixed")).unwrap();
         let session = "native-project-skills";
         let file = native(root.path(), &herdr, harness, session);
         let panel = Panel::start(root.path(), &herdr);
@@ -821,7 +816,7 @@ async fn cwd_skills_use_the_selected_resume_directory_even_when_the_header_diffe
             let start = calls[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap();
             let skills = start["args"].as_array().unwrap().windows(2).filter(|pair| pair[0] == "--skill")
                 .map(|pair| PathBuf::from(pair[1].as_str().unwrap())).collect::<Vec<_>>();
-            assert_eq!(skills, [package.join("fixed"), cwd.join(".skills")]);
+            assert_eq!(skills, [root.path().join("fixed"), cwd.join(".skills")]);
             assert!(!cwd.join("absent").exists());
             unregister(&panel, &herdr.agent_registration(session)).await;
             if cwd == member { fs::rename(&member, root.path().join("moved")).unwrap(); }
@@ -830,7 +825,7 @@ async fn cwd_skills_use_the_selected_resume_directory_even_when_the_header_diffe
 }
 
 #[tokio::test]
-async fn brick_paths_follow_the_declaring_directory_and_resume_reads_current_definitions() {
+async fn brick_paths_use_the_deployment_root_and_resume_picks_up_edits_only_after_reload() {
     for harness in ["pi", "omp"] {
         let root = TempDir::new("brick launch and resume");
         let herdr = HerdrFixture::new("brick host");
@@ -839,7 +834,7 @@ async fn brick_paths_follow_the_declaring_directory_and_resume_reads_current_def
         let a = root.path().join("bricks").join("first");
         let b = root.path().join("bricks").join("second");
         for dir in [&a, &b] {
-            fs::create_dir_all(dir.join("skills")).unwrap();
+            fs::create_dir_all(dir).unwrap();
             fs::write(dir.join("brick.json"), r#"{"name":"Library","harnesses":["pi","omp"],"skills":["./skills"]}"#).unwrap();
         }
         fs::write(a.join("mcp.json"), r#"{"mcpServers":{"search":{"command":"obsolete","args":["--old"]},"first":{"command":"./bin/tool"}}}"#).unwrap();
@@ -850,7 +845,7 @@ async fn brick_paths_follow_the_declaring_directory_and_resume_reads_current_def
         let mut definition = json!({"name":"Project","harness":harness,"bricks":["first","second"],"skills":["./skills"]});
         if harness == "pi" { definition["codemode"] = json!("on"); }
         let package = common::write_suite(&root.path().join("suites"), "project", definition);
-        fs::create_dir(package.join("skills")).unwrap();
+        fs::create_dir(root.path().join("skills")).unwrap();
         fs::write(package.join("mcp.json"), r#"{"mcpServers":{"own":{"command":"./bin/project","args":["./literal"]}}}"#).unwrap();
         let session = "brick-native-001";
         native(root.path(), &herdr, harness, session);
@@ -862,7 +857,7 @@ async fn brick_paths_follow_the_declaring_directory_and_resume_reads_current_def
         let observe = |start: &Value, skill: &str, command: &str| {
             let args = start["args"].as_array().unwrap();
             let skills = args.windows(2).filter(|p| p[0] == "--skill").map(|p| PathBuf::from(p[1].as_str().unwrap())).collect::<Vec<_>>();
-            assert_eq!(skills, [a.join("skills"), b.join(skill), package.join("skills")]);
+            assert_eq!(skills, [root.path().join("skills"), root.path().join(skill), root.path().join("skills")]);
             let config = args.windows(2).find_map(|p| {
                 let path = PathBuf::from(p[1].as_str()?);
                 if p[0] == "--pi-suite-config" { Some(path) }
@@ -872,9 +867,9 @@ async fn brick_paths_follow_the_declaring_directory_and_resume_reads_current_def
             let raw = fs::read(&config).unwrap();
             let doc: Value = serde_json::from_slice(&raw).unwrap();
             assert_eq!(doc["mcpServers"], json!({
-                "first":{"command":a.join("bin").join("tool")},
-                "search":{"command":b.join("bin").join(command),"cwd":b.join("skills")},
-                "own":{"command":package.join("bin").join("project"),"args":["./literal"]}
+                "first":{"command":root.path().join("bin").join("tool")},
+                "search":{"command":root.path().join("bin").join(command),"cwd":root.path().join("skills")},
+                "own":{"command":root.path().join("bin").join("project"),"args":["./literal"]}
             }));
             (config, raw)
         };
@@ -883,9 +878,15 @@ async fn brick_paths_follow_the_declaring_directory_and_resume_reads_current_def
         let (old, bytes) = observe(herdr.calls().iter().find(|c| c["kind"] == "agent_start").unwrap(), "skills", "initial");
         let agent = herdr.agent_registration(session);
         unregister(&panel, &agent).await;
-        fs::create_dir(b.join("next")).unwrap();
+        fs::create_dir(root.path().join("next")).unwrap();
         fs::write(b.join("brick.json"), r#"{"name":"New","harnesses":["pi","omp"],"skills":["./next"]}"#).unwrap();
         write_second("./bin/new");
+        let offset = herdr.calls().len();
+        let cached = post(&panel, "/api/agents/resume", agent.selection(session, harness)).await;
+        assert_eq!(cached["outcome"], "restored");
+        observe(herdr.calls()[offset..].iter().find(|c| c["kind"] == "agent_start").unwrap(), "skills", "initial");
+        unregister(&panel, &herdr.agent_registration(session)).await;
+        post(&panel, "/api/suite-definitions/reload", json!({})).await;
         let offset = herdr.calls().len();
         let restored = post(&panel, "/api/agents/resume", agent.selection(session, harness)).await;
         assert_eq!(restored["outcome"], "restored");
@@ -904,7 +905,7 @@ async fn resume_rejects_unavailable_declared_suite_resources_before_starting() {
     let package = common::write_suite(&root.path().join("suites"), "selected-omp", json!({
         "name":"Selected", "harness":"omp", "extensions":["declared-available.ts"]
     }));
-    let entry = package.join("declared-available.ts");
+    let entry = root.path().join("declared-available.ts");
     fs::write(&entry, "export default function () {}\n").unwrap();
     let session = "native-declared-resource-001";
     native(root.path(), &herdr, "omp", session);
@@ -922,6 +923,7 @@ async fn resume_rejects_unavailable_declared_suite_resources_before_starting() {
     fs::remove_file(&entry).unwrap();
     let dap = package.join("dap.json");
     fs::write(&dap, r#"{"adapters":false}"#).unwrap();
+    post(&panel, "/api/suite-definitions/reload", json!({})).await;
     let offset = herdr.calls().len();
     let reply = post_json_over_tcp(panel.addr, "/api/agents/resume", &agent.selection(session, "omp").to_string()).await;
     let response: Value = serde_json::from_str(&reply.body).unwrap();
@@ -934,6 +936,7 @@ async fn resume_rejects_unavailable_declared_suite_resources_before_starting() {
     assert_eq!(common::history_snapshot(&data_directory), before);
 
     fs::remove_file(dap).unwrap();
+    post(&panel, "/api/suite-definitions/reload", json!({})).await;
     let restored = post(&panel, "/api/agents/resume", agent.selection(session, "omp")).await;
     assert_eq!(restored["outcome"], "restored");
     assert_eq!(restored["degradations"], json!([]));
@@ -957,9 +960,6 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
             catalog(root.path(), harness, "failures", true);
             let id = "native-error-full-001";
             let file = native(root.path(), &herdr, harness, id);
-            let panel = Panel::start(root.path(), &herdr);
-            let docks = post(&panel, "/api/docks", json!({"id": root.path(), "path":root.path()})).await;
-            let dock = docks["docks"][0]["id"].as_str().unwrap();
             let mut preset = task(harness, "Source");
             let suite_id = format!("chosen-{harness}");
             let suites = root.path().join("suites");
@@ -969,6 +969,9 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
                 common::write_suite(&suites, &suite_id, suite);
                 preset["suite"] = json!(suite_id);
             }
+            let panel = Panel::start(root.path(), &herdr);
+            let docks = post(&panel, "/api/docks", json!({"id": root.path(), "path":root.path()})).await;
+            let dock = docks["docks"][0]["id"].as_str().unwrap();
             let saved = post(&panel, "/api/tasks", preset).await;
             let source = saved["tasks"][0]["id"].as_str().unwrap();
             launch_agent(&panel, dock, source).await;
@@ -1007,6 +1010,9 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
                 _ => Some("{ independently invalid document !!!".to_owned()),
             };
             if let Some(damaged) = &damaged { fs::write(&affected, damaged).unwrap(); }
+            if mechanism.starts_with("suite-invalid") {
+                post(&panel, "/api/suite-definitions/reload", json!({})).await;
+            }
             let offset = herdr.calls().len();
             let response = post_json_over_tcp(panel.addr, "/api/agents/resume", &agent.selection(id, harness).to_string()).await;
             let result: Value = serde_json::from_str(&response.body).unwrap();

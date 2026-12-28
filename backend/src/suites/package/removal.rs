@@ -120,6 +120,7 @@ impl Suites {
                     }
                     deleted.push(name);
                 }
+                self.catalog.write().unwrap().as_mut().map_err(|e| e.clone())?.suites.remove(id);
                 match access.remove_empty_directory(&dir) {
                     Ok(()) => Ok(()),
                     Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),

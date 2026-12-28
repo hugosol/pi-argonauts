@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer, writeSuite } from '../support/support'
-import { clickMainTab, expectDialogInsideViewport, expectNoHorizontalOverflow, jsonPost, scrollToDialogAction, switchToTaskList, dockRowFor } from '../support/ui'
+import { clickMainTab, reloadSuiteDefinitions, expectDialogInsideViewport, expectNoHorizontalOverflow, jsonPost, scrollToDialogAction, switchToTaskList, dockRowFor } from '../support/ui'
 
 // P49 approved seam: production browser UI + public HTTP, real disk and TOML.
 // Source: ticket 07. Plausible violation: navigation loses concrete selections, a
@@ -122,6 +122,7 @@ for (const profile of [
       // Suite replaces the retired optional-extension picker. A missing Suite
       // remains an explicit invalid reference until the user chooses none.
       const directory = writeSuite(server, { id: 'responsive-tools-pi', name: '视口工具集', harness: 'pi' })
+      await reloadSuiteDefinitions(server.baseURL)
       await action('task-edit')
       await action('task-next')
       await page.getByTestId('task-suite').selectOption('responsive-tools-pi')
@@ -131,6 +132,7 @@ for (const profile of [
       const selected = { ...edited, suite: 'responsive-tools-pi' }
       expect((await server.getTasks()).tasks).toEqual([selected])
       fs.unlinkSync(path.join(directory, 'suite.json'))
+      await reloadSuiteDefinitions(server.baseURL)
       await action('task-edit')
       await expect(page.getByTestId('task-selection-error')).toContainText('responsive-tools-pi')
       await action('task-next')

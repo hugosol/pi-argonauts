@@ -1,12 +1,14 @@
 //! S2 Task/Suite reference contracts. All expectations are independent literals.
 #[path = "../common/mod.rs"]
 mod common;
+mod definitions;
 use common::{TempDir, TestServer, get_over_tcp, request_json_over_tcp};
 use serde_json::{Value, json};
 use std::fs;
 
 fn config(root: &TempDir) -> pi_argonauts::Config {
     let mut config = common::config(root.path());
+    config.base_directory = root.path().to_owned();
     config.tasks.storage_file = root.path().join("tasks.json");
     let shared = common::write_suite(&config.suites.directory, "shared-omp", json!({"name":"Shared tools","harness":"omp"}));
     fs::write(shared.join("mcp.json"), r#"{"mcpServers":{"search":{"command":"controlled-search"}}}"#).unwrap();
@@ -71,8 +73,6 @@ async fn task_accepts_one_compatible_suite_or_none_and_shares_stable_references(
     assert_eq!(body(&get_over_tcp(server.addr(), &path).await)["task"]["suite"], Value::Null);
 }
 
-// P1/P46: re-reading at save and launch must catch an external Suite deletion
-// or Task host change after preview. A save-only validator would accept launch.
 #[tokio::test]
 async fn deleted_or_incompatible_suite_after_preview_never_starts_an_empty_environment() {
     for external_task_change in [false, true] {
@@ -98,6 +98,7 @@ async fn deleted_or_incompatible_suite_after_preview_never_starts_an_empty_envir
             fs::write(&config.tasks.storage_file, json!({"tasks":[persisted]}).to_string()).unwrap();
         } else {
             fs::remove_file(config.suites.directory.join("shared-omp/suite.json")).unwrap();
+            definitions::reload(&server).await;
         }
         let rejected = send(&server, "PUT", &format!("/api/tasks/{id}"), &input).await;
         assert_eq!(rejected.status, 400, "{}", rejected.body);
@@ -351,6 +352,7 @@ async fn malformed_native_config_preserves_saved_task_but_blocks_save_and_launch
     let package = config.suites.directory.join("shared-omp");
     let definition = fs::read(package.join("suite.json")).unwrap();
     fs::write(package.join("mcp.json"), "{broken").unwrap();
+    definitions::reload(&server).await;
     let read = get_over_tcp(server.addr(), &format!("/api/tasks/{id}")).await;
     assert_eq!(read.status, 200, "{}", read.body);
     assert_eq!(body(&read)["task"]["suite"], "shared-omp");

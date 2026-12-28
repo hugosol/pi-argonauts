@@ -21,7 +21,9 @@ function matches(brick: Brick, needle: string) {
   if (!needle) return true
   const contains = (value: string) => value.toLowerCase().includes(needle)
   return contains(brick.name) || contains(brick.id) || contains(brick.description ?? '') || contains(brick.source ?? '')
-    || brick.skills.some(contains) || Object.keys(brick.mcpServers).some(contains) || brick.suites.some(contains)
+    || brick.skills.some(contains) || brick.extensions.some(contains) || brick.prompts.some(contains)
+    || Object.keys(brick.mcpServers).some(contains) || Object.keys(brick.lspServers).some(contains)
+    || Object.keys(brick.dapAdapters).some(contains) || brick.suites.some(contains)
 }
 
 function hosts(brick: Brick) {
@@ -55,7 +57,7 @@ export function EditableBricks({ editor, onChange, suites }: EditProps & { suite
   }
 
   return <>
-    <span>保存后更新资源。同名 MCP 服务采用最后一项声明，Suite 自有声明优先。</span>
+    <span>保存后更新资源。同类同名的 MCP、LSP 服务和 DAP 调试器采用最后一项声明，Suite 自有声明优先。</span>
     {bricks.length > 0 && <ol className="brick-order">{bricks.map((id, index) => <li key={id}>
       <code>{id}</code><span className="brick-problem">{problem(id)}</span>
       <NierButton variant="quiet" aria-label={`上移 Brick ${id}`} disabled={!index} onClick={() => move(index, -1)}>上移</NierButton>
@@ -84,11 +86,20 @@ function BrickDetail({ brick }: { brick: Brick }) {
       <dt>适用宿主</dt><dd>{hosts(brick)}</dd>
       <dt>引用此 Brick 的 Suite</dt><dd>{brick.suites.length ? brick.suites.map(id => <code key={id}>{id}</code>) : '暂无 Suite 引用。'}</dd>
     </dl>
+    <p>相对路径基于部署根目录（主配置 pi-argonauts.toml 所在目录）。</p>
     <h3>Skills</h3>
-    {brick.skills.length ? brick.skills.map((path, index) => <code key={index}>{path}</code>) : '未声明'}
+    {brick.skills.length ? brick.skills.map(path => <code key={path}>{path}</code>) : '未声明'}
     <p>Pi 会递归查找技能。OMP 只检查指定目录和直接子目录。要同时支持两者，建议使用单个技能目录，或将技能放在集合目录的直接子目录中。</p>
+    <h3>Extensions</h3>
+    {brick.extensions.length ? brick.extensions.map(path => <code key={path}>{path}</code>) : '未声明'}
+    <h3>Prompt Templates</h3>
+    {brick.prompts.length ? brick.prompts.map(path => <code key={path}>{path}</code>) : '未声明'}
     <h3>MCP</h3>
     {Object.keys(brick.mcpServers).length ? <pre>{JSON.stringify({ mcpServers: brick.mcpServers }, null, 2)}</pre> : '未声明'}
+    <h3>LSP</h3>
+    {Object.keys(brick.lspServers).length ? <pre>{JSON.stringify({ servers: brick.lspServers }, null, 2)}</pre> : '未声明'}
+    <h3>DAP</h3>
+    {Object.keys(brick.dapAdapters).length ? <pre>{JSON.stringify({ adapters: brick.dapAdapters }, null, 2)}</pre> : '未声明'}
   </section>
 }
 
@@ -101,7 +112,7 @@ export function BrickCatalog({ suites }: { suites: SuiteList }) {
   if (!list) return <p role="status">正在读取 Brick…</p>
   const needle = query.trim().toLowerCase()
   const visible = list.bricks.filter(brick => (scope === 'all' || brick.harnesses.includes(scope)) && matches(brick, needle))
-  const errors = list.errors.filter(error => scope === 'all' && `${error.id} ${error.message}`.toLowerCase().includes(needle))
+  const errors = list.errors.filter(error => scope === 'all' && `${error.id} ${error.message} ${error.suites.join(' ')}`.toLowerCase().includes(needle))
   const selected = visible.find(brick => brick.id === id) ?? visible[0]
   return <>
     <div className="suite-search">
@@ -116,7 +127,10 @@ export function BrickCatalog({ suites }: { suites: SuiteList }) {
     {!visible.length && !errors.length && <p>{needle || scope !== 'all' ? '没有匹配的 Brick。' : '尚未定义 Brick。'}</p>}
     <div className="brick-catalog">
       <div className="brick-options">
-        {errors.map(error => <div className="suites-alert" key={error.id}><code>{error.id}</code><div>{error.message}</div></div>)}
+        {errors.map(error => <div className="suites-alert" key={error.id}>
+          <code>{error.id}</code><div>{error.message}</div>
+          <div>{error.suites.length ? `引用 Suite：${error.suites.join('、')}` : '暂无 Suite 引用。'}</div>
+        </div>)}
         {visible.map(brick => <button className="work-option" type="button" key={brick.id} aria-label={`${brick.name} · ${brick.id}`}
           aria-pressed={selected === brick} onClick={() => setId(brick.id)}>
           <strong>{brick.name}</strong><small>{hosts(brick)}</small><code>{brick.id}</code>

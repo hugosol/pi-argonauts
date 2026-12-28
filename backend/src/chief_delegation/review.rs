@@ -180,7 +180,7 @@ struct ReviewedTask {
     files: Vec<Binding>,
     outputs: Vec<OutputRule>,
     auto_complete: bool,
-    suite: Option<crate::suites::Suite>,
+    suite: Option<std::sync::Arc<crate::suites::Suite>>,
     digest: String,
 }
 
@@ -263,7 +263,7 @@ pub(super) async fn approved_task(
     }, selection.input.as_deref().expect("delegated input")).map_err(|error| rejected("prompt-dictionary-invalid", error.to_string()))?;
     if suite.is_some() {
         prepared.preset.env.suite_args = state.tasks.prepare_selected_environment(
-            suite.as_ref(), prepared.task.harness, prepared.dock.as_ref(),
+            suite.as_deref(), prepared.task.harness, prepared.dock.as_ref(),
         ).map_err(Error::Task)?;
     }
     Ok((prepared, prompt, outputs, auto_complete))

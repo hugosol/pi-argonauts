@@ -1,6 +1,7 @@
 //! Native publication through public Agent launches and Task environments.
 #[path = "../common/mod.rs"]
 mod common;
+mod definitions;
 mod launch;
 use common::{HerdrFixture, TempDir, write_suite};
 use futures_util::FutureExt;
@@ -60,7 +61,7 @@ async fn cwd_skills_follow_each_launch_without_changing_the_shared_suite() {
                 let args = calls.last().unwrap()["args"].as_array().unwrap();
                 let paths = args.windows(2).filter(|pair| pair[0] == "--skill")
                     .map(|pair| PathBuf::from(pair[1].as_str().unwrap())).collect::<Vec<_>>();
-                assert_eq!(paths, [absolute.clone(), skills, root.path().join("team/tools"), shared.clone(), package.join("fixed-missing")]);
+                assert_eq!(paths, [absolute.clone(), skills, root.path().join("team/tools"), shared.clone(), root.path().join("fixed-missing")]);
                 assert!(!member.join("missing").exists());
             }
         }).catch_unwind().await;
@@ -90,6 +91,9 @@ async fn cwd_skills_skip_only_absent_entries_and_never_enable_default_discovery(
     let offset = herdr.calls().len();
     for invalid in ["${core.roots.unknown}/skills", "${cwd}bad", "${cwd}/${unknown}", "${cwd}/invalid\0entry"] {
         define(json!(["${cwd}/absent", invalid]));
+        definitions::reload(&server).await;
+        let preview = post(&server, "/api/agents/preview", json!({"dock":"owned", "taskId":task})).await;
+        assert_eq!(preview.status, 200, "{invalid}: {}", preview.body);
         let response = post(&server, "/api/agents", body.clone()).await;
         assert_eq!(response.status, 400, "{invalid}: {}", response.body);
         assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "task-suite-invalid");
@@ -136,6 +140,63 @@ fn native_argument(call: &Value, flag: &str) -> std::path::PathBuf {
 }
 
 #[tokio::test]
+async fn omp_launch_uses_loaded_brick_tools_and_allows_overrides_after_a_bad_reload() {
+    let root = TempDir::new("OMP Brick inputs");
+    let herdr = HerdrFixture::new("OMP Brick launch");
+    let config = config(&root, &herdr);
+    let brick = root.path().join("bricks/debug");
+    fs::create_dir_all(&brick).unwrap();
+    fs::write(brick.join("brick.json"), r#"{"name":"Debug","harnesses":["omp"],"skills":["shared"]}"#).unwrap();
+    fs::write(brick.join("lsp.json"), r#"{"servers":{"lang":{"command":"./lang","cwd":"project","args":["./literal"]}}}"#).unwrap();
+    fs::write(brick.join("dap.json"), r#"{"adapters":{"debug":{"command":"./debug","launchDefaults":{"program":"./literal"}}}}"#).unwrap();
+    let package = write_suite(&config.suites.directory, "selected", json!({"name":"Selected","harness":"omp","bricks":["debug"]}));
+    fs::write(package.join("lsp.json"), r#"{"servers":{},"extra":true}"#).unwrap();
+    write_suite(&config.suites.directory, "other", json!({"name":"Other","harness":"omp","skills":["other"]}));
+    let server = start(&config, &root).await;
+    let task = save_task(&server, "selected", "Debug").await;
+    fs::write(brick.join("dap.json"), "{broken").unwrap();
+    let body = launch_body(&server, &task).await;
+    let call = launch(&server, &herdr, body).await;
+    assert_eq!(native_argument(&call, "--skill"), root.path().join("shared"));
+    let plugin = native_argument(&call, "--plugin-dir");
+    let lsp: Value = serde_json::from_slice(&fs::read(plugin.join("lsp.json")).unwrap()).unwrap();
+    let dap: Value = serde_json::from_slice(&fs::read(plugin.join("dap.json")).unwrap()).unwrap();
+    assert_eq!(lsp, json!({"servers":{"lang":{
+        "command":root.path().join("lang"), "cwd":root.path().join("project"), "args":["./literal"]
+    }}, "extra":true}));
+    assert_eq!(dap, json!({"adapters":{"debug":{
+        "command":root.path().join("debug"), "launchDefaults":{"program":"./literal"}
+    }}}));
+
+    definitions::reload(&server).await;
+    let mut request = json!({"dock":"owned", "taskId":task});
+    let rejected = post(&server, "/api/agents/preview", request.clone()).await;
+    assert_eq!(rejected.status, 400, "{}", rejected.body);
+    assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "task-suite-invalid");
+    for selection in [json!("other"), Value::Null] {
+        request["suite"] = selection.clone();
+        let preview = post(&server, "/api/agents/preview", request.clone()).await;
+        assert_eq!(preview.status, 200, "{}", preview.body);
+        let mut body = request.clone();
+        body["agentNo"] = serde_json::from_str::<Value>(&preview.body).unwrap()["agentNo"].clone();
+        body["sendInitialMessage"] = json!(false);
+        let call = launch(&server, &herdr, body).await;
+        let args = call["argv"].as_array().unwrap();
+        assert!(!args.iter().any(|arg| arg == "--plugin-dir"));
+        if selection.is_null() {
+            assert!(!args.iter().any(|arg| arg == "--skill" || arg == "--no-skills"));
+        } else {
+            assert_eq!(native_argument(&call, "--skill"), root.path().join("other"));
+        }
+    }
+    let response = common::get_over_tcp(server.addr(), "/api/tasks").await;
+    assert_eq!(response.status, 200, "{}", response.body);
+    let tasks: Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(tasks["tasks"][0]["suite"], "selected");
+    assert!(tasks.get("issues").is_none(), "{tasks}");
+}
+
+#[tokio::test]
 async fn failed_resource_check_leaves_no_partial_assembly_or_deleted_unowned_files() {
     resource_check_failure(false).await;
 }
@@ -168,6 +229,7 @@ async fn resource_check_failure(locked: bool) {
         Some(fs::OpenOptions::new().read(true).share_mode(0).open(&entry).unwrap())
     } else { None };
     if !locked { fs::write(&entry, "{broken").unwrap(); }
+    definitions::reload(&server).await;
     let response = post(&server, "/api/agents", body).await;
     #[cfg(windows)]
     drop(lock);
@@ -213,6 +275,7 @@ invalid = '/*unset*/'
         let expected = if command == "translate" { PathBuf::from(command) } else { machine.join("bin").join("translate") };
         assert_eq!(delivered["servers"]["translator"], json!({"command":expected,"args":["${features.translate.invalid}","${port}"]}));
         fs::write(lsp, r#"{"servers":{"translator":{"command":"${features.translate.invalid}"}}}"#).unwrap();
+        definitions::reload(&server).await;
         let response = post(&server, "/api/agents", body).await;
         assert_eq!(response.status, 400, "{}", response.body);
         assert!(response.body.contains("features.translate.invalid") && response.body.contains("未设置"), "{}", response.body);
@@ -220,7 +283,7 @@ invalid = '/*unset*/'
 }
 
 #[tokio::test]
-async fn dap_and_lsp_are_reloaded_per_launch_without_mutating_earlier_native_plugins() {
+async fn dap_and_lsp_reload_without_mutating_earlier_native_plugins() {
     let root = TempDir::new("native DAP publication");
     let herdr = HerdrFixture::new("native DAP Herdr");
     let config = config(&root, &herdr);
@@ -252,6 +315,7 @@ entry = '${core.roots.adapters}/codelldb.exe'
         if index == 1 {
             fs::write(package.join("dap.json"), dap.replace("codelldb.exe", "updated.exe")).unwrap();
             fs::write(package.join("lsp.json"), r#"{"servers":{"fixture-lsp":{"command":"fixture-lsp"}}}"#).unwrap();
+            definitions::reload(&server).await;
         }
         let call = launch(&server, &herdr, body).await;
         let args = call["argv"].as_array().unwrap();
@@ -273,7 +337,7 @@ entry = '${core.roots.adapters}/codelldb.exe'
             "rooted":{"command":root.path().join("owned programs").join(command), "languages":["rust"],
                 "connectMode":"tcp", "args":["--port", "${port}", "./literal"],
                 "rootMarkers":["Cargo.toml"], "launchDefaults":{"program":"./target/debug/example.exe"}},
-            "relative":{"command":package.join("relative.exe"), "fileTypes":[".rs"]},
+            "relative":{"command":root.path().join("relative.exe"), "fileTypes":[".rs"]},
             "bare":{"command":"native-on-path"}
         }, "extra":{"enabled":true}}));
     }
@@ -281,6 +345,7 @@ entry = '${core.roots.adapters}/codelldb.exe'
     let body = launch_body(&server, &task).await;
     fs::remove_file(package.join("lsp.json")).unwrap();
     fs::remove_file(package.join("dap.json")).unwrap();
+    definitions::reload(&server).await;
     let call = launch(&server, &herdr, body).await;
     assert!(!call["argv"].as_array().unwrap().iter().any(|arg| arg == "--plugin-dir"));
     assert!(outputs.iter().all(|file| file.is_file()));
@@ -360,6 +425,7 @@ async fn windows_true_file_directory_and_cross_volume_links_preserve_targets_on_
     fs::write(&unowned, "UNOWNED-KEEP-417").unwrap();
     let body = launch_body(&server, &id).await;
     fs::write(package.join("lsp.json"), "{broken").unwrap();
+    definitions::reload(&server).await;
     let failed = post(&server, "/api/agents", body).await;
     assert_eq!(failed.status, 400, "{}", failed.body);
     assert_eq!(starts(&herdr, 1).await.len(), 1, "failed rebuild must not start another harness");
@@ -373,7 +439,7 @@ async fn windows_true_file_directory_and_cross_volume_links_preserve_targets_on_
     assert_eq!(fs::read_to_string(&unowned).unwrap(), "UNOWNED-KEEP-417");
 }
 
-fn write_launch_package(directory: &Path, id: &str, sentinel: &str, resources: bool) {
+fn write_launch_package(root: &Path, directory: &Path, id: &str, sentinel: &str, resources: bool) {
     let mut definition = json!({"name":"Portable", "harness":"omp"});
     if resources {
         definition["skills"] = json!([format!("{sentinel}/skill parents")]);
@@ -381,7 +447,7 @@ fn write_launch_package(directory: &Path, id: &str, sentinel: &str, resources: b
     }
     let package = write_suite(directory, id, definition);
     if resources {
-        let source = package.join(sentinel);
+        let source = root.join(sentinel);
         fs::create_dir_all(source.join("skill parents/selected")).unwrap();
         fs::create_dir(source.join("extension")).unwrap();
         fs::write(source.join("skill parents/selected/SKILL.md"), format!("---\nname: selected\ndescription: Selected\n---\nSkill {sentinel}")).unwrap();
@@ -396,18 +462,18 @@ fn write_launch_package(directory: &Path, id: &str, sentinel: &str, resources: b
     }}).to_string()).unwrap();
 }
 
-fn observe(call: &Value, package: &Path, sentinel: &str, resources: bool) -> PathBuf {
+fn observe(call: &Value, root: &Path, sentinel: &str, resources: bool) -> PathBuf {
     let directory = native_argument(call, "--plugin-dir");
     let args = call["argv"].as_array().unwrap();
     assert!(args.windows(2).any(|pair| pair[0] == "--extension" && pair[1] == json!(directory.join("mcp"))));
     let mcp: Value = serde_json::from_slice(&fs::read(directory.join("mcp/.mcp.json")).unwrap()).unwrap();
     assert_eq!(mcp, json!({"mcpServers":{
-        "tool":{"command":format!("MCP-{sentinel}"), "cwd":package.join("tools"), "args":["./literal"], "env":{"PATH":"../literal"}}
+        "tool":{"command":format!("MCP-{sentinel}"), "cwd":root.join("tools"), "args":["./literal"], "env":{"PATH":"../literal"}}
     }, "extra":true}));
     assert!(args.iter().any(|arg| arg == "--no-skills"));
     assert_eq!(args.iter().filter(|arg| *arg == "--skill").count(), usize::from(resources));
     if resources {
-        let source = package.join(sentinel);
+        let source = root.join(sentinel);
         let skills = native_argument(call, "--skill");
         assert_eq!(skills, source.join("skill parents"));
         assert!(fs::read_to_string(skills.join("selected/SKILL.md")).unwrap().ends_with(&format!("Skill {sentinel}")));
@@ -445,10 +511,8 @@ async fn publication_scenarios(resources: bool) {
         let config = config(&root, &herdr);
         let directory = &config.suites.directory;
         let second_suite = if same_suite { "first-omp" } else { "second-omp" };
-        let first = directory.join("first-omp");
-        let second = directory.join(second_suite);
-        write_launch_package(directory, "first-omp", "PUBLICATION-A-193", resources);
-        if !same_suite { write_launch_package(directory, second_suite, "PUBLICATION-B-827", resources); }
+        write_launch_package(root.path(), directory, "first-omp", "PUBLICATION-A-193", resources);
+        if !same_suite { write_launch_package(root.path(), directory, second_suite, "PUBLICATION-B-827", resources); }
         let release = root.path().join("release-herdr");
         herdr.set_behavior(json!({"agent_start_gate":{"wait_for_file":release,"timeout_ms":15000}}));
         let server = start(&config, &root).await;
@@ -458,13 +522,16 @@ async fn publication_scenarios(resources: bool) {
         let observation = std::panic::AssertUnwindSafe(async {
             accepted.push(accept(&server, launch_body(&server, &task_a).await).await);
             let first_call = starts(&herdr, 1).await.remove(0);
-            let first_directory = observe(&first_call, &first, "PUBLICATION-A-193", resources);
-            if same_suite { write_launch_package(directory, second_suite, "PUBLICATION-B-827", resources); }
+            let first_directory = observe(&first_call, root.path(), "PUBLICATION-A-193", resources);
+            if same_suite {
+                write_launch_package(root.path(), directory, second_suite, "PUBLICATION-B-827", resources);
+                definitions::reload(&server).await;
+            }
             accepted.push(accept(&server, launch_body(&server, &task_b).await).await);
             let calls = starts(&herdr, 2).await;
-            let second_directory = observe(&calls[1], &second, "PUBLICATION-B-827", resources);
+            let second_directory = observe(&calls[1], root.path(), "PUBLICATION-B-827", resources);
             assert_ne!(first_directory, second_directory);
-            assert_eq!(observe(&calls[0], &first, "PUBLICATION-A-193", resources), first_directory);
+            assert_eq!(observe(&calls[0], root.path(), "PUBLICATION-A-193", resources), first_directory);
             calls
         }).catch_unwind().await;
         let mut cleanup_errors = Vec::new();
@@ -480,8 +547,8 @@ async fn publication_scenarios(resources: bool) {
         }
         assert!(cleanup_errors.is_empty(), "original observation={:?}; separate cleanup failures={cleanup_errors:?}", observation.as_ref().err().map(panic_message));
         let calls = match observation { Ok(calls) => calls, Err(error) => std::panic::resume_unwind(error) };
-        observe(&calls[0], &first, "PUBLICATION-A-193", resources);
-        observe(&calls[1], &second, "PUBLICATION-B-827", resources);
+        observe(&calls[0], root.path(), "PUBLICATION-A-193", resources);
+        observe(&calls[1], root.path(), "PUBLICATION-B-827", resources);
     }
 }
 
@@ -496,6 +563,7 @@ async fn mcp_plugin_root_tokens_keep_per_launch_state_private() {
     for token in ["${OMP_PLUGIN_ROOT}", "${CLAUDE_PLUGIN_ROOT}"] {
         let native = json!({"mcpServers":{"tool":{"command":"native-command", "args":[format!("{token}/state.json")]}}});
         fs::write(package.join("mcp.json"), native.to_string()).unwrap();
+        definitions::reload(&server).await;
         let mut outputs = Vec::new();
         for _ in 0..2 {
             let call = launch(&server, &herdr, launch_body(&server, &task).await).await;
@@ -528,7 +596,7 @@ fn concurrent_cold_launches_publish_one_complete_cache_and_warm_launches_do_not_
         "harness":"omp","taskType":"normal","model":"default","thinking":"default","skill":null,"prompt":"","suite":"tools"})).unwrap();
     let prepare = || {
         let tasks = Tasks::new(root.path().join("tasks.json"), common::test_metadata_file(), Default::default(),
-            Arc::new(Suites::new(directory.clone(), output.clone())));
+            Arc::new(Suites::new(directory.clone(), output.clone(), root.path().to_owned())));
         let args = tasks.prepare_environment(&task, root.path()).unwrap();
         let plugin = args.windows(2).find(|pair| pair[0] == "--plugin-dir").unwrap();
         let path = PathBuf::from(&plugin[1]);
@@ -561,7 +629,7 @@ fn concurrent_cold_launches_publish_one_complete_cache_and_warm_launches_do_not_
         assert_eq!(fs::metadata(file).unwrap().modified().unwrap(), SystemTime::UNIX_EPOCH);
     }
     let tasks = Tasks::new(root.path().join("tasks.json"), common::test_metadata_file(), Default::default(),
-        Arc::new(Suites::new(directory, output)));
+        Arc::new(Suites::new(directory, output, root.path().to_owned())));
     let injected = path.join("extra.ts");
     fs::write(&injected, "unmanaged").unwrap();
     assert!(tasks.prepare_environment(&task, root.path()).is_err());

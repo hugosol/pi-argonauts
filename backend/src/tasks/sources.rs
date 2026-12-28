@@ -108,12 +108,12 @@ impl Tasks {
 
     pub(super) fn change(
         &self,
-        change: impl FnOnce(&FileAccess, &mut Snapshot) -> Result<usize, TaskError>,
+        change: impl FnOnce(&mut Snapshot) -> Result<usize, TaskError>,
     ) -> Result<TaskList, TaskError> {
         self.files
-            .with(&[self.storage_file.clone(), self.suites.directory.clone(), self.suites.directory.with_file_name("bricks")], |access| {
+            .with(&[self.storage_file.clone(), self.suites.directory.clone()], |access| {
                 let mut snapshot = self.read(access);
-                let file = change(access, &mut snapshot)?;
+                let file = change(&mut snapshot)?;
                 snapshot.files[file].publish(access)?;
                 Ok(snapshot.into_list())
             })

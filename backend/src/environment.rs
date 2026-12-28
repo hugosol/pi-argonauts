@@ -140,7 +140,7 @@ struct Report {
 }
 
 impl Report {
-    fn initial(roots: &Roots, directory: Option<&Path>) -> Self {
+    fn initial(roots: &Roots, suites: Option<&crate::suites::Suites>) -> Self {
         let catalog = &roots.1;
         let mut dependencies = Vec::new();
         let mut confirmation = None;
@@ -176,7 +176,7 @@ impl Report {
             errors: catalog.errors.clone(),
         };
         report.suites =
-            directory.map(|dir| crate::suites::environment_suites(dir, roots, false)).unwrap_or_default();
+            suites.map(|catalog| crate::suites::environment_suites(catalog, roots, false)).unwrap_or_default();
         report.summarize(catalog);
         report
     }
@@ -230,7 +230,7 @@ impl Report {
 
 struct Checks {
     roots: Roots,
-    directory: Option<PathBuf>,
+    suites: Option<Arc<crate::suites::Suites>>,
     latest: Mutex<Snapshot>,
 }
 
@@ -251,10 +251,10 @@ impl Checks {
                 item.check(dependency)
             })
             .await;
-        if let Some(directory) = self.directory.clone() {
+        if let Some(suites) = self.suites.clone() {
             let roots = self.roots.clone();
             match tokio::task::spawn_blocking(move || {
-                crate::suites::environment_suites(&directory, &roots, true)
+                crate::suites::environment_suites(&suites, &roots, true)
             })
             .await
             {
@@ -269,10 +269,10 @@ impl Checks {
     }
 }
 
-pub(crate) fn routes(roots: Roots, directory: Option<PathBuf>) -> Router {
-    let report = Report::initial(&roots, directory.as_deref());
+pub(crate) fn routes(roots: Roots, suites: Option<Arc<crate::suites::Suites>>) -> Router {
+    let report = Report::initial(&roots, suites.as_deref());
     let checks =
-        Checks { roots, directory, latest: Mutex::new(Snapshot { running: false, report: report.into() }) };
+        Checks { roots, suites, latest: Mutex::new(Snapshot { running: false, report: report.into() }) };
     Router::new()
         .route("/api/config/environment", get(read))
         .route("/api/config/environment/check", post(start))

@@ -6,8 +6,13 @@ use sha2::{Digest, Sha256};
 
 mod removal;
 mod brick;
+mod catalog;
 
-use super::{BrokenSuite, Definition, Native, Suite, SuiteError, SuiteErrorKind, Suites};
+pub(super) use brick::Origins;
+pub(super) use catalog::Catalog;
+use catalog::Loaded;
+
+use super::{Definition, Native, Suite, SuiteError, SuiteErrorKind, Suites};
 use crate::{files::{FileAccess, PublishMode}, docks::browse::is_link_like};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -85,7 +90,7 @@ fn references_environment(value: &Value) -> bool {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Package(BTreeMap<Part, String>);
 
 impl Package {
@@ -101,11 +106,10 @@ impl Package {
         Ok(Self(files))
     }
 
-    fn parse(&self, id: &str) -> Result<Suite, SuiteError> {
-        let raw = self.0.get(&Part::Suite).ok_or_else(|| SuiteError::invalid("缺少 suite.json。"))?;
+    fn parse(&self, id: &str, definition: Definition) -> Result<Suite, SuiteError> {
         let suite = Suite {
             id: id.to_owned(),
-            definition: definition(raw)?,
+            definition,
             origins: Default::default(),
             native: Native {
                 mcp: native(Part::Mcp, Native::MCP_GROUP, self.0.get(&Part::Mcp))?,
@@ -153,9 +157,13 @@ struct Change {
 
 fn hash(text: &str) -> String { format!("{:x}", Sha256::digest(text.as_bytes())) }
 
+fn stale(part: Part) -> SuiteError {
+    SuiteError::conflict("suite-conflict", format!("{} 已在外部更改，请重新加载定义后再保存。", part.name()))
+}
+
 fn check_revision(part: Part, current: Option<&String>, expected: Option<&str>) -> Result<(), SuiteError> {
     if current.map(|text| hash(text)).as_deref() != expected {
-        return Err(SuiteError::conflict("suite-conflict", format!("{} 已在外部更改，请重新加载后再保存。", part.name())));
+        return Err(stale(part));
     }
     Ok(())
 }
@@ -176,40 +184,6 @@ impl Suites {
         Package::read(access, &self.package_directory(access, id)?)
     }
 
-    pub(super) fn load(&self, access: &FileAccess, id: &str) -> Result<Suite, SuiteError> {
-        self.source(access, id)?.parse(id)?.compose(access, &self.directory)
-    }
-
-    pub(super) fn catalog(directory: &std::path::PathBuf) -> Result<(Vec<Suite>, Vec<BrokenSuite>), SuiteError> {
-        crate::files::FileStore.with(&[directory.clone(), directory.with_file_name("bricks")], |access| {
-            access.check_directory_path(directory).map_err(SuiteError::storage)?;
-            let mut entries = match access.read_dir(directory) {
-                Ok(entries) => entries,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((vec![], vec![])),
-                Err(e) => return Err(SuiteError::storage(e)),
-            };
-            entries.sort_by_cached_key(|e| e.file_name());
-            let mut suites = Vec::new();
-            let mut errors = Vec::new();
-            for entry in entries {
-                let Ok(id) = entry.file_name().into_string() else { continue };
-                if !entry.file_type().is_ok_and(|kind| kind.is_dir()) { continue; }
-                let dir = entry.path();
-                let result = access.symlink_metadata(&dir).map_err(SuiteError::storage).and_then(|meta| {
-                    if is_link_like(&meta) { return Err(SuiteError::invalid("Suite 目录不能是链接。")); }
-                    let package = Package::read(access, &dir)?;
-                    valid_id(&id)?;
-                    package.parse(&id)?.compose(access, directory)
-                });
-                match result {
-                    Ok(suite) => suites.push(suite),
-                    Err(error) if matches!(error.kind, SuiteErrorKind::NotFound) => {},
-                    Err(error) => errors.push(BrokenSuite { id, message: error.message }),
-                }
-            }
-            Ok((suites, errors))
-        }).map_err(SuiteError::storage)?
-    }
 
     pub(crate) fn setup(&self, id: &str) -> Result<Setup, SuiteError> {
         self.files.with(std::slice::from_ref(&self.directory), |access| {
@@ -226,18 +200,16 @@ impl Suites {
     }
 
     pub(crate) fn editor(&self, id: String) -> Result<Editor, SuiteError> {
-        let (package, result) = self.files.with(&self.resource_paths(), |access| {
-            let package = self.source(access, &id)?;
-            let composition = package.parse(&id).ok().filter(|suite| !suite.definition.bricks().is_empty())
-                .map(|suite| suite.compose(access, &self.directory).map(Suite::composition)).transpose();
-            Ok::<_, SuiteError>((package, composition))
-        }).map_err(SuiteError::storage)??;
-        let files = package.0.into_iter().map(|(part, text)| (part, Source { hash: hash(&text), text })).collect();
-        let (composition, brick_error) = match result {
-            Ok(value) => (value, None),
-            Err(error) => (None, Some(error.message)),
-        };
-        Ok(Editor { id, files, composition, brick_error })
+        self.with_catalog(|catalog| {
+            let entry = catalog.entry(&id)?;
+            let files = entry.source.0.iter().map(|(&part, text)| (part, Source { hash: hash(text), text: text.clone() })).collect();
+            let (composition, brick_error) = match &entry.suite {
+                Ok(suite) if !suite.definition.bricks().is_empty() => (Some(suite.composition()), None),
+                Err(error) if entry.reference_error => (None, Some(error.message.clone())),
+                _ => (None, None),
+            };
+            Ok(Editor { id, files, composition, brick_error })
+        })
     }
 
     pub(crate) fn save(&self, target: Option<&str>, edit: Edit) -> Result<(), SuiteError> {
@@ -245,12 +217,13 @@ impl Suites {
         valid_id(&id)?;
         if target.is_some_and(|value| value != id) { return Err(SuiteError::invalid("编辑不能更改 Suite ID。")); }
         let dir = self.directory.join(&id);
-        self.files.with(&self.resource_paths(), |access| {
+        self.files.with(std::slice::from_ref(&self.directory), |access| {
             let mut package = if target.is_some() {
-                self.source(access, &id)?
+                self.package_directory(access, &id)?;
+                self.with_catalog(|catalog| Ok(catalog.entry(&id)?.source.clone()))?
             } else {
                 access.check_directory_path(&self.directory).map_err(SuiteError::storage)?;
-                if access.try_exists(&dir).map_err(SuiteError::storage)? {
+                if self.with_catalog(|catalog| Ok(catalog.suites.contains_key(&id)))? || access.try_exists(&dir).map_err(SuiteError::storage)? {
                     return Err(SuiteError::conflict("suite-exists", "Suite ID 已存在。"));
                 }
                 Package::default()
@@ -260,6 +233,12 @@ impl Suites {
             for (part, change) in files {
                 let current = package.0.get(&part);
                 check_revision(part, current, change.hash.as_deref())?;
+                if target.is_some() {
+                    let disk = read_text(access, &dir, part.name())?;
+                    if disk.as_ref() != current {
+                        return Err(stale(part));
+                    }
+                }
                 if part != Part::Suite && change.text.trim().is_empty() {
                     if package.0.remove(&part).is_none() { continue; }
                 } else {
@@ -268,7 +247,9 @@ impl Suites {
                 }
                 changes.push((part, change.hash));
             }
-            let suite = package.parse(&id)?.compose(access, &self.directory)?;
+            let loaded = self.with_catalog(|catalog| Ok(Loaded::load(&id, package, &catalog.bricks)))?;
+            let suite = loaded.suite.as_ref().map_err(Clone::clone)?;
+            let package = &loaded.source;
             if previous.is_some_and(|harness| harness != suite.harness()) {
                 return Err(SuiteError::invalid("编辑不能更改 Suite 宿主。"));
             }
@@ -282,37 +263,38 @@ impl Suites {
                     }
                     access.rename_directory(&staging, &dir)
                 };
-                return publish().map_err(|error| match access.remove_dir_all(&staging) {
+                publish().map_err(|error| match access.remove_dir_all(&staging) {
                     Ok(()) => SuiteError::storage(error),
                     Err(cleanup) => SuiteError::storage(format!("{error}；清理新建目录失败：{cleanup}")),
-                });
-            }
-            let mut published = Vec::new();
-            for (part, expected) in changes {
-                let path = dir.join(part.name());
-                let check = |access: &FileAccess| check_revision(part, read_text(access, &dir, part.name())?.as_ref(), expected.as_deref());
-                let result = if let Some(text) = package.0.get(&part) {
-                    let mode = if expected.is_none() { PublishMode::Create } else { PublishMode::Replace };
-                    access.publish_checked(&path, text.as_bytes(), mode, check, SuiteError::storage)
-                } else {
-                    check(access).and_then(|_| access.remove_file(&path).map_err(SuiteError::storage))
-                };
-                if let Err(mut error) = result {
-                    if !published.is_empty() {
-                        error.message.push_str(&format!(" 已保存 {}，请重新加载。", published.join("、")));
+                })?;
+            } else {
+                let mut published = Vec::new();
+                for (part, expected) in changes {
+                    let path = dir.join(part.name());
+                    let check = |access: &FileAccess| check_revision(part, read_text(access, &dir, part.name())?.as_ref(), expected.as_deref());
+                    let result = if let Some(text) = package.0.get(&part) {
+                        let mode = if expected.is_none() { PublishMode::Create } else { PublishMode::Replace };
+                        access.publish_checked(&path, text.as_bytes(), mode, check, SuiteError::storage)
+                    } else {
+                        check(access).and_then(|_| access.remove_file(&path).map_err(SuiteError::storage))
+                    };
+                    if let Err(mut error) = result {
+                        if !published.is_empty() {
+                            error.message.push_str(&format!(" 已保存 {}，请重新加载定义。", published.join("、")));
+                        }
+                        return Err(error);
                     }
-                    return Err(error);
+                    published.push(part.name());
                 }
-                published.push(part.name());
             }
+            self.catalog.write().unwrap().as_mut().map_err(|e| e.clone())?.suites.insert(id, Ok(loaded));
             Ok(())
         }).map_err(SuiteError::storage)?
     }
 
     pub(crate) fn check(&self, id: &str, roots: &crate::paths::Roots) -> Result<Vec<String>, SuiteError> {
-        let suite = self.files.with(&self.resource_paths(), |access| self.load(access, id)).map_err(SuiteError::storage)?;
-        match suite {
-            Ok(suite) => Ok(suite.warnings(&self.directory, roots, super::Inspection::Standalone)),
+        match self.load(id) {
+            Ok(suite) => Ok(suite.warnings(&self.root, roots, super::Inspection::Standalone)),
             Err(error) if matches!(error.kind, SuiteErrorKind::Invalid) => Ok(vec![error.message]),
             Err(error) => Err(error),
         }

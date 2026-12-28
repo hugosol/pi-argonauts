@@ -504,7 +504,9 @@ Suite 页面统一展示全局只读的 **Task 固定扩展**，各 Suite 的扩
 - `brick.json` 中填写显示名称 `name` 和适用宿主数组 `harnesses`，至少选择 `pi`、`omp` 之一。可用 `description` 说明用途，`source` 记录上游地址。来源仅作文本展示，不参与安装。Brick 不可嵌套。
 - 可选 `skills` 沿用 Suite 的路径数组。跨宿主使用时，建议填写单技能目录，或把技能放在集合目录的直接子目录中。Pi 和 OMP 的[目录发现规则](#按宿主选择技能源路径)不同。
 - 可选 `mcp.json` 沿用 `mcpServers` 映射。高级字段不会自动转换，例如 `timeout` 在 Pi 中为秒，在 OMP 中为毫秒。请参考 [MCP 字段对照表](../../docs/research/brick-mcp.md#创建-brick-时的-mcp-字段对照表)验证目标宿主。
-- 技能、路径式命令和工作目录的普通相对路径以声明它们的 Brick 或 Suite 目录为基准。依赖仍由每个使用方在自己的 `setup.toml` 中声明。
+- `extensions` 是可选的扩展入口路径数组。双宿主 Brick 只能包含两边通用的声明。若同一扩展在两个宿主的入口不同，请拆成两个单宿主 Brick。Pi 专属 Brick 可在 `brick.json` 中添加 `prompts` 路径数组；`codemode` 留在 Pi Suite。
+- OMP 专属 Brick 可提供 `lsp.json` 的 `servers` 和 `dap.json` 的 `adapters`，格式见下表。Brick 的三个原生文件各自只允许对应的顶层映射，映射内保留原生配置。其他顶层选项由 Suite 提供。
+- 同一个路径数组内不能重复填写完全相同的路径。路径按[统一规则](#路径与启动)解析。每个使用方仍需在自己的 `setup.toml` 中声明依赖。
 
 在 `suite.json` 中加入 `"bricks": ["ok-use"]` 即可整体引用该组件。省略等同空数组。保留原有自有资源，按[组合顺序](../../docs/usage.md#用-brick-组合-suite)合并。
 
@@ -563,9 +565,9 @@ Pi Suite 示例：
 
 ### 路径与启动
 
-优先用本机配置键，例如 `${core.agent.toolkit}`。包内普通相对路径以该包目录为基准，不相对 Agent 的 cwd 或缓存。MCP、LSP 的 `cwd` 和路径式 `command`、DAP 的路径式 `command` 也遵守此规则。裸命令交给 `PATH`。不要把 `args`、`env`、URL、调试器启动参数或原生 `${port}` 当作会自动转换的路径。
+优先用本机配置键，例如 `${core.agent.toolkit}`。Suite 和 Brick 声明的技能、扩展和提示模板支持绝对路径。普通相对路径统一以主配置文件 `pi-argonauts.toml` 所在目录为基准，不相对包目录、Agent 的 cwd 或缓存。MCP、LSP 的 `cwd` 和路径式 `command`、DAP 的路径式 `command` 也遵守此规则。裸命令交给 `PATH`。不要把 `args`、`env`、URL、调试器启动参数或原生 `${port}` 当作会自动转换的路径。
 
-Herdr TUI 和 App 在发起或新进程 Resume 时按所选 ID 读取当前包。包损坏、宿主不匹配、路径变量无法解析或必要文件发布失败会阻止装配。固定来源即使不存在也照常传给宿主。启动不运行 **检查配置**，只对下述 `${cwd}` 技能来源判断入口是否存在。宿主报告实际加载和运行结果。保存定义不热更新已有进程。
+Herdr TUI 和 App 在发起或新进程 Resume 时按所选 ID 使用已加载的 Suite。外部修改定义后，在 Suite 页点 **重新加载定义** 或重启服务。包损坏、宿主不匹配、路径变量无法解析或必要文件发布失败会阻止装配。固定来源即使不存在也照常传给宿主。启动不运行 **检查配置**，只对下述 `${cwd}` 技能来源判断入口是否存在。宿主报告实际加载和运行结果。保存定义不热更新已有进程。
 
 扩展通过 `--extension` 直接使用源路径。Pi 填具体入口文件，OMP 可填宿主支持的文件或目录。依赖、脚本和相对资产留在原位置。Pi-Argonauts 不安装依赖，不展开扩展包清单，也不创建源码副本或链接。Task 固定扩展独立加载。
 
@@ -649,8 +651,8 @@ Task 编辑第一步的 **默认 Dock** 可选择当前已登记的 Dock，也�
 
 Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 Harness 兼容的 Suite 和“不选 Suite”。多个 Task 可以引用同一个 Suite；引用保存为 Task 的可选 `suite` 字符串（稳定 Suite ID），不复制 Suite 内容。`null` 或省略表示明确不选，数组、多选、不存在的 ID、空字符串或不兼容的选择会被直接 HTTP 拒绝。
 
-- Task 列表与编辑器重新读取当前 Suite 权威定义；失效引用仍显示原 ID 及原因。切换 Harness 不会偷偷清空或改选 Suite，不兼容的原选择保留为不可用项，必须显式修正。
-- 保存 Task 和发起 Agent 时检查所选包及宿主是否匹配，不以本机依赖是否齐备为条件。新进程 Resume 优先使用 Agent 发起选项里的 ID 读取当前包，不跟随 Task 改选。只有未记录发起选项的旧 Agent 才按[历史恢复规则](#历史-agent-resume)查找来源 Task。
+- Task 列表与编辑器使用已加载的 Suite 目录；失效引用仍显示原 ID 及原因。切换 Harness 不会偷偷清空或改选 Suite，不兼容的原选择保留为不可用项，必须显式修正。
+- 保存 Task 和发起 Agent 时检查所选包及宿主是否匹配，不以本机依赖是否齐备为条件。新进程 Resume 优先使用 Agent 发起选项里的 ID 选择已加载的 Suite，不跟随 Task 改选。只有未记录发起选项的旧 Agent 才按[历史恢复规则](#历史-agent-resume)查找来源 Task。
 - Suite 不替换 Task 的初始 Skill、固定 prompt、模型或思考级别。修改定义不会主动重配已运行的 Agent。
 - 删除前核对清单。包内所有 Task 都随包移除，包括未选择该 Suite 的定义。包外选择该 Suite 的 Task 保持原样，使用时会报告缺失。清单保留每处重号定义，并标出无法读取的来源。取消不写入。
 - 确认后即使有 Task 或 Bot 引用也会删除 `suite.json`、`mcp.json`、`lsp.json`、`dap.json`、`tasks.json`、`setup.toml` 和 `setup.md`。目录为空才移除。其他文件、本机配置、工具、缓存和历史记录不变。需要时恢复原包或手动修正引用。
@@ -662,9 +664,11 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 
 | 请求 | 内容 |
 | --- | --- |
-| `GET /api/bricks` | 返回 `{bricks,errors}`。每项包含组件定义、`id`、`mcpServers` 和引用它的 Suite ID 数组 `suites`。 |
-| `GET /api/suites` | 返回 `{suites,errors,fixedExtensions}`，另有可选的 `nativeNames`。技能路径和服务名称来自组合结果。`suites` 与 Task 选项格式相同。`errors` 逐包提供 `{id,message}`。只读固定扩展包含 `id`、`label`、`harness`、`kind`、`entrypoint` 和 `roles`。 |
-| `GET /api/suites/{id}` | 返回 `id` 和 `files`。引用 Brick 时另有带来源的 `composition`（`skills` 和 `mcpServers`），组合失败则提供 `brickError` 供修复。`files` 以实际存在的 `suite.json` 和原生配置文件名为键，每项含 UTF-8 原文 `text` 和内容摘要 `hash`，包括格式损坏的 JSON。 |
+| `GET /api/bricks` | 返回 `{bricks,errors}`。每项包含组件定义、`id`、`mcpServers`、`lspServers`、`dapAdapters` 和引用它的 Suite ID 数组 `suites`。错误项也列出引用它的 `suites`。 |
+| `GET /api/suite-definitions/issues` | 返回 `{suites,bricks}` 两组定义错误，含 `id` 和 `message`。Brick 错误另含受影响的 `suites`。 |
+| `POST /api/suite-definitions/reload` | 请求体 `{}`。重新加载全部 Suite 与 Brick 定义，逐项报告错误，不回退到旧定义。返回 Suite 列表。 |
+| `GET /api/suites` | 返回 `{suites,errors,fixedExtensions}`，另有可选的 `nativeNames`。路径和服务、适配器名称来自组合结果。`suites` 与 Task 选项格式相同。`errors` 逐包提供 `{id,message}`。只读固定扩展包含 `id`、`label`、`harness`、`kind`、`entrypoint` 和 `roles`。 |
+| `GET /api/suites/{id}` | 返回 `id` 和 `files`。引用 Brick 时另有带来源的 `composition`（`skills`、`extensions`、`prompts`、`mcpServers`、`lspServers`、`dapAdapters`），组合失败则提供 `brickError` 供修复。`files` 以加载时存在的 `suite.json` 和原生配置文件名为键，每项含 UTF-8 原文 `text` 和内容摘要 `hash`，包括格式损坏的 JSON。 |
 | `GET /api/suites/{id}/setup` | 只读，返回 `{files}`。`files` 仅以包内的 `setup.toml` 和 `setup.md` 为键，值为 UTF-8 原文字符串。缺失的文件省略，空文件保留为 `""`。 |
 | `POST /api/suites`、`PUT /api/suites/{id}` | 创建或更新。请求体为 `{id,files}`，只传改动的文件。创建须含 `suite.json`，更新的 ID 必须与路径一致。浏览器请求的 `Origin` 必须与服务主机和端口匹配。 |
 | `GET /api/suites/{id}/removal` | 预览删除影响。`removed` 为包内定义，`retained` 为包外引用，每项含 `name`、`id`、`path` 和从 0 开始的 `index`。`unreadable` 列出无法读取的来源。`revision` 用于确认。 |
@@ -682,7 +686,7 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 }
 ```
 
-如果文件已被改动，保存返回 `409 suite-conflict`。不要直接用新摘要重送旧内容。重新读取当前文件，合并后再提交。摘要检查不锁定外部编辑器，多文件写入中途失败时须重新读取实际结果。
+如果文件已被改动，保存返回 `409 suite-conflict`。不要直接用新摘要重送旧内容。保留草稿副本，重新加载定义，合并后再提交。摘要检查不锁定外部编辑器，多文件写入中途失败时须重新读取实际结果。
 
 ### 随附的 Suite
 

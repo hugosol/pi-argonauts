@@ -35,7 +35,7 @@ _Avoid_: 固定工作目录, 全局默认 Dock, 动态 Dock
 _Avoid_: 跨宿主工具集, Task, 初始指示, 运行时 profile
 
 **Brick（能力组件）**:
-围绕一项能力组织、由作者声明适用于 Pi、OMP 或两者的可复用资源组合，例如配套使用的 Skill 和 MCP 服务。Suite 可整体引用多个 Brick 的当前定义并保留自有资源，不能从单个 Brick 中挑选资源；整体引用不保证每项资源最终生效，组合的可用性由 Suite 作者负责，Brick 之间不嵌套。
+围绕一项能力组织的可复用资源组合，作者声明它整体适用于 Pi、OMP 或两者；双宿主 Brick 的每项声明都须适用于两个宿主，不按宿主挑选资源或切换入口。Suite 可整体引用多个 Brick 的当前定义并保留自有资源，Brick 之间不嵌套；整体引用不保证每项资源最终生效，组合的可用性由 Suite 作者负责。
 _Avoid_: 跨宿主 Suite, 依赖, Task 预设
 
 **Brick 描述**:
@@ -53,6 +53,14 @@ _Avoid_: Brick 来源, Suite ID, 依赖键
 **Suite 自有资源**:
 由 Suite 直接声明、而非通过 Brick 引入的资源。即使其他 Suite 使用相同的工具或路径，这些声明仍由各自的 Suite 独立维护。
 _Avoid_: 私有工具, 独占资源, Brick 副本
+
+**Brick 目录**:
+已加载的 Brick 清单，包含各 Brick 的定义或定义错误，以及引用它们的 Suite。未被引用的 Brick 也在清单中。
+_Avoid_: Brick 安装目录, Suite 自有资源
+
+**Suite 目录**:
+已加载的 Suite 清单，包含各 Suite 的组合结果或不可用原因。Suite 不可用不表示选择它的 Task 定义损坏。
+_Avoid_: Suite 包目录, Task 选项目录
 
 **Suite 组合结果**:
 按引用顺序合并各 Brick 的资源和 Suite 自有资源后，Suite 提供给宿主的资源声明。每项声明都能区分是 Suite 自有还是来自哪个 Brick；组合结果不代表宿主实际加载的技能或已连接的服务。
@@ -143,7 +151,7 @@ _Avoid_: env config, 自动触发规则, 事件触发器
 _Avoid_: 加载型 Skill, Suite 技能来源, 固定 Skill
 
 **env config（会话环境配置）**:
-对话所需环境资源的选择，与初始消息及 Skill 调用不同；Task 提供默认选择，Agent 的发起选项记录实际选择，资源内容仍使用当前定义。它不表示操作系统环境变量或资源内容快照。
+对话所需环境资源的选择，与初始消息及 Skill 调用不同；Task 提供默认选择，Agent 的发起选项记录实际选择，所选 Suite 的资源声明以 Suite 目录中的组合结果为准。它不表示操作系统环境变量或资源内容快照。
 _Avoid_: task launch config, 环境变量配置, 静态快照
 
 **Agent**:
@@ -211,7 +219,7 @@ Suite 交给宿主发现技能的文件或目录。同一目录在 Pi 与 OMP �
 _Avoid_: 初始技能, 全局技能目录, 技能副本
 
 **Suite 扩展**:
-由各 Suite 按兼容宿主独立声明的可选宿主能力；同一能力既可单独组成 Suite，也可与其他场景资源组合，选择由各 Suite 自行维护。它不是某个 Suite 的专属能力，也不是所有 Task 都必须加载的固定扩展。
+Suite 直接声明或通过 Brick 引入的可选宿主能力。同一能力可以供多个 Suite 使用，不属于 Task 固定扩展。
 _Avoid_: Task 可选扩展, Suite 固定扩展, 专属扩展
 
 **Suite 调试器**:

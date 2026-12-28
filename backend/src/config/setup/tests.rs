@@ -175,7 +175,7 @@ fn shipped_suites_resolve_from_their_own_declarations_and_share_local_choices() 
                 let origin = shipped.parent().unwrap().join(&relative);
                 let destination = single.0.join(&relative);
                 fs::create_dir_all(&destination).unwrap();
-                for file in ["brick.json", "mcp.json"] {
+                for file in ["brick.json", "mcp.json", "lsp.json", "dap.json"] {
                     if origin.join(file).is_file() {
                         fs::copy(origin.join(file), destination.join(file)).unwrap();
                     }
@@ -183,7 +183,7 @@ fn shipped_suites_resolve_from_their_own_declarations_and_share_local_choices() 
             }
         }
         let roots = Roots::load_with_suites(&single.0.join("filled.toml"), &directory).unwrap();
-        let suites = Suites::new(directory, single.0.join("generated"));
+        let suites = Suites::new(directory, single.0.join("generated"), single.0.clone());
         let list = suites.list().unwrap();
         let [suite] = list.as_slice() else { panic!("无法加载 {id}") };
         let harness = match suite.definition {

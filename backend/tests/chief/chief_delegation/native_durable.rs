@@ -793,6 +793,7 @@ async fn native_chief_task_submits_only_reviewed_inputs_and_enforces_the_new_out
     let extra = f.root.path().join("outside-docks.txt");
     fs::write(&extra, "operator document").unwrap();
     let suite = common::write_suite(&f.config.suites.directory, "review-pi", json!({"name":"Review","harness":"pi","codemode":"on"}));
+    post(&f.server, "/api/suite-definitions/reload", json!({})).await;
     let mut selected = task_selection(&f.worker, original);
     selected["quickTitle"] = "  Operator review  ".into();
     selected["suite"] = "review-pi".into();
@@ -847,8 +848,10 @@ async fn native_chief_task_submits_only_reviewed_inputs_and_enforces_the_new_out
     let definition = suite.join("suite.json");
     let previous = fs::read(&definition).unwrap();
     fs::write(&definition, r#"{"name":"Review","harness":"pi","codemode":"only"}"#).unwrap();
+    post(&f.server, "/api/suite-definitions/reload", json!({})).await;
     assert_eq!(chief.op("suite-changed", approved.clone()).await["error"]["code"], "launch-preview-stale");
     fs::write(definition, previous).unwrap();
+    post(&f.server, "/api/suite-definitions/reload", json!({})).await;
     let started = chief.op("operator-launch", approved).await;
     assert_eq!(started["value"]["name"], "[worker] work-dock · Operator review", "{started}");
     let finished = terminal(&f.server, started["value"]["launchId"].as_str().unwrap()).await;

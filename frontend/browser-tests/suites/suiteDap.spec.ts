@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer, writeSuite, type E2EServer } from '../support/support'
-import { clickMainTab, expectNoHorizontalOverflow } from '../support/ui'
+import { clickMainTab, reloadSuiteDefinitions, expectNoHorizontalOverflow } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -19,6 +19,7 @@ test('OMP edits only the changed native file and can clear it without deleting s
   fs.writeFileSync(file('mcp.json'), mcp)
   fs.writeFileSync(file('lsp.json'), lsp)
   fs.writeFileSync(file('dap.json'), before)
+  await reloadSuiteDefinitions(server.baseURL)
 
   await page.goto(server.baseURL)
   await clickMainTab(page, 'suite')
@@ -60,7 +61,16 @@ test('OMP edits only the changed native file and can clear it without deleting s
   const collapse = page.getByRole('button', { name: '收起', exact: true })
   await collapse.click()
   await page.getByRole('button', { name: 'LSP', exact: true }).click()
-  await expect(page.getByLabel('lsp.json', { exact: true })).toHaveValue(concurrent)
+  const lspEditor = page.getByLabel('lsp.json', { exact: true })
+  await expect(lspEditor).toHaveValue(lsp)
+  await page.getByRole('button', { name: '取消编辑', exact: true }).click()
+  await page.getByRole('button', { name: '返回 Suite 列表', exact: true }).click()
+  await page.getByRole('button', { name: '重新加载定义', exact: true }).click()
+  await page.getByRole('searchbox', { name: '搜索 Suite', exact: true }).fill('go')
+  await page.getByRole('button', { name: '调试工具 · debug · LSP', exact: true }).click()
+  await edit.click()
+  await expect(lspEditor).toHaveValue(concurrent)
+  const reloaded = await (await page.request.get(endpoint)).json()
   await collapse.click()
   await page.getByRole('button', { name: 'DAP', exact: true }).click()
   await page.getByRole('button', { name: '删除 dap.json', exact: true }).click()
@@ -75,7 +85,7 @@ test('OMP edits only the changed native file and can clear it without deleting s
   expect(fs.existsSync(file('dap.json'))).toBe(false)
   const detail = await (await page.request.get(endpoint)).json()
   expect(detail.files).toEqual({
-    'suite.json': current.files['suite.json'], 'mcp.json': current.files['mcp.json'], 'lsp.json': current.files['lsp.json'],
+    'suite.json': current.files['suite.json'], 'mcp.json': current.files['mcp.json'], 'lsp.json': reloaded.files['lsp.json'],
   })
 })
 
@@ -87,6 +97,7 @@ test('same-file conflict keeps the draft and the newer disk version until explic
   const external = '{"adapters":{"remote":{"command":"external"}}}'
   const draft = '{"adapters":{"local":{"command":"draft"}}}'
   fs.writeFileSync(target, original)
+  await reloadSuiteDefinitions(server.baseURL)
   await page.goto(server.baseURL)
   await clickMainTab(page, 'suite')
   await page.getByRole('button', { name: '并发编辑 · race', exact: true }).click()
@@ -103,8 +114,9 @@ test('same-file conflict keeps the draft and the newer disk version until explic
   const refused = page.waitForResponse(r => r.url().endsWith('/api/suites/race') && r.request().method() === 'PUT')
   await page.getByRole('button', { name: '保存 Suite', exact: true }).click()
   expect((await refused).status()).toBe(409)
-  await expect(page.getByRole('alert')).toContainText(/草稿已保留.*刷新页面/)
-  await expect(page.getByRole('button', { name: /重新读取/ })).toHaveCount(0)
+  await expect(page.getByRole('alert')).toContainText(/草稿已保留.*重新加载定义/)
+  page.once('dialog', dialog => dialog.dismiss())
+  await page.getByRole('button', { name: '重新加载定义', exact: true }).click()
   await expect(dap).toHaveValue(draft)
   await expect(name).toHaveValue('本地草稿')
   expect(fs.readFileSync(target, 'utf8')).toBe(external)
@@ -116,8 +128,9 @@ test('same-file conflict keeps the draft and the newer disk version until explic
   page.once('dialog', dialog => dialog.accept())
   await cancel.click()
   await expect(edit).toBeVisible()
-  await page.reload()
-  await clickMainTab(page, 'suite')
+  await page.getByRole('button', { name: '返回 Suite 列表', exact: true }).click()
+  await page.getByRole('button', { name: '重新加载定义', exact: true }).click()
+  await page.getByRole('searchbox', { name: '搜索 Suite', exact: true }).fill('remote')
   await page.getByRole('button', { name: '并发编辑 · race', exact: true }).click()
   await edit.click()
   await expand.click()

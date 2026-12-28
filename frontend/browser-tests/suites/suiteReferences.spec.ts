@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer, writeSuite, type E2EServer } from '../support/support'
-import { clickMainTab, expectDialogInsideViewport, jsonPost, openAgentOptions, switchToTaskList, dockRowFor } from '../support/ui'
+import { clickMainTab, reloadSuiteDefinitions, expectDialogInsideViewport, jsonPost, openAgentOptions, switchToTaskList, dockRowFor } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -21,6 +21,7 @@ function definitions(server: E2EServer) {
 test('P1 browser offers only one compatible Suite or none and never silently changes it', async ({ page }) => {
   server = await startServer()
   definitions(server)
+  await reloadSuiteDefinitions(server.baseURL)
   await page.goto(server.baseURL)
   await clickMainTab(page, 'task')
   await page.getByTestId('task-create-open').click()
@@ -230,6 +231,7 @@ test('P33 previews 20 external references once, cancels without writes and remov
   fs.writeFileSync(path.join(directory, 'setup.toml'), '[features.example.config]\nfeatures.example.value = "sample"\n')
   fs.writeFileSync(path.join(directory, 'setup.md'), '安装说明')
   fs.writeFileSync(path.join(directory, 'entry.ts'), 'user-owned extension')
+  await reloadSuiteDefinitions(server.baseURL)
   const dock = 'removal'
   const dockPath = path.join(server.cwd, dock)
   fs.mkdirSync(dockPath)
@@ -341,6 +343,7 @@ test('P33 previews 20 external references once, cancels without writes and remov
 test('P18 malformed suite.json isolates one package and raw repair restores the existing Task reference', async ({ page }) => {
   server = await startServer()
   const directory = definitions(server)
+  await reloadSuiteDefinitions(server.baseURL)
   const input = { name: '保留引用', harness: 'omp', model: 'default', thinking: 'default', skill: null, prompt: 'Keep trigger', suite: 'shared-omp' }
   const created = await page.request.post(`${server.baseURL}/api/tasks`, { data: input })
   expect(created.status()).toBe(200)
@@ -350,6 +353,7 @@ test('P18 malformed suite.json isolates one package and raw repair restores the 
   const mcp = fs.readFileSync(path.join(directory, 'mcp.json'))
   const broken = '{"harness":"omp", "name":'
   fs.writeFileSync(manifest, broken)
+  await reloadSuiteDefinitions(server.baseURL)
   const { options } = await server.getTasks()
   expect(options).toMatchObject({ suites: [piSuite] })
   expect(options).not.toHaveProperty('mcp')

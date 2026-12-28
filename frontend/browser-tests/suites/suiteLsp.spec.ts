@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer, writeSuite, type E2EServer } from '../support/support'
-import { clickMainTab } from '../support/ui'
+import { clickMainTab, reloadSuiteDefinitions } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -12,9 +12,12 @@ test('检查配置 reports missing declared paths without changing the package',
   const directory = writeSuite(server, {
     id: 'check-paths', name: '检查本地路径', harness: 'omp', skills: ['skills'], extensions: ['missing-extension.ts'],
   })
-  fs.mkdirSync(path.join(directory, 'skills'))
+  const skills = path.join(path.dirname(server.configPath), 'skills')
+  fs.mkdirSync(skills)
+  fs.writeFileSync(path.join(directory, 'missing-extension.ts'), 'throw new Error("Package-local decoy")')
   const lsp = '{"servers":{"rust":{"command":"./never-installed-language-server.exe","fileTypes":[".rs"]}}}\n'
   fs.writeFileSync(path.join(directory, 'lsp.json'), lsp)
+  await reloadSuiteDefinitions(server.baseURL)
   const endpoint = `${server.baseURL}/api/suites/check-paths`
   const before = await (await page.request.get(endpoint)).json()
   await page.goto(server.baseURL)
@@ -55,7 +58,7 @@ test('检查配置 reports missing declared paths without changing the package',
   await page.getByRole('button', { name: '保存 Suite', exact: true }).click()
   await page.getByRole('button', { name: '检查配置', exact: true }).click()
   await expect(page.getByRole('status').filter({ hasText: '本次检查未发现入口问题' })).toBeVisible()
-  expect(fs.readdirSync(path.join(directory, 'skills'))).toEqual([])
+  expect(fs.readdirSync(skills)).toEqual([])
 })
 
 test('malformed LSP stays editable, failed saves retain the draft, and repair restores Task choices', async ({ page }) => {
@@ -66,6 +69,7 @@ test('malformed LSP stays editable, failed saves retain the draft, and repair re
   const invalid = '{"servers":{"rust":false}}'
   const repaired = '{\n  "servers": {"rust":{"command":"rust-analyzer","args":[]}},\n  "custom":42\n}\n'
   fs.writeFileSync(target, malformed)
+  await reloadSuiteDefinitions(server.baseURL)
   const suite = fs.readFileSync(path.join(directory, 'suite.json'))
   await page.goto(server.baseURL)
   await clickMainTab(page, 'suite')

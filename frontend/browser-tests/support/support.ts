@@ -91,13 +91,13 @@ export type E2EServer = {
 }
 
 export function writeSuite(server: E2EServer, suite: {
-  id: string; name: string; harness: 'omp' | 'pi'; skills?: string[]; extensions?: string[]
+  id: string; name: string; harness: 'omp' | 'pi'; skills?: string[]; extensions?: string[]; bricks?: string[]
 }) {
-  const { id, name, harness, skills = [], extensions = [] } = suite
+  const { id, name, harness, skills = [], extensions = [], bricks } = suite
   const directory = path.join(path.dirname(server.configPath), 'meta-data', 'suites', id)
   fs.mkdirSync(directory, { recursive: true })
   fs.writeFileSync(path.join(directory, 'suite.json'), JSON.stringify({
-    name, harness, skills, extensions, ...(harness === 'pi' ? { prompts: [], codemode: 'on' } : {}),
+    name, harness, skills, extensions, bricks, ...(harness === 'pi' ? { prompts: [], codemode: 'on' } : {}),
   }))
   return directory
 }

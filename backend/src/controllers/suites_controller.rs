@@ -1,6 +1,6 @@
 use axum::{Json, extract::{Path, State}, response::{IntoResponse, Response}};
 use crate::{AppState, suites::{self, CatalogAction, SuiteError}};
-use super::{extractors::catalog::{SuiteCheck, SuiteDelete, SuiteInput}, responses::HttpError};
+use super::{extractors::catalog::{SuiteCheck, SuiteDelete, SuiteInput, SuiteReload}, responses::HttpError};
 
 fn response(result: Result<impl serde::Serialize, SuiteError>) -> Response {
     match result {
@@ -11,6 +11,15 @@ fn response(result: Result<impl serde::Serialize, SuiteError>) -> Response {
 
 pub(crate) async fn list(State(state): State<AppState>) -> Response {
     response(suites::listing(&state, CatalogAction::List))
+}
+
+pub(crate) async fn issues(State(state): State<AppState>) -> Response {
+    response(state.suites.issues())
+}
+
+pub(crate) async fn reload(State(state): State<AppState>, _: SuiteReload) -> Response {
+    tokio::task::spawn_blocking(move || response(suites::listing(&state, CatalogAction::Reload)))
+        .await.unwrap_or_else(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 pub(crate) async fn bricks(State(state): State<AppState>) -> Response {

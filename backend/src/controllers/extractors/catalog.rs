@@ -11,6 +11,9 @@ pub(crate) struct SuiteInput(pub Edit);
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SuiteDelete { pub revision: String }
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SuiteReload {}
 pub(crate) struct SuiteCheck;
 pub(crate) struct MapRead;
 pub(crate) struct MapList;
@@ -56,6 +59,13 @@ impl<S: Send + Sync> FromRequest<S> for SuiteInput {
     type Rejection = Response;
     async fn from_request(request: Request, _: &S) -> Result<Self, Self::Rejection> {
         suite_command(request).await.map(Self)
+    }
+}
+
+impl<S: Send + Sync> FromRequest<S> for SuiteReload {
+    type Rejection = Response;
+    async fn from_request(request: Request, _: &S) -> Result<Self, Response> {
+        suite_command(request).await
     }
 }
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { checkSuite, readSuite, readSuiteRemoval, readSuiteSetup, suiteRequest, type Suite } from '../../src/controllers/suiteController'
+import { checkSuite, readBricks, readDefinitionIssues, readSuite, readSuiteRemoval, readSuiteSetup, suiteRequest, type Suite } from '../../src/controllers/suiteController'
 
 const omp = {
   id: 'tools-pi', name: '源入口工具', harness: 'omp',
@@ -45,6 +45,22 @@ describe('Suite package HTTP responses', () => {
   ])('rejects incomplete or obsolete Suite responses: %j', async response => {
     respond(response)
     await expect(suiteRequest()).rejects.toThrow()
+  })
+
+  it.each([{ extensions: null }, { prompts: [false] }, { lspServers: [] }, { dapAdapters: { cpp: 'invalid' } }])(
+    'rejects broken Brick resources instead of presenting partial capabilities: %j', async invalid => {
+      respond({ bricks: [{ id: 'test', name: 'Test', harnesses: ['omp'], suites: [], skills: [], extensions: [],
+        prompts: [], mcpServers: {}, lspServers: {}, dapAdapters: {}, ...invalid }], errors: [] })
+      await expect(readBricks()).rejects.toThrow()
+    },
+  )
+
+  it('does not claim an invalid Brick has no users when the references are missing', async () => {
+    const errors = [{ id: 'broken', message: '无效' }]
+    respond({ suites: [], bricks: errors })
+    await expect(readDefinitionIssues()).rejects.toThrow()
+    respond({ bricks: [], errors })
+    await expect(readBricks()).rejects.toThrow()
   })
 
   it('distinguishes an absent declaration from an empty one and rejects non-document data', async () => {

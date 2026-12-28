@@ -23,17 +23,15 @@ pub(super) struct Document<'a> {
     group: &'static str,
     value: &'a Value,
     plugin: bool,
-    origins: Option<&'a super::Origins>,
 }
 
 impl Suite {
     pub(super) fn documents(&self) -> impl Iterator<Item = Document<'_>> {
         [
-            (MCP, "mcpServers", &self.native.mcp),
-            ("lsp.json", "servers", &self.native.lsp),
-            ("dap.json", "adapters", &self.native.dap),
+            (MCP, super::Native::MCP_GROUP, &self.native.mcp),
+            ("lsp.json", super::Native::LSP_GROUP, &self.native.lsp),
+            ("dap.json", super::Native::DAP_GROUP, &self.native.dap),
         ].into_iter().filter_map(|(file, group, value)| Some(Document {
-            origins: (file == MCP).then_some(&self.origins),
             suite_id: self.id(), file, group, value: value.as_ref()?, plugin: file == MCP && self.harness() == Harness::Omp,
         }))
     }
@@ -41,7 +39,6 @@ impl Suite {
 
 pub(super) struct Field<'a> {
     suite_id: &'a str,
-    directory: Option<&'a Path>,
     pub id: &'a str,
     pub key: &'static str,
     pub text: &'a str,
@@ -53,7 +50,6 @@ impl Field<'_> {
         if let Some(key) = self.environment {
             return roots.environment_command(self.suite_id, key);
         }
-        let base = self.directory.unwrap_or(base);
         let path = Path::new(self.text);
         if self.key == "command" { roots.command(path, base) } else { roots.resolve(path, base) }
     }
@@ -61,14 +57,13 @@ impl Field<'_> {
 
 impl<'a> Document<'a> {
     pub fn fields(&self) -> impl Iterator<Item = Field<'a>> {
-        let keys: &[&str] = if self.group == "adapters" { &["command"] } else { &["command", "cwd"] };
+        let keys: &[&str] = if self.group == super::Native::DAP_GROUP { &["command"] } else { &["command", "cwd"] };
         self.value[self.group].as_object().unwrap().iter().flat_map(move |(id, config)| {
-            let directory = self.origins.and_then(|o| o.mcp.get(id).map(|&i| o.directories[i].as_path()));
             keys.iter().filter_map(move |&key| {
                 let text = config.get(key)?.as_str()?;
                 if self.plugin && uses_plugin_root(text) { return None; }
                 let environment = if key == "command" { environment_key(text) } else { None };
-                Some(Field { suite_id: self.suite_id, directory, id, key, text, environment })
+                Some(Field { suite_id: self.suite_id, id, key, text, environment })
             })
         })
     }

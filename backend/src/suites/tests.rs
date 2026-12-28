@@ -37,7 +37,7 @@ entry = '${features.tools.root}/custom-adapter'
     d.write("suites/owner/dap.json", r#"{"adapters":{"debug":{"command":"${environment.features.adapter}"}}}"#);
     d.write("suites/owner/lsp.json", r#"{"servers":{"tool":{"command":"${environment.core.runner}","args":["${port}"]}}}"#);
     d.write("suites/other/mcp.json", r#"{"mcpServers":{"debug":{"command":"${environment.features.adapter}"}}}"#);
-    let suites = Suites::new(d.0.join("suites"), d.0.join("generated"));
+    let suites = Suites::new(d.0.join("suites"), d.0.join("generated"), d.0.clone());
     let roots = Roots::load_with_suites(&d.0.join("settings.toml"), &suites.directory).unwrap();
     let list = suites.list().unwrap();
     let owner = list.iter().find(|s| s.id == "owner").unwrap();
@@ -49,14 +49,14 @@ entry = '${features.tools.root}/custom-adapter'
         assert!(matches!(result, Err(TaskError::InvalidSuite(message)) if message.contains("features.adapter")));
     }
     assert!(!suites.generated_directory.exists());
-    let snapshot = environment_suites(&suites.directory, &roots, false);
+    let snapshot = environment_suites(&suites, &roots, false);
     let status = snapshot.iter().find(|s| s.id == "owner").unwrap();
     assert_eq!(status.dependencies, ["core.omp", "core.runner", "features.adapter"]);
     assert!(status.issues.is_empty(), "{:?}", status.issues);
     let status = snapshot.iter().find(|s| s.id == "other").unwrap();
     assert_eq!(status.dependencies, ["core.pi", "features.adapter"]);
     assert!(status.issues.iter().any(|issue| issue.contains("features.adapter")));
-    let checked = environment_suites(&suites.directory, &roots, true);
+    let checked = environment_suites(&suites, &roots, true);
     let status = checked.iter().find(|s| s.id == "owner").unwrap();
     assert!(status.issues.iter().any(|issue| issue.contains("missing-skill")));
     assert!(!status.issues.iter().any(|issue| issue.contains("optional")));
@@ -75,7 +75,7 @@ entry = '${features.tools.root}/custom-adapter'
 #[test]
 fn only_whole_native_commands_accept_environment_references() {
     let d = Deployment::new();
-    let suites = Suites::new(d.0.join("suites"), d.0.join("generated"));
+    let suites = Suites::new(d.0.join("suites"), d.0.join("generated"), d.0.clone());
     d.write("suites/tools/suite.json", r#"{"name":"Tools","harness":"omp"}"#);
     for config in [
         json!({"command":"${environment.core.git}/suffix"}),
@@ -86,11 +86,13 @@ fn only_whole_native_commands_accept_environment_references() {
         json!({"env":{"TOOL":"${environment.core.git}"}}),
     ] {
         d.write("suites/tools/mcp.json", &json!({"mcpServers":{"tool":config}}).to_string());
+        suites.reload().unwrap();
         let warnings = suites.check("tools", &Roots::default()).unwrap();
         assert!(warnings.iter().any(|message| message.contains("mcp.json") && message.contains("command")), "{config}: {warnings:?}");
     }
     d.write("suites/tools/suite.json", r#"{"name":"Tools","harness":"omp","extensions":["${environment.core.git}"]}"#);
     d.write("suites/tools/mcp.json", r#"{"mcpServers":{}}"#);
+    suites.reload().unwrap();
     let warnings = suites.check("tools", &Roots::default()).unwrap();
     assert!(warnings.iter().any(|message| message.contains("extensions")));
 }

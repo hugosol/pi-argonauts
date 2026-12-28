@@ -288,6 +288,7 @@ pub fn try_prepared_app(
     let suites = Arc::new(suites::Suites::new(
         config.suites.directory.clone(),
         config.suites.generated_directory.clone(),
+        config.base_directory.clone(),
     ));
     let chief = Arc::new(chief::Authority::new(config.data_directory.join("session-history.chief.json")));
     sessions.attach_chief(Arc::clone(&chief));
@@ -385,6 +386,8 @@ pub fn try_prepared_app(
         // 请求只携带服务器上的目录路径；执行目标仍只来自服务端配置。
         .route("/api/docks", get(controllers::docks_controller::list_docks).post(controllers::docks_controller::register_dock).put(controllers::docks_controller::rebind_dock).delete(controllers::docks_controller::unregister_dock))
         .route("/api/bricks", get(controllers::suites_controller::bricks))
+        .route("/api/suite-definitions/issues", get(controllers::suites_controller::issues))
+        .route("/api/suite-definitions/reload", axum::routing::post(controllers::suites_controller::reload))
         .route("/api/suites", get(controllers::suites_controller::list).post(controllers::suites_controller::create))
         .route("/api/suites/{id}/setup", get(controllers::suites_controller::setup))
         .route("/api/suites/{id}/removal", get(controllers::suites_controller::removal))
@@ -503,7 +506,7 @@ pub fn try_prepared_app(
         .route("/api/{*path}", any(controllers::server_controller::unknown_api_request))
         .fallback_service(page)
         .with_state(state.clone())
-        .merge(environment::routes(config.roots.clone(), Some(config.suites.directory.clone())));
+        .merge(environment::routes(config.roots.clone(), Some(state.suites.clone())));
 
     Ok((router, state))
 }

@@ -1,4 +1,4 @@
-//! Task environment arguments are re-read for every launch and survive runtime recreation.
+//! Task environments use the loaded definitions and resolve inputs at launch.
 #[path = "../common/mod.rs"]
 mod common;
 use common::{TempDir, write_suite};
@@ -12,7 +12,7 @@ fn task() -> Task {
 
 fn runtime(root: &TempDir) -> Tasks {
     Tasks::new(root.path().join("tasks.json"), common::test_metadata_file(), Default::default(),
-        Arc::new(Suites::new(root.path().join("packages"), root.path().join("generated"))))
+        Arc::new(Suites::new(root.path().join("packages"), root.path().join("generated"), root.path().to_owned())))
 }
 
 fn values<'a>(args: &'a [String], flag: &'a str) -> impl Iterator<Item = &'a str> {
@@ -20,10 +20,10 @@ fn values<'a>(args: &'a [String], flag: &'a str) -> impl Iterator<Item = &'a str
 }
 
 #[test]
-fn next_launch_and_recreated_runtime_use_latest_suite_paths_and_deduplicate_sources() {
+fn only_recreated_runtime_sees_external_suite_edits_and_deduplicates_resolved_extensions() {
     let root = TempDir::new("latest Suite extension source");
     let directory = root.path().join("packages");
-    let package = write_suite(&directory, "web-pi", json!({
+    write_suite(&directory, "web-pi", json!({
         "name":"Web", "harness":"pi", "codemode":"on", "extensions":["first.ts", "./first.ts"]
     }));
     let current = runtime(&root);
@@ -31,21 +31,30 @@ fn next_launch_and_recreated_runtime_use_latest_suite_paths_and_deduplicate_sour
         let args = tasks.prepare_environment(&task(), root.path()).unwrap();
         values(&args, "--extension").filter(|entry| entry.ends_with(".ts")).map(std::path::PathBuf::from).collect::<Vec<_>>()
     };
-    assert_eq!(sources(&current), [package.join("first.ts")]);
+    assert_eq!(sources(&current), [root.path().join("first.ts")]);
     write_suite(&directory, "web-pi", json!({"name":"Renamed", "harness":"pi", "codemode":"on",
         "extensions":["source entries/second.ts"]}));
-    let expected = [package.join("source entries/second.ts")];
-    assert_eq!(sources(&current), expected);
-    assert_eq!(sources(&runtime(&root)), expected);
+    assert_eq!(sources(&current), [root.path().join("first.ts")]);
+    assert_eq!(sources(&runtime(&root)), [root.path().join("source entries/second.ts")]);
 }
 
 #[test]
-fn pi_native_sources_and_mcp_use_the_package_base_without_touching_user_configuration() {
+fn pi_sources_and_mcp_use_the_deployment_root_without_touching_user_configuration() {
     let root = TempDir::new("Pi package arguments");
-    let directory = root.path().join("packages");
+    let base = root.path();
+    let cwd = base.join("project");
+    fs::create_dir(&cwd).unwrap();
+    let directory = base.join("packages");
+    let brick = base.join("bricks/web");
+    fs::create_dir_all(&brick).unwrap();
+    fs::write(brick.join("brick.json"), json!({
+        "name":"Web", "harnesses":["pi"], "skills":["skills"], "prompts":["templates"],
+        "extensions":["source entries/web.ts", "before.ts"]
+    }).to_string()).unwrap();
+    fs::write(brick.join("mcp.json"), r#"{"mcpServers":{"shared":{"command":"./shared","cwd":"project"}}}"#).unwrap();
     let package = write_suite(&directory, "web-pi", json!({
-        "name":"Web", "harness":"pi", "codemode":"only", "skills":["skills", "single/SKILL.md"],
-        "prompts":["templates", "standalone.md"], "extensions":["source entries/web.ts"]
+        "name":"Web", "harness":"pi", "codemode":"only", "bricks":["web"], "skills":["skills", "single/SKILL.md"],
+        "prompts":["templates", "standalone.md"], "extensions":["source entries/web.ts", "after.ts"]
     }));
     let native = json!({"mcpServers":{
         "tool":{"command":"./bin/server", "args":["../literal", "${cwd}/project"], "cwd":"work", "env":{"TOKEN":"./literal"}},
@@ -55,31 +64,36 @@ fn pi_native_sources_and_mcp_use_the_package_base_without_touching_user_configur
     let auth = package.join("auth.json");
     fs::write(&auth, "not Suite configuration").unwrap();
     let tasks = runtime(&root);
-    let args = tasks.prepare_environment(&task(), root.path()).unwrap();
+    let args = tasks.prepare_environment(&task(), &cwd).unwrap();
     for flag in ["--no-skills", "--no-prompt-templates"] {
         assert_eq!(args.iter().filter(|arg| *arg == flag).count(), 1, "{args:?}");
     }
-    assert_eq!(values(&args, "--skill").map(Path::new).collect::<Vec<_>>(), [package.join("skills"), package.join("single/SKILL.md")]);
-    assert_eq!(values(&args, "--prompt-template").map(Path::new).collect::<Vec<_>>(), [package.join("templates"), package.join("standalone.md")]);
+    assert_eq!(values(&args, "--skill").map(Path::new).collect::<Vec<_>>(),
+        [base.join("skills"), base.join("skills"), base.join("single/SKILL.md")]);
+    assert_eq!(values(&args, "--prompt-template").map(Path::new).collect::<Vec<_>>(),
+        [base.join("templates"), base.join("templates"), base.join("standalone.md")]);
     let extensions = values(&args, "--extension").collect::<Vec<_>>();
     assert!(extensions.contains(&"builtin:mcp"));
     assert!(extensions.contains(&"builtin:tool-search"));
     assert!(!extensions.contains(&"builtin:codemode"));
-    assert!(extensions.iter().any(|entry| Path::new(entry) == package.join("source entries/web.ts")));
+    assert_eq!(extensions.iter().filter(|entry| entry.ends_with(".ts")).map(Path::new).collect::<Vec<_>>(),
+        [base.join("source entries/web.ts"), base.join("before.ts"), base.join("after.ts")]);
     let config = Path::new(values(&args, "--pi-suite-config").next().unwrap());
-    assert!(config.starts_with(root.path().join("generated/web-pi")));
+    assert!(config.starts_with(base.join("generated/web-pi")));
     assert!(config.ends_with("pi-suite.json"));
     let original = fs::read(config).unwrap();
     let delivered: Value = serde_json::from_slice(&original).unwrap();
     assert_eq!(delivered, json!({"version":1, "codemode":"only", "mcpServers":{
-        "tool":{"command":package.join("bin").join("server"), "args":["../literal", "${cwd}/project"], "cwd":package.join("work"), "env":{"TOKEN":"./literal"}},
+        "shared":{"command":base.join("shared"), "cwd":cwd},
+        "tool":{"command":base.join("bin").join("server"), "args":["../literal", "${cwd}/project"], "cwd":base.join("work"), "env":{"TOKEN":"./literal"}},
         "bare":{"command":"native-on-path"}, "remote":{"url":"https://example.invalid/mcp"}
     }}));
-    assert_eq!(tasks.prepare_environment(&task(), root.path()).unwrap(), args);
+    assert_eq!(tasks.prepare_environment(&task(), &cwd).unwrap(), args);
     assert_eq!(fs::read_to_string(package.join("mcp.json")).unwrap(), native);
     fs::remove_file(package.join("mcp.json")).unwrap();
     write_suite(&directory, "web-pi", json!({"name":"Web", "harness":"pi", "codemode":"on"}));
-    let updated = tasks.prepare_environment(&task(), root.path()).unwrap();
+    assert_eq!(tasks.prepare_environment(&task(), &cwd).unwrap(), args);
+    let updated = runtime(&root).prepare_environment(&task(), &cwd).unwrap();
     let next = Path::new(values(&updated, "--pi-suite-config").next().unwrap());
     assert_ne!(next, config);
     assert_eq!(serde_json::from_slice::<Value>(&fs::read(next).unwrap()).unwrap(), json!({"version":1,"codemode":"on","mcpServers":{}}));

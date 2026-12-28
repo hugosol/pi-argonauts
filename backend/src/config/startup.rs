@@ -61,6 +61,7 @@ pub struct ConfigOnly {
     pub(crate) static_directory: PathBuf,
     pub(crate) files: std::sync::Arc<[ConfigFile]>,
     pub(crate) suite_directory: Option<PathBuf>,
+    pub(crate) base_directory: PathBuf,
     pub(crate) roots: Roots,
     pub(crate) diagnostics: Vec<Diagnostic>,
 }
@@ -171,6 +172,7 @@ impl Deployment<'_> {
             files: files.into(),
             diagnostics,
             suite_directory,
+            base_directory: base.to_path_buf(),
         }))
     }
 }
@@ -196,6 +198,7 @@ impl Config {
         Ok(ConfigOnly {
             listen_addr, static_directory: self.static_directory.clone(), files: self.source.files.clone(),
             suite_directory: Some(self.suites.directory.clone()),
+            base_directory: self.base_directory.clone(),
             roots: self.roots.clone(), diagnostics,
         })
     }

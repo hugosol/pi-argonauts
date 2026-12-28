@@ -274,10 +274,10 @@ async fn cutover_overrides_startup_but_not_trigger_validation_or_storage() {
 async fn startup_preserves_named_files_input_and_task_environment() {
     let fixture = Fixture::new();
     let meta = fixture.path().join("meta-data");
-    let package = crate::common::write_suite(&meta.join("suites"), "startup-omp", json!({
+    crate::common::write_suite(&meta.join("suites"), "startup-omp", json!({
         "name":"Startup","harness":"omp","extensions":["startup-owned.ts"]
     }));
-    let extension = package.join("startup-owned.ts");
+    let extension = fixture.path().join("startup-owned.ts");
     fs::write(&extension, "// owned environment fixture").unwrap();
     let (worker_bot, _) = fixture.configure_bots(json!({
         "suite":"startup-omp","model":"gpt-6.1-sol","thinking":"high","skill":"teach"

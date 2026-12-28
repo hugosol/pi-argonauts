@@ -30,6 +30,7 @@ import { listBots, type Bot } from '../controllers/botController'
 import { EntityGroups, GroupButton } from '../app/entityGroups'
 import { EntityLinkLabel } from '../app/EntityLinkLabel'
 import { suiteOption } from '../controllers/suiteController'
+import { useSuiteRefresh } from '../suites/useSuiteRefresh'
 import { type SchedulerNavigation, createBotLaunch } from '../scheduler/navigation'
 
 const cardFaces = [
@@ -273,7 +274,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     return () => element.close()
   }, [deleteTarget])
 
-  // 进入这个顶层入口时读取后端共享列表；切走时取消尚未落地的读取结果。
+  const suiteRevision = useSuiteRefresh(active)
   useEffect(() => {
     if (!active) return
 
@@ -293,7 +294,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     return () => {
       cancelled = true
     }
-  }, [active])
+  }, [active, suiteRevision])
 
   useEffect(() => {
     if (!active || !editRequest) return

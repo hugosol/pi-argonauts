@@ -1029,6 +1029,36 @@ it.each(['code-review', ''])('本次 Skill %s 可替换或取消，切换 Task �
   await vi.waitFor(() => expect(skill).toHaveValue('code-review'))
 })
 
+it.each(['working', ''])('默认 Suite 无法组合时保留 Task，只按手选的 %s 预览和发起', async choice => {
+  const user = userEvent.setup()
+  const task = { ...TASK, suite: 'broken' }
+  const { calls } = mockFetch((url, method) => {
+    if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
+    if (url === '/api/tasks') return jsonResponse(200, { tasks: [task], options: {
+      harnesses: ['omp'], models: ['default'], thinking: { omp: { default: [] } }, skills: [],
+      suites: [{ id: 'working', name: '可用', harness: 'omp', skills: [], extensions: [], bricks: ['tools'] }],
+    } })
+    if (url === '/api/agents/preview') return jsonResponse(200, PREVIEW)
+    if (url === '/api/agents' && method === 'POST') return jsonResponse(202, launch('succeeded'))
+    return jsonResponse(404, {})
+  })
+  render(<AgentLaunchDialog dock="test/alpha" initialTaskId={task.id} onClose={() => {}} />)
+  const suite = await screen.findByRole('combobox', { name: 'Suite' })
+  expect(suite).toHaveValue('broken')
+  expect(within(suite).getByRole('option', { name: /broken.*保留引用/ })).toBeDisabled()
+  const submit = screen.getByTestId('agent-launch-submit')
+  expect(submit).toBeDisabled()
+  expect(calls.some(call => call.url === '/api/agents/preview')).toBe(false)
+  await user.selectOptions(suite, choice)
+  await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent(PREVIEW.name))
+  await user.click(submit)
+  expect(await screen.findByTestId('agent-launch-success')).toBeVisible()
+  const requests = calls.filter(call => call.url === '/api/agents/preview' || call.url === '/api/agents')
+  expect(requests.map(call => call.url)).toEqual(['/api/agents/preview', '/api/agents'])
+  for (const request of requests) expect(JSON.parse(request.body!)).toMatchObject({ taskId: task.id, suite: choice || null })
+  expect(calls.filter(call => call.url.startsWith('/api/tasks') && call.method !== 'GET')).toEqual([])
+})
+
 it.each(['pi-tools', ''])('切换 harness 保留不兼容的 Suite，显式选择 %s 后才预览和发起', async (choice) => {
   const user = userEvent.setup()
   const task = { ...TASK, suite: 'omp-tools', model: 'omp-model', thinking: 'high', skill: 'teach' }

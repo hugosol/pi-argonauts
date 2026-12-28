@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { NierButton } from '../app/NierButton'
-import type { Suite } from '../controllers/suiteController'
+import { nativeResources, type Suite } from '../controllers/suiteController'
 import { SuiteCorners, SuiteCrest } from './SuiteCrest'
 import { FileEditor, ResourceEditor, type EditProps } from './SuiteFields'
 import type { Editor } from './suiteDraft'
@@ -49,21 +49,15 @@ const positions = {
 function describe(kind: Capability, editor: Editor): Summary {
   const fields = editor.fields!
   const unit = capabilities[kind][1]
-  if (editor.source?.brickError && (kind === 'skills' || kind === 'mcp')) {
-    return { items: [], count: '组合失败', changed: false, invalid: true }
-  }
+  if (editor.source?.brickError) return { items: [], count: '组合失败', changed: false, invalid: true }
   const composition = editor.source?.composition
-  if (kind === 'mcp' && composition) {
-    const items = Object.entries(composition.mcpServers).map(([path, { brickId }]) => ({ path, brickId }))
-    return { items, count: items.length ? `${items.length} ${unit}` : '未配置', changed: editor.edits['mcp.json'] !== undefined }
-  }
-  if (kind === 'skills' && composition) {
-    const items = composition.skills
-    return { items, count: items.length ? `${items.length} ${unit}` : '未配置', changed: fields.skills !== editor.original?.skills }
-  }
   if (kind === 'mcp' || kind === 'lsp' || kind === 'dap') {
     const file = `${kind}.json` as const
     const changed = editor.edits[file] !== undefined
+    if (composition) {
+      const items = Object.entries(composition[nativeResources[kind]]).map(([path, { brickId }]) => ({ path, brickId }))
+      return { items, count: items.length ? `${items.length} ${unit}` : '未配置', changed }
+    }
     const text = editor.edits[file] ?? editor.source?.files[file]?.text
     if (!text?.trim()) return { items: [], count: changed && editor.source?.files[file] ? '待删除' : '未配置', changed }
     const config = nativeConfig(kind, text)
@@ -71,7 +65,7 @@ function describe(kind: Capability, editor: Editor): Summary {
     const items = Object.keys(config)
     return { items, count: `${items.length} ${unit}`, changed }
   }
-  const items = fields[kind].split('\n').map(line => line.trim()).filter(Boolean)
+  const items = composition?.[kind] ?? fields[kind].split('\n').map(line => line.trim()).filter(Boolean)
   return { items, count: items.length ? `${items.length} ${unit}` : '未配置', changed: fields[kind] !== (editor.original?.[kind] ?? '') }
 }
 
@@ -131,13 +125,14 @@ function NativeDetail({ kind, text }: { kind: Native; text: string }) {
   </>
 }
 
-function ComposedMcp({ editor, onChange, editing }: EditProps & { editing: boolean }) {
+function ComposedNative({ kind, editor, onChange, editing }: EditProps & { kind: Native; editing: boolean }) {
   const [raw, setRaw] = useState(false)
-  const file = editor.source!.files['mcp.json']
-  const entries = Object.entries(editor.source!.composition!.mcpServers)
+  const filename = `${kind}.json` as const
+  const file = editor.source!.files[filename]
+  const entries = Object.entries(editor.source!.composition![nativeResources[kind]])
   return <>
     {!editing && file && <div className="work-actions suite-source-actions">
-      <code>Suite 自有 · mcp.json</code>
+      <code>Suite 自有 · {filename}</code>
       <NierButton onClick={() => setRaw(!raw)}>{raw ? '查看明细' : '查看原文'}</NierButton>
       <CopyText text={file.text} />
     </div>}
@@ -145,39 +140,31 @@ function ComposedMcp({ editor, onChange, editing }: EditProps & { editing: boole
       editing && !brickId ? null : <details key={name} className="suite-entry" open>
         <summary>{name}<Origin id={brickId} /></summary><pre>{JSON.stringify(config, null, 2)}</pre>
       </details>)}
-    {!editing && !entries.length && !raw && <p>未声明 MCP 服务。</p>}
-    {editing && <><h3>Suite 自有</h3><FileEditor name="mcp.json" editor={editor} onChange={onChange} /></>}
+    {!editing && !entries.length && !raw && <p>未声明 {capabilities[kind][0]} {kind === 'dap' ? '调试器' : '服务'}。</p>}
+    {editing && <><h3>Suite 自有</h3><FileEditor name={filename} editor={editor} onChange={onChange} /></>}
   </>
 }
 
 function Detail({ kind, editor, onChange, editing }: EditProps & { kind: Capability; editing: boolean }) {
   const fields = editor.fields!
-  if (editor.source?.brickError && (kind === 'skills' || kind === 'mcp')) {
-    if (!editing) return <p>无法组合资源。请编辑 Suite，修复 Brick 引用。</p>
-    return <><h3>Suite 自有</h3>{kind === 'skills' ? <ResourceEditor kind={kind} editor={editor} onChange={onChange} /> :
-      <FileEditor name="mcp.json" editor={editor} onChange={onChange} />}</>
-  }
+  const { composition, brickError } = editor.source ?? {}
+  if (brickError && !editing) return <p>无法组合资源。请编辑 Suite，修复 Brick 引用。</p>
   if (kind === 'mcp' || kind === 'lsp' || kind === 'dap') {
     const name = `${kind}.json` as const
-    if (kind === 'mcp' && editor.source?.composition) return <ComposedMcp key={String(editing)} editor={editor} onChange={onChange} editing={editing} />
-    if (editing) return <FileEditor name={name} editor={editor} onChange={onChange} />
+    if (composition) return <ComposedNative key={String(editing)} kind={kind} editor={editor} onChange={onChange} editing={editing} />
+    if (editing) return <>{brickError && <h3>Suite 自有</h3>}<FileEditor name={name} editor={editor} onChange={onChange} /></>
     const file = editor.source?.files[name]
     return file ? <NativeDetail kind={kind} text={file.text} /> : <p>未配置 {name}。</p>
   }
-  if (kind === 'skills' && editor.source?.composition) {
-    const { skills } = editor.source.composition
-    return <>
-      <p>技能来源由宿主发现，不代表已加载的技能。{fields.harness === 'pi' ? 'Pi 递归查找。' : 'OMP 只检查指定目录和直接子目录。'}</p>
-      {skills.length ? <ul className="suite-paths">{skills.map(({ path, brickId }, index) => editing && !brickId ? null :
-        <li key={index}><Origin id={brickId} /><code>{path}</code><CopyText text={path} /></li>)}</ul> : !editing && <p>未配置</p>}
-      {editing && <><h3>Suite 自有</h3><ResourceEditor kind={kind} editor={editor} onChange={onChange} /></>}
-    </>
-  }
-  if (editing) return <ResourceEditor kind={kind} editor={editor} onChange={onChange} />
+  const paths = composition?.[kind] ?? (!editing && fields[kind] ? fields[kind].split('\n') : [])
   return <>
-    {kind === 'skills' && <p>技能来源由宿主发现，不代表已加载的技能。{fields.harness === 'pi' ? 'Pi 递归查找。' : 'OMP 只检查指定目录和直接子目录。'}</p>}
-    {!fields[kind] ? <p>未配置</p> : <ul className="suite-paths">{fields[kind].split('\n').map((path, index) =>
-      <li key={index}><code>{path}</code><CopyText text={path} /></li>)}</ul>}
+    {kind === 'skills' && (!editing || composition) && <p>技能来源由宿主发现，不代表已加载的技能。{fields.harness === 'pi' ? 'Pi 递归查找。' : 'OMP 只检查指定目录和直接子目录。'}</p>}
+    {paths.length ? <ul className="suite-paths">{paths.map((item, index) => {
+      if (editing && (typeof item === 'string' || !item.brickId)) return null
+      const path = typeof item === 'string' ? item : item.path
+      return <li key={index}>{typeof item !== 'string' && <Origin id={item.brickId} />}<code>{path}</code><CopyText text={path} /></li>
+    })}</ul> : !editing && <p>未配置</p>}
+    {editing && <>{(composition || brickError) && <h3>Suite 自有</h3>}<ResourceEditor kind={kind} editor={editor} onChange={onChange} /></>}
   </>
 }
 

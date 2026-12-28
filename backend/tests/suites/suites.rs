@@ -1,6 +1,7 @@
 //! Public Suite package API and the editable bytes in a deployment directory.
 #[path = "../common/mod.rs"]
 mod common;
+mod definitions;
 
 use common::{TempDir, TestServer, request_json_over_tcp, write_suite};
 use serde_json::{Value, json};
@@ -8,6 +9,7 @@ use std::{fs, path::Path};
 
 fn config(root: &TempDir) -> pi_argonauts::Config {
     let mut config = common::config(root.path());
+    config.base_directory = root.path().to_owned();
     config.suites.directory = root.path().join("portable packages");
     config.tasks.storage_file = root.path().join("tasks.json");
     config
@@ -52,10 +54,11 @@ async fn brick_catalog_includes_unused_and_damaged_entries_and_reports_actual_re
     let server = TestServer::start(&config).await;
     let list = get(&server, "/api/bricks").await;
     assert_eq!(list["bricks"], json!([
-        {"id":"free","name":"Unused","harnesses":["pi"],"source":"local notes","description":"Not selected","skills":[],"mcpServers":{},"suites":[]},
-        {"id":"tool","name":"Tool","harnesses":["omp"],"skills":[],"mcpServers":{"search":{"command":"shared"}},"suites":["user"]}
+        {"id":"free","name":"Unused","harnesses":["pi"],"source":"local notes","description":"Not selected","skills":[],"extensions":[],"prompts":[],"lspServers":{},"dapAdapters":{},"mcpServers":{},"suites":[]},
+        {"id":"tool","name":"Tool","harnesses":["omp"],"skills":[],"extensions":[],"prompts":[],"lspServers":{},"dapAdapters":{},"mcpServers":{"search":{"command":"shared"}},"suites":["user"]}
     ]));
     assert_eq!(list["errors"][0]["id"], "broken");
+    assert_eq!(list["errors"][0]["suites"], json!([]));
     assert!(list["errors"][0]["message"].as_str().unwrap().contains("brick.json"));
 }
 
@@ -71,6 +74,7 @@ async fn brick_resources_are_composed_but_not_copied_into_the_editable_suite() {
     let editor = get(&server, "/api/suites/work").await;
     assert_eq!(editor["composition"], json!({
         "skills":[{"path":"./desktop","brickId":"ok-use"}],
+        "extensions":[], "prompts":[], "lspServers":{}, "dapAdapters":{},
         "mcpServers":{"ok-use":{"config":{"command":"python","args":["-m","ok_use"]},"brickId":"ok-use"}}
     }), "{editor}");
     assert_eq!(serde_json::from_str::<Value>(editor["files"]["suite.json"]["text"].as_str().unwrap()).unwrap(), raw);
@@ -79,6 +83,141 @@ async fn brick_resources_are_composed_but_not_copied_into_the_editable_suite() {
     assert_eq!(list["suites"][0]["skills"], json!(["./desktop"]));
     assert_eq!(list["nativeNames"]["work"]["mcp"], json!(["ok-use"]));
     assert!(!list.to_string().contains("python"));
+}
+
+#[tokio::test]
+async fn composition_keeps_path_order_and_reports_only_the_winning_native_declaration() {
+    let root = TempDir::new("Brick composition");
+    let config = config(&root);
+    write_brick(&root, "shared", json!({
+        "name":"Shared", "harnesses":["omp","pi"], "skills":["team"], "extensions":["one.ts", "both.ts"]
+    }), json!({"tool":{"command":"original", "args":["old"]}}));
+    write_brick(&root, "debug", json!({
+        "name":"Debug", "harnesses":["omp"], "skills":["team"], "extensions":["both.ts"]
+    }), json!({"tool":{"command":"replacement"}}));
+    let debug = root.path().join("bricks/debug");
+    fs::write(debug.join("lsp.json"), r#"{"servers":{"lang":{"command":"service"}}}"#).unwrap();
+    fs::write(debug.join("dap.json"), r#"{"adapters":{"native":{"command":"old","args":["discard"]}}}"#).unwrap();
+    write_brick(&root, "writer", json!({"name":"Writer","harnesses":["pi"],"prompts":["review.md"]}), Value::Null);
+    let package = write_suite(&config.suites.directory, "dev", json!({
+        "name":"Dev", "harness":"omp", "bricks":["shared", "debug"], "skills":["mine"], "extensions":["one.ts"]
+    }));
+    fs::write(package.join("dap.json"), r#"{"adapters":{"native":{"command":"suite"}},"extra":true}"#).unwrap();
+    write_suite(&config.suites.directory, "write", json!({
+        "name":"Write", "harness":"pi", "codemode":"only", "bricks":["writer"], "prompts":["review.md"]
+    }));
+    let server = TestServer::start(&config).await;
+    let catalog = get(&server, "/api/bricks").await;
+    let bricks = catalog["bricks"].as_array().unwrap();
+    let debug = bricks.iter().find(|brick| brick["id"] == "debug").unwrap();
+    assert_eq!(debug["extensions"], json!(["both.ts"]));
+    assert_eq!(debug["lspServers"], json!({"lang":{"command":"service"}}));
+    assert_eq!(debug["dapAdapters"], json!({"native":{"command":"old", "args":["discard"]}}));
+    assert_eq!(bricks.iter().find(|b| b["id"] == "writer").unwrap()["prompts"], json!(["review.md"]));
+    let dev = get(&server, "/api/suites/dev").await;
+    assert_eq!(dev["composition"], json!({
+        "skills":[{"path":"team","brickId":"shared"},{"path":"team","brickId":"debug"},{"path":"mine"}],
+        "extensions":[{"path":"one.ts","brickId":"shared"},{"path":"both.ts","brickId":"shared"},
+                      {"path":"both.ts","brickId":"debug"},{"path":"one.ts"}],
+        "prompts":[],
+        "mcpServers":{"tool":{"config":{"command":"replacement"},"brickId":"debug"}},
+        "lspServers":{"lang":{"config":{"command":"service"},"brickId":"debug"}},
+        "dapAdapters":{"native":{"config":{"command":"suite"}}}
+    }), "{dev}");
+    let write = get(&server, "/api/suites/write").await;
+    assert_eq!(write["composition"]["prompts"], json!([{"path":"review.md","brickId":"writer"},{"path":"review.md"}]));
+    let list = get(&server, "/api/suites").await;
+    assert_eq!(list["nativeNames"]["dev"], json!({"mcp":["tool"], "lsp":["lang"], "dap":["native"]}));
+    assert_eq!(list["suites"][0]["extensions"], json!(["one.ts", "both.ts", "both.ts", "one.ts"]));
+    assert_eq!(list["suites"][1]["prompts"], json!(["review.md", "review.md"]));
+}
+
+#[tokio::test]
+async fn bricks_reject_host_specific_resources_duplicates_and_suite_only_options() {
+    let root = TempDir::new("Brick validation");
+    let config = config(&root);
+    let cases = [
+        ("omp-prompts", json!(["omp"]), "prompts", json!(["p.md"])),
+        ("dual-prompts", json!(["pi","omp"]), "prompts", json!(["p.md"])),
+        ("pi-lsp", json!(["pi"]), "lsp.json", json!({"servers":{"x":{}}})),
+        ("pi-dap", json!(["pi"]), "dap.json", json!({"adapters":{"x":{}}})),
+        ("dual-lsp", json!(["omp","pi"]), "lsp.json", json!({"servers":{"x":{}}})),
+        ("dual-dap", json!(["pi","omp"]), "dap.json", json!({"adapters":{"x":{}}})),
+        ("codemode", json!(["pi"]), "codemode", json!("on")),
+        ("skills", json!(["omp"]), "skills", json!(["a", "a"])),
+        ("extensions", json!(["pi"]), "extensions", json!(["b", "b"])),
+        ("prompts", json!(["pi"]), "prompts", json!(["c", "c"])),
+        ("mcp-options", json!(["omp"]), "mcp.json", json!({"mcpServers":{}, "extra":true})),
+        ("lsp-options", json!(["omp"]), "lsp.json", json!({"servers":{}, "extra":true})),
+        ("dap-options", json!(["omp"]), "dap.json", json!({"adapters":{}, "extra":true})),
+    ];
+    for (id, hosts, key, value) in &cases {
+        let mut brick = json!({"name":id,"harnesses":hosts});
+        if !key.ends_with(".json") { brick[*key] = value.clone(); }
+        write_brick(&root, id, brick, Value::Null);
+        if key.ends_with(".json") {
+            fs::write(root.path().join("bricks").join(id).join(key), value.to_string()).unwrap();
+        }
+    }
+    let server = TestServer::start(&config).await;
+    let catalog = get(&server, "/api/bricks").await;
+    assert_eq!(catalog["bricks"], json!([]));
+    let errors = catalog["errors"].as_array().unwrap();
+    for (id, _, _, _) in cases {
+        assert!(errors.iter().any(|error| error["id"] == id && error["suites"] == json!([])), "{id}: {catalog}");
+    }
+}
+
+#[tokio::test]
+async fn saves_use_loaded_bricks_and_leave_external_changes_until_reload() {
+    let root = TempDir::new("Suite definition snapshots");
+    let config = config(&root);
+    let shared = json!({"name":"Shared","harnesses":["omp"],"extensions":["loaded.ts"]});
+    write_brick(&root, "shared", shared.clone(), Value::Null);
+    let package = write_suite(&config.suites.directory, "a", json!({"name":"Original","harness":"omp"}));
+    write_suite(&config.suites.directory, "b", json!({"name":"Before","harness":"omp"}));
+    let server = TestServer::start(&config).await;
+    let original = get(&server, "/api/suites/a").await;
+    let external = r#"{"mcpServers":{"outside":{"command":"external"}}}"#;
+    fs::write(package.join("mcp.json"), external).unwrap();
+    fs::write(root.path().join("bricks/shared/brick.json"), "{broken").unwrap();
+    write_brick(&root, "unused", json!({"name":"Invalid","harnesses":[]}), Value::Null);
+    write_suite(&config.suites.directory, "b", json!({"name":"After","harness":"omp"}));
+    let selected = json!({"name":"Changed","harness":"omp","bricks":["shared"]});
+    let change = definition("a", selected.clone(), &original["files"]["suite.json"]["hash"]);
+    let saved = api(&server, "PUT", "/api/suites/a", Some(change), 200).await;
+    assert_eq!(saved["suites"][0]["extensions"], json!(["loaded.ts"]));
+    assert_eq!(saved["suites"][1]["name"], "Before");
+    assert!(get(&server, "/api/suites/a").await["files"].get("mcp.json").is_none());
+    assert_eq!(fs::read_to_string(package.join("mcp.json")).unwrap(), external);
+    let create = definition("c", selected, &Value::Null);
+    api(&server, "POST", "/api/suites", Some(create), 200).await;
+    assert_eq!(get(&server, "/api/bricks").await["bricks"][0]["suites"], json!(["a","c"]));
+    let issues = "/api/suite-definitions/issues";
+    assert_eq!(get(&server, issues).await, json!({"suites":[], "bricks":[]}));
+
+    let reloaded = definitions::reload(&server).await;
+    assert_eq!(reloaded, get(&server, "/api/suites").await);
+    assert_eq!(reloaded["suites"], json!([{"id":"b","name":"After","harness":"omp","skills":[],"extensions":[]}]));
+    let errors = get(&server, issues).await;
+    assert_eq!(errors["suites"], reloaded["errors"]);
+    assert_eq!(errors["suites"][0]["id"], "a");
+    assert_eq!(errors["suites"][1]["id"], "c");
+    assert_eq!(errors["bricks"], get(&server, "/api/bricks").await["errors"]);
+    assert_eq!(errors["bricks"][0]["id"], "shared");
+    assert_eq!(errors["bricks"][0]["suites"], json!(["a","c"]));
+    assert_eq!(errors["bricks"][1]["id"], "unused");
+    assert_eq!(errors["bricks"][1]["suites"], json!([]));
+    assert_eq!(get(&server, "/api/suites/a").await["files"]["mcp.json"]["text"], external);
+
+    write_brick(&root, "shared", shared, Value::Null);
+    let preview = get(&server, "/api/suites/c/removal").await;
+    api(&server, "DELETE", "/api/suites/c", Some(json!({"revision":preview["revision"]})), 200).await;
+    assert_eq!(get(&server, issues).await["bricks"][0]["suites"], json!(["a"]));
+    let repaired = definitions::reload(&server).await;
+    assert_eq!(repaired["errors"], json!([]));
+    assert_eq!(repaired["nativeNames"]["a"]["mcp"], json!(["outside"]));
+    assert_eq!(get(&server, "/api/bricks").await["bricks"][0]["suites"], json!(["a"]));
 }
 
 #[tokio::test]
@@ -99,6 +238,7 @@ async fn broken_brick_references_block_selection_but_keep_the_suite_repairable()
                 fs::write(dir.join(file), "{").unwrap();
             }
         }
+        if issue != "missing" { definitions::reload(&server).await; }
         let list = get(&server, "/api/suites").await;
         assert_eq!(list["errors"][0]["id"], "work", "{issue}: {list}");
         assert_eq!(list["suites"][0]["id"], "safe");
@@ -185,6 +325,7 @@ async fn setup_returns_only_existing_setup_text_and_requires_a_suite() {
     let config = config(&root);
     let server = TestServer::start(&config).await;
     let package = write_suite(&config.suites.directory, "tools", json!({"name":"Tools", "harness":"omp"}));
+    definitions::reload(&server).await;
     let path = "/api/suites/tools/setup";
     fs::write(package.join("private.md"), "not a setup file").unwrap();
     let editor = get(&server, "/api/suites/tools").await;
@@ -202,6 +343,7 @@ async fn setup_returns_only_existing_setup_text_and_requires_a_suite() {
     assert_eq!(get(&server, "/api/suites/tools").await, editor);
 
     fs::remove_file(package.join("suite.json")).unwrap();
+    definitions::reload(&server).await;
     api(&server, "GET", path, None, 404).await;
     api(&server, "GET", "/api/suites/bad.id/setup", None, 400).await;
 }
@@ -289,6 +431,7 @@ async fn removal_rejects_non_regular_managed_paths_before_deleting_any_files() {
         let definition = fs::read(package.join("suite.json")).unwrap();
         let mcp = r#"{"mcpServers":{}}"#;
         fs::write(package.join("mcp.json"), mcp).unwrap();
+        definitions::reload(&server).await;
         let path = format!("/api/suites/{id}");
         let preview = get(&server, &format!("{path}/removal")).await;
         let dir = package.join(blocked);
@@ -330,18 +473,21 @@ async fn file_hashes_detect_stale_edits_before_any_write_and_allow_independent_c
     batch["files"]["mcp.json"] = json!({"text":"", "hash":latest["files"]["mcp.json"]["hash"]});
     batch["files"]["dap.json"] = json!({"text":"{\"adapters\":{}}", "hash":null});
     // A whitespace-only change is still an external edit to raw bytes.
-    fs::write(package.join("mcp.json"), "{\"mcpServers\":{}}\n").unwrap();
-    let external = get(&server, path).await;
-    assert_ne!(external["files"]["mcp.json"]["hash"], latest["files"]["mcp.json"]["hash"]);
+    let outside = "{\"mcpServers\":{}}\n";
+    fs::write(package.join("mcp.json"), outside).unwrap();
     let missing_hash = json!({"id":"a","files":{"lsp.json":{"text":"{\"servers\":{}}"}}});
     api(&server, "PUT", path, Some(missing_hash), 400).await;
-    assert_eq!(get(&server, path).await, external);
+    assert_eq!(get(&server, path).await, latest);
     for draft in [rename, add, batch] {
         let conflict = api(&server, "PUT", path, Some(draft), 409).await;
         assert_eq!(conflict["code"], "suite-conflict");
         assert!(!conflict["message"].as_str().unwrap().is_empty());
-        assert_eq!(get(&server, path).await, external);
+        assert_eq!(get(&server, path).await, latest);
     }
+    assert_eq!(fs::read_to_string(package.join("mcp.json")).unwrap(), outside);
+    definitions::reload(&server).await;
+    let external = get(&server, path).await;
+    assert_ne!(external["files"]["mcp.json"]["hash"], latest["files"]["mcp.json"]["hash"]);
     let mut overwrite = definition("a", json!({"harness":"omp","name":"Three"}), &latest["files"]["suite.json"]["hash"]);
     overwrite["files"]["mcp.json"] = external["files"]["mcp.json"].clone();
     fs::remove_file(package.join("mcp.json")).unwrap();
@@ -433,6 +579,8 @@ async fn suite_rejects_wrong_harness_fields_and_legacy_wire_shape() {
         ("pi", "codemode", json!(null)), ("pi", "codemode", json!("off")), ("pi", "codemode", json!(false)),
         ("pi", "prompts", json!([{}])), ("pi", "lsp", json!([])), ("omp", "dap", json!([])),
         ("omp", "mcp", json!(["central"])), ("omp", "harnesses", json!(["omp"])),
+        ("pi", "skills", json!(["a", "a"])), ("omp", "extensions", json!(["a", "a"])),
+        ("pi", "prompts", json!(["a", "a"])),
     ] {
         let mut draft = if id == "omp" { omp.clone() } else { pi.clone() };
         draft[key] = value;
@@ -479,6 +627,7 @@ async fn invalid_native_documents_do_not_publish_a_partial_package() {
         assert!(!package.join("suite.json").exists());
     }
     let package = write_suite(&config.suites.directory, "tools", json!({"name":"Keep","harness":"omp"}));
+    definitions::reload(&server).await;
     let before = get(&server, "/api/suites/tools").await;
     let mut draft = definition("tools", json!({"name":"Discard","harness":"omp"}), &before["files"]["suite.json"]["hash"]);
     draft["files"]["mcp.json"] = json!({"text":"not JSON", "hash":null});
@@ -518,7 +667,8 @@ async fn check_reports_only_saved_declared_paths_and_never_generates_or_rewrites
         "name":"Checks", "harness":"pi", "codemode":"on", "skills":["existing", "missing-skills"],
         "extensions":["missing-extension.ts"], "prompts":["missing-template.md"]
     }));
-    fs::create_dir_all(package.join("existing/broken/SKILL.md")).unwrap();
+    fs::create_dir_all(root.path().join("existing/broken/SKILL.md")).unwrap();
+    fs::write(package.join("missing-extension.ts"), "not a fallback").unwrap();
     write_suite(&config.suites.directory, "unrelated", json!({"name":"Other","harness":"omp","skills":["other-missing"]}));
     let server = TestServer::start(&config).await;
     let path = "/api/suites/checked/check";
@@ -531,9 +681,9 @@ async fn check_reports_only_saved_declared_paths_and_never_generates_or_rewrites
         assert!(warnings.iter().any(|warning| warning.as_str().unwrap().contains(missing)), "{result}");
     }
     assert_eq!(get(&server, "/api/suites/checked").await, before);
-    fs::create_dir(package.join("missing-skills")).unwrap();
-    fs::write(package.join("missing-extension.ts"), "").unwrap();
-    fs::write(package.join("missing-template.md"), "").unwrap();
+    fs::create_dir(root.path().join("missing-skills")).unwrap();
+    fs::write(root.path().join("missing-extension.ts"), "").unwrap();
+    fs::write(root.path().join("missing-template.md"), "").unwrap();
     assert_eq!(api(&server, "POST", path, None, 200).await, json!({"warnings":[]}));
     assert!(!config.suites.generated_directory.exists());
     assert_eq!(get(&server, "/api/suites/checked").await, before);
@@ -580,6 +730,8 @@ async fn check_reports_native_commands_unresolved_roots_and_malformed_files_with
         assert!(warnings.iter().any(|warning| warning.as_str().unwrap().contains(text)), "{result}");
     }
     fs::write(package.join("dap.json"), "{broken").unwrap();
+    assert_eq!(api(&server, "POST", path, None, 200).await, result);
+    definitions::reload(&server).await;
     let result = api(&server, "POST", path, None, 200).await;
     assert!(result["warnings"].as_array().unwrap().iter().any(|warning| warning.as_str().unwrap().contains("dap.json")));
     assert_eq!(fs::read_to_string(package.join("dap.json")).unwrap(), "{broken");

@@ -1005,7 +1005,11 @@ async fn cutover_survives_restart_without_rewriting_the_task_or_accepting_invali
 async fn delivered_chief_preset_keeps_identity_when_edited_and_restarted() {
     let dir = TempDir::new("reusable chief preset restart");
     let storage = dir.path().join("tasks.json");
-    std::fs::write(&storage, include_str!("../../../meta-data/tasks.json")).unwrap();
+    let shipped = include_str!("../../../meta-data/tasks.json");
+    let definitions: Value = serde_json::from_str(shipped).unwrap();
+    let preset = definitions["tasks"].as_array().unwrap().iter()
+        .find(|task| task["id"] == "durable-chief-bot").unwrap();
+    std::fs::write(&storage, shipped).unwrap();
     let config_path = write_process_config(&dir, &storage);
     let saved = {
         let panel = Panel::start(&config_path);
@@ -1014,7 +1018,7 @@ async fn delivered_chief_preset_keeps_identity_when_edited_and_restarted() {
         assert_eq!(chiefs.len(), 1, "one shipped chief preset: {chiefs:?}");
         let chief = chiefs[0];
         assert_eq!(chief["id"], "durable-chief-bot");
-        assert_eq!(chief["name"], "durable-chief-bot");
+        assert_eq!(chief["name"], preset["name"]);
         assert_eq!(chief["model"], "gpt-6.1-sol");
         assert!(chief["suite"].is_null());
         let mut input = chief.clone();

@@ -14,17 +14,22 @@ export function suiteOption(suite: Suite) {
   return `${suite.name} · ${harnessLabels[suite.harness]} · ${suite.id}`
 }
 
-export type Brick = {
+const pathResources = ['skills', 'extensions', 'prompts'] as const
+export const nativeResources = { mcp: 'mcpServers', lsp: 'lspServers', dap: 'dapAdapters' } as const
+const nativeMaps = Object.values(nativeResources)
+type Resources<Path, Native> = Record<typeof pathResources[number], Path[]> & Record<typeof nativeMaps[number], Record<string, Native>>
+type NativeConfig = Record<string, unknown>
+
+export type Brick = Resources<string, NativeConfig> & {
   id: string
   name: string
   description?: string
   source?: string
   harnesses: Suite['harness'][]
-  skills: string[]
-  mcpServers: Record<string, Record<string, unknown>>
   suites: string[]
 }
-export type BrickList = { bricks: Brick[]; errors: SuiteList['errors'] }
+export type BrickList = { bricks: Brick[]; errors: { id: string; message: string; suites: string[] }[] }
+export type DefinitionIssues = { suites: SuiteList['errors']; bricks: BrickList['errors'] }
 
 export type SuiteFixedExtension = {
   id: string
@@ -44,10 +49,7 @@ export type SuiteList = {
 export const nativeFiles = ['mcp.json', 'lsp.json', 'dap.json'] as const
 export type SuiteFile = 'suite.json' | typeof nativeFiles[number]
 type Package<Hash> = { id: string; files: Partial<Record<SuiteFile, { text: string; hash: Hash }>> }
-type Composition = {
-  skills: { path: string; brickId?: string }[]
-  mcpServers: Record<string, { config: Record<string, unknown>; brickId?: string }>
-}
+type Composition = Resources<{ path: string; brickId?: string }, { config: NativeConfig; brickId?: string }>
 export type SuitePackage = Package<string> & {
   files: { 'suite.json': { text: string; hash: string } }
   composition?: Composition
@@ -67,19 +69,29 @@ function isBrick(value: unknown): value is Brick {
     && (value.source === undefined || typeof value.source === 'string')
     && Array.isArray(value.harnesses) && value.harnesses.length > 0
     && value.harnesses.every(host => host === 'pi' || host === 'omp')
-    && isStringArray(value.skills) && isStringArray(value.suites)
-    && isObject(value.mcpServers) && Object.values(value.mcpServers).every(isObject)
+    && isStringArray(value.suites) && pathResources.every(key => isStringArray(value[key]))
+    && nativeMaps.every(key => isObject(value[key]) && Object.values(value[key]).every(isObject))
 }
 
 function isErrors(value: unknown): value is SuiteList['errors'] {
   return Array.isArray(value) && value.every(error => isObject(error) && typeof error.id === 'string' && typeof error.message === 'string')
 }
 
+function isBrickErrors(value: unknown): value is BrickList['errors'] {
+  return isErrors(value) && value.every(error => 'suites' in error && isStringArray(error.suites))
+}
+
+export async function readDefinitionIssues(): Promise<DefinitionIssues> {
+  const { suites, bricks } = await request('GET', '/api/suite-definitions/issues')
+  if (!isErrors(suites) || !isBrickErrors(bricks)) throw new Error('Suite 和 Brick 错误清单格式无效。')
+  return { suites, bricks }
+}
+
 export async function readBricks(): Promise<BrickList> {
   const response = await fetch('/api/bricks')
   if (!response.ok) throw new Error('无法读取 Brick 清单。')
   const result: unknown = await response.json()
-  if (!isObject(result) || !Array.isArray(result.bricks) || !result.bricks.every(isBrick) || !isErrors(result.errors)) {
+  if (!isObject(result) || !Array.isArray(result.bricks) || !result.bricks.every(isBrick) || !isBrickErrors(result.errors)) {
     throw new Error('Brick 清单格式无效。')
   }
   return { bricks: result.bricks, errors: result.errors }
@@ -133,14 +145,14 @@ function isRemovalList(value: unknown): value is RemovalTask[] {
 }
 
 export async function readSuiteRemoval(id: string): Promise<SuiteRemovalPreview> {
-  const { revision, removed, retained, unreadable } = await request('GET', `/${encodeURIComponent(id)}/removal`)
+  const { revision, removed, retained, unreadable } = await request('GET', `/api/suites/${encodeURIComponent(id)}/removal`)
   if (typeof revision !== 'string' || !revision.trim() || !isRemovalList(removed) || !isRemovalList(retained)
     || !isStringArray(unreadable) || unreadable.some(path => !path)) throw new Error('Suite 删除预览无效。')
   return { revision, removed, retained, unreadable }
 }
 
-async function request(method: string, path: string, changes?: SuiteChanges | { revision: string }) {
-  const response = await fetch(`/api/suites${path}`, {
+async function request(method: string, path: string, changes?: SuiteChanges | { revision: string } | Record<string, never>) {
+  const response = await fetch(path, {
     method,
     ...(changes && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changes) }),
   })
@@ -156,7 +168,14 @@ async function request(method: string, path: string, changes?: SuiteChanges | { 
 
 export async function suiteRequest(...args: [] | ['GET'] | ['DELETE', string, { revision: string }] | ['POST', undefined, SuiteChanges] | ['PUT', string, SuiteChanges]): Promise<SuiteList> {
   const [method = 'GET', id, changes] = args
-  const result = await request(method, id === undefined ? '' : `/${encodeURIComponent(id)}`, changes)
+  return parseSuiteList(await request(method, id === undefined ? '/api/suites' : `/api/suites/${encodeURIComponent(id)}`, changes))
+}
+
+export async function reloadDefinitions(): Promise<SuiteList> {
+  return parseSuiteList(await request('POST', '/api/suite-definitions/reload', {}))
+}
+
+function parseSuiteList(result: Record<string, unknown>): SuiteList {
   const { suites, errors, fixedExtensions, nativeNames } = result
   if (!Array.isArray(suites) || !suites.every(isSuite)
     || !isErrors(errors)
@@ -184,13 +203,14 @@ function isComposition(value: unknown): value is Composition {
   function hasOrigin(item: unknown): item is Record<string, unknown> {
     return isObject(item) && (item.brickId === undefined || (typeof item.brickId === 'string' && !!item.brickId.trim()))
   }
-  return isObject(value) && Array.isArray(value.skills)
-    && value.skills.every(skill => hasOrigin(skill) && typeof skill.path === 'string')
-    && isObject(value.mcpServers) && Object.values(value.mcpServers).every(server => hasOrigin(server) && isObject(server.config))
+  return isObject(value) && pathResources.every(key => Array.isArray(value[key])
+    && value[key].every(item => hasOrigin(item) && typeof item.path === 'string'))
+    && nativeMaps.every(key => isObject(value[key])
+      && Object.values(value[key]).every(item => hasOrigin(item) && isObject(item.config)))
 }
 
 export async function readSuite(id: string): Promise<SuitePackage> {
-  const { id: returnedId, files, composition, brickError } = await request('GET', `/${encodeURIComponent(id)}`)
+  const { id: returnedId, files, composition, brickError } = await request('GET', `/api/suites/${encodeURIComponent(id)}`)
   if (returnedId !== id || !isPackageFiles(files)) throw new Error('Suite 文件响应无效，请重新读取。')
   if (composition !== undefined && !isComposition(composition)) throw new Error('Suite 组合结果无效，请重新读取。')
   if (brickError !== undefined && (typeof brickError !== 'string' || !brickError.trim() || composition !== undefined)) {
@@ -202,7 +222,7 @@ export async function readSuite(id: string): Promise<SuitePackage> {
 export type SuiteSetup = Partial<Record<'setup.toml' | 'setup.md', string>>
 
 export async function readSuiteSetup(id: string): Promise<SuiteSetup> {
-  const { files } = await request('GET', `/${encodeURIComponent(id)}/setup`)
+  const { files } = await request('GET', `/api/suites/${encodeURIComponent(id)}/setup`)
   if (!isObject(files) || Object.entries(files).some(([name, text]) =>
     (name !== 'setup.toml' && name !== 'setup.md') || typeof text !== 'string')) {
     throw new Error('Suite 配置说明响应无效。')
@@ -211,7 +231,7 @@ export async function readSuiteSetup(id: string): Promise<SuiteSetup> {
 }
 
 export async function checkSuite(id: string): Promise<{ warnings: string[] }> {
-  const { warnings } = await request('POST', `/${encodeURIComponent(id)}/check`)
+  const { warnings } = await request('POST', `/api/suites/${encodeURIComponent(id)}/check`)
   if (!isStringArray(warnings)) throw new Error('Suite 检查响应无效。')
   return { warnings }
 }

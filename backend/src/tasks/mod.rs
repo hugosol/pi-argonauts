@@ -440,21 +440,16 @@ impl Tasks {
 
     pub(crate) fn validate_environment(&self, task: &Task) -> Result<(), TaskError> {
         let suite = self.resolve_environment_suite(task.env.suite.as_deref(), task.harness)?;
-        self.suites.validate_environment(suite.as_ref(), task.harness, &self.roots)
+        self.suites.validate_environment(suite.as_deref(), task.harness, &self.roots)
     }
 
-    /// Re-read authority immediately before launch; do not hold coordination
-    /// across Herdr or any other external effect.
     pub fn prepare_environment(&self, task: &Task, cwd: &Path) -> Result<Vec<String>, TaskError> {
         let suite = self.resolve_environment_suite(task.env.suite.as_deref(), task.harness)?;
-        self.prepare_selected_environment(suite.as_ref(), task.harness, cwd)
+        self.prepare_selected_environment(suite.as_deref(), task.harness, cwd)
     }
 
-    pub(crate) fn resolve_environment_suite(&self, suite: Option<&str>, harness: Harness) -> Result<Option<crate::suites::Suite>, TaskError> {
-        if suite.is_none() { return Ok(None); }
-        self.files.with(&self.suites.resource_paths(), |access| {
-            self.suites.resolve_selection(access, suite, harness)
-        }).map_err(TaskError::Unreadable)?
+    pub(crate) fn resolve_environment_suite(&self, suite: Option<&str>, harness: Harness) -> Result<Option<Arc<crate::suites::Suite>>, TaskError> {
+        self.suites.resolve_selection(suite, harness)
     }
 
     pub(crate) fn prepare_selected_environment(&self, suite: Option<&crate::suites::Suite>, harness: Harness, cwd: &Path) -> Result<Vec<String>, TaskError> {
@@ -465,8 +460,8 @@ impl Tasks {
     pub async fn create(&self, input: TaskInput) -> Result<TaskList, TaskError> {
         let fields = input.validate(self.catalog()?.as_ref())?;
 
-        self.change(|access, tasks| {
-            self.suites.resolve_selection(access, fields.suite.as_ref().and_then(|value| value.as_deref()), fields.harness)?;
+        self.change(|tasks| {
+            self.suites.resolve_selection(fields.suite.as_ref().and_then(|value| value.as_deref()), fields.harness)?;
             tasks.create(&self.storage_file, |id| Task {
                 id,
                 name: fields.name,
@@ -494,8 +489,8 @@ impl Tasks {
     ) -> Result<TaskList, TaskError> {
         let fields = input.validate(self.catalog()?.as_ref())?;
 
-        self.change(|access, tasks| tasks.modify(id, |target| {
-            self.suites.resolve_selection(access, fields.suite.as_ref().and_then(|value| value.as_deref()), fields.harness)?;
+        self.change(|tasks| tasks.modify(id, |target| {
+            self.suites.resolve_selection(fields.suite.as_ref().and_then(|value| value.as_deref()), fields.harness)?;
             if fields.harness == Harness::PiDurable && (
                 fields.suite.is_none() && target.env.suite.is_some()
                 || fields.skill.is_none() && target.trigger.skill.is_some()
@@ -521,7 +516,7 @@ impl Tasks {
 
     pub(crate) async fn set_group(&self, id: &str, group: Option<String>) -> Result<TaskList, TaskError> {
         if !valid_group(group.as_deref()) { return Err(TaskError::InvalidGroup); }
-        self.change(|_, tasks| tasks.modify(id, |target| {
+        self.change(|tasks| tasks.modify(id, |target| {
             target.group = group;
             Ok(())
         }))
@@ -529,7 +524,7 @@ impl Tasks {
 
     /// 删除一个 Task；不改变任何已经创建的 Agent。
     pub async fn delete(&self, id: &str) -> Result<TaskList, TaskError> {
-        self.change(|_, tasks| tasks.delete(id))
+        self.change(|tasks| tasks.delete(id))
     }
 }
 
@@ -595,7 +590,7 @@ struct TaskOptionsResponse {
     catalog: catalog::TaskOptions,
     #[serde(flatten)]
     cutover: cutover::Options,
-    suites: Vec<crate::suites::Suite>,
+    suites: Vec<Arc<crate::suites::Suite>>,
 }
 
 

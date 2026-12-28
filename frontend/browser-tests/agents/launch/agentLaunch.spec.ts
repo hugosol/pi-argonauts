@@ -8,7 +8,7 @@ import type { Page } from '@playwright/test'
 
 import { confirmAgentAdmission, fixtureAgentConnection, registerAgent, startServer, writeSuite, type E2EServer } from '../../support/support'
 import { historySnapshot } from '../../support/history'
-import { clickMainTab, openAgentOptions, selectAgentOption, switchToTaskList, dockRowFor } from '../../support/ui'
+import { clickMainTab, reloadSuiteDefinitions, openAgentOptions, selectAgentOption, switchToTaskList, dockRowFor } from '../../support/ui'
 
 const TASK = {
   name: '审查',
@@ -96,6 +96,7 @@ test('发起 Agent 只标记入口带入的选项，改回原值不恢复，切�
   const docks = await prepareDocks(server.baseURL)
   writeSuite(server, { id: 'review', name: '审查工具', harness: 'omp' })
   writeSuite(server, { id: 'other', name: '其他工具', harness: 'omp' })
+  await reloadSuiteDefinitions(server.baseURL)
   await page.emulateMedia({ reducedMotion: 'reduce' })
   const preset = { ...TASK, suite: 'review', defaultDock: docks.normal }
   const first = await prepareTask(server.baseURL, preset)
@@ -288,6 +289,7 @@ test('AH19 Agent 单次切换 harness 和 Suite 后保存实际启动选项，�
   fs.writeFileSync(entrypoint, "throw new Error('The browser fixture must not execute Suite extensions')\n")
   writeSuite(server, { id: 'omp-source', name: '来源工具', harness: 'omp' })
   writeSuite(server, { id: 'pi-launch', name: '启动工具', harness: 'pi', extensions: [entrypoint] })
+  await reloadSuiteDefinitions(server.baseURL)
   const native = path.join(docks.normalPath, 'override-native.jsonl')
   fs.writeFileSync(native, `${JSON.stringify({ type: 'session', version: 3, id: 'override-native', cwd: docks.normalPath })}\n`)
   server.setHerdrBehavior({ native_session: { agent: 'pi', source: 'herdr:pi', kind: 'path', value: native } })

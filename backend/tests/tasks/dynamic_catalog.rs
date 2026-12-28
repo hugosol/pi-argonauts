@@ -321,6 +321,13 @@ async fn current_metadata_drives_public_options_save_validation_and_stable_stora
     let rejected = post_json_over_tcp(server.addr(), "/api/tasks", &payload("high")).await;
     assert_eq!(rejected.status, 400, "{}", rejected.body);
     fs::remove_file(broken.join("mcp.json")).unwrap();
+    let cached = get_over_tcp(server.addr(), "/api/tasks").await;
+    assert_eq!(cached.status, 200, "{}", cached.body);
+    let cached: Value = serde_json::from_str(&cached.body).unwrap();
+    assert_eq!(cached["options"]["suites"], body["options"]["suites"]);
+    assert_eq!(cached["options"]["thinking"]["omp"]["lab-model"], json!(["low"]));
+    let reloaded = post_json_over_tcp(server.addr(), "/api/suite-definitions/reload", "{}").await;
+    assert_eq!(reloaded.status, 200, "{}", reloaded.body);
     let accepted = post_json_over_tcp(server.addr(), "/api/tasks", &payload("low")).await;
     assert_eq!(accepted.status, 200, "{}", accepted.body);
     let body: Value = serde_json::from_str(&accepted.body).unwrap();

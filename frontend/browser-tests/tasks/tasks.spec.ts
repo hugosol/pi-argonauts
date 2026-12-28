@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
 import { startServer, writeSuite, type TaskView, type E2EServer } from '../support/support'
-import { clickMainTab, expectNoHorizontalOverflow, jsonPost, saveTask, selectAgentOption, switchToTaskList } from '../support/ui'
+import { clickMainTab, reloadSuiteDefinitions, expectNoHorizontalOverflow, jsonPost, saveTask, selectAgentOption, switchToTaskList } from '../support/ui'
 
 /** 只取 Task 字段，忽略后端生成的标识。 */
 function fieldsOf(task: TaskView) {
@@ -101,6 +101,7 @@ test('根和两个 Suite 的 Task 先汇总再分组，原位写回并在重号�
   fs.writeFileSync(root, JSON.stringify({ tasks: [lower, shared] }))
   fs.writeFileSync(alpha, alphaBefore)
   fs.writeFileSync(beta, betaBefore)
+  await reloadSuiteDefinitions(server.baseURL)
   const previewDock = path.join(server.cwd, 'preview')
   fs.mkdirSync(previewDock)
   await jsonPost(server.baseURL, '/api/docks', { id: 'test/preview', path: previewDock })
@@ -177,6 +178,7 @@ test('根和两个 Suite 的 Task 先汇总再分组，原位写回并在重号�
   const broken = '{"tasks":['
   const unreadable = path.join(writeSuite(server, { id: 'bad-source', name: 'Bad source', harness: 'omp' }), 'tasks.json')
   fs.mkdirSync(unreadable)
+  await reloadSuiteDefinitions(server.baseURL)
   fs.writeFileSync(beta, duplicate)
   fs.writeFileSync(alpha, broken)
   await row('Root').getByTestId('task-launch-agent').click()

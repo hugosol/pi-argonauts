@@ -1075,6 +1075,7 @@ async fn ah07_app_launch_uses_task_environment_and_selected_terminal_without_tui
     fs::write(host.path().join("agent-app-mode"), "").unwrap();
     let storage = TempDir::new("app task launch storage");
     let mut config = config_with(&host, &storage);
+    config.base_directory = storage.path().to_owned();
     config.agent_host = crate::common::official_host("app", "bot-playground", host.executable(), host.executable());
     let mut catalog: toml::Value = toml::from_str(&fs::read_to_string(&config.tasks.metadata_file).unwrap()).unwrap();
     for entry in catalog["extensions"].as_array_mut().unwrap() {
@@ -1095,20 +1096,20 @@ async fn ah07_app_launch_uses_task_environment_and_selected_terminal_without_tui
     }));
     fs::write(omp.join("mcp.json"), r#"{"mcpServers":{"omp-fixture":{"command":"./controlled-omp","args":["./literal"]}}}"#).unwrap();
     fs::write(pi.join("mcp.json"), r#"{"mcpServers":{"pi-fixture":{"command":"controlled-pi","cwd":"work"}}}"#).unwrap();
-    let pi_skill = pi.join("selected Pi skill");
+    let pi_skill = storage.path().join("selected Pi skill");
     fs::create_dir(&pi_skill).unwrap();
     fs::write(pi_skill.join("SKILL.md"), "---\nname: selected-pi\ndescription: A selected native skill\n---\nSkill body\n").unwrap();
-    let pi_prompt = pi.join("pi-fixture-prompt.md");
+    let pi_prompt = storage.path().join("pi-fixture-prompt.md");
     fs::write(&pi_prompt, "A Pi prompt template; do not expand automatically.\n").unwrap();
-    fs::write(omp.join("omp-test-suite.ts"), "// owned resource").unwrap();
-    fs::write(pi.join("pi-test-suite.ts"), "// owned resource").unwrap();
+    fs::write(storage.path().join("omp-test-suite.ts"), "// owned resource").unwrap();
+    fs::write(storage.path().join("pi-test-suite.ts"), "// owned resource").unwrap();
     let server = TestServer::start(&config).await;
     let dir = storage.path().join("alpha");
     fs::create_dir(&dir).unwrap();
     let dock = register(&server, &dir).await;
-    for (index, (harness, thinking, space, package)) in [
-        ("omp", "high", "space-current", &omp),
-        ("pi", "xhigh", "space-current", &pi),
+    for (index, (harness, thinking)) in [
+        ("omp", "high"),
+        ("pi", "xhigh"),
     ].into_iter().enumerate() {
         let task = save_task(&server, json!({"name":format!("App {harness}"),"harness":harness,
             "model":"gpt-6.1-sol","thinking":thinking,"suite":format!("paired-{harness}"),"skill":"teach","prompt":"Literal {unknown}"})).await;
@@ -1124,14 +1125,14 @@ async fn ah07_app_launch_uses_task_environment_and_selected_terminal_without_tui
         let tabs = common::read_json_lines(&host.path().join("app-tabs.jsonl"));
         assert_eq!(tabs.len(), index + 1);
         let tab = &tabs[index];
-        assert_eq!(tab["space"], space);
+        assert_eq!(tab["space"], "space-current");
         assert_eq!(tab["options"]["folder"], json!(dir));
         assert!(tab["options"].get("task").is_none());
         let argv = tab["request"]["args"].as_array().unwrap();
         assert!(argv[0].as_str().unwrap().contains(if harness == "pi" { "@earendil-works" } else { "@oh-my-pi" }));
         assert_eq!(&argv[1..5], &[json!("--model"), json!("openai-codex/gpt-6.1-sol"), json!("--thinking"), json!(thinking)]);
         assert!(argv.contains(&json!("--no-skills")));
-        let suite_arg = [json!("--extension"), json!(package.join(format!("{harness}-test-suite.ts")))];
+        let suite_arg = [json!("--extension"), json!(storage.path().join(format!("{harness}-test-suite.ts")))];
         assert!(argv.windows(2).any(|pair| pair == suite_arg), "{argv:?}");
         let generated = config.suites.generated_directory.join(format!("paired-{harness}"));
         if harness == "pi" {
@@ -1145,7 +1146,7 @@ async fn ah07_app_launch_uses_task_environment_and_selected_terminal_without_tui
             assert!(argv.windows(2).any(|pair| pair == prompt_arg));
             let delivered: Value = serde_json::from_slice(&fs::read(manifest).unwrap()).unwrap();
             assert_eq!(delivered, json!({"version":1,"codemode":"only","mcpServers":{
-                "pi-fixture":{"command":"controlled-pi", "cwd":pi.join("work")}
+                "pi-fixture":{"command":"controlled-pi", "cwd":storage.path().join("work")}
             }}));
         } else {
             assert!(!argv.contains(&json!("--skill")));
@@ -1157,7 +1158,7 @@ async fn ah07_app_launch_uses_task_environment_and_selected_terminal_without_tui
                 .unwrap_or_else(|| panic!("missing generated MCP package: {argv:?}"));
             let delivered: Value = serde_json::from_slice(&fs::read(mcp_dir.join(".mcp.json")).unwrap()).unwrap();
             assert_eq!(delivered, json!({"mcpServers":{
-                "omp-fixture":{"command":omp.join("controlled-omp"), "args":["./literal"]}
+                "omp-fixture":{"command":storage.path().join("controlled-omp"), "args":["./literal"]}
             }}));
         }
         let paths = argv[1..].iter().filter_map(Value::as_str).filter_map(|s| Path::new(s).file_name()?.to_str()).collect::<Vec<_>>();

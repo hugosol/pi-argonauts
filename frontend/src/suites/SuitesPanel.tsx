@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { NierButton } from '../app/NierButton'
 import {
-  checkSuite, harnessLabels, readSuite, suiteRequest, SuiteRequestError, type Suite, type SuiteList,
+  checkSuite, harnessLabels, readDefinitionIssues, readSuite, reloadDefinitions, suiteRequest,
+  SuiteRequestError, type BrickList, type Suite, type SuiteList,
 } from '../controllers/suiteController'
 import { EditableBricks } from './Bricks'
 import { byHost, SuiteCapabilities, type Capability } from './SuiteCapabilities'
@@ -10,6 +11,7 @@ import { SuiteGuide } from './SuiteDialog'
 import { RepairFields, SuiteIdentity } from './SuiteFields'
 import { SuiteNavigation } from './SuiteNavigation'
 import { SuiteRemoval } from './SuiteRemoval'
+import { announceSuiteChange } from './useSuiteRefresh'
 import './suites.css'
 
 type Feedback = { kind: 'error' | 'notice'; message: string } | { kind: 'check'; warnings: string[] }
@@ -22,8 +24,9 @@ function FeedbackMessage({ feedback }: { feedback: Feedback }) {
   return feedback.kind === 'error' ? <p className="suites-alert" role="alert">{feedback.message}</p> : <p className="suite-notice" role="status">{feedback.message}</p>
 }
 
-export function SuitesPanel({ active }: { active: boolean }) {
+export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssueCount?: (count: number) => void }) {
   const [data, setData] = useState<SuiteList | null>(null)
+  const [brickIssues, setBrickIssues] = useState<BrickList['errors'] | null>([])
   const [selected, setSelected] = useState<Suite | null>(null)
   const [snapshot, setSnapshot] = useState<Editor | null>(null)
   const [draft, setDraft] = useState<Editor | null>(null)
@@ -41,6 +44,21 @@ export function SuitesPanel({ active }: { active: boolean }) {
   const workspace = !!(selected || draft)
 
   useEffect(() => {
+    if (!data && !onIssueCount) return
+    let current = true
+    readDefinitionIssues().then(issues => {
+      if (!current) return
+      if (data) setBrickIssues(issues.bricks)
+      onIssueCount?.(issues.suites.length + issues.bricks.length)
+    }, () => {
+      if (!current || !data) return
+      setBrickIssues(null)
+      onIssueCount?.(data.errors.length)
+    })
+    return () => { current = false }
+  }, [data, onIssueCount])
+
+  useEffect(() => {
     if (!dirty) return
     const leave = (event: BeforeUnloadEvent) => event.preventDefault()
     window.addEventListener('beforeunload', leave)
@@ -54,7 +72,7 @@ export function SuitesPanel({ active }: { active: boolean }) {
     catch (error) {
       const message = error instanceof Error ? error.message : '无法连接 Suite 服务。'
       const conflict = error instanceof SuiteRequestError && error.code === 'suite-conflict'
-      setFeedback({ kind: 'error', message: conflict ? `${message} 文件已被其他人修改。当前草稿已保留，请复制需要的内容后刷新页面。` : message })
+      setFeedback({ kind: 'error', message: conflict ? `${message} 文件已被其他人修改。当前草稿已保留，请复制需要的内容后点击“重新加载定义”。` : message })
     } finally { setBusy(false) }
   }
 
@@ -90,7 +108,7 @@ export function SuitesPanel({ active }: { active: boolean }) {
         return
       }
       setSnapshot(saved)
-      if (!saved.fields) setFeedback({ kind: 'error', message: 'suite.json 已损坏，请刷新页面后修复。' })
+      if (!saved.fields) setFeedback({ kind: 'error', message: 'suite.json 已损坏，请重新加载定义后修复。' })
     }, error => {
       if (current) setFeedback({ kind: 'error', message: `无法读取 Suite：${error.message}` })
     })
@@ -99,6 +117,24 @@ export function SuitesPanel({ active }: { active: boolean }) {
 
   function canLeave() {
     return !busy && (!dirty || window.confirm('放弃未保存的 Suite 修改？'))
+  }
+
+  function publish(result: SuiteList) {
+    setData(result)
+    announceSuiteChange()
+  }
+
+  function reload() {
+    if (!canLeave()) return
+    void run(async () => {
+      const result = await reloadDefinitions()
+      publish(result)
+      const id = selected?.id ?? draft?.source?.id
+      const next = result.suites.find(suite => suite.id === id)
+      if (workspace && !next) returnToCatalog()
+      else select(next ?? null)
+      setFeedback({ kind: 'notice', message: '已重新加载 Suite 和 Brick 定义。' })
+    })
   }
 
   function showDetail() {
@@ -173,8 +209,8 @@ export function SuitesPanel({ active }: { active: boolean }) {
       }
       const result = draft.source ? await suiteRequest('PUT', changes.id, changes) : await suiteRequest('POST', undefined, changes)
       const saved = result.suites.find(suite => suite.id === changes.id)
-      if (!saved) throw new Error(result.errors.find(error => error.id === changes.id)?.message ?? '未能确认 Suite 已保存，请刷新页面。')
-      setData(result)
+      if (!saved) throw new Error(result.errors.find(error => error.id === changes.id)?.message ?? '未能确认 Suite 已保存，请重新加载定义。')
+      publish(result)
       select(saved)
       setFeedback({ kind: 'notice', message: 'Suite 已保存。' })
       requestAnimationFrame(() => detail.current?.focus())
@@ -182,7 +218,7 @@ export function SuitesPanel({ active }: { active: boolean }) {
   }
 
   function removed(result: SuiteList) {
-    setData(result)
+    publish(result)
     returnToCatalog(true)
     setFeedback({ kind: 'notice', message: 'Suite 已删除。' })
   }
@@ -190,9 +226,12 @@ export function SuitesPanel({ active }: { active: boolean }) {
   const feedbackNode = feedback && <FeedbackMessage feedback={feedback} />
   const fields = editor?.fields
   return <section className="workbench suites-panel" aria-label="Suite 管理" ref={panel}>
-    {!data ? feedbackNode || <p role="status">正在读取 Suite…</p> : <>
-      <SuiteNavigation data={data} notice={feedbackNode} current={selected?.id} workspace={workspace} busy={busy}
-        onCreate={create} onSelect={open} onRepair={repair} onBack={() => cancel(true)} />
+    {!data ? <>
+      {feedbackNode || <p role="status">正在读取 Suite…</p>}
+      {feedbackNode && <NierButton disabled={busy} onClick={reload}>重新加载定义</NierButton>}
+    </> : <>
+      <SuiteNavigation data={data} brickIssues={brickIssues} notice={feedbackNode} current={selected?.id} workspace={workspace} busy={busy}
+        onCreate={create} onSelect={open} onRepair={repair} onBack={() => cancel(true)} onReload={reload} />
       {workspace && <div className="suite-workspace" tabIndex={-1} ref={detail}>
         {!editor || (!draft && !fields) ? feedbackNode || <p role="status">正在读取 Suite…</p> :
           <form aria-label={draft ? 'Suite 编辑' : 'Suite 概览'} onSubmit={save}>
