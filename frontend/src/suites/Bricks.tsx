@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { harnessLabels, nativeResources, readBricks, type Brick, type BrickList, type SuiteList } from '../controllers/suiteController'
-import { requestEnvironment, type BrickCheck } from '../controllers/environmentController'
+import { brickCheckLabels, requestEnvironment, type BrickCheck } from '../controllers/environmentController'
+import { useBrickLinks } from './BrickLinks'
 import { BrickDetail, BrickStatus } from './BrickDetail'
 import { capabilities } from './SuiteCapabilities'
 import { SuiteDialog } from './SuiteDialog'
@@ -57,12 +58,27 @@ function matches(brick: Brick, needle: string) {
 
 const brickTypes = { builtin: 'Builtin', feature: 'Feature' }
 
-export function BrickReferences({ editor, editing, onChange, suites }: EditProps & { suites: SuiteList; editing: boolean }) {
+const plaqueEdge = <svg viewBox="0 0 40 44" preserveAspectRatio="none" fill="none" stroke="currentColor">
+  <path d="M10 .5L.5 10V34L10 43.5" />
+  <path d="M4.5 13L13 4.5H40M4.5 31L13 39.5H40" opacity=".65" />
+  <path d="M9 22l4-5 4 5-4 5Z" fill="currentColor" stroke="none" />
+</svg>
+const plaqueFrame = <span aria-hidden="true" className="brick-frame">{plaqueEdge}{plaqueEdge}</span>
+
+function ReferenceAction({ label, path, disabled, onClick }: { label: string; path: string; disabled?: boolean; onClick: () => void }) {
+  return <button type="button" className="brick-action" aria-label={label} title={label} disabled={disabled} onClick={onClick}>
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d={path} /></svg>
+  </button>
+}
+
+export function BrickReferences({ editor, editing, onChange, suites, fixed }: EditProps & { suites: SuiteList; editing: boolean; fixed: boolean }) {
+  const links = useBrickLinks()
   const { list, failed, checks } = useBricks(suites)
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<Brick>()
   const fields = editor.fields!
   const { harness, bricks } = fields
+  const byId = useMemo(() => new Map(list?.bricks.map(brick => [brick.id, brick])), [list])
   const needle = query.trim().toLowerCase()
   const candidates = editing ? list?.bricks.filter(brick => brick.harnesses.includes(harness) && matches(brick, needle)) : undefined
 
@@ -77,26 +93,49 @@ export function BrickReferences({ editor, editing, onChange, suites }: EditProps
     replace(ids)
   }
 
+  function references(suiteId: string, ids: string[], editable: boolean) {
+    if (!ids.length) return <span>未引用 Brick</span>
+    return <ol className="brick-order" role="list">{ids.map((id, index) => {
+      const brick = byId.get(id)
+      const problem = list && !brick ? list.errors.find(error => error.id === id)?.message ?? '不存在'
+        : brick && !brick.harnesses.includes(harness) ? `不适用于 ${harnessLabels[harness]}` : undefined
+      const check = typeof checks !== 'string' && checks.get(id)
+      const warning = check && check.state !== 'passed' && check.state !== 'unchecked'
+        ? [brickCheckLabels[check.state], ...check.issues].join('：') : undefined
+      const last = ids.lastIndexOf(id) === index
+      const duplicate = !last || (suiteId !== editor.id && bricks.includes(id))
+      return <li key={index}>
+        {brick ? <button type="button" className="brick-reference" aria-haspopup="dialog" aria-label={`查看 Brick ${id} 详情`}
+          aria-description={warning ?? problem} title={warning ?? (!editing && duplicate ? '已由后续引用接替' : undefined)}
+          {...!problem && links.reference(suiteId, id, last)} onClick={() => { links.reset(); setSelected(brick) }}>
+          {plaqueFrame}<code>{id}</code>{warning && <strong className="brick-problem" aria-hidden="true">!</strong>}
+        </button> : <code>{id}</code>}
+        {problem && <span className="brick-problem">{problem}</span>}
+        {editable && <span className="brick-actions">
+          <ReferenceAction label={`上移 Brick ${id}`} path="M3 8l5-5 5 5M8 3v11" disabled={!index} onClick={() => move(index, -1)} />
+          <ReferenceAction label={`下移 Brick ${id}`} path="M3 8l5 5 5-5M8 13V2" disabled={index === ids.length - 1} onClick={() => move(index, 1)} />
+          <ReferenceAction label={`移除 Brick ${id}`} path="M3 3l10 10M13 3L3 13" onClick={() => replace(bricks.filter((_, i) => i !== index))} />
+        </span>}
+      </li>
+    })}</ol>
+  }
+
   return <>
-    {editing && <span>保存后更新资源。同一个 Brick 按最后一次引用的位置展开一次。同类同名的 MCP、LSP 服务和 DAP 调试器采用最后一项声明，Suite 自有声明优先。</span>}
-    {bricks.length > 0 && <>
-      <span>Brick 检查不涵盖 Suite 自有资源。</span>
-      <ol className="brick-order">{bricks.map((id, index) => {
-        const brick = list?.bricks.find(item => item.id === id)
-        return <li key={index}>
-          {brick ? <NierButton variant="quiet" className="brick-reference" aria-haspopup="dialog" aria-label={`查看 Brick ${id} 详情`}
-            onClick={() => setSelected(brick)}><code>{id}</code></NierButton> : <code>{id}</code>}
-          {list && !brick ? <span className="brick-problem">{list.errors.find(error => error.id === id)?.message ?? '不存在'}</span> :
-            <CheckStatus checks={checks} id={id} />}
-          {brick && !brick.harnesses.includes(harness) && <span className="brick-problem">不适用于 {harnessLabels[harness]}</span>}
-          {editing && <>
-            <NierButton variant="quiet" aria-label={`上移 Brick ${id}`} disabled={!index} onClick={() => move(index, -1)}>上移</NierButton>
-            <NierButton variant="quiet" aria-label={`下移 Brick ${id}`} disabled={index === bricks.length - 1} onClick={() => move(index, 1)}>下移</NierButton>
-            <NierButton variant="danger" aria-label={`移除 Brick ${id}`} onClick={() => replace(bricks.filter((_, i) => i !== index))}>移除</NierButton>
-          </>}
-        </li>
-      })}</ol>
-    </>}
+    {references(editor.id, bricks, editing)}
+    {fixed && <section aria-label="固定 Brick 引用" className="brick-fixed">
+      <h3 className="brick-rule"><span>固定 Bricks</span></h3>
+      {(['system', 'common'] as const).map(type => {
+        const suite = suites.suites.find(item => item.suiteType === type && item.harness === harness)
+        if (!suite) return null
+        const warning = suites.errors.find(error => error.id === suite.id)
+        return <div className="brick-layer" key={suite.id}>
+          <h4>{type === 'system' ? 'System' : 'Common'}</h4>
+          {references(suite.id, suite.bricks ?? [], false)}
+          {warning && <span className="brick-problem">{warning.message}</span>}
+        </div>
+      })}
+    </section>}
+    {editing && <p className="brick-guidance">引用变更保存后更新资源。同一个 Brick 仅在最后一次引用处展开。MCP、LSP 和 DAP 同名时采用最后一项声明，Suite 自有声明优先。</p>}
     {selected && <SuiteDialog title="Brick 详情" onClose={() => setSelected(undefined)}>
       <BrickDetail brick={selected} result={checkFor(checks, selected.id)} />
     </SuiteDialog>}
@@ -104,10 +143,10 @@ export function BrickReferences({ editor, editing, onChange, suites }: EditProps
       <span role="status">正在读取 Brick…</span> : <div className="brick-picker">
         <input type="search" aria-label="搜索可添加的 Brick" placeholder="搜索可添加的 Brick…" className="suite-input" value={query}
           onKeyDown={event => { if (event.key === 'Enter') event.preventDefault() }} onChange={event => setQuery(event.target.value)} />
-        <div>{candidates.length ? candidates.map(brick => <NierButton key={brick.id} aria-label={`添加 Brick ${brick.id}`}
+        <div>{candidates.length ? candidates.map(brick => <button type="button" key={brick.id} aria-label={`添加 Brick ${brick.id}`}
           title={brick.description} onClick={() => { replace([...bricks, brick.id]); setQuery('') }}>
-          ＋ {brick.name} · {brick.id} · {brickTypes[brick.brickType]}
-        </NierButton>) : <span>{needle ? '没有匹配的 Brick。' : '没有可添加的 Brick。'}</span>}</div>
+          <span aria-hidden="true">＋</span> {brick.name}{brick.name !== brick.id && <code>{brick.id}</code>} <small>{brickTypes[brick.brickType]}</small>
+        </button>) : <span>{needle ? '没有匹配的 Brick。' : '没有可添加的 Brick。'}</span>}</div>
       </div>}
   </>
 }

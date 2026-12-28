@@ -5,6 +5,7 @@ import {
   SuiteRequestError, type BrickList, type Suite, type SuiteList,
 } from '../controllers/suiteController'
 import { BrickReferences } from './Bricks'
+import { BrickLinks } from './BrickLinks'
 import { byHost, SuiteCapabilities, type Capability } from './SuiteCapabilities'
 import { createEditor, editPackage, hasChanges, packageChanges, type Editor } from './suiteDraft'
 import { RepairFields, SuiteIdentity } from './SuiteFields'
@@ -31,6 +32,7 @@ export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssue
   const [selected, setSelected] = useState<Suite | null>(null)
   const [snapshot, setSnapshot] = useState<Editor | null>(null)
   const [draft, setDraft] = useState<Editor | null>(null)
+  const [showFixed, setShowFixed] = useState(false)
   const [identity, setIdentity] = useState(false)
   const [expanded, setExpanded] = useState<Capability | null>(null)
   const [busy, setBusy] = useState(false)
@@ -81,7 +83,10 @@ export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssue
     setDraft(null)
     setIdentity(false)
     setFeedback(null)
-    if (next !== selected) setSnapshot(null)
+    if (next !== selected) {
+      setSnapshot(null)
+      setShowFixed(false)
+    }
     setExpanded(next && kind && byHost[next.harness].includes(kind) ? kind : null)
   }
 
@@ -227,6 +232,9 @@ export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssue
   const feedbackNode = feedback && <FeedbackMessage feedback={feedback} />
   const fields = editor?.fields
   const type = editor?.source?.suiteType ?? 'feature'
+  const combined = type === 'feature' ? editor?.source?.effectiveComposition : undefined
+  const fixed = !!combined && showFixed
+  const composition = fixed ? combined : editor?.source?.composition
   return <section className="workbench suites-panel" aria-label="Suite 管理" ref={panel}>
     {!data ? <>
       {feedbackNode || <p role="status">正在读取 Suite…</p>}
@@ -261,26 +269,31 @@ export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssue
               {!identity && <div className="suite-description">{suiteDescriptions[type]}</div>}
               {editor.source?.brickError && <p className="suites-alert" role="alert">
                 {editor.source.composition ? '以下配置未参与组合。' : '已保存的 Suite 无法组合。'}{editor.source.brickError}</p>}
-              {!identity && fields && <section className="suite-bricks" aria-label="Brick 引用">
-                <h3>Brick 引用</h3>
-                {draft || fields.bricks.length ? <BrickReferences key={editor.id} editor={editor} editing={!!draft} onChange={setDraft} suites={data} /> : <span>未引用 Brick</span>}
-              </section>}
-              {!identity && type === 'feature' && fields?.harness === 'pi' && <label className="suite-mode">
-                <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
-                  <path d="m7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18" />
-                </svg>
-                <span>Codemode only</span>
-                <input type="checkbox" role="switch"
-                  checked={fields.codemode === 'only'} onChange={event => {
-                    if (!draft) setFeedback(null)
-                    setDraft({ ...editor, fields: { ...fields, codemode: event.target.checked ? 'only' : 'on' } })
-                  }} />
-              </label>}
-              {identity ? <SuiteIdentity editor={editor} onChange={setDraft} /> : !fields ? <>
-                <p className="suites-alert">{data.errors.find(error => error.id === editor.id)?.message}</p>
-                <RepairFields editor={editor} onChange={setDraft} />
-              </> : <SuiteCapabilities key={editor.id} editor={editor} onChange={setDraft} editing={!!draft}
-                expanded={expanded} onExpand={setExpanded} />}
+              <BrickLinks key={editor.id} composition={draft ? undefined : composition}>
+                {!identity && fields && <section className="suite-bricks" aria-label="Brick 引用">
+                  <h3 className="brick-rule"><span>Bricks</span></h3>
+                  {draft || fields.bricks.length || fixed ? <BrickReferences editor={editor} editing={!!draft} onChange={setDraft} suites={data} fixed={fixed} /> : <span>未引用 Brick</span>}
+                </section>}
+                {combined && <label className="suite-fixed-toggle">
+                  <input type="checkbox" checked={fixed} onChange={event => setShowFixed(event.target.checked)} />显示固定资源
+                </label>}
+                {!identity && type === 'feature' && fields?.harness === 'pi' && <label className="suite-mode">
+                  <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+                    <path d="m7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18" />
+                  </svg>
+                  <span>Codemode only</span>
+                  <input type="checkbox" role="switch"
+                    checked={fields.codemode === 'only'} onChange={event => {
+                      if (!draft) setFeedback(null)
+                      setDraft({ ...editor, fields: { ...fields, codemode: event.target.checked ? 'only' : 'on' } })
+                    }} />
+                </label>}
+                {identity ? <SuiteIdentity editor={editor} onChange={setDraft} /> : !fields ? <>
+                  <p className="suites-alert">{data.errors.find(error => error.id === editor.id)?.message}</p>
+                  <RepairFields editor={editor} onChange={setDraft} />
+                </> : <SuiteCapabilities editor={editor} onChange={setDraft} editing={!!draft} composition={composition} fixed={fixed}
+                  expanded={expanded} onExpand={setExpanded} />}
+              </BrickLinks>
             </fieldset>
           </form>}
       </div>}

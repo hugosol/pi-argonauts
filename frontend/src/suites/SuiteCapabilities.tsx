@@ -1,10 +1,11 @@
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { NierButton } from '../app/NierButton'
 import { nativeResources, type Composition, type ResourceOrigin, type Suite } from '../controllers/suiteController'
 import { SuiteCorners, SuiteCrest } from './SuiteCrest'
 import { FileEditor, ResourceEditor, type EditProps } from './SuiteFields'
 import type { Editor } from './suiteDraft'
+import { useBrickLinks } from './BrickLinks'
 import { SuiteOrbit } from './SuiteOrbit'
 import './SuiteCapabilities.css'
 
@@ -76,21 +77,34 @@ export function shortPath(path: string) {
 }
 
 function Origin({ item, compact }: { item: ResourceOrigin; compact?: boolean }) {
-  return <span className="suite-origin" data-brick={item.brickId}>
-    {!compact && <>{item.suiteId} · </>}<span>{item.brickId ? `Brick · ${item.brickId}` : 'Suite 自有'}</span>
+  return <span className="suite-origin" data-brick={item.brickId} title={compact ? `${item.suiteId} · ${item.brickId ?? 'Suite 自有'}` : undefined}>
+    {!compact && <>{item.suiteId} · </>}<span>{item.brickId ?? 'Suite 自有'}</span>
     {!compact && item.condition && <> · 适用：{item.condition}</>}
   </span>
 }
 
 function Sample({ kind, items, changed }: { kind: Capability; items: SampleItem[]; changed: boolean }) {
   const paths = kind === 'skills' || kind === 'extensions' || kind === 'prompts'
+  const links = useBrickLinks()
+  const matches = links.prioritize(kind)
   const visible = Math.min(items.length, 5)
   const remaining = items.length - visible
+  // Stable partition of just the visible window, without sorting or changing the saved composition.
+  const sample: SampleItem[] = []
+  if (matches) {
+    for (const item of items) {
+      if (matches(item)) sample.push(item)
+      if (sample.length === visible) break
+    }
+    for (let i = 0; sample.length < visible; i++) {
+      if (!matches(items[i])) sample.push(items[i])
+    }
+  }
   const names = []
   for (let i = 0; i < visible; i++) {
-    const item = items[i]
+    const item = matches ? sample[i] : items[i]
     const label = typeof item === 'string' ? item : item.path
-    names.push(<code key={i} title={label}>{typeof item !== 'string' && <Origin item={item} compact />}{paths ? shortPath(label) : label}</code>)
+    names.push(<code key={i} title={label} {...typeof item !== 'string' && links.resource(item, kind)}>{typeof item !== 'string' && <Origin item={item} compact />}{paths ? shortPath(label) : label}</code>)
   }
   return <>
     {visible > 0 && <span className="suite-sample">{names}</span>}
@@ -111,19 +125,21 @@ function CopyText({ text }: { text: string }) {
 }
 
 function ComposedNative({ kind, editor, onChange, editing, composition }: EditProps & { kind: Native; editing: boolean; composition: Composition }) {
+  const links = useBrickLinks()
   const [raw, setRaw] = useState(false)
   const filename = `${kind}.json` as const
   const file = editor.source!.files[filename]
-  const entries = Object.entries(composition[nativeResources[kind]])
+  const entries = useMemo(() => Object.entries(composition[nativeResources[kind]]).map(([name, item]) =>
+    ({ name, item, json: JSON.stringify(item.config, null, 2) })), [composition, kind])
   return <>
     {!editing && file && <div className="work-actions suite-source-actions">
       <code>Suite 自有 · {filename}</code>
       <NierButton onClick={() => setRaw(!raw)}>{raw ? '查看明细' : '查看原文'}</NierButton>
       <CopyText text={file.text} />
     </div>}
-    {!editing && raw && file ? <pre>{file.text}</pre> : entries.map(([name, item]) =>
-      editing && !item.brickId && item.suiteId === editor.id ? null : <details key={name} className="suite-entry" open>
-        <summary>{name}<Origin item={item} /></summary><pre>{JSON.stringify(item.config, null, 2)}</pre>
+    {!editing && raw && file ? <pre>{file.text}</pre> : entries.map(({ name, item, json }) =>
+      editing && !item.brickId && item.suiteId === editor.id ? null : <details key={name} className="suite-entry" open {...links.resource(item)}>
+        <summary>{name}<Origin item={item} /></summary><pre>{json}</pre>
       </details>)}
     {!editing && !entries.length && !raw && <p>未声明 {capabilities[kind][0]} {kind === 'dap' ? '调试器' : '服务'}。</p>}
     {editing && <><h3>Suite 自有</h3><FileEditor name={filename} editor={editor} onChange={onChange} /></>}
@@ -132,6 +148,7 @@ function ComposedNative({ kind, editor, onChange, editing, composition }: EditPr
 
 function Detail({ kind, editor, onChange, editing, composition }: EditProps & { kind: Capability; editing: boolean; composition?: Composition }) {
   const fields = editor.fields!
+  const links = useBrickLinks()
   const brickError = editor.source?.brickError
   if (!composition && brickError && !editing) return <p>无法组合资源。请编辑 Suite，修复 Brick 引用。</p>
   if (kind === 'mcp' || kind === 'lsp' || kind === 'dap') {
@@ -144,28 +161,31 @@ function Detail({ kind, editor, onChange, editing, composition }: EditProps & { 
     {kind === 'skills' && (!editing || composition) && <p>技能来源由宿主发现，不代表已加载的技能。{fields.harness === 'pi' ? 'Pi 递归查找。' : 'OMP 只检查指定目录和直接子目录。'}</p>}
     {paths.length ? <ul className="suite-paths">{paths.map((item, index) => {
       if (editing && !item.brickId && item.suiteId === editor.id) return null
-      return <li key={index}><Origin item={item} /><code>{item.path}</code><CopyText text={item.path} /></li>
+      return <li key={index} {...links.resource(item)}><Origin item={item} /><code>{item.path}</code><CopyText text={item.path} /></li>
     })}</ul> : !editing && <p>未配置</p>}
     {editing && <>{(composition || brickError) && <h3>Suite 自有</h3>}<ResourceEditor kind={kind} editor={editor} onChange={onChange} /></>}
   </>
 }
 
-type Props = EditProps & { editing: boolean; expanded: Capability | null; onExpand: (kind: Capability | null) => void }
+type Props = EditProps & {
+  editing: boolean; expanded: Capability | null; onExpand: (kind: Capability | null) => void
+  composition?: Composition; fixed: boolean
+}
 
-export function SuiteCapabilities({ editor, onChange, editing, expanded, onExpand }: Props) {
+export function SuiteCapabilities({ editor, onChange, editing, expanded, onExpand, composition, fixed }: Props) {
+  const links = useBrickLinks()
   const board = useRef<HTMLDivElement>(null)
   const { harness, codemode } = editor.fields!
   const kinds = byHost[harness]
-  const [fixed, setFixed] = useState(false)
-  const source = editor.source
-  const combined = source?.suiteType === 'feature' ? source.effectiveComposition : undefined
-  const composition = fixed && combined ? combined : source?.composition
   const preview = editing && !fixed && !editor.original?.bricks.length ? undefined : composition
-  const toggleFixed = combined && <label className="suite-fixed-toggle">
-    <input type="checkbox" checked={fixed} onChange={event => setFixed(event.target.checked)} />显示固定资源
-  </label>
+  const slots = useMemo(() => expanded ? [] : kinds.map(kind => {
+    const summary = describe(kind, editor, preview)
+    const state = summary.invalid ? 'invalid' : summary.items.length ? 'preview' : 'empty'
+    return { kind, title: capabilities[kind][0], summary, state, position: positions[kind] }
+  }), [expanded, kinds, editor, preview])
 
   function toggle(kind: Capability) {
+    links.reset()
     const update = () => {
       if (!board.current) return
       flushSync(() => onExpand(expanded ? null : kind))
@@ -184,10 +204,9 @@ export function SuiteCapabilities({ editor, onChange, editing, expanded, onExpan
 
   const arrow = <svg className="suite-arrow" viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" /></svg>
   if (expanded) return <div className="suite-board" ref={board}>
-    {toggleFixed}
     <section className="suite-tile" data-kind={expanded} aria-label={capabilities[expanded][0]}>
       <SuiteCorners kind={expanded} />
-      <button type="button" className="suite-toggle" aria-label="收起" aria-expanded="true" onClick={() => toggle(expanded)}>
+      <button type="button" className="suite-toggle" {...links.category(expanded)} aria-label="收起" aria-expanded="true" onClick={() => toggle(expanded)}>
         <SuiteCrest kind={expanded} />
         <span className="suite-category">{capabilities[expanded][0]}</span>
         <span className="suite-contract">收起</span>{arrow}
@@ -196,18 +215,12 @@ export function SuiteCapabilities({ editor, onChange, editing, expanded, onExpan
     </section>
   </div>
 
-  const slots = kinds.map(kind => {
-    const summary = describe(kind, editor, preview)
-    const state = summary.invalid ? 'invalid' : summary.items.length ? 'preview' : 'empty'
-    return { kind, title: capabilities[kind][0], summary, state, position: positions[kind] }
-  })
   return <div className="suite-board" ref={board}>
-    {toggleFixed}
     <div className="suite-chart">
       <div className="suite-diagram">
         <SuiteOrbit host={harness} codemodeOnly={codemode === 'only'} />
         {slots.map(({ kind, title, position: { x, y }, state, summary }) =>
-          <button key={kind} type="button" className="suite-jump" data-kind={kind} data-state={state}
+          <button key={kind} type="button" className="suite-jump" {...links.category(kind)} data-kind={kind} data-state={state}
             style={{ left: `${(x - 250) / 5}%`, top: `${(y - 60) / 4}%` }}
             aria-label={`定位 ${title}`} aria-describedby={`suite-${kind}-count`} onClick={() => locate(kind)}>
             <SuiteCrest kind={kind} />{summary.changed && <span className="suite-change" />}
@@ -216,7 +229,7 @@ export function SuiteCapabilities({ editor, onChange, editing, expanded, onExpan
       {slots.map(({ kind, title, position: { x, y, left, right, elbow, rule }, summary, state }) =>
         <section key={kind} data-kind={kind} data-state={state} className="suite-slot" aria-label={title}
           style={{ gridTemplateRows: `${rule / 6}% auto 1fr`, gridTemplateColumns: `${left / 10}% ${(right - left) / 10}% 1fr` }}>
-          <button type="button" className="suite-toggle" aria-label={title} aria-expanded="false"
+          <button type="button" className="suite-toggle" {...links.category(kind)} aria-label={title} aria-expanded="false"
             aria-describedby={`suite-${kind}-count`} onClick={() => toggle(kind)}>
             <svg className="suite-leader" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
               <path d={`M${x} ${y}L${elbow} ${rule}H${left === elbow ? right : left}`} />
@@ -227,7 +240,9 @@ export function SuiteCapabilities({ editor, onChange, editing, expanded, onExpan
             </span>
             <span className="suite-caption">
               <span className="suite-category">{title}</span>
-              <span className="suite-count" id={`suite-${kind}-count`}>{summary.count}</span>{arrow}
+              <span className="suite-count" id={`suite-${kind}-count`}>
+                {links.count(kind) ? `贡献 ${links.count(kind)} / ${summary.items.length}` : summary.count}
+              </span>{arrow}
             </span>
             <Sample kind={kind} items={summary.items} changed={summary.changed} />
           </button>
