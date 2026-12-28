@@ -22,6 +22,14 @@ const catalog = {
   errors: [{ id: 'broken', message: '无法解析 brick.json', suites: ['dev-omp'] }],
 }
 
+const environment = {
+  running: false, checkedAt: 1234, confirmation: null, dependencies: [], errors: [],
+  bricks: [
+    { id: 'debug', name: '调试', dependencies: [], issues: [], state: 'passed' },
+    { id: 'desktop', name: '桌面', dependencies: ['features.python'], issues: ['desktop/setup.toml 无法解析'], state: 'invalid' },
+  ],
+}
+
 type Changes = { id: string; files: Record<string, { text: string; hash: string | null }> }
 
 function openPanel(routes: Record<string, () => unknown> = {}, save?: (body: Changes) => unknown) {
@@ -29,14 +37,14 @@ function openPanel(routes: Record<string, () => unknown> = {}, save?: (body: Cha
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => queueMicrotask(() => callback(performance.now())))
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() })
   const reads: Record<string, () => unknown> = {
-    '/api/suites': () => empty, '/api/bricks': () => catalog,
+    '/api/suites': () => empty, '/api/bricks': () => catalog, '/api/config/environment': () => environment,
     '/api/suite-definitions/issues': () => ({ suites: [], bricks: catalog.errors }), ...routes,
   }
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
     let result: unknown
     if (method === 'PUT' && url.startsWith('/api/suites/') && save) result = save(JSON.parse(String(init?.body)))
-    else if (method === 'GET' || (url === '/api/suite-definitions/reload' && method === 'POST')) result = reads[url]?.()
+    else if (method === 'GET' || (method === 'POST' && (url === '/api/suite-definitions/reload' || /^\/api\/bricks\/[^/]+\/check$/.test(url)))) result = reads[url]?.()
     if (result === undefined) throw new Error(`Unexpected request: ${method} ${url}`)
     return result instanceof Response ? result : Response.json(result)
   }))
@@ -99,14 +107,14 @@ it('edits all Common files together without persisting a codemode or losing a va
   openPanel({ ...routes, '/api/suites': () => mixed, '/api/suites/pi-common': () => ({
     id: 'pi-common', suiteType: 'common', files: {
       'suite.json': { text: JSON.stringify(common), hash: 'v1' }, 'mcp.json': { text: mcp, hash: 'v2' },
-    }, brickError: 'missing 依赖未声明', composition: { ...resources,
+    }, brickError: 'Brick missing 不存在', composition: { ...resources,
       extensions: [{ suiteId: 'pi-common', brickId: 'pi-model-cost', path: 'cost.mjs' }],
       mcpServers: { keep: { suiteId: 'pi-common', config: { command: 'team' } } },
     },
   }) }, save)
   fireEvent.click(await screen.findByLabelText('显示固定 Suite'))
   fireEvent.click(button('Pi Common · pi-common'))
-  expect(await screen.findByRole('alert')).toHaveTextContent('missing 依赖未声明')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Brick missing 不存在')
   expect(button('Extensions')).toHaveTextContent('cost.mjs')
   expect(screen.queryByRole('button', { name: /删除 Suite|配置说明/ })).toBeNull()
   fireEvent.click(button('编辑 Suite'))
@@ -155,7 +163,11 @@ it('keeps every saved Skill source in order and edits only the Suite paths', asy
   expect(button('开发 · dev · Skills')).toHaveTextContent('3')
   fireEvent.click(button('开发 · dev'))
   await screen.findByRole('button', { name: '编辑 Suite' })
-  expect(region('Brick 引用').getAllByRole('listitem').map(row => row.textContent)).toEqual(['desktop', 'debug'])
+  const refs = region('Brick 引用')
+  await refs.findByText('已知检查项通过')
+  expect(refs.getAllByRole('listitem').map(row => row.textContent)).toEqual(['desktop检查项有误', 'debug已知检查项通过'])
+  expect(screen.queryByRole('button', { name: /配置说明|检查配置|检查资源入口/ })).toBeNull()
+  expect(refs.getByText('Brick 检查不涵盖 Suite 自有资源。')).toBeVisible()
   expect(button('Skills')).toHaveAccessibleDescription('3 个来源')
   for (const source of ['Brick · desktop', 'Brick · debug', 'Suite 自有']) expect(button('Skills')).toHaveTextContent(source)
   fireEvent.click(button('Skills'))
@@ -467,6 +479,43 @@ it('preserves a conflicted draft on cancel and reload failure, then replaces it 
   expect(screen.queryByRole('textbox', { name: 'Suite 名称' })).toBeNull()
 })
 
+it('shows a declaration failure on the referenced Brick without treating the Suite as broken', async () => {
+  openPanel(routes)
+  fireEvent.click(await screen.findByRole('button', { name: '开发 · dev' }))
+  fireEvent.click(await screen.findByRole('button', { name: '查看 Brick desktop 详情' }))
+  const detail = region('Brick 详情')
+  expect(await detail.findByText('desktop/setup.toml 无法解析')).toBeVisible()
+  expect(detail.getByText(/所需依赖/)).toHaveTextContent('features.python')
+  expect(detail.getByText('操作窗口')).toBeVisible()
+  fireEvent.click(button('关闭'))
+  expect(button('编辑 Suite')).toBeEnabled()
+  expect(vi.mocked(fetch).mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true)
+})
+
+it('keeps resource checks separate from Config and clears feedback when selecting another Brick', async () => {
+  openPanel({ '/api/bricks/desktop/check': () => ({ warnings: ['找不到窗口扩展'] }) })
+  fireEvent.click(await screen.findByRole('button', { name: '查看 Brick 清单' }))
+  fireEvent.click(await screen.findByRole('button', { name: '检查资源入口' }))
+  expect(await screen.findByText('找不到窗口扩展')).toBeVisible()
+  expect(region('Brick 详情').getByText('检查项有误')).toBeVisible()
+  fireEvent.click(button('调试 · debug'))
+  expect(region('Brick 详情').getByText('已知检查项通过')).toBeVisible()
+  expect(screen.queryByText('找不到窗口扩展')).toBeNull()
+  expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST').map(([url]) => url))
+    .toEqual(['/api/bricks/desktop/check'])
+})
+
+it('keeps Brick details accessible without exposing forbidden Config results', async () => {
+  openPanel({ ...routes, '/api/config/environment': () => Response.json(environment, { status: 403 }) })
+  fireEvent.click(await screen.findByRole('button', { name: '开发 · dev' }))
+  fireEvent.click(await screen.findByRole('button', { name: '查看 Brick desktop 详情' }))
+  const detail = region('Brick 详情')
+  expect(await detail.findByText('仅服务所在机器可查看')).toBeVisible()
+  expect(detail.getByText('操作窗口')).toBeVisible()
+  expect(screen.queryByText(/desktop\/setup.toml/)).toBeNull()
+  expect(screen.queryByText('已知检查项通过')).toBeNull()
+})
+
 it('browses unreferenced and broken Bricks independently of the Suite list and shows only declared users', async () => {
   openPanel()
   await screen.findByRole('region', { name: 'Suite 列表' })
@@ -501,7 +550,9 @@ it('browses unreferenced and broken Bricks independently of the Suite list and s
   expect(links[0]).toHaveAccessibleName('原始仓库 https://example.org/project')
   expect(links[1]).toHaveAccessibleName('二次开发 https://example.org/window-fork')
   expect(links[2]).toHaveAccessibleName('原始仓库 http://example.org/capture')
-  expect(detail.queryByRole('button')).toBeNull()
+  expect(detail.getByRole('button', { name: '配置说明' })).toBeEnabled()
+  expect(detail.getByRole('button', { name: '检查资源入口' })).toBeEnabled()
+  expect(detail.queryByRole('button', { name: /保存|编辑|删除/ })).toBeNull()
   expect(detail.queryByRole('textbox')).toBeNull()
   fireEvent.click(button('查看 Suite 列表'))
   expect(button('创建 Suite')).toBeVisible()

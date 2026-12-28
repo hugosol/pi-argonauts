@@ -20,7 +20,7 @@
 }
 .config-panel .inspector-bar h2 { display: flex; align-items: center; gap: 8px; margin: 0 auto 0 0; font: inherit; }
 .config-icon { flex: none; vertical-align: middle; }
-.inspector-bar h2 .config-icon, .environment-group > summary .config-icon--suite, .config-icon--file { width: 19px; height: 19px; }
+.inspector-bar h2 .config-icon, .environment-group > summary .config-icon--brick, .config-icon--file { width: 19px; height: 19px; }
 .config-icon--running { animation: config-spin .8s linear infinite; }
 @keyframes config-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .config-icon--running { animation: none; } }
@@ -99,7 +99,7 @@
 .config-sources .config-detail > summary { grid-template-columns: 10px minmax(0, 2fr) minmax(0, 3fr); padding-left: 6px; }
 .config-source-head { display: flex; justify-content: space-between; padding: 4px var(--config-pad); color: var(--nier-muted); font-size: 13px; }
 .config-effective { text-align: right; white-space: pre-wrap; font: 14px/1.5 var(--nier-code-font); }
-.config-comparison, .environment-dependency dl, .suite-results { padding: 12px; margin: 0 0 8px; background: var(--nier-surface); border-top: var(--config-rule); }
+.config-comparison, .environment-dependency dl, .brick-results { padding: 12px; margin: 0 0 8px; background: var(--nier-surface); border-top: var(--config-rule); }
 .config-badge { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; box-sizing: border-box; padding: 2px 7px; background: var(--nier-warning-bg); color: var(--nier-warning); font: 500 13px/1.5 'Segoe UI', sans-serif; }
 .config-badge--info { background: var(--nier-info-bg); color: var(--nier-info); }
 .config-comparison > .config-badge { margin-left: 8px; }
@@ -122,14 +122,14 @@
   background: color-mix(in srgb, var(--issue-tint) 68%, var(--nier-raised));
   box-shadow: inset 3px 0 var(--issue);
 }
-.config-panel :is(.config-detail[data-severity] > summary, li[data-severity]) :is(.config-name, .suite-name, code:first-child),
+.config-panel :is(.config-detail[data-severity] > summary, li[data-severity]) :is(.config-name, .brick-name, code:first-child),
 .config-detail[data-severity] > summary::before { color: var(--issue); }
 .config-panel .config-blockers { border-top-color: var(--nier-negative); }
 .config-panel .environment-dependency.is-located > summary { outline: 2px solid var(--nier-info); outline-offset: -2px; background: var(--nier-info-bg); }
 .environment-progress { padding: 10px var(--config-pad) 0; color: var(--nier-muted); font-size: 13px; }
 .environment-progress strong { color: var(--nier-detail-label); }
 .environment-progress + .inspector-note:not([role]) { padding-top: 4px; font-size: 13px; }
-.environment-dependency + .environment-dependency, .environment-suite, .environment-confirm li { border-top: var(--config-rule); }
+.environment-dependency + .environment-dependency, .environment-brick, .environment-confirm li { border-top: var(--config-rule); }
 .environment-origin { margin-left: 8px; color: var(--nier-warning); }
 .environment-message { margin: 4px 0; color: var(--nier-negative); white-space: pre-wrap; }
 .environment-dependency dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; }
@@ -137,9 +137,9 @@
 .environment-dependency dd, .config-diagnostics dd { margin: 0; white-space: pre-wrap; }
 .environment-dependency pre { margin: 0; padding: 8px 12px; max-height: 20rem; overflow: auto; white-space: pre-wrap; background: var(--nier-raised); font: 14px/1.5 var(--nier-code-font); }
 .environment-dependency pre:empty::before { content: '无输出'; color: var(--nier-muted); }
-.environment-suite > summary { padding-inline: var(--config-pad); }
-.suite-name { font-weight: 600; }
-.suite-name code { color: var(--nier-muted); }
+.environment-brick > summary { padding-inline: var(--config-pad); }
+.brick-name { font-weight: 600; }
+.brick-name code { color: var(--nier-muted); }
 .environment-dependencies { display: flex; gap: 4px 16px; flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
 .environment-dependencies li { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .environment-dependencies .nier-button { color: var(--nier-info); text-align: left; }

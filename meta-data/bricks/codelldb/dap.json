@@ -1,7 +1,7 @@
 {
   "adapters": {
     "codelldb": {
-      "command": "${environment.features.codelldb}",
+      "command": "${environment.features.brick.codelldb}",
       "args": [],
       "connectMode": "stdio",
       "languages": [

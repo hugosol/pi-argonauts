@@ -171,7 +171,10 @@ async fn common_skips_invalid_bricks_and_builtin_collisions_never_replace_produc
     }
     let path = root.path().join("bricks/omp-connect-argo/brick.json");
     let original = fs::read(&path).unwrap();
+    fs::write(path.with_file_name("setup.md"), "shadowed instructions").unwrap();
     let server = TestServer::start(&config).await;
+    assert_eq!(get(&server, "/api/bricks/omp-connect-argo/setup").await, json!({"files":{}}));
+    assert_eq!(api(&server, "POST", "/api/bricks/omp-connect-argo/check", None, 200).await, json!({"warnings":[]}));
     let list = get(&server, "/api/bricks").await;
     assert_eq!(list["errors"][0]["id"], "omp-connect-argo");
     let builtin = list["bricks"].as_array().unwrap().iter().find(|b| b["id"] == "omp-connect-argo").unwrap();
@@ -183,8 +186,11 @@ async fn common_skips_invalid_bricks_and_builtin_collisions_never_replace_produc
     api(&server, "PUT", url, Some(definition("omp-common", value.clone(), &Value::Null)), 200).await;
     let editor = get(&server, url).await;
     assert_eq!(raw(&editor), value);
-    assert_eq!(paths(&editor["composition"], "skills"), ["good","own"]);
-    for id in ["wrong","missing","borrowed","features.private"] {
-        assert!(editor["brickError"].as_str().unwrap().contains(id), "{editor}");
-    }
+    assert_eq!(paths(&editor["composition"], "skills"), ["borrowed","good","own"]);
+    assert_eq!(editor["composition"]["mcpServers"]["cmd"]["brickId"], "borrowed");
+    let errors = editor["brickError"].as_str().unwrap();
+    assert!(errors.contains("wrong") && errors.contains("missing"), "{editor}");
+    assert!(!errors.contains("borrowed"), "{editor}");
+    let result = api(&server, "POST", "/api/bricks/borrowed/check", None, 200).await;
+    assert!(result["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("features.private")), "{result}");
 }

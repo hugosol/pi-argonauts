@@ -1,10 +1,15 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { NierButton } from '../app/NierButton'
 import { ConfigSession, createConfigSession, DetailList, DetailName, Disclosure, FilterView, Icon, IssueFilter, useBulkToggle } from './DetailList'
-import { needsConfirmation, requestEnvironment, type CheckState, type Dependency, type EnvironmentSnapshot } from '../controllers/environmentController'
+import { brickCheckLabels, needsConfirmation, requestEnvironment, type CheckState, type Dependency, type EnvironmentSnapshot } from '../controllers/environmentController'
 
-const labels: Record<CheckState, string> = {
-  unchecked: '未检测', passed: '通过', failed: '检测失败', blocked: '依赖未满足', invalid: '声明错误',
+const labels: Record<CheckState, string> = { ...brickCheckLabels, passed: '通过', invalid: '声明错误' }
+
+function sourceLabels({ sources, thirdParty }: Dependency) {
+  return sources.map((source, index) => {
+    if (source === 'builtin' && index === 0 && (!thirdParty || sources.length > 1)) return 'Pi-Argonauts'
+    return `Brick · ${source}`
+  }).join('\n')
 }
 
 function severity(state: CheckState) {
@@ -12,11 +17,11 @@ function severity(state: CheckState) {
   if (state === 'blocked') return 'warning'
 }
 
-function Status({ state, suite = false }: { state: CheckState; suite?: boolean }) {
+function Status({ state, brick = false }: { state: CheckState; brick?: boolean }) {
   const level = severity(state)
   return <span className="config-badge" data-state={state}>
     {level && <Icon name={level} />}
-    {suite && state === 'passed' ? '已知检查项通过' : suite && state === 'invalid' ? '检查项有误' : labels[state]}
+    {brick ? brickCheckLabels[state] : labels[state]}
   </span>
 }
 
@@ -56,7 +61,7 @@ function VerificationMethod({ command, legend = false }: { command: boolean; leg
 }
 
 function DependencyRow({ dependency, states, id }: { dependency: Dependency; states: Map<string, CheckState>; id: string }) {
-  const { key, state, message, checkParams, sources, expectPattern, dependencies, stdout, stderr } = dependency
+  const { key, state, message, checkParams, expectPattern, dependencies, stdout, stderr } = dependency
   const showOutput = checkParams !== null && state !== 'unchecked' && state !== 'invalid'
   return <Disclosure identity={key} id={id} aria-label={key} className="config-detail environment-dependency" data-severity={severity(state)}>
     <summary>
@@ -69,7 +74,7 @@ function DependencyRow({ dependency, states, id }: { dependency: Dependency; sta
       {message && <><dt>检测说明</dt><dd className="environment-message">{message}</dd></>}
       <dt>依赖键</dt><dd><code>{key}</code>{dependency.thirdParty && <span className="environment-origin">第三方</span>}</dd>
       <dt>验证方式</dt><dd><Command dependency={dependency} /></dd>
-      {key.startsWith('features.') && <><dt>声明来源</dt><dd>{sources.join('\n')}</dd></>}
+      <dt>声明来源</dt><dd>{sourceLabels(dependency)}</dd>
       {dependencies.length > 0 && <><dt>所需依赖</dt><dd><Requirements keys={dependencies} states={states} /></dd></>}
       {expectPattern !== null && <><dt>预期输出</dt><dd><code>{expectPattern}</code></dd></>}
       {showOutput && <>
@@ -108,27 +113,28 @@ function Results({ snapshot: { dependencies, errors }, states, onlyIssues, prefi
   </>
 }
 
-function SuiteChecks({ snapshot: { suites }, states, locate }: ResultsProps & { locate: Locate }) {
+function BrickChecks({ snapshot: { bricks, checkedAt }, states, locate }: ResultsProps & { locate: Locate }) {
   const [onlyIssues, setOnlyIssues] = useState(false)
-  const visible = onlyIssues ? suites.filter(item => severity(item.state)) : suites
+  const visible = onlyIssues ? bricks.filter(item => severity(item.state)) : bricks
   const bulk = useBulkToggle()
-  return <Disclosure identity="suites" className="inspector-sheet environment-group" aria-label="Suite 检查" open>
-    <summary><Icon name="suite" />Suite 检查 <span>{suites.length}</span><Icon name="warning" /></summary>
+  const checked = checkedAt !== null
+  return <Disclosure key={checked ? 'results' : 'initial'} identity="bricks" className="inspector-sheet environment-group" aria-label="Brick 检查" open={checked}>
+    <summary><Icon name="brick" />Brick 检查 <span>{bricks.length}</span><Icon name="warning" /></summary>
     <div className="config-tools">
-      <p>检查结果仅供诊断，不限制发起操作，也不保证实际运行成功。</p>
+      <p>这里只检查各 Brick 的依赖和资源入口，不检查 Suite 自有资源。宿主由产品单独检查。</p>
       <IssueFilter active={onlyIssues} onChange={setOnlyIssues} />
       {visible.length > 0 && bulk.button}
     </div>
     <div {...bulk.container}>
       <FilterView active={onlyIssues}>
-        {!visible.length && <p className="inspector-note">{suites.some(suite => suite.state === 'unchecked')
-          ? '尚有 Suite 未检测。' : '没有匹配的 Suite。'}</p>}
-        {visible.map(suite => <Disclosure key={suite.id} identity={`suite:${suite.id}`} aria-label={suite.id}
-          className="config-detail environment-suite" data-severity={severity(suite.state)}>
-          <summary><span className="suite-name">{suite.name} · <code>{suite.id}</code></span><Status state={suite.state} suite /></summary>
-          <div className="suite-results">
-            {suite.issues.map((issue, index) => <p className="environment-message" key={index}>{issue}</p>)}
-            {suite.dependencies.length > 0 && <Requirements keys={suite.dependencies} states={states} locate={locate} />}
+        {!visible.length && <p className="inspector-note">{bricks.some(brick => brick.state === 'unchecked')
+          ? '尚有 Brick 未检测。' : '没有匹配的 Brick。'}</p>}
+        {visible.map(brick => <Disclosure key={brick.id} identity={`brick:${brick.id}`} aria-label={brick.id}
+          className="config-detail environment-brick" data-severity={severity(brick.state)}>
+          <summary><span className="brick-name">{brick.name !== brick.id && `${brick.name} · `}<code>{brick.id}</code></span><Status state={brick.state} brick /></summary>
+          <div className="brick-results">
+            {brick.issues.map((issue, index) => <p className="environment-message" key={index}>{issue}</p>)}
+            {brick.dependencies.length > 0 && <Requirements keys={brick.dependencies} states={states} locate={locate} />}
           </div>
         </Disclosure>)}
       </FilterView>
@@ -153,7 +159,7 @@ function ConfirmProbes({ dependencies, cancel, approve }: {
       {dependencies.map(item => needsConfirmation(item) && <li key={item.key}>
         <strong>{item.key}</strong>
         <Command dependency={item} />
-        {item.sources.map((source, index) => <div key={index}>{source}</div>)}
+        <div className="environment-message">{sourceLabels(item)}</div>
       </li>)}
     </ul>
     <div className="dock-dialog__actions">
@@ -264,7 +270,7 @@ export function EnvironmentPanel({ configLoaded = true, children }: { configLoad
         <div className="inspector-bar">
           <h2><Icon name="environment" />环境依赖</h2>
           {snapshot && <IssueFilter active={onlyIssues} onChange={setOnlyIssues} />}
-          {snapshot && state.kind !== 'error' && <NierButton variant="primary" disabled={busy || (!snapshot.dependencies.length && !snapshot.suites.length)}
+          {snapshot && state.kind !== 'error' && <NierButton variant="primary" disabled={busy || (!snapshot.dependencies.length && !snapshot.bricks.length)}
             aria-haspopup={snapshot.confirmation === null ? undefined : 'dialog'}
             onClick={() => snapshot.confirmation === null ? check(snapshot) : setState({ kind: 'confirming', snapshot })}>
             <Icon name={busy ? 'running' : 'check'} />{busy ? '检测中' : '检查依赖'}
@@ -292,6 +298,6 @@ export function EnvironmentPanel({ configLoaded = true, children }: { configLoad
       </section>
       {children}
     </div>
-    {snapshot && snapshot.suites.length > 0 && <SuiteChecks snapshot={snapshot} states={states} locate={locate} />}
+    {snapshot && snapshot.bricks.length > 0 && <BrickChecks snapshot={snapshot} states={states} locate={locate} />}
   </ConfigSession.Provider>
 }

@@ -54,7 +54,8 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 | Task | 选择 Harness、模型、固定指示、初始 Skill 和可选的 Suite。同一个 Task 可以反复使用，每次发起一个新的 Agent。 |
 | Agent | 有持久身份的对话。通过 `connect-argo` 接入时，一个 Agent 可包含多个原生会话。恢复时选择具体会话。 |
 | Harness | 运行 Agent 的程序。根据 Task 的用途选择 Pi、OMP 或 pi-durable。 |
-| Suite | 会话加载哪些 Skill、MCP 服务和扩展。每套工具集只适用于 Pi 或 OMP 其中一种。 |
+| Suite | 为 Pi 或 OMP 选择要加载的资源和 Brick。每套工具集只适用于其中一种宿主。 |
+| Brick | 把可复用的资源（例如 MCP 服务和配套 Skill）与所需的依赖声明、配置说明放在一起。 |
 | Dock | 在哪里工作。登记本机目录，管理其中的 Git 仓库，发起会话时用它作为工作目录。 |
 | Bot | 哪些能力可以复用。把 Task、TypeScript 脚本或工作流封装成 Bot，既能单独调用，也能组合成流程。 |
 | Scheduler | 多个 Bot 如何协作。用一张 **Map** 定义步骤、依赖和交接方式。Map 还可以调用另一张 Map。 |
@@ -77,7 +78,7 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 ## 分享你的工作流
 
-想把 pstack 的配置分享给别人？把 [`pstack-grilling-suite-omp/`](./meta-data/suites/pstack-grilling-suite-omp/) 整个目录复制到对方的 `meta-data/suites/` 下，再将 `suite.json` 引用的各个 Brick 目录复制到 `meta-data/bricks/` 下。保留目录名，已有 Task 就能按原来的 ID 找到它。对方在自己的机器上准备工具、配置路径即可。
+想把 pstack 的配置分享给别人？把 [`pstack-grilling-suite-omp/`](./meta-data/suites/pstack-grilling-suite-omp/) 整个目录复制到对方的 `meta-data/suites/` 下，再将 `suite.json` 引用的各个 Feature Brick 连同已有的 `setup.toml` 和 `setup.md` 复制到 `meta-data/bricks/` 下。Builtin Brick 随产品交付。保留目录名，遇到同名目录先对照内容，不要直接覆盖。对方自行安装工具并填写本机配置，包括 Suite 自有资源直接使用的设置。
 
 要分享整条流程，可以把 [Map 和配套材料](./meta-data/workflow-maps/)、引用的 [Bot](./meta-data/bots/)、[脚本](./meta-data/scripts/) 和 Suite 一起放进 Git 仓库或压缩包。只附上包内 `tasks.json` 没有的[根 Task](./meta-data/tasks.json)，每个 ID 只保留一份。列出需要登记的 Dock ID 和外部依赖。
 
@@ -93,7 +94,7 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 另装支持原生 TypeScript 的 Node.js。安装包已含 pi-durable 及其 npm 依赖。终端会话需另装 Pi 或 OMP，接入扩展由安装包提供。运行 OMP 和脚本型 Bot 也需要 Bun。运行时支持下限见 [pi-argonauts.toml](./pi-argonauts.toml) 的 `toolchain.node.minimum_version` 和 `toolchain.bun.version`。服务启动时若 Node.js 低于下限，会警告并继续尝试运行。发起 OMP 和运行脚本型 Bot 时不检查 Bun 版本。Direct 不依赖 Herdr，App 需要 `herdr-app` 和 `hc`，TUI 需要 `herdr`。Git 操作需要安装 Git。
 
-升级前停服并备份安装目录和运行数据。只用 `pi-argonauts-<版本>-windows-x64-update.zip` 更新产品文件，保留 `config.toml`、`meta-data/` 和 `.data/`。详见[升级并保留数据](./docs/GETTING-STARTED.md#升级并保留数据)。
+升级前停服，备份安装目录、定义和运行数据，按指南[离线迁移依赖声明](./docs/GETTING-STARTED.md#离线迁移依赖声明)。新版不读取 Suite 目录中的配置声明和说明。只用 `pi-argonauts-<版本>-windows-x64-update.zip` 更新产品文件，保留 `config.toml`、`meta-data/` 和 `.data/`。详见[升级并保留数据](./docs/GETTING-STARTED.md#升级并保留数据)。
 
 ### 在 Windows 上编译
 
@@ -138,7 +139,7 @@ npm --prefix extensions run build
 .\backend\target\release\pi-argonauts.exe --config .\pi-argonauts.toml
 ```
 
-打开 [Config](http://127.0.0.1:18787/)。首次启动按部署根与 Suite 声明生成 `config.toml`。不填 toolkit、OMP 和 Pi 目录也可进入主界面。使用终端对话前，按[填写说明](./setup.md)设置对应 Harness 的目录，保存后重启。不用的功能保留 `/*unset*/`。再次启动只补缺，不覆盖已填值。要修改 [pi-argonauts.toml](./pi-argonauts.toml) 中的共享默认值，在本机文件覆盖对应键。
+打开 [Config](http://127.0.0.1:18787/)。首次启动按产品和全部 Feature Brick 的声明生成 `config.toml`，包括尚未被引用的 Brick。不填 toolkit、OMP 和 Pi 目录也可进入主界面。使用终端对话前，按[填写说明](./setup.md)设置对应 Harness 的目录，保存后重启。不用的功能保留 `/*unset*/`。再次启动只补缺，不覆盖已填值。要修改 [pi-argonauts.toml](./pi-argonauts.toml) 中的共享默认值，在本机文件覆盖对应键。
 
 | 你想做什么 | 需要准备什么 |
 | --- | --- |
@@ -162,13 +163,17 @@ npm --prefix extensions run build
 
 ### 使用 Suite
 
-作者可在 `setup.toml` 中[按依赖声明入口和关联配置](./docs/usage.md#随包配置声明)，在 `setup.md` 中说明安装方法。重启后补齐新声明的配置键。[随包 Task](./meta-data/docs/usage.md#随包-task) 和根 Task 一起显示，编辑写回原文件。删除 Suite 前请核对预览。确认后包内 Task 一并删除，包外引用和本机配置保留。
+在本机打开 **Config → 检查依赖**，核对第三方命令和参数后确认。产品统一检查 Pi 和 OMP，Brick 的兼容范围不会增加宿主检查项。Suite 展示引用的 Brick 的检查状态，进入 Brick 详情可查看配置说明、检查资源入口。入口检查不运行命令。Suite 自有资源可以引用已有配置和依赖入口，不参加 Brick 检查。Suite 没有单独的检查结论。
+
+Feature Brick 作者按需在 `meta-data/bricks/<id>/setup.toml` 中[声明依赖和关联配置](./docs/usage.md#随包配置声明)，在同目录的 `setup.md` 中说明安装方法。修改声明或 `config.toml` 后须重启。**重新加载定义** 只更新资源定义。
+
+[随包 Task](./meta-data/docs/usage.md#随包-task) 和根 Task 一起显示，编辑写回原文件。删除 Suite 前请核对预览。确认后包内 Task 一并删除，包外引用和本机配置保留。
 
 要用 Rust，在 Pi-Babel 根目录执行 `bun run rust:build`，再给 OMP Task 选择 [Rust](./meta-data/suites/rust-omp/)。不需要 pstack 或 Claude Code。在 Agent 中用 `/rust-mode` 切换自动路由，用 `/sync-crate-skills` 按需生成项目技能。外部工具和 workspace 技能发现规则见 [Rust Suite 配置](./meta-data/docs/usage.md#rust-omp)。
 
-要用 pstack，在 Pi-Babel 根目录执行 `bun run pstack:build`。在 `config.toml` 中填好 [codebase-memory-mcp](./meta-data/bricks/codebase-memory-mcp/mcp.json)、[语言服务器](./meta-data/suites/pstack-grilling-suite-omp/setup.md)和 [CodeLLDB](./meta-data/bricks/codelldb/dap.json) 的路径。将 `features.suite.dap.codelldb` 指向 VSIX 解压目录。
+要用 pstack，在 Pi-Babel 根目录执行 `bun run pstack:build`。在 `config.toml` 中填好 [codebase-memory-mcp](./meta-data/bricks/codebase-memory-mcp/mcp.json)、[语言服务器](./meta-data/docs/usage.md#omp-语言服务与调试器)和 [CodeLLDB](./meta-data/bricks/codelldb/dap.json) 的路径。将 `features.brick.dap.codelldb` 指向 VSIX 解压目录。
 
-pstack Suite 还需要 [Matt Pocock 的技能集](https://github.com/mattpocock/skills)和 [Oh My Wayfinder](https://github.com/hugosol/oh-my-wayfinder)。在 `config.toml` 中，将 `features.suite.skills.matt_pocock` 和 `features.suite.skills.wayfinder` 分别指向这两个仓库的根目录。
+pstack Suite 还需要 [Matt Pocock 的技能集](https://github.com/mattpocock/skills)和 [Oh My Wayfinder](https://github.com/hugosol/oh-my-wayfinder)。在 `config.toml` 中，将 `features.brick.skills.matt_pocock` 和 `features.brick.skills.wayfinder` 分别指向这两个仓库的根目录。
 
 修改 TOML 后重启后端。给一个 OMP Task 选择名为 **pstack** 的 Suite，发起新 Agent。需要给 pstack 的角色分配模型时，在 OMP 中使用 `/skill:setup-pstack`。
 

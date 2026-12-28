@@ -66,6 +66,7 @@ test('standalone Windows install and in-place upgrade', async t => {
     const read = name => readFileSync(join(dir, name), 'utf8');
     const installation = entries('');
     assert.deepEqual(entries('-update'), installation.filter(name => !name.startsWith('meta-data/')));
+    assert.deepEqual(installation.filter(name => /^meta-data\/suites\/[^/]+\/setup\.(md|toml)$/.test(name)), []);
     execFileSync(tar, ['-xf', archive('')], { cwd: dir });
     assert.deepEqual(readdirSync(dir).sort(), [
         'GETTING-STARTED.md', 'agent-host', 'lib', 'meta-data', 'pi-argonauts.exe', 'pi-argonauts.toml',
@@ -125,9 +126,9 @@ test('standalone Windows install and in-place upgrade', async t => {
     }
     const brick = JSON.parse(read('meta-data/bricks/ok-use/brick.json'));
     assert.deepEqual(brick.harnesses, ['pi', 'omp']);
-    assert.deepEqual(brick.skills, ['${features.suite.repositories.ok_use}/.build/skills/ok-use']);
+    assert.deepEqual(brick.skills, ['${features.brick.repositories.ok_use}/.build/skills/ok-use']);
     assert.deepEqual(JSON.parse(read('meta-data/bricks/ok-use/mcp.json')).mcpServers, {
-        'ok-use': { command: '${environment.features.ok-use.python}', args: ['-m', 'ok_use'] },
+        'ok-use': { command: '${environment.features.brick.ok-use.python}', args: ['-m', 'ok_use'] },
     });
 
     const defaults = join(temp, 'defaults.tar');
@@ -161,6 +162,14 @@ test('standalone Windows install and in-place upgrade', async t => {
         const list = await request('/api/suites');
         assert.deepEqual(list.errors, []);
         assert.equal(list.suites.filter(s => s.suiteType !== 'feature').length, 4);
+        const { files: setup } = await request('/api/bricks/ok-use/setup');
+        for (const file of ['setup.toml', 'setup.md']) {
+            assert.equal(setup[file], read('meta-data/bricks/ok-use/' + file));
+        }
+        const { bricks } = await request('/api/config/environment');
+        assert.deepEqual(bricks.filter(brick => brick.dependencies.includes('features.brick.ok-use.python')).map(brick => brick.id), ['ok-use']);
+        assert.deepEqual(bricks.find(brick => brick.id === 'ok-use')?.dependencies, ['features.brick.ok-use.python']);
+        assert.ok(bricks.find(brick => brick.id === 'pi-autoresearch')?.dependencies.includes('core.git'));
         for (const host of ['pi', 'omp']) {
             const detail = await request('/api/suites/' + host + '-system');
             for (const entry of detail.composition.extensions) assert.ok(installation.includes(entry.path), entry.path);
@@ -179,7 +188,8 @@ test('standalone Windows install and in-place upgrade', async t => {
     const upgrade = join(temp, 'upgrade');
     for (const folder of ['.data', 'meta-data/bricks/private', 'meta-data/suites/private', 'agent-host', 'lib/extensions']) mkdirSync(join(upgrade, folder), { recursive: true });
     const user = ['config.toml', 'meta-data/tasks.json', 'meta-data/task-options.toml', 'agent-host/custom.mts', '.data/docks.json',
-        'meta-data/bricks/private/brick.json', 'meta-data/suites/private/suite.json', '.data/pi-argonauts.db'];
+        'meta-data/bricks/private/brick.json', 'meta-data/bricks/private/setup.toml', 'meta-data/bricks/private/setup.md',
+        'meta-data/suites/private/suite.json', '.data/pi-argonauts.db'];
     for (const file of user) writeFileSync(join(upgrade, file), 'user edit');
     writeFileSync(join(upgrade, 'pi-argonauts.toml'), 'old product');
     writeFileSync(join(upgrade, 'lib/extensions/pi-connect-argo.mjs'), 'old product');

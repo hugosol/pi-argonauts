@@ -12,6 +12,6 @@
     "omp"
   ],
   "skills": [
-    "${features.suite.repositories.modern_web_guidance}/dist/skills-cli/skills/modern-web-guidance"
+    "${features.brick.repositories.modern_web_guidance}/dist/skills-cli/skills/modern-web-guidance"
   ]
 }

@@ -12,6 +12,6 @@
     "omp"
   ],
   "skills": [
-    "${features.suite.repositories.impeccable}/.omp/skills/impeccable"
+    "${features.brick.repositories.impeccable}/.omp/skills/impeccable"
   ]
 }

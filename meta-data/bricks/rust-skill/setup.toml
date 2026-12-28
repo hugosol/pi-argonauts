@@ -1,0 +1,3 @@
+[features.brick.actionbook-mcp.executable]
+type = "command"
+command = "actionbook-mcp"

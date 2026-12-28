@@ -67,7 +67,8 @@ features.alias = '${features.secret}'
 features.chain = ['${features.alias}']
 features.choice = 'first'
 "#);
-    fixture.write("meta-data/suites/demo/setup.toml", "[features.demo.config]\nfeatures.choice = 'second'");
+    fixture.write("meta-data/bricks/demo/brick.json", r#"{"name":"Demo","harnesses":["pi"]}"#);
+    fixture.write("meta-data/bricks/demo/setup.toml", "[features.demo.config]\nfeatures.choice = 'second'");
     let local = fixture.write("machine/settings.toml", r#"[features]
 "a.b" = 0
 flag = false
@@ -504,7 +505,7 @@ apiToken = 'hide-overridden-secret'
 checkout = '../source'
 [core.agent]
 toolkit = '${core.roots.checkout}/tools'
-[features.suite.mcp]
+[features.brick.mcp]
 codebase_memory_mcp = '${core.agent.toolkit}/mcp'
 [tasks]
 metadata_file = 'catalog.toml'
@@ -584,8 +585,8 @@ label = 'https://user:hide-catalog-secret@example.test/'
     assert!(find(&source_files[0], "tasks.metadata_file").is_none());
     assert_eq!(value(&source_files[1], "core.roots.checkout"), "../source");
     assert_eq!(value(&source_files[1], "core.agent.toolkit"), "${core.roots.checkout}/tools");
-    assert_eq!(value(&source_files[1], "features.suite.mcp.codebase_memory_mcp"), "${core.agent.toolkit}/mcp");
-    assert_eq!(Path::new(value(&files[1], "features.suite.mcp.codebase_memory_mcp").as_str().unwrap()), fixture.0.join("source/tools/mcp"));
+    assert_eq!(value(&source_files[1], "features.brick.mcp.codebase_memory_mcp"), "${core.agent.toolkit}/mcp");
+    assert_eq!(Path::new(value(&files[1], "features.brick.mcp.codebase_memory_mcp").as_str().unwrap()), fixture.0.join("source/tools/mcp"));
     assert_eq!(value(&source_files[1], "core.values.label"), "local label");
     assert_eq!(value(&source_files[1], "tasks.metadata_file"), "catalog.toml");
     assert!(find(&source_files[1], "docks.create_parent_directory").is_none());

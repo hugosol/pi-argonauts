@@ -1,0 +1,6 @@
+[features.brick.jdtls.executable]
+type = "file"
+entry = "${features.brick.lsp.jdtls}"
+
+[features.brick.jdtls.config]
+features.brick.lsp.jdtls = "/*unset*/"

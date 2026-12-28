@@ -43,9 +43,11 @@ Brick 的设计约定是每个 `bricks/<id>/` 目录用 `brick.json` 描述组�
 - **OMP**：保留解析后的整份 JSON，写 `<装配目录>/mcp/.mcp.json`，传 `--extension <装配目录>/mcp`；`--plugin-dir` 是 LSP/DAP 分支。`--no-extensions` 下显式目录仍有效。`omp-plugins` 只提取 `mcpServers`，不是项目根的 `mcp-json` 加载器。见 `A/suites/mcp_paths.rs:8,29-36`、`A/suites/assembly.rs:79-84,94-99,122-126`、`O/main.ts:1879-1891`、`O/discovery/omp-plugins.ts:237-289,393-399`、`O/discovery/mcp-json.ts:177-199`。
 - **OMP 合并**：原生项目及用户配置（优先级 100）在扩展目录（90）之前，按名称或等价连接去重，先到者优先。用户层 `disabledServers`、`enabledServers` 另读，勿写进 Suite 指望生效。见 `O/discovery/builtin.ts:48,245-280`、`O/discovery/omp-plugins.ts:47-51,280-283`、`O/capability/index.ts:159-164,267-326`、`O/capability/mcp.ts:79-116`、`O/mcp/config.ts:59-77,150-171,198-217`。
 
-## 现有 Suite 与判重边界
+## 调研时的 Suite 与判重边界
 
-`pi-argonauts/meta-data/suites/*/mcp.json` 的 14 份文件共 16 条声明，只有 5 种服务，均以 `${environment.features.…}` 引用程序入口，仅部分附带 `args`。`codebase-memory-mcp` 出现 9 次，`ok-use` 3 次，`browse` 2 次，`actionbook` 与 `scrapling` 各 1 次。`auto-research/mcp.json` 把 `browse` 与 `ok-use` 配对，`rust-omp/mcp.json` 把 `codebase-memory-mcp` 与 `actionbook` 配对。同一服务出现在不同 Suite 中不是冲突。引用非核心入口仍要求使用它的 Suite 自己声明依赖，见 `A/environment/catalog.rs:278-286`。
+以下统计、声明归属和路径基准记录调研当日的实现。编写新配置时，以[Brick 定义](../../meta-data/docs/usage.md#brick-定义)和[路径与启动](../../meta-data/docs/usage.md#路径与启动)为准。
+
+`pi-argonauts/meta-data/suites/*/mcp.json` 的 14 份文件共 16 条声明，只有 5 种服务，均以 `${environment.features.…}` 引用程序入口，仅部分附带 `args`。`codebase-memory-mcp` 出现 9 次，`ok-use` 3 次，`browse` 2 次，`actionbook` 与 `scrapling` 各 1 次。`auto-research/mcp.json` 把 `browse` 与 `ok-use` 配对，`rust-omp/mcp.json` 把 `codebase-memory-mcp` 与 `actionbook` 配对。同一服务出现在不同 Suite 中不是冲突。调研当时，使用非核心入口的 Suite 需要自行声明依赖，见 `A/environment/catalog.rs:278-286`。这一要求已由 [ADR 0044](../adr/0044-brick-dependency-ownership.md) 取代。
 
 - **Pi**：`M/naming.ts:29-35` 将名称中的 `-` 换成 `_` 得到工具命名空间，保留大小写；`ok-use` 和 `ok_use` 的 JSON 键不同，却不能同时注册。见 `P/core/extensions/loader.ts:517-534`。
 - **OMP**：按原名或等价连接判重。`O/capability/mcp.ts:79-116` 先比较认证、请求 ID 格式及传输方式；本地连接再比较 `command`、`args`、`env`、按字面量处理的环境键集合和 `cwd`，远程连接比较 URL 与请求头。仅凭相同命令不能认定是同一服务。`O/capability/index.ts:267-326` 保留优先项，不合并字段。

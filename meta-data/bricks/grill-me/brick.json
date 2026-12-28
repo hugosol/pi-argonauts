@@ -12,11 +12,11 @@
     "omp"
   ],
   "skills": [
-    "${features.suite.skills.matt_pocock_skills}/engineering/grill-with-docs",
-    "${features.suite.skills.matt_pocock_skills}/engineering/improve-codebase-architecture",
-    "${features.suite.skills.matt_pocock_skills}/productivity/grilling",
-    "${features.suite.skills.matt_pocock_skills}/engineering/domain-modeling",
-    "${features.suite.skills.matt_pocock_skills}/engineering/codebase-design",
-    "${features.suite.skills.matt_pocock_skills}/productivity/grill-me"
+    "${features.brick.skills.matt_pocock_skills}/engineering/grill-with-docs",
+    "${features.brick.skills.matt_pocock_skills}/engineering/improve-codebase-architecture",
+    "${features.brick.skills.matt_pocock_skills}/productivity/grilling",
+    "${features.brick.skills.matt_pocock_skills}/engineering/domain-modeling",
+    "${features.brick.skills.matt_pocock_skills}/engineering/codebase-design",
+    "${features.brick.skills.matt_pocock_skills}/productivity/grill-me"
   ]
 }

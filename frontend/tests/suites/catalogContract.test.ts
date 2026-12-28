@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { checkSuite, readBricks, readDefinitionIssues, readSuite, readSuiteRemoval, readSuiteSetup, suiteRequest, type Suite } from '../../src/controllers/suiteController'
+import { checkBrick, readBricks, readDefinitionIssues, readSuite, readSuiteRemoval, readBrickSetup, suiteRequest, type Suite } from '../../src/controllers/suiteController'
 
 const omp = {
   suiteType: 'feature', id: 'tools-pi', name: '源入口工具', harness: 'omp',
@@ -68,13 +68,28 @@ describe('Suite package HTTP responses', () => {
     await expect(readBricks()).rejects.toThrow()
   })
 
+  it('reads Builtin setup and checks the selected Brick without submitting probe options', async () => {
+    const requests: [string, string, unknown][] = []
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+      requests.push([init.method ?? 'GET', path, init.body])
+      return Response.json(init.method === 'POST' ? { warnings: ['missing resource'] } : { files: {} })
+    })
+    expect(await readBrickSetup('pi-connect-argo')).toEqual({})
+    expect(await checkBrick('tools')).toEqual({ warnings: ['missing resource'] })
+    expect(requests).toEqual([
+      ['GET', '/api/bricks/pi-connect-argo/setup', undefined], ['POST', '/api/bricks/tools/check', undefined],
+    ])
+  })
+
   it('distinguishes an absent declaration from an empty one and rejects non-document data', async () => {
     respond({ files: { 'setup.md': '' } })
-    expect(await readSuiteSetup('docs')).toEqual({ 'setup.md': '' })
+    expect(await readBrickSetup('docs')).toEqual({ 'setup.md': '' })
+    respond({ files: [] })
+    await expect(readBrickSetup('docs')).rejects.toThrow()
     respond({ files: { 'setup.toml': null } })
-    await expect(readSuiteSetup('docs')).rejects.toThrow()
+    await expect(readBrickSetup('docs')).rejects.toThrow()
     respond({ files: { 'tasks.json': '{}' } })
-    await expect(readSuiteSetup('docs')).rejects.toThrow()
+    await expect(readBrickSetup('docs')).rejects.toThrow()
   })
 
   const origin = { id: 'same', name: 'Task', path: 'tools/tasks.json', index: 0 }
@@ -116,6 +131,6 @@ describe('Suite package HTTP responses', () => {
 
   it.each([{}, { warnings: 'not a list' }, { warnings: [null] }])('does not present a malformed check as successful: %j', async response => {
     respond(response)
-    await expect(checkSuite('broken')).rejects.toThrow()
+    await expect(checkBrick('broken')).rejects.toThrow()
   })
 })

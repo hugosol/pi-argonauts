@@ -1,0 +1,6 @@
+[features.brick.pyright-langserver.executable]
+type = "file"
+entry = "${features.brick.lsp.pyright}"
+
+[features.brick.pyright-langserver.config]
+features.brick.lsp.pyright = "/*unset*/"

@@ -311,23 +311,76 @@ invalid = '/*unset*/'
 }
 
 #[tokio::test]
+async fn common_uses_its_brick_command_but_a_feature_brick_cannot_borrow_it() {
+    let root = TempDir::new("shared command ownership");
+    let herdr = HerdrFixture::new("shared command launch");
+    let config = config(&root, &herdr);
+    for id in ["provider", "borrower"] {
+        let brick = root.path().join("bricks").join(id);
+        fs::create_dir_all(&brick).unwrap();
+        fs::write(brick.join("brick.json"), json!({"name":id,"harnesses":["omp"]}).to_string()).unwrap();
+        fs::write(brick.join("lsp.json"), r#"{"servers":{"lang":{"command":"${environment.features.runner}"}}}"#).unwrap();
+    }
+    fs::write(root.path().join("bricks/provider/setup.toml"), r#"[features.runner.executable]
+type = 'command'
+command = 'default-runner'
+"#).unwrap();
+    let config = common::load_local_config(config, root.path(), r#"[environment.features.runner.executable]
+type = 'command'
+command = 'node'
+"#);
+    write_suite(&config.suites.directory, "work", json!({"name":"Work","harness":"omp"}));
+    let package = write_suite(&config.suites.directory, "selected", json!({
+        "name":"Selected","harness":"omp","bricks":["borrower"]
+    }));
+    let replacement = package.join("lsp.json");
+    fs::write(&replacement, r#"{"servers":{"lang":{"command":"suite-runner"}}}"#).unwrap();
+    let server = start(&config, &root).await;
+    common::save_common(server.addr(), "omp", json!({"bricks":["provider"]})).await;
+    let work = save_task(&server, "work", "Common tools").await;
+    let selected = save_task(&server, "selected", "Overridden tools").await;
+    for (task, expected) in [(&work, "node"), (&selected, "suite-runner")] {
+        let call = launch(&server, &herdr, launch_body(&server, task).await).await;
+        let path = native_argument(&call, "--plugin-dir").join("lsp.json");
+        let lsp: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(lsp["servers"]["lang"]["command"], expected);
+    }
+    let check = common::request_json_over_tcp(server.addr(), "POST", "/api/bricks/borrower/check", None).await;
+    assert_eq!(check.status, 200, "{}", check.body);
+    let result: Value = serde_json::from_str(&check.body).unwrap();
+    assert!(result["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("features.runner")), "{result}");
+
+    let body = launch_body(&server, &selected).await;
+    fs::remove_file(replacement).unwrap();
+    definitions::reload(&server).await;
+    let response = post(&server, "/api/agents", body).await;
+    assert_eq!(response.status, 400, "{}", response.body);
+    assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "task-suite-invalid");
+    assert!(response.body.contains("borrower") && response.body.contains("features.runner"), "{}", response.body);
+    assert_eq!(herdr.calls().iter().filter(|call| call["kind"] == "agent_start").count(), 2);
+}
+
+#[tokio::test]
 async fn dap_and_lsp_reload_without_mutating_earlier_native_plugins() {
     let root = TempDir::new("native DAP publication");
     let herdr = HerdrFixture::new("native DAP Herdr");
     let config = config(&root, &herdr);
     let package = write_suite(&config.suites.directory, "debug", json!({"name":"Debug", "harness":"omp"}));
-    fs::write(package.join("setup.toml"), r#"[features.codelldb.executable]
+    let brick = root.path().join("bricks/standalone-adapter");
+    fs::create_dir_all(&brick).unwrap();
+    fs::write(brick.join("brick.json"), r#"{"name":"Standalone adapter","harnesses":["omp"]}"#).unwrap();
+    fs::write(brick.join("setup.toml"), r#"[features.brick.codelldb.executable]
 type = 'file'
 entry = '${core.roots.adapters}/codelldb.exe'
 "#).unwrap();
     let config = common::load_local_config(config, root.path(), r#"
         core.roots.adapters = 'owned programs'
-        [environment.features.codelldb.executable]
+        [environment.features.brick.codelldb.executable]
         type = 'file'
         entry = '${core.roots.adapters}/selected/custom-debugger.exe'
     "#);
     let dap = json!({"adapters":{
-        "selected":{"command":"${environment.features.codelldb}"},
+        "selected":{"command":"${environment.features.brick.codelldb}"},
         "rooted":{"command":"${core.roots.adapters}/codelldb.exe", "languages":["rust"],
             "connectMode":"tcp", "args":["--port", "${port}", "./literal"],
             "rootMarkers":["Cargo.toml"], "launchDefaults":{"program":"./target/debug/example.exe"}},

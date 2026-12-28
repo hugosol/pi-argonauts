@@ -45,19 +45,19 @@ omp_package = 'D:/node_modules/@oh-my-pi/pi-coding-agent'
 pi_state_extension = 'D:/readonly-integrations/herdr-agent-state.ts'
 omp_state_extension = 'D:/readonly-integrations/herdr-omp-agent-state.ts'
 
-[features.suite.skills]
+[features.brick.skills]
 matt_pocock = 'D:/sources/matt-pocock'
-matt_pocock_skills = '${features.suite.skills.matt_pocock}/skills'
+matt_pocock_skills = '${features.brick.skills.matt_pocock}/skills'
 wayfinder = 'D:/sources/oh-my-wayfinder'
-wayfinder_skills = '${features.suite.skills.wayfinder}/skills'
+wayfinder_skills = '${features.brick.skills.wayfinder}/skills'
 zephinel = 'D:/sources/Zephinel/skills'
 expert_translate = 'D:/sources/expert-translate'
 pdf_book_translate = 'D:/sources/pdf-book-translate'
 
-[features.suite.extensions]
+[features.brick.extensions]
 pi_extensions = 'D:/sources/pi-extension'
 
-[features.suite.dap]
+[features.brick.dap]
 codelldb = 'D:/tools/codelldb'
 ```
 

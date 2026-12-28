@@ -49,7 +49,7 @@ impl Loaded {
 }
 
 pub(in crate::suites) struct Catalog {
-    bricks: Bricks,
+    pub(in crate::suites) bricks: Arc<Bricks>,
     pub(super) suites: BTreeMap<String, Result<Loaded, SuiteError>>,
     collisions: Vec<BrokenSuite>,
     brick_conflicts: Vec<String>,
@@ -64,7 +64,7 @@ impl Catalog {
                 brick_conflicts.push(entry.id.to_owned());
             }
         }
-        let mut catalog = Self { bricks, suites: BTreeMap::new(), collisions: Vec::new(), brick_conflicts };
+        let mut catalog = Self { bricks: Arc::new(bricks), suites: BTreeMap::new(), collisions: Vec::new(), brick_conflicts };
         for host in &fixed::HOSTS {
             let system = Loaded::fixed(host, true, &catalog.bricks);
             catalog.suites.insert(host.system.to_owned(), Ok(system));
@@ -257,7 +257,7 @@ impl Suites {
         }).map_err(SuiteError::storage)?
     }
 
-    pub(super) fn with_catalog<T>(&self, read: impl FnOnce(&Catalog) -> Result<T, SuiteError>) -> Result<T, SuiteError> {
+    pub(in crate::suites) fn with_catalog<T>(&self, read: impl FnOnce(&Catalog) -> Result<T, SuiteError>) -> Result<T, SuiteError> {
         let catalog = self.catalog.read().unwrap();
         read(catalog.as_ref().map_err(Clone::clone)?)
     }
@@ -287,7 +287,7 @@ impl Suites {
             let mut users = catalog.users();
             let errors = catalog.brick_errors(&users);
             let mut bricks = Vec::new();
-            for (id, item) in &catalog.bricks {
+            for (id, item) in catalog.bricks.iter() {
                 let Ok(definition) = item else { continue };
                 let suites = users.remove(id.as_str()).unwrap_or_default();
                 let builtin = fixed::BUILTINS.iter().find(|b| b.id == id);

@@ -167,13 +167,13 @@ async function request(method: string, path: string, changes?: SuiteChanges | { 
     method,
     ...(changes && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changes) }),
   })
-  const result: unknown = await response.json()
+  const result: unknown = await response.json().catch(() => null)
   if (!response.ok) {
-    if (!isObject(result) || typeof result.message !== 'string') throw new Error('Suite 请求失败。')
+    if (!isObject(result) || typeof result.message !== 'string') throw new Error('定义请求失败。')
     if (typeof result.code !== 'string') throw new Error(result.message)
     throw new SuiteRequestError(result.code, result.message)
   }
-  if (!isObject(result)) throw new Error('Suite 响应无效，无法确认操作结果。')
+  if (!isObject(result)) throw new Error('定义响应无效，无法确认操作结果。')
   return result
 }
 
@@ -231,19 +231,19 @@ export async function readSuite(id: string): Promise<SuitePackage> {
   return { id, suiteType, files, composition, effectiveComposition, brickError }
 }
 
-export type SuiteSetup = Partial<Record<'setup.toml' | 'setup.md', string>>
+export type BrickSetup = Partial<Record<'setup.toml' | 'setup.md', string>>
 
-export async function readSuiteSetup(id: string): Promise<SuiteSetup> {
-  const { files } = await request('GET', `/api/suites/${encodeURIComponent(id)}/setup`)
+export async function readBrickSetup(id: string): Promise<BrickSetup> {
+  const { files } = await request('GET', `/api/bricks/${encodeURIComponent(id)}/setup`)
   if (!isObject(files) || Object.entries(files).some(([name, text]) =>
     (name !== 'setup.toml' && name !== 'setup.md') || typeof text !== 'string')) {
-    throw new Error('Suite 配置说明响应无效。')
+    throw new Error('Brick 配置说明响应无效。')
   }
   return files
 }
 
-export async function checkSuite(id: string): Promise<{ warnings: string[] }> {
-  const { warnings } = await request('POST', `/api/suites/${encodeURIComponent(id)}/check`)
-  if (!isStringArray(warnings)) throw new Error('Suite 检查响应无效。')
+export async function checkBrick(id: string): Promise<{ warnings: string[] }> {
+  const { warnings } = await request('POST', `/api/bricks/${encodeURIComponent(id)}/check`)
+  if (!isStringArray(warnings)) throw new Error('Brick 资源入口检查响应无效。')
   return { warnings }
 }

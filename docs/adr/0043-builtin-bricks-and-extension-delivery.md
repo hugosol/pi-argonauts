@@ -40,4 +40,4 @@ Pi 与 OMP 入口不同的能力仍拆为两个单宿主 Brick。`codebase-tools
 - **Herdr 扩展由仓库维护上游副本。** 记录上游提交，保留适用的署名、许可和通知，随包提供 Apache 2.0 许可，修改上游文件时注明变更。受管 TUI 会话显式加载随包文件，不要求用户另行安装状态扩展。Herdr TUI 本身以及所用的 Pi 或 OMP 仍需安装。
 - **产品更新替换产品文件。** 不兼读旧扩展声明，不搜索历史入口，不回退到用户安装的旧扩展。产品扩展不再依赖用户配置的 `core.agent.toolkit`。这不排除外部 Feature Brick 使用该目录。升级保留用户定义、Common 和本机设置。
 
-这部分取代 [ADR 0041](0041-brick-as-reusable-suite-capability.md) 中所有 Brick 都从外部目录加载的约定，保留 [ADR 0027](0027-distributed-configuration.md) 的用户文件保护。代价是产品维护者负责验证随包入口与目标宿主的兼容性。将依赖声明和安装迁入 Brick 不属于本决定，仍按 [ADR 0030](0030-unified-dependency-declarations.md) 管理。
+这部分取代 [ADR 0041](0041-brick-as-reusable-suite-capability.md) 中所有 Brick 都从外部目录加载的约定，保留 [ADR 0027](0027-distributed-configuration.md) 的用户文件保护。代价是产品维护者负责验证随包入口与目标宿主的兼容性。依赖声明与安装不属于本决定。后续 [ADR 0044](0044-brick-dependency-ownership.md) 将功能依赖声明和配置说明移到 Brick，保留 [ADR 0030](0030-unified-dependency-declarations.md) 的合并规则。

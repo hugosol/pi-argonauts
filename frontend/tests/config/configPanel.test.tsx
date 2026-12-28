@@ -7,7 +7,7 @@ import { loadConfigMode } from '../../src/controllers/configController'
 function mockConfig(response: Promise<Response>) {
   vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
     if (url === '/api/config/environment' && (init?.method ?? 'GET') === 'GET') return Promise.resolve(Response.json({
-      running: false, checkedAt: null, confirmation: null, dependencies: [], suites: [], errors: [],
+      running: false, checkedAt: null, confirmation: null, dependencies: [], bricks: [], errors: [],
     }))
     if (url === '/api/config/source' && (init?.method ?? 'GET') === 'GET') return response
     throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${url}`)
@@ -152,17 +152,17 @@ it('places root values before groups without reordering mixed array members', as
 
 it('shows startup blockers, differences by key and successful writes above the read-only files', async () => {
   const diagnostics = [
-    { kind: 'source', key: 'features.docs.root', message: '', sources: [['docs/setup.toml', '']],
+    { kind: 'source', key: 'features.docs.root', message: '', sources: [['bricks/docs/setup.toml', '']],
       comparison: { ...comparison, state: 'unset', effective: null, local: '"/*unset*/"', overridden: false } },
     { ...source, comparison },
     { ...source, key: 'features.translate.languages', comparison: { ...comparison, conflict: true, overridden: false } },
     { kind: 'added', key: 'features.docs.root', message: '已创建占位符', sources: [] },
-    { kind: 'filled', key: 'features.docs.output', message: '已填入初始值', sources: [['docs/setup.toml', 'out']] },
+    { kind: 'filled', key: 'features.docs.output', message: '已填入初始值', sources: [['bricks/docs/setup.toml', 'out']] },
     { kind: 'override', key: 'features.shell.command', message: '保留本机值', sources: [['local.toml', 'custom'], ['setup.toml', 'default']] },
     { kind: 'dependency', key: 'features.docs.input', message: '依赖 features.docs.root', sources: [] },
     { kind: 'unset', key: 'features.docs.root', message: '需要填写', sources: [] },
-    { kind: 'conflict', key: 'features.translate.languages', message: '数组顺序不同', sources: [['one/setup.toml', '["en", "zh"]'], ['two/setup.toml', '["zh", "en"]']] },
-    { kind: 'error', key: '', message: '声明格式错误', sources: [['broken/setup.toml', '']] },
+    { kind: 'conflict', key: 'features.translate.languages', message: '数组顺序不同', sources: [['bricks/one/setup.toml', '["en", "zh"]'], ['bricks/two/setup.toml', '["zh", "en"]']] },
+    { kind: 'error', key: '', message: '声明格式错误', sources: [['bricks/broken/setup.toml', '']] },
     { kind: 'required', key: 'environment.core.node', message: '缺少 Node.js 入口', sources: [] },
   ]
   mockConfig(Promise.resolve(Response.json({ diagnostics, files: [
@@ -177,12 +177,12 @@ it('shows startup blockers, differences by key and successful writes above the r
   const blockers = screen.getByRole('group', { name: '阻止正常启动' })
   expect(within(blockers).getByText('environment.core.node')).toBeVisible()
   expect(blockers.compareDocumentPosition(screen.getByRole('region', { name: '环境依赖' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  expect(group('配置错误').getByText('broken/setup.toml')).toBeVisible()
+  expect(group('配置错误').getByText('bricks/broken/setup.toml')).toBeVisible()
   expect(group('配置错误').getByText('声明格式错误')).toBeVisible()
   const conflict = group('配置声明冲突')
   expect(conflict.getByText('features.translate.languages')).toBeVisible()
-  expect(conflict.getByText('one/setup.toml').nextElementSibling).toHaveTextContent('["en", "zh"]')
-  expect(conflict.getByText('two/setup.toml').nextElementSibling).toHaveTextContent('["zh", "en"]')
+  expect(conflict.getByText('bricks/one/setup.toml').nextElementSibling).toHaveTextContent('["en", "zh"]')
+  expect(conflict.getByText('bricks/two/setup.toml').nextElementSibling).toHaveTextContent('["zh", "en"]')
   expect(group('待填项').getByText('features.docs.root')).toBeVisible()
   expect(group('待填项').queryByText('features.translate.languages')).not.toBeInTheDocument()
   expect(group('引用依赖').getByText('依赖 features.docs.root')).toBeVisible()
@@ -194,7 +194,7 @@ it('shows startup blockers, differences by key and successful writes above the r
   }
   const sources = group('声明来源')
   await user.click(sources.getByText('root'))
-  expect(within(sources.getByRole('group', { name: 'features.docs.root' })).getByText('docs/setup.toml')).toBeVisible()
+  expect(within(sources.getByRole('group', { name: 'features.docs.root' })).getByText('bricks/docs/setup.toml')).toBeVisible()
   const pending = () => group('待填项').getByText('features.docs.root')
   await user.click(group('待填项').getByText('待填项'))
   expect(pending()).not.toBeVisible()
@@ -219,7 +219,7 @@ it('shows startup blockers, differences by key and successful writes above the r
 
 const source = {
   kind: 'source', key: 'features.docs.output', message: '配置声明来源。',
-  sources: [['docs/setup.toml', '"out"'], ['notes/setup.toml', '"out"']],
+  sources: [['bricks/docs/setup.toml', '"out"'], ['bricks/notes/setup.toml', '"out"']],
 }
 const comparison = {
   localFile: 'C:\\bot\\station.toml', local: '"${features.docs.root}/output"',
@@ -232,7 +232,7 @@ async function openSources(diagnostics: unknown[], configOnly = false) {
   render(<ConfigPanel configOnly={configOnly} />)
   const group = within(await screen.findByRole('group', { name: '声明来源' }))
   expect(group.getByText('output')).toBeVisible()
-  expect(group.getByText('docs/setup.toml')).not.toBeVisible()
+  expect(group.getByText('bricks/docs/setup.toml')).not.toBeVisible()
   await user.click(group.getByText('output'))
   return group
 }
@@ -272,7 +272,7 @@ it('compares all declarations with one local expression and one resolved startup
   expect(row.getByText('本机覆盖')).toBeVisible()
   expect(row.queryByText('声明冲突')).not.toBeInTheDocument()
   expect(row.getAllByRole('term').map(term => term.textContent)).toEqual([
-    'docs/setup.toml', 'notes/setup.toml', '本机值 · station.toml',
+    'bricks/docs/setup.toml', 'bricks/notes/setup.toml', '本机值 · station.toml',
   ])
   expect(row.getByText('本机值 · station.toml')).toHaveAttribute('title', 'C:\\bot\\station.toml')
   expect(row.getAllByRole('definition').map(value => value.textContent)).toEqual([
@@ -296,7 +296,7 @@ it('expands closed ancestors without merging literal dots or dropping a conflict
   for (const { key, comparison } of diagnostics) {
     const row = within(group.getByRole('group', { name: key }))
     expect(row.getByText(comparison.effective)).toBeVisible()
-    expect(row.getByText('docs/setup.toml')).toBeVisible()
+    expect(row.getByText('bricks/docs/setup.toml')).toBeVisible()
   }
   await user.click(group.getByRole('button', { name: '收起全部' }))
   expect(group.getByText('output')).toBeVisible()
@@ -305,7 +305,7 @@ it('expands closed ancestors without merging literal dots or dropping a conflict
 
 it('keeps a valid local value in effect despite conflicting declarations', async () => {
   const group = await openSources([{
-    ...source, sources: [['docs/setup.toml', '"out"'], ['notes/setup.toml', '"notes"']],
+    ...source, sources: [['bricks/docs/setup.toml', '"out"'], ['bricks/notes/setup.toml', '"notes"']],
     comparison: { ...comparison, localFile: '/bot/config.toml', overridden: false, conflict: true },
   }])
   expect(group.getByText('声明冲突')).toBeVisible()

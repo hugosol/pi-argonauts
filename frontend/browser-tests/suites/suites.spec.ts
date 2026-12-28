@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { startServer, writeSuite, type E2EServer } from '../support/support'
+import { startServer, writeBrick, writeSuite, type E2EServer } from '../support/support'
 import { clickMainTab, reloadSuiteDefinitions, expectNoHorizontalOverflow } from '../support/ui'
 
 function button(page: Page, name: string) {
@@ -361,9 +361,11 @@ for (const harness of ['pi', 'omp']) {
       return text
     }
 
+    const brick = writeBrick(server, id, { name: '项目技能', harnesses: [harness], skills: edited })
+    await reloadSuiteDefinitions(server.baseURL)
     async function check() {
-      const response = page.waitForResponse(`${endpoint}/${id}/check`)
-      await page.getByRole('button', { name: '检查配置', exact: true }).click()
+      const response = page.waitForResponse(`${server!.baseURL}/api/bricks/${id}/check`)
+      await button(page, '检查资源入口').click()
       const result = await response
       expect(result.ok()).toBe(true)
       return result.json()
@@ -390,7 +392,11 @@ for (const harness of ['pi', 'omp']) {
     await page.getByRole('button', { name: '取消编辑', exact: true }).click()
 
     const before = fs.readFileSync(manifest, 'utf8')
-    fs.mkdirSync(path.join(directory, 'team skills'))
+    await expect(button(page, '检查配置')).toHaveCount(0)
+    await button(page, '返回 Suite 列表').click()
+    await button(page, '查看 Brick 清单').click()
+    await button(page, `项目技能 · ${id}`).click()
+    fs.mkdirSync(path.join(brick, 'team skills'))
     expect(await check()).toEqual({ warnings: [expect.stringContaining('./team skills')] })
     fs.mkdirSync(path.join(path.dirname(server.configPath), 'team skills'))
     expect(await check()).toEqual({ warnings: [] })
@@ -589,15 +595,16 @@ test('MCP shortcut opens a service match and saving a replacement updates only t
   await expect(button(page, 'Review · review')).toBeVisible()
 })
 
-test('setup shows the declaration before optional instructions and stays read-only during edits', async ({ page }) => {
+test('Brick setup shows the declaration before optional instructions and stays read-only during Suite edits', async ({ page }) => {
   server = await startServer()
-  const directory = writeSuite(server, { id: 'both', name: 'Both', harness: 'omp' })
-  const docs = writeSuite(server, { id: 'docs', name: 'Docs', harness: 'pi' })
+  const directory = writeBrick(server, 'both', { name: 'Both' })
+  const docs = writeBrick(server, 'docs', { name: 'Docs', harnesses: ['pi'] })
+  writeSuite(server, { id: 'tools', name: 'Tools', harness: 'omp', bricks: ['both'] })
   const declaration = '[features.example.config]\nfeatures.example.value = "owned-dependency"\n'
   const instructions = [
     '# 安装指南', '', '先设置本机路径。', '',
     '| 配置键 | 填写目标 | 示例 |', '| --- | --- | --- |',
-    '| `features.suite.lsp.typescript_language_server` | [语言服务器](http://127.0.0.1/tools) | `D:/tools/node_modules/.bin/typescript-language-server.cmd` |',
+    '| `features.brick.lsp.typescript_language_server` | [语言服务器](http://127.0.0.1/tools) | `D:/tools/node_modules/.bin/typescript-language-server.cmd` |',
     '',
   ].join('\n')
   fs.writeFileSync(path.join(directory, 'setup.toml'), declaration)
@@ -608,7 +615,11 @@ test('setup shows the declaration before optional instructions and stays read-on
   await clickMainTab(page, 'suite')
   const toml = page.getByRole('tab', { name: 'setup.toml', exact: true })
   const markdown = page.getByRole('tab', { name: 'setup.md', exact: true })
-  await button(page, 'Both · both').click()
+  await button(page, 'Tools · tools').click()
+  const detail = button(page, '查看 Brick both 详情')
+  await expect(detail).toBeVisible()
+  await expect(button(page, '配置说明')).toHaveCount(0)
+  await detail.click()
   await expect(button(page, '配置说明')).toBeVisible()
   await expect(toml).toHaveCount(0)
   await button(page, '配置说明').click()
@@ -620,7 +631,7 @@ test('setup shows the declaration before optional instructions and stays read-on
   const table = page.getByRole('tabpanel', { name: 'setup.md', exact: true }).getByRole('table')
   await expect(table.getByRole('columnheader')).toHaveText(['配置键', '填写目标', '示例'])
   await expect(table.getByRole('cell').locator('code')).toHaveText([
-    'features.suite.lsp.typescript_language_server', 'D:/tools/node_modules/.bin/typescript-language-server.cmd',
+    'features.brick.lsp.typescript_language_server', 'D:/tools/node_modules/.bin/typescript-language-server.cmd',
   ])
   await expect(table.getByRole('link', { name: '语言服务器' })).toHaveAttribute('href', 'http://127.0.0.1/tools')
   await page.screenshot({ animations: 'disabled', path: test.info().outputPath('setup-table.png') })
@@ -628,23 +639,29 @@ test('setup shows the declaration before optional instructions and stays read-on
   await expect(table).toBeVisible()
   await expectNoHorizontalOverflow(page)
   await page.setViewportSize({ width: 1280, height: 900 })
-  const close = page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true })
+  const close = page.getByRole('dialog', { name: '配置说明' }).getByRole('button', { name: '关闭', exact: true })
   await close.click()
   await expect(markdown).toBeHidden()
+  await button(page, '关闭').click()
+  await expect(detail).toBeFocused()
   await button(page, '编辑 Suite').click()
   const name = page.getByLabel('Suite 名称', { exact: true })
   await name.fill('Renamed')
+  await detail.click()
   await button(page, '配置说明').click()
   await expect(markdown).toBeVisible()
   const document = page.getByRole('tabpanel', { name: /^setup\.(toml|md)$/ })
   await expect(document).toBeVisible()
   await expect(document.getByRole('textbox')).toHaveCount(0)
   await close.click()
+  await button(page, '关闭').click()
   await expect(name).toHaveValue('Renamed')
   await button(page, '保存 Suite').click()
-  await expect(button(page, 'Renamed · both')).toBeVisible()
+  await expect(button(page, 'Renamed · tools')).toBeVisible()
   expect(fs.readFileSync(path.join(directory, 'setup.toml'), 'utf8')).toBe(declaration)
   expect(fs.readFileSync(path.join(directory, 'setup.md'), 'utf8')).toBe(instructions)
+  await button(page, '返回 Suite 列表').click()
+  await button(page, '查看 Brick 清单').click()
   await button(page, 'Docs · docs').click()
   await expect(page.getByRole('heading', { name: 'Docs', exact: true })).toBeVisible()
   await button(page, '配置说明').click()

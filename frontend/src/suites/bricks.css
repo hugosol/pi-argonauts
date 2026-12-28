@@ -5,7 +5,13 @@
 .suite-bricks .brick-order { width: 100%; gap: 6px 16px; }
 .brick-order li { background: var(--nier-raised); padding-left: 8px; }
 .brick-order code { margin-right: 8px; }
-.brick-problem { color: var(--nier-negative); }
+.brick-status { color: var(--nier-muted); font-size: 13px; margin-inline: 6px; }
+.brick-status:is([data-state='invalid'], [data-state='failed'], [data-state='blocked']), .brick-problem { color: var(--nier-negative); }
+.brick-reference { max-width: 100%; text-decoration: underline; text-underline-offset: 3px; }
+.brick-reference code { white-space: normal; overflow-wrap: anywhere; }
+.brick-detail .work-actions { gap: 8px; }
+.brick-detail .work-actions h2 { margin-right: auto; }
+.brick-detail .suites-alert { color: var(--nier-negative); }
 .brick-order .nier-button { padding-inline: 8px; }
 .brick-picker { display: flex; gap: 8px 14px; align-items: start; flex-wrap: wrap; width: 100%; }
 .brick-picker input { max-width: 22rem; flex: 1 1 14rem; }

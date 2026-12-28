@@ -12,7 +12,7 @@
     "omp"
   ],
   "skills": [
-    "${features.suite.repositories.mengto}/agent-skills/web-design",
-    "${features.suite.repositories.mengto}/agent-skills/ui"
+    "${features.brick.repositories.mengto}/agent-skills/web-design",
+    "${features.brick.repositories.mengto}/agent-skills/ui"
   ]
 }

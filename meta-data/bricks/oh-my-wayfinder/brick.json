@@ -12,6 +12,6 @@
     "omp"
   ],
   "skills": [
-    "${features.suite.skills.wayfinder_skills}"
+    "${features.brick.skills.wayfinder_skills}"
   ]
 }

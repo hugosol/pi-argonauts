@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { NierButton } from '../app/NierButton'
-import { readSuiteSetup, type SuiteSetup } from '../controllers/suiteController'
+import { readBrickSetup, type BrickSetup } from '../controllers/suiteController'
 
 const SetupDocuments = lazy(() => import('./SuiteDocuments').then(module => ({ default: module.SetupDocuments })))
 
@@ -24,12 +24,12 @@ export function SuiteDialog({ title, drawer, onClose, children }: Props) {
   </dialog>
 }
 
-export function SuiteGuide({ id, onClose }: { id: string; onClose: () => void }) {
-  const [files, setFiles] = useState<SuiteSetup>()
+export function BrickGuide({ id, onClose }: { id: string; onClose: () => void }) {
+  const [files, setFiles] = useState<BrickSetup>()
   const [error, setError] = useState('')
   useEffect(() => {
     let current = true
-    readSuiteSetup(id).then(result => { if (current) setFiles(result) }, reason => {
+    readBrickSetup(id).then(result => { if (current) setFiles(result) }, reason => {
       if (current) setError(`无法读取配置说明：${reason.message}`)
     })
     return () => { current = false }

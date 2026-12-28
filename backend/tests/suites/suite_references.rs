@@ -156,8 +156,15 @@ async fn referenced_suite_deletion_lists_tasks_and_preserves_references() {
         "input_rule":"","output_rule":"","task_id":"worker"}).to_string()).unwrap();
     let local = root.path().join("config.toml");
     config.local_file = Some(local.clone());
-    fs::write(&local, "[features.suite.mcp]\nsearch = 'controlled-search'\n").unwrap();
-    fs::write(package.join("setup.toml"), "[features.search.config]\nfeatures.suite.mcp.search = '/*unset*/'\n").unwrap();
+    fs::write(&local, "[features.brick.mcp]\nsearch = 'controlled-search'\n").unwrap();
+    let brick = root.path().join("bricks/search");
+    fs::create_dir_all(&brick).unwrap();
+    fs::write(brick.join("brick.json"), r#"{"name":"Search","harnesses":["omp"]}"#).unwrap();
+    let setup = brick.join("setup.toml");
+    let instructions = brick.join("setup.md");
+    fs::write(&setup, "[features.search.config]\nfeatures.brick.mcp.search = '/*unset*/'\n").unwrap();
+    fs::write(&instructions, "Install search").unwrap();
+    fs::write(package.join("suite.json"), r#"{"name":"Shared tools","harness":"omp","bricks":["search"]}"#).unwrap();
     let tool = root.path().join("controlled-search");
     fs::write(&tool, "installed tool").unwrap();
     common::seed_history(&config.data_directory, json!({"version":1,
@@ -171,7 +178,7 @@ async fn referenced_suite_deletion_lists_tasks_and_preserves_references() {
     let dock = send(&server, "POST", "/api/docks", &json!({"id":"dock", "path":root.path()})).await;
     assert_eq!(dock.status, 200, "{}", dock.body);
     let history = common::history_snapshot(&config.data_directory);
-    let outsiders = || [root_file, &external, &bot, &local, &tool].map(|file| fs::read(file).unwrap());
+    let outsiders = || [root_file, &external, &bot, &local, &tool, &setup, &instructions].map(|file| fs::read(file).unwrap());
     let before = outsiders();
     let bundled_before = fs::read(&bundled).unwrap();
     let preview = removal_preview(&server, SHARED).await;
@@ -242,24 +249,18 @@ async fn stale_removal_rejects_package_task_and_external_association_changes_bef
     let package = config.suites.directory.join("shared-omp");
     let suite = package.join("suite.json");
     let mcp = package.join("mcp.json");
-    let setup = package.join("setup.toml");
-    let instructions = package.join("setup.md");
     let bundled = package.join("tasks.json");
     let outside = &config.tasks.storage_file;
     let mut worker = stored_task("worker", "Worker", "shared-omp");
     fs::write(&bundled, json!({"tasks":[worker]}).to_string()).unwrap();
     fs::write(outside, r#"{"tasks":[]}"#).unwrap();
-    fs::write(&setup, "[features.search.config]\nfeatures.suite.mcp.search = 'search'\n").unwrap();
-    fs::write(&instructions, "Install search").unwrap();
     let server = TestServer::start(&config).await;
-    let files = [&suite, &mcp, &setup, &instructions, &bundled, outside];
+    let files = [&suite, &mcp, &bundled, outside];
     let contents = || files.map(|file| fs::read(file).unwrap());
     worker["prompt"] = json!("Changed without changing the preview row");
     for (file, change) in [
         (&suite, r#"{"name":"Renamed","harness":"omp"}"#.to_owned()),
         (&mcp, r#"{"mcpServers":{}}"#.to_owned()),
-        (&setup, "[features.search.config]\nfeatures.suite.mcp.search = '/*unset*/'\n".to_owned()),
-        (&instructions, "Updated instructions".to_owned()),
         (&bundled, json!({"tasks":[worker]}).to_string()),
         (outside, json!({"tasks":[stored_task("new", "New", "shared-omp")]}).to_string()),
     ] {

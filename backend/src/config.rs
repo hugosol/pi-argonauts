@@ -870,7 +870,10 @@ impl Config {
         let (mut roots, diagnostics) = keys::snapshot(&mut merged, |key| {
             if local_keys.contains(key) { local_base } else { base }
         });
-        roots.1 = crate::environment::Catalog::build(manifests, &roots, merged.get("environment"), local_base).into();
+        let diagnostics_from_setup = local_file.as_ref().and(startup.as_deref());
+        roots.1 = crate::environment::Catalog::build(
+            manifests, &roots, merged.get("environment"), local_base, diagnostics_from_setup,
+        ).into();
         let (merged, extra) = keys::into_runtime(merged)?;
         let implicit_direct = !merged.contains_key("agent_host");
         let mut config = keys::deserialize(merged)?;

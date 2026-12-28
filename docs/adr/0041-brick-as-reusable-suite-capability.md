@@ -2,7 +2,7 @@
 
 - 状态：accepted
 - 日期：2026-12-28
-- 部分取代本文的决定：[ADR 0042](0042-suite-types-and-composition.md) 区分固定和可选的 Suite，调整去重与错误隔离规则；[ADR 0043](0043-builtin-bricks-and-extension-delivery.md) 增加产品内置的 Brick 定义。
+- 部分取代本文的决定：[ADR 0042](0042-suite-types-and-composition.md) 区分固定和可选的 Suite，调整去重与错误隔离规则；[ADR 0043](0043-builtin-bricks-and-extension-delivery.md) 增加产品内置的 Brick 定义；[ADR 0044](0044-brick-dependency-ownership.md) 将依赖声明和检查从 Suite 移到 Brick。
 - 术语：[Brick、Suite 自有资源、Suite 组合结果](../../GLOSSARY.md#task-与-agent)
 
 `ok-use-pi` 与 `ok-use-omp` 分别维护相同的技能来源和 MCP 服务。为使作者只需维护一份配套声明，允许单宿主 Suite 引用独立的 Brick，同时保留自有资源。共享的是能力声明，不是整个场景，也不是一次会话的环境快照。

@@ -9,7 +9,7 @@
 - 各根可指向不同磁盘上的绝对目录，也可引用其他根，例如 `data = '${core.roots.project}/.data'`。`${core.roots.name}` 只允许作为路径开头，后接可选的 `/相对位置`；不展开环境变量或提示词。根未定义、循环引用、空路径、非法表达式或指定根文件缺失，都会明确失败。
 - 普通相对路径以声明它的配置文件目录为基准。根相对根文件，服务配置路径相对服务 TOML，Task 扩展 `entrypoint` 相对选项目录 TOML。扩展路径交给 agent 前转为绝对路径，不受启动 cwd 或 Agent Dock 影响。
 - 服务启动时解析根快照。改根或服务路径后重启。Task 选项目录按使用时重新读取，但仍使用本次启动的根快照。
-- 裸程序名（如 `herdr`）从 `PATH` 查找；显式程序路径按声明文件解析。Git、Windows 工具和语言服务由本机环境提供。各 Suite 包内的 `codebase-memory-mcp` 定义用 `${features.suite.mcp.codebase_memory_mcp}/codebase-memory-mcp.exe` 定位程序，不依赖 PATH。若项目另有原生 `.omp/mcp.json`，它可按 OMP 原生优先级覆盖同名定义，不经过 Pi-Argonauts 的根解析。
+- 裸程序名（如 `herdr`）从 `PATH` 查找；显式程序路径按声明文件解析。Git、Windows 工具和语言服务由本机环境提供。`codebase-memory-mcp` Brick 用 `${environment.features.brick.codebase-memory-mcp}` 选用程序，默认指向 `${features.brick.mcp.codebase_memory_mcp}/codebase-memory-mcp.exe`。若项目另有原生 `.omp/mcp.json`，它可按 OMP 原生优先级覆盖同名定义，不经过 Pi-Argonauts 的根解析。
 
 ## 提示词配置引用
 
@@ -21,7 +21,7 @@
 
 ## 定义数据与运行数据
 
-Task、Bot、Map 和 [Suite 包](#suite-管理与权威定义)是可复用的定义。页面与手工编辑都写入这些定义，可按需纳入 Git；系统不自动提交。本机路径、固定指令和业务内容未必适合公开。以下为默认值，路径以服务配置文件目录为基准；交付配置用命名根表达同一布局，修改配置后重启。
+Task、Bot、Map、[Suite 包](#suite-管理与权威定义)和 [Feature Brick](#brick-定义) 是可复用的定义。页面与手工编辑都写入这些定义，可按需纳入 Git；系统不自动提交。本机路径、固定指令和业务内容未必适合公开。以下为默认值，路径以服务配置文件目录为基准；交付配置用命名根表达同一布局，修改配置后重启。
 
 ```toml
 [tasks]
@@ -507,13 +507,17 @@ System 引用产品内置的 Brick。受管会话使用随包的 `connect-argo`�
 - 可选 `mcp.json` 沿用 `mcpServers` 映射。高级字段不会自动转换，例如 `timeout` 在 Pi 中为秒，在 OMP 中为毫秒。请参考 [MCP 字段对照表](../../docs/research/brick-mcp.md#创建-brick-时的-mcp-字段对照表)验证目标宿主。
 - `extensions` 是可选的扩展入口路径数组。双宿主 Brick 只能包含两边通用的声明。若同一扩展在两个宿主的入口不同，请拆成两个单宿主 Brick。Pi 专属 Brick 可在 `brick.json` 中添加 `prompts` 路径数组；`codemode` 留在 Pi Suite。
 - OMP 专属 Brick 可提供 `lsp.json` 的 `servers` 和 `dap.json` 的 `adapters`，格式见下表。Brick 的三个原生文件各自只允许对应的顶层映射，映射内保留原生配置。其他顶层选项由 Suite 提供。
-- 同一个路径数组内不能重复填写完全相同的路径。路径按[统一规则](#路径与启动)解析。每个使用方仍需在自己的 `setup.toml` 中声明依赖。
+- 同一个路径数组内不能重复填写完全相同的路径。路径按[统一规则](#路径与启动)解析。
+- `setup.toml` 按需[声明依赖和关联配置](../../docs/usage.md#随包配置声明)。每个 Brick 都要完整声明自己用到的 `features` 入口和配置键，包括路径和配置值中引用的键。即使别的 Brick 已声明同一依赖，也不能省略。可以直接引用产品声明的 `core`，额外需要 Git 时像 `pi-autoresearch` 一样在文件开头写 `dependencies = ["core.git"]`。`harnesses` 不增加宿主检查项。
+- `setup.md` 可选，说明工具安装和本机填写方法，不参与配置编译或执行。分享 Feature Brick 时一并复制已有的声明和说明。Builtin Brick 随产品更新，没有外部配置说明文件。
+
+例如，[ok-use 的声明](../bricks/ok-use/setup.toml)在 `[features.brick.ok-use.python.executable]` 下定义程序，在 `[features.brick.ok-use.python.config]` 下声明 `features.brick.repositories.ok_use`。`mcp.json` 中写 `"command": "${environment.features.brick.ok-use.python}"`，不追加 `.executable`。检查和实际调用使用同一个本机入口。
 
 在 `suite.json` 中加入 `"bricks": ["ok-use"]` 即可整体引用该组件。省略等同空数组。保留原有自有资源，按[组合顺序](../../docs/usage.md#用-brick-组合-suite)合并。
 
 ### Suite 包格式
 
-`pi-argonauts.toml` 的 `[suites]` 只有两个路径。普通相对路径以服务 TOML 所在目录为基准。默认值如下：
+`pi-argonauts.toml` 的 `[suites]` 用 `directory` 指定 Suite 根目录。普通相对路径以服务 TOML 所在目录为基准。默认值如下：
 
 ```toml
 [suites]
@@ -524,14 +528,13 @@ directory = 'meta-data/suites'
 
 | 文件 | 适用宿主 | 内容 |
 | --- | --- | --- |
-| `suite.json` | 两者，必需 | 非空 `name`、`harness`、`skills` 和 `extensions`。仅 Pi 可设 `prompts`，且 Pi 必须指定 `codemode` 为 `on` 或 `only`。路径数组省略时为 `[]`。不写 `id`。 |
+| `suite.json` | 两者，必需 | 非空 `name`、`harness`，可选 `bricks` 引用数组及 `skills`、`extensions` 路径数组。仅 Pi 可设 `prompts`，且 Pi 必须指定 `codemode` 为 `on` 或 `only`。路径数组省略时为 `[]`。不写 `id`。 |
 | `tasks.json` | 两者，可选 | [随包 Task](#随包-task)，可以选择其他 Suite 或不选择 Suite。 |
-| `setup.toml`、`setup.md` | 两者，可选 | 包作者提供的依赖声明和填写说明。创建和读取 Suite 不会自动生成它们。 |
 | `mcp.json` | 两者，可选 | `{"mcpServers":{"search":{"command":"search-server","args":["--stdio"]}}}` |
 | `lsp.json` | 仅 OMP，可选 | `{"servers":{"rust-analyzer":{"command":"rust-analyzer"}}}` |
 | `dap.json` | 仅 OMP，可选 | `{"adapters":{"codelldb":{"command":"codelldb","args":[],"connectMode":"stdio"}}}` |
 
-要让检查和实际调用都采用本机指定的入口，在 `setup.toml` 中[按依赖声明程序和关联配置](../../docs/usage.md#随包配置声明)。例如，`[features.ok-use.python.executable]` 的入口在 `mcp.json` 中写作 `"command": "${environment.features.ok-use.python}"`，不追加 `.executable`。Pi 和 OMP 的包可以声明同一依赖，但不能借用另一个包的 `features` 声明。
+Suite 不提供依赖声明或配置说明。Common 与 Feature 均可引用已经声明依赖的 Brick。Suite 自有资源可直接填写外部路径或命令，也可引用任何已有配置或依赖入口。这些引用不新增声明来源，不参与 Brick 检查。复制 Suite 包不会带走 Brick 或本机配置。
 
 例如，`meta-data/suites/review/suite.json` 定义 ID 为 `review` 的 OMP Suite：
 
@@ -539,7 +542,7 @@ directory = 'meta-data/suites'
 {
 	"name": "代码审查",
 	"harness": "omp",
-	"skills": ["${features.suite.skills.wayfinder_skills}/code-review", "./skills"],
+	"skills": ["${features.brick.skills.wayfinder_skills}/code-review", "./skills"],
 	"extensions": ["./review.ts"]
 }
 ```
@@ -562,13 +565,13 @@ Pi Suite 示例：
 
 - 文件损坏时，列表单独标出该包的错误。其他包仍可选择。打开出错的包可修复 JSON 原文，包括损坏的 `suite.json`。若文件不是 UTF-8，先在外部恢复编码。
 - 保存只写改动过的文件。如果同一文件已被外部改动、删除或创建，页面保留草稿并提示冲突。先另存自己的改动，再重新加载并合并。另一文件的外部修改不会被旧草稿覆盖。
-- **检查配置** 只针对已保存的包，返回当前机器上本次检查的警告。它检查声明的路径入口、适用的 `cwd` 和命令，包括从 `PATH` 查找的程序。声明目录时只查到该目录，不递归、不读成员的 `SKILL.md`、不检查同名技能或依赖。检查不运行命令、不连接服务、不修复文件，也不保证下次启动可用。
+- Suite 展示引用的 Brick 的检查状态和详情链接，不单独检查。进入 Brick 详情可查看声明和说明，检查该 Brick 的资源入口和声明问题。检查包括路径入口、适用的 `cwd` 和命令，也会从 `PATH` 查找裸程序名。声明目录时只查该目录，不递归、不读成员的 `SKILL.md`，也不检查同名技能。检查不运行命令、不连接服务、不修复文件。即使全部 Brick 都通过，也不代表 Suite 自有资源可用。
 
 ### 路径与启动
 
 优先用本机配置键，例如 `${core.agent.toolkit}`。Suite 和 Brick 声明的技能、扩展和提示模板支持绝对路径。普通相对路径统一以主配置文件 `pi-argonauts.toml` 所在目录为基准，不相对包目录、Agent 的 cwd 或缓存。MCP、LSP 的 `cwd` 和路径式 `command`、DAP 的路径式 `command` 也遵守此规则。裸命令交给 `PATH`。不要把 `args`、`env`、URL、调试器启动参数或原生 `${port}` 当作会自动转换的路径。
 
-Direct、Herdr TUI 和 App 在发起或新进程 Resume 时使用已加载的固定 Suite 和本次选择的 Feature。外部修改定义后，在 Suite 页点 **重新加载定义** 或重启服务。包损坏、宿主不匹配、路径变量无法解析或必要文件发布失败会阻止装配。本次必需的 System 入口不可读时拒绝启动。普通工具入口不预先探测。启动不运行 **检查配置**，只对下述 `${cwd}` 技能来源判断入口是否存在。宿主报告实际加载和运行结果。保存定义不热更新已有进程。
+Direct、Herdr TUI 和 App 在发起或新进程 Resume 时使用已加载的固定 Suite 和本次选择的 Feature。外部修改资源后，在 Suite 页点 **重新加载定义** 或重启服务。依赖声明和本机配置变动须重启才生效。依赖未配置或检查失败不使资源定义失效，也不移除引用。若装配时无法解析必要入口，服务会拒绝本次装配并报告资源来源和依赖键。定义损坏或宿主不匹配按[组合规则](../../docs/usage.md#用-brick-组合-suite)处理。必要文件发布失败会阻止装配。本次必需的 System 入口不可读时拒绝启动。普通工具入口不预先探测。启动不执行 Brick 检查，只对下述 `${cwd}` 技能来源判断入口是否存在。宿主报告实际加载和运行结果。保存定义不热更新已有进程。
 
 扩展通过 `--extension` 直接使用源路径。Pi 填具体入口文件，OMP 可填宿主支持的文件或目录。依赖、脚本和相对资产留在原位置。Pi-Argonauts 不安装依赖，不展开扩展包清单，也不创建源码副本或链接。System 扩展也遵循相同的入口判重规则。
 
@@ -576,7 +579,7 @@ Direct、Herdr TUI 和 App 在发起或新进程 Resume 时使用已加载的固
 
 两种宿主的 `skills` 都是路径字符串数组，可混用集合目录、单技能目录和 `SKILL.md` 文件。通过 Task 发起时传 `--no-skills`，再按顺序为每项传 `--skill <路径>`。空数组不添加显式技能。不选 Feature 也不会恢复默认发现。如需原生发现，请自行启动宿主后手动接入。
 
-仅 `skills` 可用 `${cwd}` 表示本次发起或新进程 Resume 选定的工作目录。例如 `${cwd}/.omp/rust-skills` 只指向当前目录下的集合，不向上查找项目根。可显式用 `${cwd}/../shared` 指向上级目录。保存时保留原文，**检查配置** 不展开这些来源。启动时静默跳过不存在的入口，不创建目录。其他错误仍会阻止装配。即使全部跳过，也不恢复默认技能发现。
+仅 `skills` 可用 `${cwd}` 表示本次发起或新进程 Resume 选定的工作目录。例如 `${cwd}/.omp/rust-skills` 只指向当前目录下的集合，不向上查找项目根。可显式用 `${cwd}/../shared` 指向上级目录。保存时保留原文，Brick 入口检查不展开这些来源。启动时静默跳过不存在的入口，不创建目录。其他错误仍会阻止装配。即使全部跳过，也不恢复默认技能发现。
 
 - Pi 可递归发现。遇到自身含 `SKILL.md` 的目录时，加载该技能后停止向下查找。
 - OMP 只检查指定目录自身和直接子目录。即使自身含 `SKILL.md`，也会检查直接子目录。
@@ -597,15 +600,15 @@ OMP 通过 `--extension` 加载生成的 `mcp/.mcp.json`。用户和项目配置
 
 OMP 通过 `--plugin-dir` 发现生成的 `lsp.json` 和 `dap.json`，两者可独立使用。Suite 不改写用户或项目配置，不替换原生默认值或覆盖规则。未提供某项配置不代表禁用相应原生工具。
 
-交付的 OMP Suite 在本机配置的 `[features.suite.lsp]` 中按需引用 `jdtls`、`pyright` 和 `typescript_language_server`。填写可执行文件的完整路径。Pyright 使用 `pyright-langserver`，TypeScript 需要 `typescript-language-server` 和兼容的 `typescript`，Java 需要 JDT LS 和兼容的 JDK。Rust 仍用 `PATH` 中的 `rust-analyzer`。更新本机配置后重启后端。
+交付的语言服务 Brick 在本机配置的 `[features.brick.lsp]` 中按需引用 `jdtls`、`pyright` 和 `typescript_language_server`。填写可执行文件的完整路径。Pyright 使用 `pyright-langserver`，TypeScript 需要 `typescript-language-server` 和兼容的 `typescript`，Java 需要 JDT LS 和兼容的 JDK。Rust 仍用 `PATH` 中的 `rust-analyzer`。更新本机配置后重启后端。
 
-OMP 按服务名合并配置。项目 `.omp/lsp.json` 中的同名字段优先于用户配置和 Suite。例如项目声明了 `command` 就会替换 Suite 的命令；只声明 `rootMarkers` 则保留原命令。Suite 检查不读取这些覆盖项。
+OMP 按服务名合并配置。项目 `.omp/lsp.json` 中的同名字段优先于用户配置和 Suite。例如项目声明了 `command` 就会替换 Suite 的命令；只声明 `rootMarkers` 则保留原命令。Brick 入口检查不读取这些覆盖项。
 
 语言服务按项目标记、可执行程序和原生优先级启动。核对[Java](../bricks/jdtls/lsp.json)、[Python](../bricks/pyright/lsp.json)、[Rust](../bricks/rust-analyzer/lsp.json) 和 [TypeScript](../bricks/typescript-language-server/lsp.json) 的 LSP 配置，准备语言环境和工具链。在 Agent 中用 `xd://lsp` 的 `capabilities` 和 `status` 观察初始化及 `ready`。`configured, not started` 只表示可发现。见[四语言验收](../../docs/agents/testing.md#omp-suite-四语言-lsp-真实验收)。
 
 ### OMP Suite 调试器（DAP）
 
-`code-implementation-omp` 引用 [CodeLLDB Brick](../bricks/codelldb/dap.json)，使用 stdio 和 `launchDefaults.terminal: "console"`。使用前配置 `features.suite.dap.codelldb`。适配器声明不能证明依赖、调试符号或协议可用，也不决定是否开放 `debug`。见 [Windows Rust 调试步骤](../../docs/usage.md#omp-suite-调试器dap)。
+`code-implementation-omp` 引用 [CodeLLDB Brick](../bricks/codelldb/dap.json)，使用 stdio 和 `launchDefaults.terminal: "console"`。使用前配置 `features.brick.dap.codelldb`。适配器声明不能证明依赖、调试符号或协议可用，也不决定是否开放 `debug`。见 [Windows Rust 调试步骤](../../docs/usage.md#omp-suite-调试器dap)。
 
 ### 运行配置与认证
 
@@ -656,7 +659,7 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 - 保存 Task 和发起 Agent 时检查所选包及宿主是否匹配，不以本机依赖是否齐备为条件。新进程 Resume 优先使用 Agent 发起选项里的 ID 选择已加载的 Suite，不跟随 Task 改选。只有未记录发起选项的旧 Agent 才按[历史恢复规则](#历史-agent-resume)查找来源 Task。
 - Suite 不替换 Task 的初始 Skill、固定 prompt、模型或思考级别。修改定义不会主动重配已运行的 Agent。
 - 删除前核对清单。包内所有 Task 都随包移除，包括未选择该 Suite 的定义。包外选择该 Suite 的 Task 保持原样，使用时会报告缺失。清单保留每处重号定义，并标出无法读取的来源。取消不写入。
-- 确认后即使有 Task 或 Bot 引用也会删除 `suite.json`、`mcp.json`、`lsp.json`、`dap.json`、`tasks.json`、`setup.toml` 和 `setup.md`。目录为空才移除。其他文件、本机配置、工具、缓存和历史记录不变。需要时恢复原包或手动修正引用。
+- 确认后即使有 Task 或 Bot 引用也会删除 `suite.json`、`mcp.json`、`lsp.json`、`dap.json` 和 `tasks.json`。目录为空才移除。引用的 Brick、其他文件、本机配置、工具、缓存和历史记录不变。需要时恢复原包或手动修正引用。
 - 确认时重新检查包文件和关联清单。若已变化，返回 `409 suite-conflict`，须重新预览。多个文件不保证事务或失败回滚。
 
 `GET /api/tasks` 的 `options.suites` 只列有效包。每项包含 `id`、`suiteType: "feature"` 和本层组合结果，适用的路径数组始终存在。没有 `options.mcp`。Task 的 `suite` 字段仍是单个 ID。引用无效时保存返回 `400 task-suite-invalid`。读取已有 Task 仍保留失效引用，便于修正。
@@ -666,15 +669,17 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 | 请求 | 内容 |
 | --- | --- |
 | `GET /api/bricks` | 返回 `{bricks,errors}`。每项包含组件定义、`brickType`（`builtin` 或 `feature`）、`id`、按声明顺序排列的 `sources`（未填写时为 `[]`）、`mcpServers`、`lspServers`、`dapAdapters` 和引用它的 Suite ID 数组 `suites`。错误项也列出引用它的 `suites`。 |
+| `GET /api/bricks/{id}/setup` | 只读，返回 `{files}`。`files` 只含该 Brick 已有的 `setup.toml` 和 `setup.md`，值为 UTF-8 原文字符串。空文件保留为 `""`，缺失的文件省略。Builtin Brick 返回 `{"files":{}}`。 |
+| `POST /api/bricks/{id}/check` | 不带查询参数或请求体。返回 `{warnings: string[]}`，只报告该 Brick 的声明和资源入口问题。不运行探测命令、不写文件。 |
+| `GET /api/config/environment` | 读取环境依赖和最近的检查结果。`bricks` 按 ID 排序，每个 Brick 一项 `{id,name,dependencies,issues,state}`，包括 Builtin Brick 和未被引用的 Brick。没有 Suite 检查结果。 |
+| `POST /api/config/environment/check` | 在本机主动检查产品和 Brick 的依赖，结果同样按 `bricks` 列出。执行第三方命令前须确认。详见 [Config](../../docs/usage.md#config-只读页面)。 |
 | `GET /api/suite-definitions/issues` | 返回 `{suites,bricks}` 两组定义错误，含 `id` 和 `message`。Brick 错误另含受影响的 `suites`。 |
-| `POST /api/suite-definitions/reload` | 请求体 `{}`。重新加载全部 Suite 与 Brick 定义，逐项报告错误，不回退到旧定义。返回 Suite 列表。 |
+| `POST /api/suite-definitions/reload` | 请求体 `{}`。重新加载全部 Suite 与 Brick 的资源定义，逐项报告错误，不回退到旧定义。返回 Suite 列表。不重新编译依赖配置。 |
 | `GET /api/suites` | 返回 `{suites,errors}`，另有可选的 `nativeNames`。`suiteType` 为 `system`、`common` 或 `feature`。`errors` 逐项提供 `{id,message}`，包括 Common 跳过的引用。 |
 | `GET /api/suites/{id}` | 返回 `id`、`suiteType` 和 `files`。`files` 以文件名为键，含 UTF-8 原文 `text` 和摘要 `hash`。`composition` 是本层声明，Feature 的 `effectiveComposition` 包含固定层。每项含 `suiteId`，按需给出 `brickId` 和 `condition`。`brickError` 说明组合问题。 |
-| `GET /api/suites/{id}/setup` | 只读，返回 `{files}`。`files` 仅以包内的 `setup.toml` 和 `setup.md` 为键，值为 UTF-8 原文字符串。缺失的文件省略，空文件保留为 `""`。 |
 | `POST /api/suites`、`PUT /api/suites/{id}` | 创建或更新。请求体为 `{id,files}`。Feature 只传改动的文件。Common 仅允许 PUT，每次提交完整文件集，`hash` 可为 `null`。System 不接受写入。创建须含 `suite.json`，更新的 ID 必须与路径一致。浏览器请求的 `Origin` 必须与服务主机和端口匹配。 |
 | `GET /api/suites/{id}/removal` | 预览删除影响。`removed` 为包内定义，`retained` 为包外引用，每项含 `name`、`id`、`path` 和从 0 开始的 `index`。`unreadable` 列出无法读取的来源。`revision` 用于确认。 |
 | `DELETE /api/suites/{id}` | 提交预览返回的 `{revision}`，删除指定包的受管文件。 |
-| `POST /api/suites/{id}/check` | 无请求体，只检查已保存的包，返回 `{warnings: string[]}`，不写入文件。 |
 
 创建、更新和删除成功均返回最新列表。错误返回 `{code,message}`。Feature 每个改动文件都要同时提交 `text` 和读取时的 `hash`。新文件必须传 `hash: null`，表示预期文件不存在。删除可选文件时传空字符串和原摘要。未提交的文件不重写。例如向已有 OMP 包新增 `mcp.json`：
 
@@ -698,40 +703,40 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 | `codebase-exploration-omp` | OMP | Wayfinder、Matt Pocock 技能、翻译、Zephinel、代码图谱和四语言 LSP |
 | `codebase-exploration-pi` | Pi | Wayfinder、Matt Pocock 技能、翻译、代码图谱和网页访问，codemode 为 on |
 | `code-implementation-omp` | OMP | Wayfinder、Matt Pocock 技能、hyper-auto-coding、代码图谱、四语言 LSP 和 CodeLLDB |
-| [`auto-research`](../suites/auto-research/setup.md) | Pi | 网页搜索、自主优化实验、Browse 浏览器操作、ok-use 桌面操作和需求访谈，codemode 为 on |
+| [`auto-research`](../suites/auto-research/suite.json) | Pi | 网页搜索、自主优化实验、Browse 浏览器操作、ok-use 桌面操作和需求访谈，codemode 为 on |
 | `web-access-pi` | Pi | 独立网页访问扩展，codemode 为 on |
 | `scrapling-pi` | Pi | 官方 Scrapling MCP，codemode 为 on |
 | `browse-pi` | Pi | 通过 Browse MCP 操作真实 Chrome，codemode 为 only，Browse 提供 plain 工具 |
-| [`daily-work-omp`](../suites/daily-work-omp/setup.md) | OMP | 日常工作：双语对照翻译、PDF 书籍翻译和 `grill-me` 访谈，不附带 Task |
+| [`daily-work-omp`](../suites/daily-work-omp/suite.json) | OMP | 日常工作：双语对照翻译、PDF 书籍翻译和 `grill-me` 访谈，不附带 Task |
 | `pstack-grilling-suite-omp` | OMP | pstack 生成技能集合、持续模式入口及 persona 生成目录 |
 | [`rust-omp`](#rust-omp) | OMP | Rust mode、固定技能、项目技能、原生子代理、codebase-tools、代码图谱与 Actionbook MCP、Rust LSP 和 CodeLLDB 调试 |
 | `pi-codemode-pi` | Pi | codemode only |
 
-两个探索包都引用 `codebase-memory-mcp` Brick，并各自声明可执行文件依赖。只有 OMP 包声明 LSP。宿主实际发现和消费结果须另行核实。
+两个探索包都引用 `codebase-memory-mcp` Brick，共用该 Brick 声明的程序入口。只有 OMP 包引用语言服务 Brick。`auto-research` 引用的 [pi-autoresearch Brick](../bricks/pi-autoresearch/setup.toml) 额外需要 `core.git`。宿主实际发现和消费结果须另行核实。
 
 `pstack-grilling-suite-omp` 是 OMP 专用 Suite，不叠加探索／实现 Suite 或其他场景技能集合，也不替代 Task 固定扩展、模型、初始指示或项目指令。将 `[core.agent].toolkit` 指向包含 `pstack-suite` 交付资源的 Toolkit，再用选中此 Suite 的 Task 发起 Agent。Pi-Argonauts 加载已生成的技能、持续模式入口和 OMP persona 目录，不生成资源，不写全局角色模型，不热更新已有进程。维护、角色绑定和待迁移专题见 Toolkit 的 `pstack-suite/README.md`。
 
 新 pstack 会话默认启用持续模式，`/poteto-mode` 切换并保存会话状态；`/skill:poteto-mode` 只调用一次技能。并行委派使用 OMP 原生子代理，不创建 herdr Map。Suite 和模式开关不授予宿主、外部工具、合并或部署权限。工作树隔离不是权限沙箱，也不代表有云执行、外部事件唤醒或会话退出后的持久调度。
 
-`web-access-pi`、`codebase-exploration-pi`、`auto-research` 和 `scrapling-pi` 都引用 `pi-web-access` Brick。它声明 `${features.suite.extensions.pi_extensions}/pi-web-access/index.ts`，能力不是某个 Suite 专属的开关，不从包 manifest 推导入口。依赖须事先准备，启动不执行 npm 安装或更新。网页访问 Suite 不声明技能、模板或 MCP 服务，仍保留 Task 固定扩展与原生 MCP 合并行为，不改变 Task 模型、思考级别或初始提示词。工具指引和模型提示由 `pi-web-access` 扩展提供；注册不证明工具、搜索服务或凭据可用。源码入口与发布包 `./dist` 不可直接互换。
+`web-access-pi`、`codebase-exploration-pi`、`auto-research` 和 `scrapling-pi` 都引用 `pi-web-access` Brick。它声明 `${features.brick.extensions.pi_extensions}/pi-web-access/index.ts`，能力不是某个 Suite 专属的开关，不从包 manifest 推导入口。依赖须事先准备，启动不执行 npm 安装或更新。网页访问 Suite 不声明技能、模板或 MCP 服务，仍保留 Task 固定扩展与原生 MCP 合并行为，不改变 Task 模型、思考级别或初始提示词。工具指引和模型提示由 `pi-web-access` 扩展提供；注册不证明工具、搜索服务或凭据可用。源码入口与发布包 `./dist` 不可直接互换。
 
 ### rust-omp
 
 在 Pi-Babel 根目录执行 `bun run rust:build`。在 `config.toml` 的 `[core.agent]` 下将 `toolkit` 指向该目录。修改配置后重启后端。给 OMP Task 选择 `rust-omp`，无需安装 pstack 或 Claude Code。Pi Task 不能选择该包。
 
-`codebase-tools` 随会话自动启用。代码图谱和 Rust 调试复用与 `pstack-grilling-suite-omp` 相同的本机路径配置：`[features.suite.mcp]` 的 `codebase_memory_mcp` 指向包含 `codebase-memory-mcp.exe` 的目录，`[features.suite.dap]` 的 `codelldb` 指向包含 `extension/adapter/codelldb.exe` 的解压目录。CodeLLDB 以 `Cargo.toml` 定位项目，支持启动和附加，启动时默认停在入口。
+`codebase-tools` 随会话自动启用。代码图谱和 Rust 调试复用与 `pstack-grilling-suite-omp` 相同的本机路径配置：`[features.brick.mcp]` 的 `codebase_memory_mcp` 指向包含 `codebase-memory-mcp.exe` 的目录，`[features.brick.dap]` 的 `codelldb` 指向包含 `extension/adapter/codelldb.exe` 的解压目录。CodeLLDB 以 `Cargo.toml` 定位项目，支持启动和附加，启动时默认停在入口。
 
-`Rust-skill` 通过 `grill-me` Brick 提供 `grill-me`、`grill-with-docs`、`improve-codebase-architecture` 及其依赖 `grilling`、`domain-modeling`、`codebase-design`。这些来源使用 `[features.suite.skills]` 的 `matt_pocock_skills` 路径，供手动调用，不改变 Task 的初始 Skill 设置。
+`Rust-skill` 通过 `grill-me` Brick 提供 `grill-me`、`grill-with-docs`、`improve-codebase-architecture` 及其依赖 `grilling`、`domain-modeling`、`codebase-design`。这些来源使用 `[features.brick.skills]` 的 `matt_pocock_skills` 路径，供手动调用，不改变 Task 的初始 Skill 设置。
 
 **仅启动** 加载环境，不发送初始指示。新会话默认开启 Rust mode。用 `/rust-mode` 切换，恢复会话时沿用该会话的开关值。关闭后仍可手动调用技能和命令。
 
 需要项目技能时，执行 `/sync-crate-skills`。技能保存在 Cargo 项目或 workspace 根目录的 `.omp/rust-skills/`，当前会话可按需读取。下次从根目录发起 Agent 或恢复到新进程时，OMP 会发现这些技能。若从成员目录发起，`${cwd}` 只指向该成员目录，Rust Router 可按需查阅 workspace 根目录。启动和恢复不检查依赖，也不生成技能。
 
-按需自行安装和维护外部工具，确保 OMP 能通过 `PATH` 找到对应命令。代码导航使用 `rust-analyzer`。[rust-skill Brick](../bricks/rust-skill/brick.json) 已包含 [Actionbook MCP](../bricks/rust-skill/mcp.json)，引用它的 Suite 仍须在 `setup.toml` 中声明 `features.actionbook-mcp`。网页研究需要 `@actionbookdev/mcp` 提供的 `actionbook-mcp` 和 `agent-browser`。缺少这些工具会限制相应功能，不影响固定技能。Suite 不自动安装或更新工具。
+按需自行安装和维护外部工具，确保 OMP 能通过 `PATH` 找到对应命令。代码导航使用 `rust-analyzer`。[rust-skill Brick](../bricks/rust-skill/brick.json) 已包含 [Actionbook MCP](../bricks/rust-skill/mcp.json)，并在[自身的声明](../bricks/rust-skill/setup.toml)中提供 `features.brick.actionbook-mcp`。网页研究需要 `@actionbookdev/mcp` 提供的 `actionbook-mcp` 和 `agent-browser`。缺少这些工具会限制相应功能，不影响固定技能。Suite 不自动安装或更新工具。
 
 ### 用 browse-pi 操作 Chrome
 
-1. 在 Windows 上运行 `npm install -g @opencode/browse`。在 `config.toml` 的 `[features.suite.mcp]` 下将 `browse` 设为包含 `browse.exe` 的目录，重启后端。
+1. 在 Windows 上运行 `npm install -g @opencode/browse`。在 `config.toml` 的 `[features.brick.mcp]` 下将 `browse` 设为包含 `browse.exe` 的目录，重启后端。
 2. 运行 `browse install --agent none`，在需要复用登录状态的 Chrome 个人资料中确认安装扩展。若未自动配对，运行 `browse pair`，在扩展选项中输入一次性配对码。
 3. 用 `browse status` 确认 Chrome 已连接。用 `browse-pi` Task 发起 Agent，在 Pi 中用 `/mcp` 查看 Browse 连接。只有用户在已有标签页点击扩展按钮后，Browse 才能接管该页。
 

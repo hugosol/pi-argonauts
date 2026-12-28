@@ -96,6 +96,9 @@ impl SuiteError {
     fn not_found() -> Self {
         Self { kind: SuiteErrorKind::NotFound, code: "suite-not-found", message: "目标 Suite 不存在，可能已被删除。".into() }
     }
+    fn brick_not_found() -> Self {
+        Self { kind: SuiteErrorKind::NotFound, code: "brick-not-found", message: "目标 Brick 不存在。".into() }
+    }
     fn conflict(code: &'static str, message: impl Into<String>) -> Self {
         Self { kind: SuiteErrorKind::Conflict, code, message: message.into() }
     }
@@ -195,32 +198,45 @@ impl Suites {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Inspection { References, Resources, Standalone }
 
-pub(crate) fn environment_suites(catalog: &Suites, roots: &crate::paths::Roots, check: bool) -> Vec<crate::environment::SuiteStatus> {
-    use crate::environment::{State, SuiteStatus};
+pub(crate) fn is_builtin_brick(id: &str) -> bool {
+    fixed::BUILTINS.iter().any(|entry| entry.id == id)
+}
 
-    // Directory-level discovery errors belong to the setup manifest scan.
-    let Ok((suites, broken)) = catalog.listing() else { return Vec::new(); };
-    let mut statuses = Vec::with_capacity(suites.len() + broken.len());
-    for suite in suites {
-        let harness = match suite.definition {
-            Definition::Omp { .. } => "core.omp",
-            Definition::Pi { .. } => "core.pi",
-        };
-        let mut keys = std::collections::BTreeSet::from([harness]);
-        for document in suite.documents() {
-            keys.extend(document.fields().filter_map(|field| field.environment));
+#[derive(Clone)]
+pub(crate) struct BrickSnapshot(Arc<package::Bricks>);
+
+impl Suites {
+    fn brick_snapshot(&self) -> Result<BrickSnapshot, SuiteError> {
+        self.with_catalog(|catalog| Ok(BrickSnapshot(catalog.bricks.clone())))
+    }
+
+    pub(crate) fn check_brick(&self, id: &str, roots: &crate::paths::Roots) -> Result<Vec<String>, SuiteError> {
+        valid_id(id)?;
+        let snapshot = self.brick_snapshot()?;
+        match snapshot.0.get(id).ok_or_else(SuiteError::brick_not_found)? {
+            Ok(brick) => Ok(brick.inspect(id, &self.root, roots, Inspection::Standalone).issues),
+            Err(message) => Ok(vec![message.clone()]),
         }
-        let dependencies = keys.into_iter().map(str::to_owned).collect();
-        let issues = suite.warnings(&catalog.root, roots, if check { Inspection::Resources } else { Inspection::References });
-        let (Definition::Omp { name, .. } | Definition::Pi { name, .. }) = &suite.definition;
-        statuses.push(SuiteStatus { id: suite.id.clone(), name: name.clone(), dependencies, issues, state: State::Unchecked });
     }
-    for BrokenSuite { id, message } in broken {
-        statuses.push(SuiteStatus {
-            name: id.clone(), id, dependencies: Vec::new(), issues: vec![message], state: State::Unchecked,
-        });
+
+    pub(crate) fn has_snapshot(&self, snapshot: &BrickSnapshot) -> bool {
+        self.with_catalog(|catalog| Ok(Arc::ptr_eq(&catalog.bricks, &snapshot.0))).unwrap_or(false)
     }
-    statuses
+
+    pub(crate) fn environment_bricks(&self, roots: &crate::paths::Roots, check: bool)
+        -> Result<(BrickSnapshot, Vec<crate::environment::BrickStatus>), SuiteError>
+    {
+        use crate::environment::{BrickStatus, State};
+        let snapshot = self.brick_snapshot()?;
+        let mode = if check { Inspection::Resources } else { Inspection::References };
+        let statuses = snapshot.0.iter().map(|(id, entry)| match entry {
+            Ok(brick) => brick.inspect(id, &self.root, roots, mode),
+            Err(message) => BrickStatus {
+                name: id.clone(), id: id.clone(), dependencies: Vec::new(), issues: vec![message.clone()], state: State::Invalid,
+            },
+        }).collect();
+        Ok((snapshot, statuses))
+    }
 }
 
 #[derive(Clone, Serialize)]

@@ -4,7 +4,7 @@
       "args": [
         "--stdio"
       ],
-      "command": "${environment.features.pyright-langserver}",
+      "command": "${environment.features.brick.pyright-langserver}",
       "fileTypes": [
         ".py",
         ".pyi"

@@ -1,0 +1,6 @@
+[features.brick.browse.executable]
+type = "file"
+entry = "${features.brick.mcp.browse}/browse.exe"
+
+[features.brick.browse.config]
+features.brick.mcp.browse = "/*unset*/"

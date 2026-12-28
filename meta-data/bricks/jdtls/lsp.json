@@ -2,7 +2,7 @@
   "servers": {
     "jdtls": {
       "args": [],
-      "command": "${environment.features.jdtls}",
+      "command": "${environment.features.brick.jdtls}",
       "fileTypes": [
         ".java"
       ],

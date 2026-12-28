@@ -5,7 +5,7 @@
 - 术语：[核心配置、功能配置、配置编译、仅配置模式](../../GLOSSARY.md#主界面与外部系统)、[Suite 包、随包 Task](../../GLOSSARY.md#task-与-agent)
 - 部分取代 [ADR 0026](0026-distributed-setup-manifests.md) 的声明、编译、引导和交付方案，以及 [ADR 0024](0024-portable-suite-packages.md) 的删除引用保护。沿用 [ADR 0017](0017-portable-zones-and-prompt-dictionary.md) 的启动快照和 [ADR 0016](0016-unified-file-persistence.md) 的文件协调。
 
-> [ADR 0041](0041-brick-as-reusable-suite-capability.md) 引入包外的 Brick 引用。复制 Suite 包仍可带走随包 Task 和本包的依赖声明，但不包含所引用的 Brick。
+> [ADR 0041](0041-brick-as-reusable-suite-capability.md) 引入包外的 Brick 引用。[ADR 0044](0044-brick-dependency-ownership.md) 将依赖声明与说明移到 Brick。复制 Suite 包可带走随包 Task，不包含所引用的 Brick 或其依赖声明。
 
 **功能作者声明需要在本机初始化的键。每次启动全量合并声明，只补缺，不覆盖实际赋值。** 复制一个 Suite 包就能带走配置需求和随包 Task。两个包可以共用一个本机值，不需要维护集中样例，也不需要记住上次读过哪些文件。
 

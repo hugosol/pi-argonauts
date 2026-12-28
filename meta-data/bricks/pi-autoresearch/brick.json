@@ -11,9 +11,9 @@
     "pi"
   ],
   "skills": [
-    "${features.suite.extensions.pi_extensions}/pi-autoresearch/skills"
+    "${features.brick.extensions.pi_extensions}/pi-autoresearch/skills"
   ],
   "extensions": [
-    "${features.suite.extensions.pi_extensions}/pi-autoresearch/extensions/pi-autoresearch/index.ts"
+    "${features.brick.extensions.pi_extensions}/pi-autoresearch/extensions/pi-autoresearch/index.ts"
   ]
 }

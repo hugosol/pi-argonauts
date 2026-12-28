@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "ok-use": {
-      "command": "${environment.features.ok-use.python}",
+      "command": "${environment.features.brick.ok-use.python}",
       "args": [
         "-m",
         "ok_use"

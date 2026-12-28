@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { startServer, writeSuite, type E2EServer } from '../support/support'
+import { startServer, writeBrick, writeSuite, type E2EServer } from '../support/support'
 import { clickMainTab, dockRowFor, expectNoHorizontalOverflow, jsonPost, openAgentOptions, reloadSuiteDefinitions } from '../support/ui'
 
 let server: E2EServer | undefined
@@ -11,12 +11,6 @@ const button = (page: Page, name: string) => page.getByRole('button', { name, ex
 const resource = (page: Page, name: string) => page.getByRole('region', { name, exact: true })
 const fixedList = (page: Page) => page.getByLabel('显示固定 Suite')
 
-function brick(instance: E2EServer, id: string, definition: object) {
-  const dir = path.join(path.dirname(instance.configPath), 'meta-data', 'bricks', id)
-  fs.mkdirSync(dir, { recursive: true })
-  fs.writeFileSync(path.join(dir, 'brick.json'), JSON.stringify({ name: id, harnesses: ['omp', 'pi'], ...definition }))
-  return dir
-}
 
 async function openSuiteList(page: Page, instance: E2EServer) {
   await reloadSuiteDefinitions(instance.baseURL)
@@ -34,7 +28,8 @@ async function detail(page: Page, instance: E2EServer, id: string) {
 test('P3–6 P13: fixed Suites share search and filters; System conditions and Builtin ownership are read-only', async ({ page }, info) => {
   server = await startServer({ separateCwd: true })
   writeSuite(server, { id: 'review', name: 'Review', harness: 'pi' })
-  const conflict = brick(server, 'pi-connect-argo', { extensions: ['./counterfeit.ts'] })
+  const conflict = writeBrick(server, 'pi-connect-argo', { extensions: ['./counterfeit.ts'] })
+  fs.writeFileSync(path.join(conflict, 'setup.md'), 'Wrong guide')
   await openSuiteList(page, server)
   await expect(button(page, 'Review · review')).toBeVisible()
   const system = button(page, 'Pi System · pi-system')
@@ -72,15 +67,20 @@ test('P3–6 P13: fixed Suites share search and filters; System conditions and B
   const item = resource(page, 'Brick 详情')
   for (const text of ['Builtin Brick', '产品内置', '受管接入', 'pi-system', 'pi-connect-argo.mjs']) await expect(item).toContainText(text)
   await expect(item).not.toContainText('counterfeit.ts')
+  await item.getByRole('button', { name: '检查资源入口' }).click()
+  await expect(item.getByRole('status')).toContainText('本次检查未发现入口问题')
+  expect(fs.existsSync(path.join(path.dirname(server.configPath), 'extension-executed'))).toBe(false)
   await expect(item.getByRole('textbox')).toHaveCount(0)
+  await item.getByRole('button', { name: '配置说明' }).click()
+  await expect(page.getByRole('dialog', { name: '配置说明' })).toContainText('此 Brick 未提供 setup.toml 或 setup.md。')
   expect(fs.readFileSync(path.join(conflict, 'brick.json'), 'utf8')).toContain('counterfeit.ts')
 })
 
 for (const harness of ['pi', 'omp'] as const) {
   test(`P7 P8 P39: ${harness} Common saves and clears ordered references and host-specific resources`, async ({ page }) => {
     server = await startServer()
-    brick(server, 'shared', { skills: ['./team'] })
-    brick(server, 'other-host', { harnesses: [harness === 'pi' ? 'omp' : 'pi'] })
+    writeBrick(server, 'shared', { skills: ['./team'] })
+    writeBrick(server, 'other-host', { harnesses: [harness === 'pi' ? 'omp' : 'pi'] })
     const id = `${harness}-common`
     const name = harness === 'pi' ? 'Pi Common' : 'OMP Common'
     const other = harness === 'pi' ? 'omp-common' : 'pi-common'
@@ -153,13 +153,13 @@ for (const harness of ['pi', 'omp'] as const) {
 test('P11–13 P24 P28–29 P32 P34: partial Common diagnostics and effective origins never replace Feature input', async ({ page }) => {
   server = await startServer()
   const root = path.dirname(server.configPath)
-  const tools = brick(server, 'shared', { extensions: ['./shared.ts'] })
-  const damaged = brick(server, 'damaged', {})
+  const tools = writeBrick(server, 'shared', { extensions: ['./shared.ts'] })
+  const damaged = writeBrick(server, 'damaged', {})
   fs.writeFileSync(path.join(damaged, 'brick.json'), '{')
-  const nonCore = brick(server, 'extra', {})
+  const nonCore = writeBrick(server, 'extra', {})
   fs.writeFileSync(path.join(nonCore, 'mcp.json'), JSON.stringify({ mcpServers: { optional: { command: '${environment.features.extra}' } } }))
   const directory = writeSuite(server, { id: 'review', harness: 'omp', name: 'Review', skills: ['./same'], bricks: ['shared', 'extra'] })
-  fs.writeFileSync(path.join(directory, 'setup.toml'), `[features.extra.executable]\ntype = 'file'\nentry = '${process.execPath}'\n`)
+  fs.writeFileSync(path.join(nonCore, 'setup.toml'), `[features.extra.executable]\ntype = 'file'\nentry = '${process.execPath}'\n`)
   fs.writeFileSync(path.join(directory, 'mcp.json'), '{"mcpServers":{"search":{"command":"./not-installed.exe"}}}')
   await server.restart()
   const common = { name: 'OMP Common', harness: 'omp', bricks: ['omp-model-cost', 'shared', 'extra', 'missing', 'damaged', 'pi-model-cost'], skills: ['./same'] }
@@ -173,7 +173,11 @@ test('P11–13 P24 P28–29 P32 P34: partial Common diagnostics and effective or
   await button(page, 'OMP Common · omp-common').click()
   expect(fs.readFileSync(path.join(damaged, 'brick.json'), 'utf8')).toBe('{')
   const issue = page.getByRole('form').getByRole('alert')
-  for (const text of ['extra', 'environment.features.extra', 'missing', 'damaged', 'pi-model-cost']) await expect(issue).toContainText(text)
+  for (const text of ['missing', 'damaged', 'pi-model-cost']) await expect(issue).toContainText(text)
+  await expect(issue).not.toContainText('extra')
+  await button(page, 'MCP').click()
+  await expect(resource(page, 'MCP')).toContainText(/optional.*omp-common.*Brick · extra.*environment.features.extra/s)
+  await button(page, '收起').click()
   await button(page, 'Extensions').click()
   const extensions = resource(page, 'Extensions')
   await expect(extensions).toContainText('omp-model-cost.mjs')
@@ -195,8 +199,16 @@ test('P11–13 P24 P28–29 P32 P34: partial Common diagnostics and effective or
   await expect(mcp).toContainText(/search.*review.*Suite 自有.*not-installed/s)
   await expect(mcp).not.toContainText('--old')
   await expect(mcp).toContainText(/mine.*omp-common.*Suite 自有.*shared-tool/s)
-  await button(page, '检查配置').click()
-  await expect(page.getByRole('status').filter({ hasText: '本次检查' })).toContainText('not-installed.exe')
+  await expect(mcp).toContainText(/optional.*review.*Brick · extra.*environment.features.extra/s)
+  await expect(button(page, '检查配置')).toHaveCount(0)
+  await expect(button(page, '配置说明')).toHaveCount(0)
+  await button(page, '查看 Brick extra 详情').click()
+  const popup = page.getByRole('dialog', { name: 'Brick 详情' })
+  await expect(popup).toContainText('features.extra')
+  await popup.getByRole('button', { name: '检查资源入口' }).click()
+  await expect(popup.getByRole('status')).toContainText('本次检查未发现入口问题')
+  await expect(popup).not.toContainText('not-installed.exe')
+  await popup.getByRole('button', { name: '关闭' }).click()
   await button(page, '编辑 Suite').click()
   await expect(mcp.getByRole('textbox')).toHaveValue('{"mcpServers":{"search":{"command":"./not-installed.exe"}}}')
   await expect(mcp).toContainText('shared-tool')

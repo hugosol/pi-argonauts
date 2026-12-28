@@ -11,6 +11,6 @@
     "pi"
   ],
   "extensions": [
-    "${features.suite.extensions.pi_extensions}/pi-web-access/index.ts"
+    "${features.brick.extensions.pi_extensions}/pi-web-access/index.ts"
   ]
 }

@@ -349,6 +349,21 @@
       "skill": "pdf-book-translate",
       "prompt": "读取项目E:/Developer/myhub/translate-result/a-philosophy-of-software-design的索引、进度和术语表，沿用用专家 tech。\n请按进度继续翻译下一章的内容",
       "suite": "daily-work-omp"
+    },
+    {
+      "id": "task-18f577b5edb22450-0",
+      "name": "Pstack-TDD",
+      "group": "developer",
+      "cardStyle": {
+        "front": "lights"
+      },
+      "harness": "omp",
+      "taskType": "normal",
+      "model": "gpt-6.3-astra",
+      "thinking": "high",
+      "skill": null,
+      "prompt": "参见.scratch/给定子目录下的spec.md和contract.md，把需求拆分为可以独立校验的目标分步实现，使用tdd对系统进行改造",
+      "suite": "pstack-grilling-suite-omp"
     }
   ]
 }

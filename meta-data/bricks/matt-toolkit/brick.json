@@ -12,9 +12,9 @@
     "omp"
   ],
   "skills": [
-    "${features.suite.skills.matt_pocock_skills}/engineering/research",
-    "${features.suite.skills.matt_pocock_skills}/productivity/teach",
-    "${features.suite.skills.matt_pocock_skills}/productivity/writing-for-agents",
-    "${features.suite.skills.matt_pocock_skills}/engineering/retro"
+    "${features.brick.skills.matt_pocock_skills}/engineering/research",
+    "${features.brick.skills.matt_pocock_skills}/productivity/teach",
+    "${features.brick.skills.matt_pocock_skills}/productivity/writing-for-agents",
+    "${features.brick.skills.matt_pocock_skills}/engineering/retro"
   ]
 }

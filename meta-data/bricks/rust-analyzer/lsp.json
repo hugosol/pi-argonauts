@@ -2,7 +2,7 @@
   "servers": {
     "rust-analyzer": {
       "args": [],
-      "command": "${environment.features.rust-analyzer}",
+      "command": "${environment.features.brick.rust-analyzer}",
       "fileTypes": [
         ".rs"
       ],

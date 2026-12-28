@@ -1,0 +1,7 @@
+[features.brick.typescript-language-server.executable]
+type = "file"
+entry = "${features.brick.lsp.typescript_language_server}"
+check_params = ["--version"]
+
+[features.brick.typescript-language-server.config]
+features.brick.lsp.typescript_language_server = "/*unset*/"

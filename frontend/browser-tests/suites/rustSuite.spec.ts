@@ -31,11 +31,11 @@ test('Rust Suite is OMP-only and rebinds project skills on Agent launch and resu
     fs.appendFileSync(server.localConfigPath, `
 [core.agent]
 toolkit = '${toolkit}'
-[features.suite.skills]
+[features.brick.skills]
 matt_pocock_skills = '${mattPocock}'
-[features.suite.mcp]
+[features.brick.mcp]
 codebase_memory_mcp = '${memory}'
-[features.suite.dap]
+[features.brick.dap]
 codelldb = '${codelldb}'
 `)
     fs.mkdirSync(member, { recursive: true })
@@ -52,7 +52,7 @@ codelldb = '${codelldb}'
     await expect(skills.locator('li code')).toHaveText([
       '${core.agent.toolkit}/rust-suite/generated/skills',
       '${cwd}/.omp/rust-skills',
-      ...extraSkills.map(skill => '${features.suite.skills.matt_pocock_skills}/' + skill),
+      ...extraSkills.map(skill => '${features.brick.skills.matt_pocock_skills}/' + skill),
     ])
     await page.getByRole('button', { name: '取消编辑', exact: true }).click()
     await clickMainTab(page, 'task')

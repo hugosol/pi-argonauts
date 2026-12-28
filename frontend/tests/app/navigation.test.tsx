@@ -78,7 +78,7 @@ describe('App navigation', () => {
     expect(screen.getByRole('button', { name: '修复 lab' })).toBeVisible()
     expect(screen.getByText('环境无法组合')).toBeVisible()
     await user.click(screen.getByRole('button', { name: '重新加载定义' }))
-    await screen.findByText('已重新加载 Suite 和 Brick 定义。')
+    expect(await screen.findByText(/已重新加载 Suite 和 Brick 定义/)).toHaveTextContent(/setup\.toml.*config\.toml.*重启服务/)
     await vi.waitFor(() => expect(tab).not.toHaveAccessibleDescription())
     expect(tab).toHaveAccessibleName('suite')
     expect(within(tab).queryByText('4')).toBeNull()

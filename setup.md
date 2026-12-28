@@ -60,6 +60,10 @@ command = 'node-dev'
 | --- | --- |
 | `core.roots.dock_parent` | 新建 Dock 的父目录，必须已经存在。浏览和登记已有 Dock 不需要它。 |
 | `core.agent.toolkit` | 仅使用依赖外部 Pi-Babel 资源的 Feature Brick 时填写，例如 `codebase-tools-pi`、`codebase-tools-omp`、`pstack` 或 `rust-skill`。填入 Pi-Babel 根目录，如 `D:/Tools/pi-babel`。 |
-| `core.server.proxy` | 不用代理就保留占位符。使用时填写带端口、无凭据的代理地址，例如 `http://127.0.0.1:10808`。pi-durable 和勾选「使用代理」的 Service 只支持 HTTP 代理。 |
+| `core.server.proxy` | 不用代理就保留占位符。使用时填写带端口的代理地址，例如 `http://127.0.0.1:10808`，不含凭据、路径或查询参数。「GitHub Trending 推荐」也使用这个地址。pi-durable 和勾选「使用代理」的 Service 只支持 HTTP 代理。 |
+| `features.cleanup.temp` | 「C盘清理大师」要检查的用户临时目录，例如 `C:/Users/your-user/AppData/Local/Temp`。不要填整个磁盘。填写目录不会触发清理。 |
+| `features.roots.myhub` | 「GitHub Trending 推荐」用来比对已下载项目的本地仓库父目录，例如 `D:/projects/github`。 |
 
-各 Suite 所需的工具、路径及安装说明见对应包的 `setup.md`。启动不会安装工具，也不会批量执行声明中的探测命令。
+Pi 的 codemode 由随产品交付的 `pi-suite` 扩展提供，无需配置 `core.agent.toolkit` 或手写 `pi-suite.json`。
+
+在 Brick 详情查看对应的配置说明。Feature Brick 的 `setup.md` 说明如何安装工具和填写本机路径。多个 Brick 共用的键只需填写一次。修改 `setup.toml` 或 `config.toml` 后须重启服务，仅重新加载定义不会更新依赖配置。启动不会安装工具，也不会批量执行声明中的探测命令。

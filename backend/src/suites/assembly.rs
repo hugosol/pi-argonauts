@@ -13,15 +13,19 @@ use super::{Definition, Suite, Suites, pi};
 use cache::Assembly;
 
 #[derive(Clone, Copy)]
-enum Source { Skill, Extension, Prompt }
+pub(super) enum Source { Skill, Extension, Prompt }
 
 impl Source {
-    fn resolve(self, entry: &str, roots: &Roots, base: &Path, cwd: Option<&Path>) -> Result<Option<PathBuf>> {
+    fn resolve(self, entry: &str, brick: Option<&str>, roots: &Roots, base: &Path, cwd: Option<&Path>) -> Result<Option<PathBuf>> {
         let path = Path::new(entry);
         if matches!(self, Self::Skill) && let Some(("cwd", suffix)) = crate::paths::expression(path)? {
             let Some(cwd) = cwd else { return Ok(None); };
             let path = crate::paths::absolute(Path::new(suffix), cwd)?;
             return Ok(path.try_exists()?.then_some(path));
+        }
+        if let Some(id) = brick {
+            roots.check_brick_path(id, path)?;
+            return roots.resolve(path, base).map(Some).with_context(|| format!("Brick「{id}」{entry}"));
         }
         roots.resolve(path, base).map(Some)
     }
@@ -47,8 +51,9 @@ impl Suites {
         let Some(suite) = suite else { return Ok(()); };
         suite.require_harness(harness)?;
         for (source, entries) in suite.sources() {
-            for entry in entries {
-                source.resolve(entry, roots, &self.root, None).map_err(|error| suite.assembly_error(error))?;
+            for (index, entry) in entries.iter().enumerate() {
+                source.resolve(entry, suite.origins.path_brick(source, index), roots, &self.root, None)
+                    .map_err(|error| suite.assembly_error(error))?;
             }
         }
         for document in suite.documents() {
@@ -111,8 +116,9 @@ impl Suites {
             };
             let start = args.len();
             args.reserve(2 * entries.len());
-            for entry in entries {
-                let Some(path) = source.resolve(entry, roots, &self.root, Some(cwd))
+            for (index, entry) in entries.iter().enumerate() {
+                let brick = suite.origins.path_brick(source, index);
+                let Some(path) = source.resolve(entry, brick, roots, &self.root, Some(cwd))
                     .with_context(|| format!("{flag} {entry}"))? else { continue; };
                 let mut path = path.to_string_lossy();
                 if matches!(source, Source::Extension) {

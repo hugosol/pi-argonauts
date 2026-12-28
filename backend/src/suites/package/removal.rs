@@ -69,11 +69,8 @@ impl Suites {
         }
         let unreadable = snapshot.unreadable().map(Path::to_owned).collect();
         let mut files = Vec::new();
-        for name in ["tasks.json", "setup.toml", "setup.md"] {
-            let path = dir.join(name);
-            if let Some(hash) = version(access, &path, snapshot.original(&path))? {
-                files.push((name, hash));
-            }
+        if let Some(hash) = version(access, &bundled, snapshot.original(&bundled))? {
+            files.push(("tasks.json", hash));
         }
         // Keep suite.json until last so a partial failure leaves the package discoverable.
         for (part, text) in package.0 {

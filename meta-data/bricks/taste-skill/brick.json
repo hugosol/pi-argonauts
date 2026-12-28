@@ -12,6 +12,6 @@
     "omp"
   ],
   "skills": [
-    "${features.suite.repositories.taste_skill}/skills/taste-skill"
+    "${features.brick.repositories.taste_skill}/skills/taste-skill"
   ]
 }

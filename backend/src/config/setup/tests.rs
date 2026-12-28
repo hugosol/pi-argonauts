@@ -8,7 +8,7 @@ impl Deployment {
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!("setup-{}", crate::agents::new_launch_id()));
         fs::create_dir(&path).unwrap();
-        fs::create_dir(path.join("suites")).unwrap();
+        fs::create_dir(path.join("bricks")).unwrap();
         Self(path)
     }
 
@@ -77,6 +77,8 @@ fn shipped_setup_keeps_toolkit_optional_and_preserves_local_choices() {
     let sources = keys(&report, "source");
     assert!(local["core"].get("operations").is_none());
     assert!(agent["pi-durable"].get("native_workflow").is_none());
+    assert_eq!(local["features"]["cleanup"]["temp"].as_str(), Some("/*unset*/"));
+    assert_eq!(local["features"]["roots"]["myhub"].as_str(), Some("/*unset*/"));
     for key in ["core.agent.toolkit", "core.roots.dock_parent", "core.server.proxy"] {
         assert!(sources.contains(&key), "{key}");
     }
@@ -88,7 +90,7 @@ fn shipped_setup_keeps_toolkit_optional_and_preserves_local_choices() {
 }
 
 #[test]
-fn shipped_suites_resolve_from_their_own_declarations_and_share_local_choices() {
+fn shipped_suites_resolve_from_their_bricks_and_share_local_choices() {
     use crate::{
         paths::Roots,
         suites::{Definition, Suites},
@@ -120,39 +122,48 @@ fn shipped_suites_resolve_from_their_own_declarations_and_share_local_choices() 
     ] {
         let single = Deployment::new();
         let source = shipped.join(id);
-        let manifest = fs::read_to_string(source.join("setup.toml")).unwrap();
-        let path = format!("suites/{id}/setup.toml");
-        single.write(&path, &manifest);
-        combined.write(&path, &manifest);
+        let definition: serde_json::Value = serde_json::from_slice(&fs::read(source.join("suite.json")).unwrap()).unwrap();
+        if let Some(bricks) = definition["bricks"].as_array() {
+            for brick in bricks {
+                let relative = PathBuf::from("bricks").join(brick.as_str().unwrap());
+                let origin = shipped.parent().unwrap().join(&relative);
+                let destination = single.0.join(&relative);
+                fs::create_dir_all(&destination).unwrap();
+                for file in ["brick.json", "mcp.json", "lsp.json", "dap.json", "setup.toml"] {
+                    if origin.join(file).is_file() {
+                        fs::copy(origin.join(file), destination.join(file)).unwrap();
+                    }
+                }
+                if origin.join("setup.toml").is_file() {
+                    fs::create_dir_all(combined.0.join(&relative)).unwrap();
+                    fs::copy(origin.join("setup.toml"), combined.0.join(relative).join("setup.toml")).unwrap();
+                }
+            }
+        }
         let (raw, report) = single.run();
         assert!(keys(&report, "error").is_empty(), "{id}: {report:?}");
         let unset = keys(&report, "unset");
         pending.extend(unset.iter().map(|key| key.to_string()));
-        let mut local: toml::Value = toml::from_str(&raw).unwrap();
-        match id {
-            "scrapling-pi" => {
-                assert!(unset.contains(&"features.roots.myhub"));
-                assert!(local["features"].get("server").is_none());
-            }
-            "pi-codemode-pi" => assert!(unset.contains(&"features.cleanup.temp")),
-            "codebase-exploration-omp" => assert!(unset.contains(&"features.suite.skills.zephinel")),
-            _ => {}
+        let mut local = toml::Value::Table(toml::from_str(&raw).unwrap());
+        assert!(!unset.contains(&"features.roots.myhub") && !unset.contains(&"features.cleanup.temp"));
+        if id == "codebase-exploration-omp" {
+            assert!(unset.contains(&"features.brick.skills.zephinel"));
         }
         // Stand in for the recipient filling local paths, leaving derived expressions untouched.
         for key in keys(&report, "added") {
             let value = key.split('.').fold(&mut local, |table, k| table.get_mut(k).unwrap());
             let expected = match key {
-                "features.suite.skills.matt_pocock_skills" => "${features.suite.skills.matt_pocock}/skills",
-                "features.suite.skills.wayfinder_skills" => "${features.suite.skills.wayfinder}/skills",
+                "features.brick.skills.matt_pocock_skills" => "${features.brick.skills.matt_pocock}/skills",
+                "features.brick.skills.wayfinder_skills" => "${features.brick.skills.wayfinder}/skills",
                 _ => "/*unset*/",
             };
             assert_eq!(value.as_str(), Some(expected), "{id}: {key}");
             if expected == "/*unset*/" {
                 assert!(unset.contains(&key), "{id}: {key}");
                 *value = match key {
-                    "features.suite.lsp.jdtls" => "tools/jdtls.cmd",
-                    "features.suite.lsp.pyright" => "tools/pyright-langserver.cmd",
-                    "features.suite.lsp.typescript_language_server" => "tools/typescript-language-server.cmd",
+                    "features.brick.lsp.jdtls" => "tools/jdtls.cmd",
+                    "features.brick.lsp.pyright" => "tools/pyright-langserver.cmd",
+                    "features.brick.lsp.typescript_language_server" => "tools/typescript-language-server.cmd",
                     _ => "tools",
                 }
                 .into();
@@ -165,23 +176,10 @@ fn shipped_suites_resolve_from_their_own_declarations_and_share_local_choices() 
             &format!("core.agent.toolkit = 'toolkit'\ncore.server.proxy = 'http://127.0.0.1:8080'\n{}", toml::to_string(&local).unwrap()),
         );
         let directory = single.0.join("suites");
+        fs::create_dir_all(directory.join(id)).unwrap();
         for file in ["suite.json", "mcp.json", "lsp.json", "dap.json"] {
             if source.join(file).is_file() {
                 fs::copy(source.join(file), directory.join(id).join(file)).unwrap();
-            }
-        }
-        let definition: serde_json::Value = serde_json::from_slice(&fs::read(source.join("suite.json")).unwrap()).unwrap();
-        if let Some(bricks) = definition["bricks"].as_array() {
-            for brick in bricks {
-                let relative = PathBuf::from("bricks").join(brick.as_str().unwrap());
-                let origin = shipped.parent().unwrap().join(&relative);
-                let destination = single.0.join(&relative);
-                fs::create_dir_all(&destination).unwrap();
-                for file in ["brick.json", "mcp.json", "lsp.json", "dap.json"] {
-                    if origin.join(file).is_file() {
-                        fs::copy(origin.join(file), destination.join(file)).unwrap();
-                    }
-                }
             }
         }
         let roots = Roots::load_with_suites(&single.0.join("filled.toml"), &directory).unwrap();
@@ -232,7 +230,7 @@ fn fills_only_missing_and_exact_placeholders_and_never_replaces_a_clean_file() {
     "#,
     );
     d.write(
-        "suites/one/setup.toml",
+        "bricks/one/setup.toml",
         r#"
         [features.defaults.config]
         features.fill = "/*unset*/"
@@ -323,8 +321,8 @@ fn declaration_conflicts_are_order_independent_and_distinct_from_local_structure
     let mut outputs = Vec::new();
     for (one, two) in [(a, b), (b, a)] {
         d.write("local.toml", original);
-        d.write("suites/a/setup.toml", one);
-        d.write("suites/b/setup.toml", two);
+        d.write("bricks/a/setup.toml", one);
+        d.write("bricks/b/setup.toml", two);
         let (raw, report) = d.run();
         assert_eq!(
             keys(&report, "conflict"),
@@ -441,7 +439,7 @@ fn distinct_owners_conflict_even_when_their_initial_values_agree() {
         "[features.one.config]\nfeatures.paths.shared = 'same'\nfeatures.paths.first = 1",
     );
     d.write(
-        "suites/demo/setup.toml",
+        "bricks/demo/setup.toml",
         "[features.two.config]\nfeatures.paths.shared = 'same'\nfeatures.paths.second = 2",
     );
     let (raw, report) = d.run();
@@ -472,10 +470,10 @@ fn invalid_dependencies_report_the_source_and_keep_valid_siblings() {
         ("setup.toml", "core.tool", "config.features.path = 'private-text'"),
         ("setup.toml", "core.tool", "dependencies = ['features.demo']\nconfig.core.path = 'private-text'"),
         ("setup.toml", "features.tool", "required = true\nconfig.features.path = 'private-text'"),
-        ("suites/demo/setup.toml", "features.tool", "required = true\nconfig.features.path = 'private-text'"),
-        ("suites/demo/setup.toml", "features.tool", "config.core.path = 'private-text'"),
-        ("suites/demo/setup.toml", "features.tool", "config.path = 'private-text'"),
-        ("suites/demo/setup.toml", "core.tool", "config.core.path = 'private-text'"),
+        ("bricks/demo/setup.toml", "features.tool", "required = true\nconfig.features.path = 'private-text'"),
+        ("bricks/demo/setup.toml", "features.tool", "config.core.path = 'private-text'"),
+        ("bricks/demo/setup.toml", "features.tool", "config.path = 'private-text'"),
+        ("bricks/demo/setup.toml", "core.tool", "config.core.path = 'private-text'"),
     ] {
         let d = Deployment::new();
         d.write(path, &format!("[{key}]\n{declaration}\n[features.good.config]\nfeatures.ready = 1"));
@@ -491,17 +489,17 @@ fn invalid_dependencies_report_the_source_and_keep_valid_siblings() {
 }
 
 #[test]
-fn only_suites_can_list_extra_core_dependencies_at_the_top_level() {
+fn only_bricks_can_list_extra_core_dependencies_at_the_top_level() {
     let d = Deployment::new();
     d.write("setup.toml", "dependencies = ['core.git']\n[core.git.executable]\ntype = 'command'\ncommand = 'git'");
-    d.write("suites/one/setup.toml", "dependencies = ['core.git']\nfeatures.one.config.features.one = 1");
-    d.write("suites/two/setup.toml", "dependencies = ['core.git']\nfeatures.two.config.features.two = 2");
-    d.write("suites/bad/setup.toml", "dependencies = ['features.one']");
+    d.write("bricks/one/setup.toml", "dependencies = ['core.git']\nfeatures.one.config.features.one = 1");
+    d.write("bricks/two/setup.toml", "dependencies = ['core.git']\nfeatures.two.config.features.two = 2");
+    d.write("bricks/bad/setup.toml", "dependencies = ['features.one']");
     let (_, report) = d.run();
     assert_eq!(keys(&report, "added"), ["features.one", "features.two"]);
     let errors: Vec<_> = report.iter().filter(|item| item.kind == "error").collect();
     assert_eq!(errors.len(), 2, "{report:?}");
-    for path in ["setup.toml", "suites/bad/setup.toml"] {
+    for path in ["setup.toml", "bricks/bad/setup.toml"] {
         assert!(errors.iter().any(|item| std::path::Path::new(&item.sources[0].0) == d.0.join(path)
             && item.message.contains("dependencies")));
     }
@@ -509,7 +507,7 @@ fn only_suites_can_list_extra_core_dependencies_at_the_top_level() {
 
 #[test]
 fn legacy_sections_require_offline_migration_and_publish_nothing() {
-    for path in ["setup.toml", "suites/demo/setup.toml"] {
+    for path in ["setup.toml", "bricks/demo/setup.toml"] {
         for legacy in ["[config.features]\nold = { value = 1, required = false }", "[environment.features.tool]\nprobe = []"] {
             let d = Deployment::new();
             d.write(path, &format!("{legacy}\n[features.other.config]\nfeatures.other = 1"));
@@ -546,22 +544,24 @@ fn required_sources_hide_sensitive_values_and_survive_an_unreadable_local_file()
 #[test]
 fn isolates_invalid_sources_and_recomputes_without_removing_local_choices() {
     let d = Deployment::new();
+    d.write("suites/good/setup.toml", "features.sample.config.features.bad = 7");
+    d.write("bricks/pi-connect-argo/setup.toml", "features.sample.config.features.bad = 8");
     d.write("setup.toml", "features.sample.config.features.bad = 1\nextra = 'not allowed'");
-    d.write("suites/bad/setup.toml", "features.sample.config.features.api_token = 'broken-secret' ]");
-    d.write("suites/over/setup.toml", "features.sample.config.features.bad = 2\nfeatures.sample.config.core.bad = true");
-    d.write("suites/bad.id/setup.toml", "features.sample.config.features.bad = 3");
-    d.write("suites/other/nested/setup.toml", "features.sample.config.features.bad = 4");
-    d.write("suites/empty/setup.toml", "");
-    d.write("suites/legacy/setup.toml", "[features]\nbad = 6");
-    d.write("suites/good/setup.md", "features.sample.config.features.bad = 5");
-    d.write("suites/good/setup.toml", "features.sample.config.features.api_token = 'private-value'");
+    d.write("bricks/bad/setup.toml", "features.sample.config.features.api_token = 'broken-secret' ]");
+    d.write("bricks/over/setup.toml", "features.sample.config.features.bad = 2\nfeatures.sample.config.core.bad = true");
+    d.write("bricks/bad.id/setup.toml", "features.sample.config.features.bad = 3");
+    d.write("bricks/other/nested/setup.toml", "features.sample.config.features.bad = 4");
+    d.write("bricks/empty/setup.toml", "");
+    d.write("bricks/legacy/setup.toml", "[features]\nbad = 6");
+    d.write("bricks/good/setup.md", "features.sample.config.features.bad = 5");
+    d.write("bricks/good/setup.toml", "features.sample.config.features.api_token = 'private-value'");
     let (raw, report) = d.run();
     let result: toml::Table = toml::from_str(&raw).unwrap();
     assert_eq!(result["features"]["api_token"].as_str(), Some("private-value"));
     assert!(result.get("core").is_none() && result["features"].get("bad").is_none());
     let serialized = serde_json::to_string(&report).unwrap();
     assert!(!serialized.contains("broken-secret") && !serialized.contains("private-value"));
-    for path in ["setup.toml", "suites/bad/setup.toml", "suites/over/setup.toml", "suites/legacy/setup.toml", "suites/bad.id"] {
+    for path in ["setup.toml", "bricks/bad/setup.toml", "bricks/over/setup.toml", "bricks/legacy/setup.toml", "bricks/bad.id"] {
         assert!(
             report
                 .iter()
@@ -570,17 +570,99 @@ fn isolates_invalid_sources_and_recomputes_without_removing_local_choices() {
     }
     d.write("local.toml", "");
     assert_eq!(d.run().0, raw);
-    fs::remove_dir_all(d.0.join("suites")).unwrap();
+    fs::remove_dir_all(d.0.join("bricks")).unwrap();
     let (again, report) = d.run();
     assert_eq!(again, raw);
-    assert!(report.iter().any(|d| d.kind == "error" && d.sources[0].0.ends_with("suites")));
+    assert!(!report.iter().any(|d| d.kind == "error" && d.sources[0].0.ends_with("bricks")));
     assert!(keys(&report, "source").is_empty());
+    d.write("bricks", "not a directory");
+    let (_, report) = d.run();
+    assert!(report.iter().any(|d| d.kind == "error" && d.sources[0].0.ends_with("bricks")));
+}
+
+#[test]
+fn malformed_or_unreadable_brick_manifests_cannot_hide_or_supply_requirements() {
+    use crate::{paths::Roots, suites::Suites};
+
+    let d = Deployment::new();
+    let directory = d.0.join("packages");
+    fs::create_dir(&directory).unwrap();
+    d.write("settings.toml", "");
+    for id in ["broken", "unreadable", "working"] {
+        d.write(&format!("bricks/{id}/brick.json"), r#"{"name":"Tool","harnesses":["omp"]}"#);
+    }
+    d.write("bricks/broken/setup.toml", "features.bad.executable={type='command',command='bad'}\n[broken");
+    fs::create_dir(d.0.join("bricks/unreadable/setup.toml")).unwrap();
+    d.write("bricks/working/setup.toml", "features.tool.executable={type='command',command='tool'}");
+    d.write("packages/working/setup.toml", "features.tool.executable={type='command',command='legacy'}");
+    d.write("bricks/omp-connect-argo/setup.toml", "features.tool.executable={type='command',command='spoof'}");
+
+    let roots = Roots::load_with_suites(&d.0.join("settings.toml"), &directory).unwrap();
+    assert!(roots.environment_command(None, "features.bad").is_err());
+    assert_eq!(roots.environment_command(Some("working"), "features.tool").unwrap(), PathBuf::from("tool"));
+    let suites = Suites::new(directory, d.0.join("generated"), d.0.clone());
+    for (id, message) in [("broken", "TOML"), ("unreadable", "普通文件")] {
+        let warnings = suites.check_brick(id, &roots).unwrap();
+        assert!(warnings.iter().any(|warning| warning.contains(message)), "{id}: {warnings:?}");
+    }
+}
+
+#[test]
+fn local_assignments_do_not_hide_conflicts_in_brick_checks() {
+    use crate::{paths::Roots, suites::Suites};
+
+    let d = Deployment::new();
+    let directory = d.0.join("suites");
+    fs::create_dir(&directory).unwrap();
+    d.write("settings.toml", "features.tool = 'local'");
+    for id in ["a", "b"] {
+        d.write(&format!("bricks/{id}/brick.json"), r#"{"name":"Tool","harnesses":["omp"]}"#);
+        d.write(&format!("bricks/{id}/setup.toml"), &format!("features.tool.config.features.tool = '{id}'"));
+    }
+    let roots = Roots::load_with_suites(&d.0.join("settings.toml"), &directory).unwrap();
+    let suites = Suites::new(directory, d.0.join("generated"), d.0.clone());
+    assert_eq!(roots.resolve(std::path::Path::new("${features.tool}"), &d.0).unwrap(), d.0.join("local"));
+    for id in ["a", "b"] {
+        let warnings = suites.check_brick(id, &roots).unwrap();
+        assert!(warnings.iter().any(|s| s.contains("features.tool") && s.contains("冲突")), "{id}: {warnings:?}");
+    }
+}
+
+#[test]
+fn brick_references_cannot_borrow_other_declarations_or_undeclared_local_values() {
+    use crate::paths::Roots;
+    use std::path::Path;
+
+    let d = Deployment::new();
+    d.write("settings.toml", "features.tools.root = 'tools'\nfeatures.private = 'local'\nfeatures.bin = '${features.tools.root}/bin'");
+    d.write("bricks/indirect/setup.toml", r#"
+        features.derived.config.features.bin = '${features.tools.root}/bin'
+        features.derived.executable = {type='file',entry='${features.bin}/worker'}
+    "#);
+    d.write("bricks/provider/setup.toml", r#"
+        features.adapter.config.features.tools.root = '/*unset*/'
+        features.adapter.executable = {type='file',entry='${features.tools.root}/adapter'}
+    "#);
+    d.write("bricks/borrower/setup.toml", r#"
+        features.adapter.executable = {type='file',entry='${features.tools.root}/adapter'}
+    "#);
+    let roots = Roots::load_with_suites(&d.0.join("settings.toml"), &d.0.join("suites")).unwrap();
+    let path = Path::new("${features.tools.root}/skills");
+    assert_eq!(roots.environment_command(Some("provider"), "features.adapter").unwrap(), d.0.join("tools/adapter"));
+    assert!(roots.environment_command(Some("borrower"), "features.adapter").is_err());
+    assert!(roots.environment_command(Some("indirect"), "features.derived").is_err());
+    assert!(roots.check_brick_path("indirect", Path::new("${features.bin}")).is_err());
+    roots.check_brick_path("provider", path).unwrap();
+    assert!(roots.check_brick_path("borrower", path).is_err());
+    assert!(roots.check_brick_path("provider", Path::new("${features.private}")).is_err());
+    roots.check_brick_path("borrower", Path::new("${core.agent.toolkit}/extension")).unwrap();
+    roots.check_brick_path("borrower", Path::new("${cwd}/skills")).unwrap();
 }
 
 #[test]
 fn empty_manifests_need_no_file_and_failed_creation_reports_no_additions() {
     let d = Deployment::new();
-    d.write("suites/blank/setup.toml", "# nothing to configure\n");
+    d.write("bricks/blank/setup.toml", "# nothing to configure\n");
     let local = d.0.join("local.toml");
     let (raw, report) = d.run();
     assert!(raw.is_empty() && report.is_empty());
@@ -599,19 +681,19 @@ fn empty_manifests_need_no_file_and_failed_creation_reports_no_additions() {
 
 #[cfg(unix)]
 #[test]
-fn linked_package_directory_and_linked_manifest_cannot_supply_values() {
+fn linked_brick_directory_and_linked_manifest_cannot_supply_values() {
     use std::os::unix::fs::symlink;
     let d = Deployment::new();
     d.write("outside/setup.toml", "features.crossed.config.features.crossed = true");
-    fs::create_dir(d.0.join("suites/linkedfile")).unwrap();
-    symlink(d.0.join("outside"), d.0.join("suites/linkeddir")).unwrap();
-    symlink(d.0.join("outside/setup.toml"), d.0.join("suites/linkedfile/setup.toml")).unwrap();
-    d.write("suites/valid/setup.toml", "features.good.config.features.good = 1");
+    fs::create_dir(d.0.join("bricks/linkedfile")).unwrap();
+    symlink(d.0.join("outside"), d.0.join("bricks/linkeddir")).unwrap();
+    symlink(d.0.join("outside/setup.toml"), d.0.join("bricks/linkedfile/setup.toml")).unwrap();
+    d.write("bricks/valid/setup.toml", "features.good.config.features.good = 1");
     let (raw, report) = d.run();
     let result: toml::Table = toml::from_str(&raw).unwrap();
     assert_eq!(result["features"]["good"].as_integer(), Some(1));
     assert!(result["features"].get("crossed").is_none());
-    for path in ["suites/linkeddir", "suites/linkedfile/setup.toml"] {
+    for path in ["bricks/linkeddir", "bricks/linkedfile/setup.toml"] {
         assert!(
             report
                 .iter()

@@ -4,7 +4,7 @@
       "args": [
         "--stdio"
       ],
-      "command": "${environment.features.typescript-language-server}",
+      "command": "${environment.features.brick.typescript-language-server}",
       "fileTypes": [
         ".ts",
         ".tsx",

@@ -14,7 +14,7 @@ pub(crate) struct SuiteDelete { pub revision: String }
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SuiteReload {}
-pub(crate) struct SuiteCheck;
+pub(crate) struct BrickCheck;
 pub(crate) struct MapRead;
 pub(crate) struct MapList;
 pub(crate) struct BotList;
@@ -112,7 +112,7 @@ macro_rules! definition_read {
         }
     };
 }
-definition_read!(SuiteCheck, "检查 Suite 不接受查询参数或请求体。");
+definition_read!(BrickCheck, "检查 Brick 不接受查询参数或请求体。");
 definition_read!(MapRead, "Map 读取不接受查询参数或请求体。");
 definition_read!(MapList, "Map 列表不接受路径、查询参数或请求体。");
 definition_read!(BotList, "共享 Bot 读取不接受路径、查询参数或请求体。");

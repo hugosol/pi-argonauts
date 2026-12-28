@@ -11,6 +11,6 @@
     "omp"
   ],
   "extensions": [
-    "${features.suite.skills.wayfinder}/extensions"
+    "${features.brick.skills.wayfinder}/extensions"
   ]
 }

@@ -12,6 +12,6 @@
     "omp"
   ],
   "skills": [
-    "${features.suite.repositories.ok_use}/.build/skills/ok-use"
+    "${features.brick.repositories.ok_use}/.build/skills/ok-use"
   ]
 }

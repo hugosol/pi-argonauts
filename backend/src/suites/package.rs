@@ -8,7 +8,7 @@ mod removal;
 mod brick;
 mod catalog;
 
-pub(super) use brick::Origins;
+pub(super) use brick::{Brick, Bricks, Origins};
 pub(super) use catalog::Catalog;
 
 use super::{Definition, Native, Suite, SuiteError, SuiteErrorKind, SuiteType, Suites, fixed};
@@ -190,10 +190,18 @@ impl Suites {
     }
 
 
-    pub(crate) fn setup(&self, id: &str) -> Result<Setup, SuiteError> {
-        self.files.with(std::slice::from_ref(&self.directory), |access| {
-            let dir = self.package_directory(access, id)?;
-            package_file(access, &dir, Part::Suite.name())?.ok_or_else(SuiteError::not_found)?;
+    pub(crate) fn brick_setup(&self, id: &str) -> Result<Setup, SuiteError> {
+        valid_id(id)?;
+        if super::is_builtin_brick(id) { return Ok(Setup { files: BTreeMap::new() }); }
+        let root = self.directory.with_file_name("bricks");
+        self.files.with(std::slice::from_ref(&root), |access| {
+            let dir = root.join(id);
+            access.check_directory_path(&dir).map_err(SuiteError::storage)?;
+            #[cfg(windows)]
+            if let Ok(actual) = access.canonicalize(&dir) && actual.file_name() != dir.file_name() {
+                return Err(SuiteError::brick_not_found());
+            }
+            package_file(access, &dir, "brick.json")?.ok_or_else(SuiteError::brick_not_found)?;
             let mut files = BTreeMap::new();
             for name in ["setup.toml", "setup.md"] {
                 if let Some(text) = read_text(access, &dir, name)? {
@@ -296,20 +304,5 @@ impl Suites {
         }).map_err(SuiteError::storage)?
     }
 
-    pub(crate) fn check(&self, id: &str, roots: &crate::paths::Roots) -> Result<Vec<String>, SuiteError> {
-        let snapshot = self.with_catalog(|catalog| {
-            let entry = catalog.entry(id)?;
-            let suite = entry.effective.as_ref().map_or_else(|| entry.suite.clone(), |suite| Ok(suite.clone()))?;
-            Ok((suite, entry.warning.clone()))
-        });
-        match snapshot {
-            Ok((suite, warning)) => {
-                let mut warnings = suite.warnings(&self.root, roots, super::Inspection::Standalone);
-                warnings.extend(warning);
-                Ok(warnings)
-            }
-            Err(error) if matches!(error.kind, SuiteErrorKind::Invalid) => Ok(vec![error.message]),
-            Err(error) => Err(error),
-        }
-    }
+
 }

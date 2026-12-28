@@ -28,7 +28,7 @@ type NavigationProps = {
 export function SuiteNavigation({ data, brickIssues, notice, current, workspace, busy, onCreate, onSelect, onRepair, onBack, onReload }: NavigationProps) {
   const issueCount = data.errors.length + (brickIssues?.length ?? 0)
   const reload = <NierButton variant="quiet" disabled={busy} onClick={onReload}
-    title="从磁盘读取 Suite 和 Brick 定义。刷新页面不会加载外部修改。">重新加载定义</NierButton>
+    title="从磁盘读取 Suite 和 Brick 资源定义。修改 setup.toml 或 config.toml 后需重启服务。">重新加载定义</NierButton>
   const [bricks, setBricks] = useState(false)
   const [scope, setScope] = useState<Host | 'all'>('all')
   const [query, setQuery] = useState('')

@@ -98,16 +98,16 @@ test('pstack P1: only OMP can select, save and launch the shipped pstack Suite',
   fs.appendFileSync(server.localConfigPath, `
 [core.agent]
 toolkit = '${toolkit}'
-[features.suite.skills]
+[features.brick.skills]
 matt_pocock_skills = '${path.join(root, 'matt-pocock')}'
 wayfinder = '${path.join(root, 'wayfinder')}'
-[features.suite.mcp]
+[features.brick.mcp]
 codebase_memory_mcp = '${path.join(root, 'codebase-memory')}'
-[features.suite.lsp]
+[features.brick.lsp]
 jdtls = '${path.join(root, 'jdtls.cmd')}'
 pyright = '${path.join(root, 'pyright-langserver.cmd')}'
 typescript_language_server = '${path.join(root, 'typescript-language-server.cmd')}'
-[features.suite.dap]
+[features.brick.dap]
 codelldb = '${path.join(root, 'codelldb')}'
 `)
   const dockPath = path.join(root, 'pstack-dock')
@@ -275,6 +275,7 @@ test('P33 previews 20 external references once, cancels without writes and remov
     await expect(confirm).toBeEnabled()
     await expect(cancel).toBeFocused()
     await expect(dialog).not.toContainText('未保存的修改将丢失')
+    await expect(dialog).not.toContainText(/setup\.(toml|md)/)
     await expect(dialog.getByRole('alert')).toContainText('清单可能不完整')
     await expect(dialog.getByRole('alert')).toContainText(corrupt)
     const removed = dialog.getByRole('list', { name: /包内 Task.*随包删除/ })
@@ -320,8 +321,9 @@ test('P33 previews 20 external references once, cancels without writes and remov
   await expect(suite).toHaveCount(0)
   await expect(remove).toHaveCount(0)
   expect(requests).toEqual([preview, preview, 'DELETE /api/suites/shared-omp'])
-  expect(fs.readdirSync(directory)).toEqual(['entry.ts'])
-  for (const file of [storageFile, configPath, localConfigPath, sibling, corrupt, path.join(directory, 'entry.ts')]) {
+  const retainedFiles = ['entry.ts', 'setup.md', 'setup.toml']
+  expect(fs.readdirSync(directory).sort()).toEqual(retainedFiles)
+  for (const file of [storageFile, configPath, localConfigPath, sibling, corrupt, ...retainedFiles.map(name => path.join(directory, name))]) {
     expect(fs.readFileSync(file)).toEqual(before[file])
   }
   expect((await server.getTasks()).tasks).toEqual([...root, unrelated, other])

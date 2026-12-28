@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "codebase-memory-mcp": {
-      "command": "${environment.features.codebase-memory-mcp}",
+      "command": "${environment.features.brick.codebase-memory-mcp}",
       "args": [
         "--ui=true",
         "--port=9749"

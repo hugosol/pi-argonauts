@@ -383,15 +383,23 @@ async fn malformed_packages_are_isolated_and_raw_text_can_be_repaired_without_mi
 }
 
 #[tokio::test]
-async fn setup_returns_only_existing_setup_text_and_requires_a_suite() {
-    let root = TempDir::new("Suite setup documents");
+async fn setup_returns_only_existing_setup_text_and_requires_a_brick() {
+    let root = TempDir::new("Brick setup documents");
     let config = config(&root);
+    let suite = write_suite(&config.suites.directory, "tools", json!({"name":"Tools", "harness":"omp"}));
+    fs::write(suite.join("setup.md"), "not a Brick document").unwrap();
     let server = TestServer::start(&config).await;
-    let package = write_suite(&config.suites.directory, "tools", json!({"name":"Tools", "harness":"omp"}));
+    for (method, route) in [("GET", "/api/suites/tools/setup"), ("POST", "/api/suites/tools/check")] {
+        assert_eq!(api(&server, method, route, None, 404).await["code"], "unknown-endpoint");
+    }
+    let path = "/api/bricks/tools/setup";
+    api(&server, "GET", path, None, 404).await;
+    api(&server, "POST", "/api/bricks/tools/check", None, 404).await;
+    write_brick(&root, "tools", json!({"name":"Tools", "harnesses":["omp"]}), Value::Null);
     definitions::reload(&server).await;
-    let path = "/api/suites/tools/setup";
+    let package = root.path().join("bricks/tools");
     fs::write(package.join("private.md"), "not a setup file").unwrap();
-    let editor = get(&server, "/api/suites/tools").await;
+    let catalog = get(&server, "/api/bricks").await;
     assert_eq!(get(&server, path).await, json!({"files":{}}));
     assert!(!package.join("setup.toml").exists());
     assert!(!package.join("setup.md").exists());
@@ -403,12 +411,16 @@ async fn setup_returns_only_existing_setup_text_and_requires_a_suite() {
     fs::write(package.join("setup.toml"), toml).unwrap();
     fs::write(package.join("setup.md"), markdown).unwrap();
     assert_eq!(get(&server, path).await, json!({"files":{"setup.toml":toml,"setup.md":markdown}}));
-    assert_eq!(get(&server, "/api/suites/tools").await, editor);
-
-    fs::remove_file(package.join("suite.json")).unwrap();
-    definitions::reload(&server).await;
-    api(&server, "GET", path, None, 404).await;
-    api(&server, "GET", "/api/suites/bad.id/setup", None, 400).await;
+    assert_eq!(get(&server, "/api/bricks").await, catalog);
+    for file in ["setup.toml", "setup.md"] {
+        let dir = package.join(file);
+        fs::remove_file(&dir).unwrap();
+        fs::create_dir(&dir).unwrap();
+        api(&server, "GET", path, None, 400).await;
+        fs::remove_dir(dir).unwrap();
+    }
+    api(&server, "GET", "/api/bricks/bad.id/setup", None, 400).await;
+    api(&server, "POST", "/api/bricks/bad.id/check", None, 400).await;
 }
 
 #[tokio::test]
@@ -459,7 +471,7 @@ async fn package_edits_preserve_raw_native_bytes_and_delete_only_managed_files()
         assert!(!package.join(file).exists(), "created {file} without a declaration");
     }
     fs::write(package.join("tasks.json"), r#"{"tasks":[]}"#).unwrap();
-    fs::write(package.join("setup.toml"), "[features.debug.config]\nfeatures.suite.dap.debug = '/*unset*/'\n").unwrap();
+    fs::write(package.join("setup.toml"), "[features.debug.config]\nfeatures.brick.dap.debug = '/*unset*/'\n").unwrap();
     fs::write(package.join("setup.md"), "Install the debugger.").unwrap();
     let preview = get(&server, "/api/suites/tools/removal").await;
     assert_eq!(preview["removed"], json!([]));
@@ -470,15 +482,19 @@ async fn package_edits_preserve_raw_native_bytes_and_delete_only_managed_files()
     api(&server, "DELETE", path, None, 400).await;
     api(&server, "DELETE", path, Some(json!({})), 400).await;
     assert_eq!(fs::read_to_string(package.join("suite.json")).unwrap(), suite);
+    fs::write(package.join("setup.toml"), "# edited after preview").unwrap();
+    fs::write(package.join("setup.md"), "Updated instructions").unwrap();
     let deleted = api(&server, "DELETE", path, Some(json!({"revision":revision})), 200).await;
     assert_eq!(features(&deleted), json!([]));
     assert_eq!(deleted["errors"], json!([]));
     assert_eq!(deleted["fixedExtensions"], list["fixedExtensions"]);
     assert!(deleted.get("nativeNames").is_none());
     api(&server, "GET", path, None, 404).await;
-    for file in ["suite.json", "mcp.json", "lsp.json", "dap.json", "tasks.json", "setup.toml", "setup.md"] {
+    for file in ["suite.json", "mcp.json", "lsp.json", "dap.json", "tasks.json"] {
         assert!(!package.join(file).exists());
     }
+    assert_eq!(fs::read_to_string(package.join("setup.toml")).unwrap(), "# edited after preview");
+    assert_eq!(fs::read_to_string(package.join("setup.md")).unwrap(), "Updated instructions");
     assert_eq!(fs::read_to_string(package.join("private.json")).unwrap(), "unmanaged");
     assert_eq!(fs::read_to_string(package.join("skills/SKILL.md")).unwrap(), "owned by user");
 }
@@ -488,7 +504,7 @@ async fn removal_rejects_non_regular_managed_paths_before_deleting_any_files() {
     let root = TempDir::new("protected Suite files");
     let config = config(&root);
     let server = TestServer::start(&config).await;
-    for (index, blocked) in ["tasks.json", "setup.toml", "setup.md"].iter().enumerate() {
+    for (index, blocked) in ["tasks.json", "lsp.json", "dap.json"].iter().enumerate() {
         let id = format!("protected-{index}");
         let package = write_suite(&config.suites.directory, &id, json!({"name":"Protected", "harness":"omp"}));
         let definition = fs::read(package.join("suite.json")).unwrap();
@@ -500,10 +516,6 @@ async fn removal_rejects_non_regular_managed_paths_before_deleting_any_files() {
         let dir = package.join(blocked);
         fs::create_dir(&dir).unwrap();
         fs::write(dir.join("keep"), "private").unwrap();
-        if *blocked != "tasks.json" {
-            let error = api(&server, "GET", &format!("{path}/setup"), None, 400).await;
-            assert_eq!(error["code"], "invalid-suite");
-        }
         let deletion = json!({"revision":preview["revision"].as_str().unwrap()});
         let error = api(&server, "DELETE", &path, Some(deletion), 400).await;
         assert_eq!(error["code"], "invalid-suite");
@@ -723,52 +735,171 @@ async fn native_file_edits_require_same_host() {
 }
 
 #[tokio::test]
-async fn check_reports_only_saved_declared_paths_and_never_generates_or_rewrites_files() {
-    let root = TempDir::new("Suite path checks");
+async fn environment_checks_each_brick_once_without_hosts_or_suite_resources() {
+    use std::time::Duration;
+    let root = TempDir::new("Brick dependency reports");
     let config = config(&root);
-    let package = write_suite(&config.suites.directory, "checked", json!({
-        "name":"Checks", "harness":"pi", "codemode":"on", "skills":["existing", "missing-skills"],
-        "extensions":["missing-extension.ts"], "prompts":["missing-template.md"]
-    }));
-    fs::create_dir_all(root.path().join("existing/broken/SKILL.md")).unwrap();
-    fs::write(package.join("missing-extension.ts"), "not a fallback").unwrap();
-    write_suite(&config.suites.directory, "unrelated", json!({"name":"Other","harness":"omp","skills":["other-missing"]}));
+    fs::write(root.path().join("setup.toml"), r#"[core.node.executable]
+type = 'command'
+command = 'node'
+[core.pi.executable]
+type = 'file'
+entry = 'missing-pi.exe'
+"#).unwrap();
+    let marker = root.path().join("probes");
+    let setup = format!(r#"[features.runner.executable]
+type = 'command'
+command = 'node'
+check_params = ['-e', 'require("node:fs").appendFileSync(process.argv[1], "checked")', {}]
+[features.runner.config]
+features.runner.workspace = 'tools'
+"#, json!(marker));
+    fs::create_dir(root.path().join("tools")).unwrap();
+    for id in ["shared", "unused"] {
+        write_brick(&root, id, json!({"name":id,"harnesses":["pi","omp"]}), json!({
+            "tool":{"command":"${environment.features.runner}","cwd":"${features.runner.workspace}"}
+        }));
+        fs::write(root.path().join("bricks").join(id).join("setup.toml"), &setup).unwrap();
+    }
+    write_brick(&root, "undeclared", json!({
+        "name":"Missing ownership", "harnesses":["omp"], "skills":["${features.runner.workspace}"]
+    }), Value::Null);
+    for id in ["first", "second"] {
+        write_suite(&config.suites.directory, id, json!({
+            "name":id,"harness":"omp","bricks":["shared"],"skills":["missing-suite-resource"]
+        }));
+    }
+    let config = common::load_local_config(config, root.path(), "features.runner.workspace = 'tools'");
     let server = TestServer::start(&config).await;
-    let path = "/api/suites/checked/check";
-    let before = get(&server, "/api/suites/checked").await;
+    let initial = get(&server, "/api/config/environment").await;
+    assert!(initial.get("suites").is_none());
+    let bricks = initial["bricks"].as_array().unwrap();
+    let ids: Vec<_> = bricks.iter().map(|b| b["id"].as_str().unwrap()).collect();
+    assert!(ids.windows(2).all(|pair| pair[0] < pair[1]), "{ids:?}");
+    let catalog = get(&server, "/api/bricks").await;
+    let mut expected: Vec<_> = catalog["bricks"].as_array().unwrap().iter().map(|b| b["id"].as_str().unwrap()).collect();
+    expected.sort_unstable();
+    assert_eq!(ids, expected);
+    assert!(ids.contains(&"omp-connect-argo"));
+    let runner = initial["dependencies"].as_array().unwrap().iter().find(|d| d["key"] == "features.runner").unwrap();
+    assert_eq!(runner["sources"], json!(["shared", "unused"]));
+    assert_eq!(runner["thirdParty"], true);
+    assert_eq!(get(&server, "/api/bricks/unused/setup").await["files"]["setup.toml"], setup);
+    assert_eq!(api(&server, "POST", "/api/bricks/unused/check", None, 200).await, json!({"warnings":[]}));
+    let undeclared = api(&server, "POST", "/api/bricks/undeclared/check", None, 200).await;
+    assert!(undeclared["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("features.runner.workspace")), "{undeclared}");
+    assert!(!marker.exists());
+
+    assert!(initial["confirmation"].is_string());
+    let confirmed = json!({"confirmation":initial["confirmation"]});
+    let started = api(&server, "POST", "/api/config/environment/check", Some(confirmed), 200).await;
+    assert_eq!(started["bricks"], initial["bricks"]);
+    assert!(started.get("suites").is_none());
+    let done = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let report = get(&server, "/api/config/environment").await;
+            if report["running"] == false { break report; }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await.expect("environment check did not finish");
+    assert_eq!(fs::read_to_string(marker).unwrap(), "checked");
+    assert!(done["dependencies"].as_array().unwrap().iter().any(|d| d["key"] == "core.pi" && d["state"] == "failed"), "{done}");
+    let results = done["bricks"].as_array().unwrap();
+    assert_eq!(results.iter().map(|b| b["id"].as_str().unwrap()).collect::<Vec<_>>(), ids);
+    for id in ["shared", "unused"] {
+        let brick = results.iter().find(|b| b["id"] == id).unwrap();
+        assert_eq!(*brick, json!({"id":id,"name":id,"dependencies":["features.runner"],"issues":[],"state":"passed"}));
+    }
+    let invalid = results.iter().find(|b| b["id"] == "undeclared").unwrap();
+    assert_eq!(invalid["state"], "invalid", "{invalid}");
+    assert!(invalid["issues"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("features.runner.workspace")), "{invalid}");
+}
+
+#[tokio::test]
+async fn malformed_brick_setup_keeps_resources_but_requires_restart_to_repair_dependencies() {
+    let root = TempDir::new("invalid Brick setup");
+    let config = config(&root);
+    write_brick(&root, "tools", json!({"name":"Tools","harnesses":["omp"],"skills":["before"]}), Value::Null);
+    let setup = root.path().join("bricks/tools/setup.toml");
+    fs::write(&setup, "[features.partial.executable]\ntype='command'\ncommand='node'\n[broken").unwrap();
+    fs::create_dir(root.path().join("before")).unwrap();
+    fs::create_dir(root.path().join("after")).unwrap();
+    write_suite(&config.suites.directory, "work", json!({"name":"Work","harness":"omp","bricks":["tools"]}));
+    let config = common::load_local_config(config, root.path(), "");
+    let server = TestServer::start(&config).await;
+    let check = "/api/bricks/tools/check";
+    let warnings = api(&server, "POST", check, None, 200).await;
+    assert!(warnings["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("TOML")), "{warnings}");
+    let report = get(&server, "/api/config/environment").await;
+    assert!(!report["dependencies"].as_array().unwrap().iter().any(|d| d["key"] == "features.partial"));
+    assert!(report["bricks"].as_array().unwrap().iter().any(|b| b["id"] == "tools" && b["state"] == "invalid"));
+    let suite = get(&server, "/api/suites/work").await;
+    assert_eq!(suite["composition"]["skills"][0], json!({"brickId":"tools","suiteId":"work","path":"before"}));
+
+    fs::write(&setup, "[features.repaired.executable]\ntype='command'\ncommand='node'").unwrap();
+    write_brick(&root, "tools", json!({"name":"Tools","harnesses":["omp"],"skills":["after"]}), Value::Null);
+    definitions::reload(&server).await;
+    let updated = get(&server, "/api/suites/work").await;
+    assert_eq!(updated["composition"]["skills"][0]["path"], "after");
+    assert_eq!(api(&server, "POST", check, None, 200).await, warnings);
+    drop(server);
+    let restarted = pi_argonauts::Config::load(&root.path().join("pi-argonauts.toml")).unwrap();
+    let server = TestServer::start(&restarted).await;
+    assert_eq!(api(&server, "POST", check, None, 200).await, json!({"warnings":[]}));
+    let report = get(&server, "/api/config/environment").await;
+    let tools = report["bricks"].as_array().unwrap().iter().find(|b| b["id"] == "tools").unwrap();
+    assert_eq!(tools["dependencies"], json!(["features.repaired"]));
+}
+
+#[tokio::test]
+async fn check_reports_only_saved_declared_paths_and_never_generates_or_rewrites_files() {
+    let root = TempDir::new("Brick path checks");
+    let config = config(&root);
+    write_brick(&root, "checked", json!({
+        "name":"Checks", "harnesses":["pi"], "skills":["existing", "missing-skills"],
+        "extensions":["missing-extension.ts"], "prompts":["missing-template.md"]
+    }), Value::Null);
+    fs::create_dir_all(root.path().join("existing/broken/SKILL.md")).unwrap();
+    fs::write(root.path().join("bricks/checked/missing-extension.ts"), "not a fallback").unwrap();
+    write_suite(&config.suites.directory, "work", json!({
+        "name":"Work", "harness":"pi", "codemode":"on", "bricks":["checked"], "skills":["other-missing"]
+    }));
+    let server = TestServer::start(&config).await;
+    let path = "/api/bricks/checked/check";
+    let before = get(&server, "/api/bricks").await;
     api(&server, "POST", path, Some(json!({"files":{}})), 400).await;
+    api(&server, "POST", &format!("{path}?probe=true"), None, 400).await;
     let result = api(&server, "POST", path, None, 200).await;
     let warnings = result["warnings"].as_array().unwrap();
     assert_eq!(warnings.len(), 3, "{result}");
     for missing in ["missing-skills", "missing-extension.ts", "missing-template.md"] {
         assert!(warnings.iter().any(|warning| warning.as_str().unwrap().contains(missing)), "{result}");
     }
-    assert_eq!(get(&server, "/api/suites/checked").await, before);
+    assert_eq!(get(&server, "/api/bricks").await, before);
     fs::create_dir(root.path().join("missing-skills")).unwrap();
     fs::write(root.path().join("missing-extension.ts"), "").unwrap();
     fs::write(root.path().join("missing-template.md"), "").unwrap();
     assert_eq!(api(&server, "POST", path, None, 200).await, json!({"warnings":[]}));
     assert!(!config.suites.generated_directory.exists());
-    assert_eq!(get(&server, "/api/suites/checked").await, before);
+    assert_eq!(get(&server, "/api/bricks").await, before);
 }
 
 #[tokio::test]
 async fn cwd_skills_are_unbound_during_checks_and_do_not_define_a_machine_root() {
-    let root = TempDir::new("Suite cwd scope");
+    let root = TempDir::new("Brick cwd scope");
     let config = config(&root);
     let entry = "${cwd}/project";
-    let package = write_suite(&config.suites.directory, "checked", json!({
-        "name":"Checks", "harness":"pi", "codemode":"on", "skills":[entry, "${cwd}", "${cwd}bad"],
+    write_brick(&root, "checked", json!({
+        "name":"Checks", "harnesses":["pi"], "skills":[entry, "${cwd}", "${cwd}bad"],
         "extensions":[entry], "prompts":[entry]
-    }));
-    fs::write(package.join("mcp.json"), json!({"mcpServers":{"tool":{"cwd":entry,"args":[entry]}}}).to_string()).unwrap();
+    }), json!({"tool":{"cwd":entry,"args":[entry]}}));
     let roots = root.path().join("roots.toml");
     fs::write(&roots, format!("[core.roots]\nproject = '{entry}'\n")).unwrap();
     let roots = pi_argonauts::paths::Roots::load(&roots).unwrap();
     let error = roots.resolve(std::path::Path::new("${core.roots.project}"), root.path()).unwrap_err();
     assert!(error.to_string().contains("core.roots.project → cwd"), "{error}");
     let server = TestServer::start(&config).await;
-    let result = api(&server, "POST", "/api/suites/checked/check", None, 200).await;
+    let result = api(&server, "POST", "/api/bricks/checked/check", None, 200).await;
     let warnings = result["warnings"].as_array().unwrap();
     assert_eq!(warnings.len(), 4, "{result}");
     for field in ["skills「${cwd}bad」", "extensions", "prompts", "tool.cwd"] {
@@ -780,12 +911,14 @@ async fn cwd_skills_are_unbound_during_checks_and_do_not_define_a_machine_root()
 async fn check_reports_native_commands_unresolved_roots_and_malformed_files_without_executing() {
     let root = TempDir::new("native configuration diagnostics");
     let config = config(&root);
-    let package = write_suite(&config.suites.directory, "tools", json!({"name":"Tools", "harness":"omp"}));
-    fs::write(package.join("mcp.json"), r#"{"mcpServers":{"tool":{"cwd":"missing-work", "args":["./literal"]}}}"#).unwrap();
+    write_brick(&root, "tools", json!({"name":"Tools", "harnesses":["omp"]}), json!({
+        "tool":{"cwd":"missing-work", "args":["./literal"]}
+    }));
+    let package = root.path().join("bricks/tools");
     fs::write(package.join("lsp.json"), r#"{"servers":{"rust":{"command":"./missing-lsp.exe"}}}"#).unwrap();
     fs::write(package.join("dap.json"), r#"{"adapters":{"debug":{"command":"${core.roots.unbound}/adapter.exe"}}}"#).unwrap();
     let server = TestServer::start(&config).await;
-    let path = "/api/suites/tools/check";
+    let path = "/api/bricks/tools/check";
     let result = api(&server, "POST", path, None, 200).await;
     let warnings = result["warnings"].as_array().unwrap();
     assert_eq!(warnings.len(), 3, "{result}");

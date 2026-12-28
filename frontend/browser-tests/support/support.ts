@@ -101,6 +101,13 @@ export function installShippedSuite(server: E2EServer, id: string) {
   for (const brick of suite.bricks ?? []) copy('bricks', brick)
 }
 
+export function writeBrick(server: Pick<E2EServer, 'configPath'>, id: string, definition: object = {}) {
+  const directory = path.join(path.dirname(server.configPath), 'meta-data', 'bricks', id)
+  fs.mkdirSync(directory, { recursive: true })
+  fs.writeFileSync(path.join(directory, 'brick.json'), JSON.stringify({ name: id, harnesses: ['omp', 'pi'], ...definition }))
+  return directory
+}
+
 export function writeSuite(server: E2EServer, suite: {
   id: string; name: string; harness: 'omp' | 'pi'; skills?: string[]; extensions?: string[]; bricks?: string[]
 }) {
@@ -449,12 +456,6 @@ check_params = ["--version"]
     const setup = options.firstRunSetup === undefined ? '' : `[core.browser.config.core.roots]\n${roots}${options.firstRunSetup}`
     fs.writeFileSync(path.join(directory, 'setup.toml'), node + setup)
     if (options.firstRunSetup === undefined) fs.writeFileSync(localConfigPath, `[core.roots]\n${roots}`)
-    else {
-      const suite = path.join(directory, 'meta-data', 'suites', 'translate')
-      fs.mkdirSync(suite, { recursive: true })
-      fs.writeFileSync(path.join(suite, 'suite.json'), JSON.stringify({ name: 'Translate', harness: 'omp' }))
-      fs.writeFileSync(path.join(suite, 'setup.toml'), '[features.translate.config]\nfeatures.translate.root = "/*unset*/"\n')
-    }
     if (options.history) {
       const { createHistory } = await import('./history')
       createHistory(dataDirectory, options.history)
@@ -499,6 +500,11 @@ check_params = ["--version"]
       await browserListenAddress(listenAddr),
       cwd,
     )
+
+    if (options.firstRunSetup !== undefined) {
+      const brick = writeBrick({ configPath }, 'translate', { name: 'Translate' })
+      fs.writeFileSync(path.join(brick, 'setup.toml'), '[features.translate.config]\nfeatures.translate.root = "/*unset*/"\n')
+    }
 
     async function start() {
       for (let attempt = 0; ; attempt++) {

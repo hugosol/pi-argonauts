@@ -12,6 +12,6 @@
     "omp"
   ],
   "skills": [
-    "${features.suite.skills.pdf_book_translate}"
+    "${features.brick.skills.pdf_book_translate}"
   ]
 }

@@ -78,7 +78,7 @@ pub(super) struct Dependency {
 #[derive(Default, Debug)]
 pub(crate) struct Catalog {
     pub(super) dependencies: BTreeMap<String, Dependency>,
-    pub(super) suites: BTreeMap<String, Requirements>,
+    pub(super) bricks: BTreeMap<String, Requirements>,
     pub(super) errors: Vec<String>,
 }
 
@@ -87,6 +87,36 @@ pub(super) struct Requirements {
     pub keys: BTreeSet<String>,
     pub settings: Vec<String>,
     pub errors: Vec<String>,
+    declared_settings: BTreeSet<String>,
+}
+
+impl Requirements {
+    fn for_brick(file: &Manifest, roots: &Roots) -> Self {
+        let mut group = Self { keys: file.dependencies.clone(), errors: file.errors.clone(), ..Self::default() };
+        let mut references = Vec::new();
+        for (key, value) in file.settings() {
+            if !roots.0.get(&key).is_some_and(|setting| setting.value.is_ok()) {
+                group.settings.push(key.clone());
+            }
+            if let Some(text) = value.as_str()
+                && let Ok(Some(target)) = crate::paths::feature_reference(Path::new(text))
+            {
+                references.push((key.clone(), target));
+            }
+            group.declared_settings.insert(key);
+        }
+        // A derived setting cannot make a borrowed root available to a command or resource.
+        loop {
+            let before = group.declared_settings.len();
+            for (key, target) in &references {
+                if !group.declared_settings.contains(*target) && group.declared_settings.remove(key) {
+                    group.errors.push(format!("配置 {key} 引用了本 Brick 未声明的 {target}"));
+                }
+            }
+            if group.declared_settings.len() == before { break; }
+        }
+        group
+    }
 }
 
 fn overrides<'a>(table: &'a Table, prefix: &str, entries: &mut BTreeMap<String, &'a Value>) {
@@ -125,8 +155,10 @@ impl Catalog {
         roots: &Roots,
         local: Option<&Value>,
         local_dir: &Path,
+        diagnostics: Option<&[crate::config::Diagnostic]>,
     ) -> Self {
         let mut catalog = Self::default();
+        let mut issues = crate::config::setup::declaration_issues(files, diagnostics);
         let mut entries = BTreeMap::new();
         if let Some(local) = local {
             if let Some(table) = local.as_table() {
@@ -142,35 +174,27 @@ impl Catalog {
             }
         }
         for file in files {
-            catalog.errors.extend(file.errors.iter().map(|message| format!("{}：{message}", file.path.display())));
-            let mut suite = file.suite.as_ref().map(|id| catalog.suites.entry(id.clone()).or_default());
-            if let Some(group) = &mut suite {
-                group.errors.extend(file.errors.iter().cloned());
-                group.keys.extend(file.dependencies.iter().cloned());
-                for (key, setting) in roots.0.iter() {
-                    if setting.value.is_ok() { continue; }
-                    if file.requirements.values().any(|requirement| {
-                        let mut path = key.split('.');
-                        requirement.config.get(path.next().unwrap())
-                            .and_then(|v| path.try_fold(v, |v, k| v.get(k))).is_some()
-                    }) {
-                        group.settings.push(key.clone());
-                    }
-                }
-            }
+            let mut brick = file.brick.as_ref().map(|_| Requirements::for_brick(file, roots));
             for (key, requirement) in &file.requirements {
                 let Some(executable) = &requirement.executable else { continue };
-                if let Some(group) = &mut suite {
-                    group.keys.insert(key.clone());
-                }
                 let (mut declaration, error) = match Declaration::parse(executable) {
                     Ok(declaration) => (declaration, None),
                     Err(error) => (Declaration::default(), Some(error.to_string())),
                 };
+                if let Some(group) = &mut brick {
+                    if let Some(Entry::File { entry }) = &declaration.entry
+                        && let Ok(Some(target)) = crate::paths::feature_reference(Path::new(entry))
+                        && !group.declared_settings.contains(target)
+                    {
+                        group.errors.push(format!("依赖 {key} 引用了本 Brick 未声明的 {target}"));
+                        continue;
+                    }
+                    group.keys.insert(key.clone());
+                }
                 declaration.required = requirement.required;
                 declaration.dependencies.clone_from(&requirement.dependencies);
                 if let Some(existing) = catalog.dependencies.get_mut(key) {
-                    existing.sources.insert(file.suite.clone());
+                    existing.sources.insert(file.brick.clone());
                     if error.is_some() || existing.declaration != declaration {
                         existing.error = Some("环境声明冲突，检测方式不一致".into());
                     }
@@ -185,7 +209,7 @@ impl Catalog {
                     Regex::new(pattern).map_err(|_| check_error = Some("expect_pattern 正则表达式无效".into())).ok()
                 });
                 let mut dependency = Dependency {
-                    sources: BTreeSet::from([file.suite.clone()]),
+                    sources: BTreeSet::from([file.brick.clone()]),
                     declaration, pattern, entry: PathBuf::new(), error, check_error,
                 };
                 if dependency.error.is_none() && !entries.contains_key(key) {
@@ -197,9 +221,21 @@ impl Catalog {
                 }
                 catalog.dependencies.insert(key.clone(), dependency);
             }
+            if let (Some(id), Some(mut group)) = (&file.brick, brick) {
+                if let Some(messages) = issues.remove(file.path.to_string_lossy().as_ref()) {
+                    group.errors.extend(messages);
+                }
+                for message in &mut group.errors {
+                    *message = format!("{}：{message}", file.path.display());
+                }
+                catalog.errors.extend(group.errors.iter().cloned());
+                catalog.bricks.insert(id.clone(), group);
+            } else {
+                catalog.errors.extend(file.errors.iter().map(|message| format!("{}：{message}", file.path.display())));
+            }
         }
         // A standalone service configuration can omit the product manifest.
-        if !files.iter().any(|f| f.suite.is_none() && f.requirements.iter().any(|(key, dep)| {
+        if !files.iter().any(|f| f.brick.is_none() && f.requirements.iter().any(|(key, dep)| {
             key == "core.node" || core_reference(key) && dep.executable.is_some()
         })) {
             catalog.dependencies.insert(
@@ -275,13 +311,21 @@ impl Catalog {
         Ok(Some(dep.entry.clone()))
     }
 
-    pub(crate) fn command(&self, suite: &str, key: &str) -> Result<PathBuf> {
-        if !core_reference(key) {
+    pub(crate) fn command(&self, brick_id: Option<&str>, key: &str) -> Result<PathBuf> {
+        if let Some(id) = brick_id && !core_reference(key) {
             ensure!(
-                self.suites.get(suite).is_some_and(|group| group.keys.contains(key)),
-                "Suite {suite} 必须自行声明 environment.{key}"
+                self.bricks.get(id).is_some_and(|group| group.keys.contains(key)),
+                "Brick {id} 必须自行声明 environment.{key}"
             );
         }
         self.entry(key)?.with_context(|| format!("未声明 environment.{key}"))
+    }
+
+    pub(crate) fn check_setting(&self, brick_id: &str, key: &str) -> Result<()> {
+        ensure!(
+            self.bricks.get(brick_id).is_some_and(|group| group.declared_settings.contains(key)),
+            "Brick {brick_id} 必须自行声明配置 {key}"
+        );
+        Ok(())
     }
 }

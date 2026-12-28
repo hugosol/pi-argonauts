@@ -12,6 +12,6 @@
     "omp"
   ],
   "skills": [
-    "${features.suite.skills.expert_translate}"
+    "${features.brick.skills.expert_translate}"
   ]
 }

@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { startServer, writeSuite } from '../support/support'
+import { startServer, writeBrick } from '../support/support'
 import { clickMainTab } from '../support/ui'
 
 async function showFile(page: Page, name: string) {
@@ -133,10 +133,10 @@ for (const mode of ['normal', 'config-only']) {
   })
 }
 
-test('Config compares Suite declarations with local and effective startup values', async ({ page }, testInfo) => {
+test('Config compares Brick declarations with local and effective startup values', async ({ page }, testInfo) => {
   const server = await startServer({ separateCwd: true })
   try {
-    const setup = (id: string) => path.join(writeSuite(server, { id, name: id, harness: 'omp' }), 'setup.toml')
+    const setup = (id: string) => path.join(writeBrick(server, id, { harnesses: ['omp'] }), 'setup.toml')
     fs.writeFileSync(setup('alpha'), `[features.shared.config]
 features.label = 'default'
 features.choice = 'first'
@@ -170,8 +170,8 @@ api_token = 'PRIVATE-LOCAL'
     await expect(label.getByText('本机覆盖')).toBeHidden()
     await sources.getByRole('button', { name: '展开全部' }).click()
     await expect(label).toContainText('本机覆盖')
-    await expect(label.getByText(/alpha[\\/]setup\.toml/).locator('..')).toContainText('"default"')
-    await expect(label.getByText(/beta[\\/]setup\.toml/).locator('..')).toContainText('"/*unset*/"')
+    await expect(label.getByText(/bricks[\\/]alpha[\\/]setup\.toml/).locator('..')).toContainText('"default"')
+    await expect(label.getByText(/bricks[\\/]beta[\\/]setup\.toml/).locator('..')).toContainText('"/*unset*/"')
     await expect(label).toContainText('config.toml')
     await expect(label).toContainText('"${features.name}"')
     await expect(sources.getByText('当前生效值', { exact: true })).toBeVisible()
@@ -320,7 +320,7 @@ test('Config displays original per-file configuration read-only', async ({ page 
       .replace(/^data = .*$/m, "data = '${core.roots.project}/.data'") +
       `project = '${server.cwd}'\nmeta_data = '\${core.roots.project}/meta-data'\n` +
       `\n[core.values]\nworkspace_note = 'config-browser-workspace'\nbrowser_note = '${longNote}'\n` +
-      `\n[features.suite.mcp]\ncodebase_memory_mcp = '\${core.roots.project}/tools'\n`
+      `\n[features.brick.mcp]\ncodebase_memory_mcp = '\${core.roots.project}/tools'\n`
     fs.writeFileSync(server.configPath, mainSource)
     fs.writeFileSync(server.localConfigPath, localSource)
     await server.restart()

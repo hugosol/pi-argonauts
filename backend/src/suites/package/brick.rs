@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use super::{Definition, FileAccess, Native, Part, Suite, SuiteError, native, read_text, valid_id};
 use crate::{suites::{fixed, validate_entries}, tasks::Harness};
 
-pub(super) type Bricks = BTreeMap<String, Result<Arc<Brick>, String>>;
+pub(in crate::suites) type Bricks = BTreeMap<String, Result<Arc<Brick>, String>>;
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -55,25 +55,25 @@ fn valid_source_url(url: &str) -> bool {
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(super) struct Brick {
-    name: String,
+pub(in crate::suites) struct Brick {
+    pub(in crate::suites) name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
     #[serde(default, deserialize_with = "crate::scheduler::object_array")]
     sources: Vec<BrickSource>,
-    harnesses: Vec<Harness>,
+    pub(in crate::suites) harnesses: Vec<Harness>,
     #[serde(default)]
-    skills: Vec<String>,
+    pub(in crate::suites) skills: Vec<String>,
     #[serde(default)]
-    extensions: Vec<String>,
+    pub(in crate::suites) extensions: Vec<String>,
     #[serde(default, deserialize_with = "declared_prompts")]
-    prompts: Option<Vec<String>>,
+    pub(in crate::suites) prompts: Option<Vec<String>>,
     #[serde(skip_deserializing)]
-    mcp_servers: Map<String, Value>,
+    pub(in crate::suites) mcp_servers: Map<String, Value>,
     #[serde(skip_deserializing)]
-    lsp_servers: Map<String, Value>,
+    pub(in crate::suites) lsp_servers: Map<String, Value>,
     #[serde(skip_deserializing)]
-    dap_adapters: Map<String, Value>,
+    pub(in crate::suites) dap_adapters: Map<String, Value>,
 }
 
 // A present field must be an array, even when empty. Only omission is host-neutral.
@@ -147,22 +147,9 @@ impl Brick {
     }
 }
 
-fn unsupported<'a>(configs: impl Iterator<Item = &'a Value>) -> Option<&'a str> {
-    configs.filter_map(|config| config.get("command")?.as_str())
-        .filter_map(crate::suites::mcp_paths::environment_key)
-        .find(|key| !crate::environment::core_reference(key))
-}
-
 impl Suite {
     pub(super) fn validate_references(&mut self, bricks: &Bricks) -> Result<Vec<String>, SuiteError> {
         let common = self.suite_type == super::SuiteType::Common;
-        if common {
-            for document in self.documents() {
-                if let Some(key) = document.fields().filter_map(|field| field.environment).find(|key| !crate::environment::core_reference(key)) {
-                    return Err(SuiteError::invalid(format!("Common 不能借用 Feature 的依赖 environment.{key}。")));
-                }
-            }
-        }
         let harness = self.harness();
         let mut errors = Vec::new();
         let (Definition::Pi { bricks: ids, .. } | Definition::Omp { bricks: ids, .. }) = &mut self.definition;
@@ -171,8 +158,6 @@ impl Suite {
                 None => Some("缺少 brick.json。".to_owned()),
                 Some(Err(message)) => Some(message.clone()),
                 Some(Ok(brick)) if !brick.harnesses.contains(&harness) => Some(format!("不适用于 {}。", harness.label())),
-                Some(Ok(brick)) if common => unsupported(brick.mcp_servers.values().chain(brick.lsp_servers.values()).chain(brick.dap_adapters.values()))
-                    .map(|key| format!("Common 不能借用 Feature 的依赖 environment.{key}。")),
                 _ => None,
             };
             if let Some(reason) = reason {
@@ -203,6 +188,28 @@ pub(in crate::suites) struct Origins {
     mcp: BTreeMap<String, Arc<Origin>>,
     lsp: BTreeMap<String, Arc<Origin>>,
     dap: BTreeMap<String, Arc<Origin>>,
+}
+
+impl Origins {
+    pub(in crate::suites) fn path_brick(&self, source: crate::suites::assembly::Source, index: usize) -> Option<&str> {
+        use crate::suites::assembly::Source;
+        let entries = match source {
+            Source::Skill => &self.skills,
+            Source::Extension => &self.extensions,
+            Source::Prompt => &self.prompts,
+        };
+        entries[index].brick_id.as_deref()
+    }
+
+    pub(in crate::suites) fn native_brick(&self, group: &str, id: &str) -> Option<&str> {
+        let entries = match group {
+            Native::MCP_GROUP => &self.mcp,
+            Native::LSP_GROUP => &self.lsp,
+            Native::DAP_GROUP => &self.dap,
+            _ => unreachable!(),
+        };
+        entries[id].brick_id.as_deref()
+    }
 }
 
 #[derive(Serialize)]

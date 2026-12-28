@@ -1,0 +1,6 @@
+[features.brick.codelldb.executable]
+type = "file"
+entry = "${features.brick.dap.codelldb}/extension/adapter/codelldb.exe"
+
+[features.brick.codelldb.config]
+features.brick.dap.codelldb = "/*unset*/"

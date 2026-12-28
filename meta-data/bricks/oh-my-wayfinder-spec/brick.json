@@ -12,7 +12,7 @@
     "omp"
   ],
   "skills": [
-    "${features.suite.skills.wayfinder}/skills/to-spec",
-    "${features.suite.skills.wayfinder}/skills/to-contract"
+    "${features.brick.skills.wayfinder}/skills/to-spec",
+    "${features.brick.skills.wayfinder}/skills/to-contract"
   ]
 }

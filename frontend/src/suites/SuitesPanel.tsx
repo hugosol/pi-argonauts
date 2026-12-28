@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { NierButton } from '../app/NierButton'
 import {
-  checkSuite, harnessLabels, readDefinitionIssues, readSuite, reloadDefinitions, suiteRequest,
+  harnessLabels, readDefinitionIssues, readSuite, reloadDefinitions, suiteRequest,
   SuiteRequestError, type BrickList, type Suite, type SuiteList,
 } from '../controllers/suiteController'
-import { EditableBricks } from './Bricks'
+import { BrickReferences } from './Bricks'
 import { byHost, SuiteCapabilities, type Capability } from './SuiteCapabilities'
 import { createEditor, editPackage, hasChanges, packageChanges, type Editor } from './suiteDraft'
-import { SuiteGuide } from './SuiteDialog'
 import { RepairFields, SuiteIdentity } from './SuiteFields'
 import { SuiteNavigation } from './SuiteNavigation'
 import { SuiteRemoval } from './SuiteRemoval'
@@ -20,13 +19,9 @@ const suiteDescriptions = {
   feature: 'Feature Suite · 用户维护，可编辑、删除和按文件包分享。',
 }
 
-type Feedback = { kind: 'error' | 'notice'; message: string } | { kind: 'check'; warnings: string[] }
+type Feedback = { kind: 'error' | 'notice'; message: string }
 
 function FeedbackMessage({ feedback }: { feedback: Feedback }) {
-  if (feedback.kind === 'check') return <div className="suite-notice" role="status">
-    {feedback.warnings.length ? <><strong>本次检查发现以下问题</strong><ul>{feedback.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></> : '本次检查未发现入口问题。'}
-    <div>仅检查已保存的配置和声明的路径，不检查 skill 目录内容，不代表宿主已加载或依赖可用。</div>
-  </div>
   return feedback.kind === 'error' ? <p className="suites-alert" role="alert">{feedback.message}</p> : <p className="suite-notice" role="status">{feedback.message}</p>
 }
 
@@ -38,7 +33,6 @@ export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssue
   const [draft, setDraft] = useState<Editor | null>(null)
   const [identity, setIdentity] = useState(false)
   const [expanded, setExpanded] = useState<Capability | null>(null)
-  const [guide, setGuide] = useState(false)
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const wasActive = useRef(false)
@@ -139,7 +133,7 @@ export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssue
       const next = result.suites.find(suite => suite.id === id)
       if (workspace && !next) returnToCatalog()
       else select(next ?? null)
-      setFeedback({ kind: 'notice', message: '已重新加载 Suite 和 Brick 定义。' })
+      setFeedback({ kind: 'notice', message: '已重新加载 Suite 和 Brick 定义。修改 setup.toml 或 config.toml 后需重启服务。' })
     })
   }
 
@@ -254,17 +248,12 @@ export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssue
                     <code>{editor.id}</code>
                   </>}
                 </div>
-                {selected && fields && type === 'feature' && <NierButton variant="quiet" aria-haspopup="dialog" onClick={() => setGuide(true)}>配置说明</NierButton>}
                 {draft ? <>
                   {dirty && !identity && <span className="suite-dirty">未保存</span>}
                   <NierButton onClick={() => cancel(false)}>取消编辑</NierButton>
                   <NierButton variant="primary" type="submit" disabled={!identity && !dirty}>{identity ? '下一步' : '保存 Suite'}</NierButton>
                 </> : <>
                   {type === 'feature' && <SuiteRemoval id={editor.id} disabled={busy} onRemoved={removed} />}
-                  <NierButton onClick={() => void run(async () => {
-                    const { warnings } = await checkSuite(editor.id)
-                    setFeedback({ kind: 'check', warnings })
-                  })}>检查配置</NierButton>
                   {type !== 'system' && <NierButton variant="primary" onClick={() => { setFeedback(null); setDraft(editor) }}>编辑 Suite</NierButton>}
                 </>}
               </header>
@@ -274,7 +263,7 @@ export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssue
                 {editor.source.composition ? '以下配置未参与组合。' : '已保存的 Suite 无法组合。'}{editor.source.brickError}</p>}
               {!identity && fields && <section className="suite-bricks" aria-label="Brick 引用">
                 <h3>Brick 引用</h3>
-                {draft ? <EditableBricks key={editor.id} editor={draft} onChange={setDraft} suites={data} /> : fields.bricks.length ? <ol>{fields.bricks.map((id, index) => <li key={index}><code>{id}</code></li>)}</ol> : <span>未引用 Brick</span>}
+                {draft || fields.bricks.length ? <BrickReferences key={editor.id} editor={editor} editing={!!draft} onChange={setDraft} suites={data} /> : <span>未引用 Brick</span>}
               </section>}
               {!identity && type === 'feature' && fields?.harness === 'pi' && <label className="suite-mode">
                 <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
@@ -294,7 +283,6 @@ export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssue
                 expanded={expanded} onExpand={setExpanded} />}
             </fieldset>
           </form>}
-        {guide && selected && <SuiteGuide id={selected.id} onClose={() => setGuide(false)} />}
       </div>}
     </>}
   </section>

@@ -1,9 +1,9 @@
 //! Native argv, env, URLs and nested defaults are opaque to Suite path resolution.
 use std::{borrow::Cow, path::{Path, PathBuf}};
 use anyhow::{Context, Result};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use crate::{paths::Roots, tasks::Harness};
-use super::Suite;
+use super::{Native, Origins, Suite};
 
 pub(super) const MCP: &str = "mcp/.mcp.json";
 
@@ -18,7 +18,7 @@ pub(super) fn environment_key(text: &str) -> Option<&str> {
 }
 
 pub(super) struct Document<'a> {
-    suite_id: &'a str,
+    origins: &'a Origins,
     pub file: &'static str,
     group: &'static str,
     value: &'a Value,
@@ -28,17 +28,17 @@ pub(super) struct Document<'a> {
 impl Suite {
     pub(super) fn documents(&self) -> impl Iterator<Item = Document<'_>> {
         [
-            (MCP, super::Native::MCP_GROUP, &self.native.mcp),
-            ("lsp.json", super::Native::LSP_GROUP, &self.native.lsp),
-            ("dap.json", super::Native::DAP_GROUP, &self.native.dap),
+            (MCP, Native::MCP_GROUP, &self.native.mcp),
+            ("lsp.json", Native::LSP_GROUP, &self.native.lsp),
+            ("dap.json", Native::DAP_GROUP, &self.native.dap),
         ].into_iter().filter_map(|(file, group, value)| Some(Document {
-            suite_id: self.id(), file, group, value: value.as_ref()?, plugin: file == MCP && self.harness() == Harness::Omp,
+            origins: &self.origins, file, group, value: value.as_ref()?, plugin: file == MCP && self.harness() == Harness::Omp,
         }))
     }
 }
 
 pub(super) struct Field<'a> {
-    suite_id: &'a str,
+    brick_id: Option<&'a str>,
     pub id: &'a str,
     pub key: &'static str,
     pub text: &'a str,
@@ -47,25 +47,42 @@ pub(super) struct Field<'a> {
 
 impl Field<'_> {
     pub fn resolve(&self, roots: &Roots, base: &Path) -> Result<PathBuf> {
-        if let Some(key) = self.environment {
-            return roots.environment_command(self.suite_id, key);
+        let result = if let Some(key) = self.environment {
+            roots.environment_command(self.brick_id, key)
+        } else {
+            let path = Path::new(self.text);
+            if let Some(id) = self.brick_id {
+                roots.check_brick_path(id, path)?;
+            }
+            if self.key == "command" { roots.command(path, base) } else { roots.resolve(path, base) }
+        };
+        match self.brick_id {
+            Some(id) => result.with_context(|| format!("Brick「{id}」{}", self.text)),
+            None => result,
         }
-        let path = Path::new(self.text);
-        if self.key == "command" { roots.command(path, base) } else { roots.resolve(path, base) }
     }
+}
+
+pub(super) fn fields<'a>(
+    group: &'static str, entries: &'a Map<String, Value>, plugin: bool,
+    owner: impl Fn(&str) -> Option<&'a str> + 'a,
+) -> impl Iterator<Item = Field<'a>> {
+    let keys: &[&str] = if group == Native::DAP_GROUP { &["command"] } else { &["command", "cwd"] };
+    entries.iter().flat_map(move |(id, config)| {
+        let brick_id = owner(id);
+        keys.iter().filter_map(move |&key| {
+            let text = config.get(key)?.as_str()?;
+            if plugin && uses_plugin_root(text) { return None; }
+            let environment = if key == "command" { environment_key(text) } else { None };
+            Some(Field { brick_id, id, key, text, environment })
+        })
+    })
 }
 
 impl<'a> Document<'a> {
     pub fn fields(&self) -> impl Iterator<Item = Field<'a>> {
-        let keys: &[&str] = if self.group == super::Native::DAP_GROUP { &["command"] } else { &["command", "cwd"] };
-        self.value[self.group].as_object().unwrap().iter().flat_map(move |(id, config)| {
-            keys.iter().filter_map(move |&key| {
-                let text = config.get(key)?.as_str()?;
-                if self.plugin && uses_plugin_root(text) { return None; }
-                let environment = if key == "command" { environment_key(text) } else { None };
-                Some(Field { suite_id: self.suite_id, id, key, text, environment })
-            })
-        })
+        let Self { group, origins, value, plugin, .. } = *self;
+        fields(group, value[group].as_object().unwrap(), plugin, move |id| origins.native_brick(group, id))
     }
 
     pub fn resolve(&self, roots: &Roots, base: &Path) -> Result<Cow<'a, Value>> {

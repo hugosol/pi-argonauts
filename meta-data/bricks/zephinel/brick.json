@@ -12,6 +12,6 @@
     "omp"
   ],
   "skills": [
-    "${features.suite.skills.zephinel}"
+    "${features.brick.skills.zephinel}"
   ]
 }

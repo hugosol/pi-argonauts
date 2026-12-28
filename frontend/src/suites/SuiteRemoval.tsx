@@ -81,7 +81,7 @@ export function SuiteRemoval({ id, disabled, onRemoved }: { id: string; disabled
       aria-describedby="suite-removal-summary" onCancel={event => { event.preventDefault(); cancel() }}>
       <h2 id="suite-removal-title">删除 Suite「{id}」？</h2>
       <div className="suites-removal-body" tabIndex={state.kind === 'ready' ? 0 : undefined}>
-        <p id="suite-removal-summary">将删除包内的 suite.json、原生配置、tasks.json、setup.toml 和 setup.md。其他文件保留。
+        <p id="suite-removal-summary">将删除包内的 suite.json、原生配置和 tasks.json。其他文件保留。
         </p>
         {state.kind === 'loading' && <p role="status">正在读取关联 Task…</p>}
         {state.kind === 'error' && <div role="alert" className="suites-alert">{state.message}</div>}

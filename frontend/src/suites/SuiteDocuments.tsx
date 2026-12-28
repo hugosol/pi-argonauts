@@ -113,7 +113,7 @@ export function JsonEditor({ name, value, onChange }: EditorProps) {
 
 const markdownComponents: Components = {
   h1: 'h3', h2: 'h4', h3: 'h5', h4: 'h6',
-  table: ({ children }) => <div className="suite-setup__table"><table>{children}</table></div>,
+  table: ({ children }) => <div className="brick-setup__table"><table>{children}</table></div>,
   img: ({ alt }) => alt,
   a: ({ href, children }) => href && /^https?:\/\//i.test(href)
     ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
@@ -127,12 +127,12 @@ export function SetupDocuments({ files }: { files: Partial<Record<SetupName, str
   const id = useId()
   const [selected, select] = useState<SetupName>('setup.toml')
   const names = setupNames.filter(name => files[name] !== undefined)
-  if (!names.length) return <p className="suite-setup__empty">此 Suite 未提供 setup.toml 或 setup.md。</p>
+  if (!names.length) return <p className="brick-setup__empty">此 Brick 未提供 setup.toml 或 setup.md。</p>
   const current = names.includes(selected) ? selected : names[0]
   const text = files[current]!
 
-  return <div className="suite-setup">
-    <div className="suite-setup__bar">
+  return <div className="brick-setup">
+    <div className="brick-setup__bar">
       <div role="tablist" aria-label="配置说明文件">
         {names.map((name, index) => <NierButton key={name} variant="quiet" role="tab" id={`${id}-${name}`}
           aria-selected={name === current} aria-controls={`${id}-panel`} tabIndex={name === current ? 0 : -1}
@@ -149,9 +149,9 @@ export function SetupDocuments({ files }: { files: Partial<Record<SetupName, str
       <span>只读</span>
     </div>
     <div key={current} id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${current}`} tabIndex={0}>
-      {!text ? <p className="suite-setup__empty">{current} 为空。</p>
+      {!text ? <p className="brick-setup__empty">{current} 为空。</p>
         : current === 'setup.toml' ? <CodePreview path={current} content={text} />
-        : <article className="suite-setup__markdown"><Markdown skipHtml remarkPlugins={[remarkGfm]} components={markdownComponents}>{text}</Markdown></article>}
+        : <article className="brick-setup__markdown"><Markdown skipHtml remarkPlugins={[remarkGfm]} components={markdownComponents}>{text}</Markdown></article>}
     </div>
   </div>
 }

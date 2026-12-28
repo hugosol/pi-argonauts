@@ -1,4 +1,7 @@
 export type CheckState = 'unchecked' | 'passed' | 'failed' | 'blocked' | 'invalid'
+export const brickCheckLabels: Record<CheckState, string> = {
+  unchecked: '未检测', passed: '已知检查项通过', failed: '检测失败', blocked: '依赖未满足', invalid: '检查项有误',
+}
 export type Dependency = {
   key: string
   entry: string
@@ -13,13 +16,13 @@ export type Dependency = {
   stdout: string
   stderr: string
 }
-type SuiteCheck = { id: string; name: string; dependencies: string[]; issues: string[]; state: CheckState }
+export type BrickCheck = { id: string; name: string; dependencies: string[]; issues: string[]; state: CheckState }
 export type EnvironmentSnapshot = {
   running: boolean
   checkedAt: number | null
   confirmation: string | null
   dependencies: Dependency[]
-  suites: SuiteCheck[]
+  bricks: BrickCheck[]
   errors: string[]
 }
 
@@ -40,9 +43,15 @@ function isDependency(value: unknown): value is Dependency {
     typeof value.stdout === 'string' && typeof value.stderr === 'string'
 }
 
-function isSuiteCheck(value: unknown): value is SuiteCheck {
-  return isObject(value) && typeof value.id === 'string' && typeof value.name === 'string' &&
-    isStringArray(value.dependencies) && isStringArray(value.issues) && isState(value.state)
+function isBrickChecks(value: unknown): value is BrickCheck[] {
+  if (!Array.isArray(value)) return false
+  const ids = new Set<string>()
+  for (const item of value) {
+    if (!isObject(item) || typeof item.id !== 'string' || !item.id || ids.has(item.id) || typeof item.name !== 'string' ||
+        !isStringArray(item.dependencies) || !isStringArray(item.issues) || !isState(item.state)) return false
+    ids.add(item.id)
+  }
+  return true
 }
 
 export function needsConfirmation(item: Dependency) {
@@ -55,7 +64,7 @@ function isSnapshot(value: unknown): value is EnvironmentSnapshot {
     (value.confirmation === null || typeof value.confirmation === 'string') &&
     Array.isArray(value.dependencies) && value.dependencies.every(isDependency) &&
     value.dependencies.some(needsConfirmation) === (value.confirmation !== null) &&
-    Array.isArray(value.suites) && value.suites.every(isSuiteCheck) && isStringArray(value.errors)
+    isBrickChecks(value.bricks) && isStringArray(value.errors)
 }
 
 export async function requestEnvironment(request: { signal: AbortSignal } | { confirmation: string | null }): Promise<EnvironmentSnapshot | 'forbidden'> {
