@@ -3,6 +3,7 @@ import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../../src/app/App'
+import { clickMainTab } from '../../support/navigation'
 import type { BrowseEntry } from '../../../src/controllers/dockBrowserController'
 import { treeResponse } from '../support/treeResponse'
 import type { ChangeDiff, DiffSide, GitChange, GitStatus, DockSummary } from '../../../src/controllers/dockGitController'
@@ -180,7 +181,7 @@ function standardHandler(
 }
 
 async function openChanges(user: UserEvent) {
-  await user.click(screen.getByTestId('tab-files'))
+  await clickMainTab(user, 'dock')
   await screen.findByTestId('dock-list')
   await user.click(screen.getByTestId('open-dock'))
   await screen.findByTestId('dock-browser')
@@ -265,8 +266,8 @@ describe('经审查复核的整仓 Commit', () => {
     await user.click(screen.getByTestId('browser-view-changes'))
     expect(screen.getByTestId('commit-message')).toHaveValue('keep this message')
 
-    await user.click(screen.getByTestId('tab-agent'))
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'agent')
+    await clickMainTab(user, 'dock')
     expect(screen.getByTestId('commit-message')).toHaveValue('keep this message')
   })
 
@@ -444,8 +445,8 @@ describe('经审查复核的整仓 Commit', () => {
     await confirmCommit(user)
     expect(requests.commits).toHaveLength(1)
 
-    await user.click(screen.getByTestId('tab-agent'))
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'agent')
+    await clickMainTab(user, 'dock')
     expect(requests.commits).toHaveLength(1)
     expect(screen.queryByTestId('commit-feedback')).not.toBeInTheDocument()
 
@@ -566,7 +567,7 @@ describe('经审查复核的整仓 Commit', () => {
     )
 
     const view = render(<App />)
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-list')
 
     status = gitStatus({

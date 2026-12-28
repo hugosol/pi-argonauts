@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { fixtureAgentId, startLoopbackHttpServer, startServer, testWorkflowModule, type E2EServer } from '../../support/support'
+import { fixtureAgentId, startLoopbackHttpServer, startServer, type E2EServer } from '../../support/support'
 import { clickMainTab } from '../../support/ui'
 
 const map = 'github-repository-exploration.json'
@@ -15,7 +15,6 @@ const project = fileURLToPath(new URL('../../../../', import.meta.url))
 
 // Actual product scripts, Rust script host and dock registration. Only Git/SSH and model decisions are controlled.
 test('native scheduler hands original W1/W2 Script Bot outputs to a W3 end Agent', async ({ page }, info) => {
-  const module = testWorkflowModule()
   const request = 'Explore the cloned repository.'
   const plan = [
     ...['W1', 'W2'].flatMap(nodeId => [
@@ -51,7 +50,7 @@ test('native scheduler hands original W1/W2 Script Bot outputs to a W3 end Agent
   const originalTrace = process.env.NATIVE_G2_GIT_TRACE
   let server: E2EServer | undefined
   try {
-    server = await startServer({ herdr: {} })
+    server = await startServer({ nativeWorkflow: true, herdr: {} })
     const directory = path.dirname(server.localConfigPath)
     const dock = path.join(directory, 'g2-dock')
     const bin = path.join(directory, 'g2-tools')
@@ -107,7 +106,7 @@ else process.exit(97);
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-g2"\nlabel = "G2 fixture model"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) +
       '\n[core.agent.pi-durable]' +
-      '\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(module) + '\n')
+      '\nauth_file = "auth.json"\n')
     await server.restart()
     const endpoint = server.baseURL
     const registered = await page.request.post(endpoint + '/api/docks', { data: { id: 'default/bot-playground', path: dock } })

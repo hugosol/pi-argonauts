@@ -1,0 +1,17 @@
+{
+  "name": "Modern Web Guidance",
+  "description": "查阅现代 Web 平台的开发指南和兼容性建议。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/GoogleChrome/modern-web-guidance-src"
+    }
+  ],
+  "harnesses": [
+    "pi",
+    "omp"
+  ],
+  "skills": [
+    "${features.brick.repositories.modern_web_guidance}/dist/skills-cli/skills/modern-web-guidance"
+  ]
+}

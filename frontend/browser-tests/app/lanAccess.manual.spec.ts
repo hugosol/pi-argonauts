@@ -7,6 +7,7 @@ import { expect, test } from '@playwright/test'
 import { lanIPv4, startManualServer, type E2EServer, type TaskView } from '../support/support'
 import {
   activate,
+  clickMainTab,
   expectDialogInsideViewport,
   expectNoHorizontalOverflow,
   jsonPost,
@@ -103,8 +104,7 @@ test('局域网地址可管理共享 Task 并从 Dock 发起 Agent，不额外�
   const dock = listed.docks[0].id as string
 
   // Task 新增：经局域网浏览器完成，独立客户端经同一地址读到相同字面值。
-  await activate(page.getByRole('button', { name: '展开导航' }), true)
-  await activate(page.getByTestId('tab-tasks'), true)
+  await clickMainTab(page, 'task', true)
   await expect(page.getByTestId('task-empty')).toBeVisible()
   await activate(page.getByTestId('task-create-open'), true)
   const dialog = page.getByTestId('task-dialog')
@@ -155,8 +155,7 @@ test('局域网地址可管理共享 Task 并从 Dock 发起 Agent，不额外�
   await expect(page.getByTestId('task-item')).toHaveCount(2)
 
   // 从 Dock 发起 Agent：预览、提交、阶段、成功与定位都在局域网页面完成。
-  await activate(page.getByRole('button', { name: '展开导航' }), true)
-  await activate(page.getByTestId('tab-files'), true)
+  await clickMainTab(page, 'dock', true)
   const dockRow = dockRowFor(page, dock)
   await activate(dockRow.getByTestId('dock-launch-agent'), true)
   const launch = page.getByTestId('agent-launch-dialog')
@@ -197,8 +196,7 @@ test('局域网地址可管理共享 Task 并从 Dock 发起 Agent，不额外�
   await close.tap()
   await expect(page.getByTestId('agent-launch-dialog')).toHaveCount(0)
 
-  await activate(page.getByRole('button', { name: '展开导航' }), true)
-  await activate(page.getByTestId('tab-tasks'), true)
+  await clickMainTab(page, 'task', true)
   await page.getByTestId('task-item').getByTestId('task-delete').first().tap()
   await page.getByTestId('task-delete-confirm').tap()
   await expect(page.getByTestId('task-item')).toHaveCount(1)

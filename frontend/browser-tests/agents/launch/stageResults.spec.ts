@@ -75,7 +75,7 @@ for (const entry of ['manual', 'trigger']) {
           const [definition] = JSON.parse(fs.readFileSync(path.join(server.cwd, 'meta-data', 'triggers.json'), 'utf8'))
           expect(doc.items).toEqual([{ index: 0, definition, error: null }])
         } else {
-          await page.getByTestId('tab-files').click()
+          await clickMainTab(page, 'dock')
           await dockRowFor(page, 'work').getByTestId('dock-launch-agent').click()
           await surface.getByTestId('agent-input').fill(text)
           const accepted = page.waitForResponse(r => r.status() === 202 && r.url() === base + '/api/agents')
@@ -110,7 +110,7 @@ for (const entry of ['manual', 'trigger']) {
         }
         await page.screenshot({ path: info.outputPath('launch.png'), fullPage: true })
         if (entry === 'manual') await surface.getByTestId('agent-launch-close').click()
-        await page.getByRole('tab', { name: 'agent', exact: true }).click()
+        await clickMainTab(page, 'agent')
         const { sessions } = await currentSnapshot(server)
         const history = await (await page.request.get(server.baseURL + '/api/agents/history')).json()
         const card = page.getByTestId('session-card')

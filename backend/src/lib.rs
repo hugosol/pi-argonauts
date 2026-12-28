@@ -99,6 +99,7 @@ pub struct AppState {
     pub tasks: Arc<tasks::Tasks>,
     pub(crate) cutover: Arc<tasks::cutover::Cutover>,
     pub suites: Arc<suites::Suites>,
+    pub(crate) database: tokio_rusqlite::Connection,
     /// Service-owned Map root, never derived from dock or request data.
     pub map_directory: PathBuf,
     /// Service-owned shared capability definitions, independent of Map storage.
@@ -285,10 +286,6 @@ pub fn try_prepared_app(
         config.shutdown.countdown_seconds.duration(),
     );
     let sync_state = Arc::new(sync::SyncState::configured(config));
-    let suites = Arc::new(suites::Suites::new(
-        config.suites.directory.clone(),
-        config.suites.generated_directory.clone(),
-    ));
     let chief = Arc::new(chief::Authority::new(config.data_directory.join("session-history.chief.json")));
     sessions.attach_chief(Arc::clone(&chief));
     let (config_view, prompt_values) = config::StartupView::capture(config);
@@ -297,6 +294,10 @@ pub fn try_prepared_app(
     let topology = Arc::new(chief_topology::Topology::new(config, sessions.clock()));
     let database = database::open(&config.data_directory)?;
     let selection = tasks::cutover::Cutover::load(&database)?;
+    let suites = Arc::new(suites::Suites::from_sources(
+        config.suites.directory.clone(), config.suites.generated_directory.clone(),
+        config.base_directory.clone(), Some(&database),
+    ));
     let database: tokio_rusqlite::Connection = database.into();
     let state = AppState {
         #[cfg(windows)]
@@ -324,6 +325,7 @@ pub fn try_prepared_app(
             Arc::clone(&suites),
         )),
         suites,
+        database: database.clone(),
         map_directory: std::path::absolute(&config.scheduler.map_directory).expect("resolve Map root"),
         bot_directory: std::path::absolute(&config.scheduler.bot_directory).expect("resolve Bot root"),
         triggers: Arc::new(trigger::Runtime::new(&config.base_directory)),
@@ -384,10 +386,13 @@ pub fn try_prepared_app(
         // Dock 登记列表：同一条路径读取与登记，取消登记是另一条明确命令。
         // 请求只携带服务器上的目录路径；执行目标仍只来自服务端配置。
         .route("/api/docks", get(controllers::docks_controller::list_docks).post(controllers::docks_controller::register_dock).put(controllers::docks_controller::rebind_dock).delete(controllers::docks_controller::unregister_dock))
+        .route("/api/bricks", get(controllers::suites_controller::bricks))
+        .route("/api/suite-definitions/issues", get(controllers::suites_controller::issues))
+        .route("/api/suite-definitions/reload", axum::routing::post(controllers::suites_controller::reload))
         .route("/api/suites", get(controllers::suites_controller::list).post(controllers::suites_controller::create))
-        .route("/api/suites/{id}/setup", get(controllers::suites_controller::setup))
+        .route("/api/bricks/{id}/setup", get(controllers::suites_controller::brick_setup))
         .route("/api/suites/{id}/removal", get(controllers::suites_controller::removal))
-        .route("/api/suites/{id}/check", axum::routing::post(controllers::suites_controller::check))
+        .route("/api/bricks/{id}/check", axum::routing::post(controllers::suites_controller::check_brick))
         .route("/api/suites/{id}", get(controllers::suites_controller::get).put(controllers::suites_controller::update).delete(controllers::suites_controller::delete))
         .route("/api/config", get(controllers::config_controller::get))
         .route("/api/config/source", get(controllers::config_controller::get_source))
@@ -502,7 +507,7 @@ pub fn try_prepared_app(
         .route("/api/{*path}", any(controllers::server_controller::unknown_api_request))
         .fallback_service(page)
         .with_state(state.clone())
-        .merge(environment::routes(config.roots.clone(), Some(config.suites.directory.clone())));
+        .merge(environment::routes(config.roots.clone(), Some(state.suites.clone())));
 
     Ok((router, state))
 }

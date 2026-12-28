@@ -1,0 +1,29 @@
+{
+  "name": "Rust-skill",
+  "description": "提供 Rust 开发模式、通用技能和当前工作目录的项目技能，并通过 Actionbook MCP 查询网页操作指南。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/actionbook/rust-skills"
+    },
+    {
+      "role": "upstream",
+      "url": "https://github.com/actionbook/actionbook"
+    },
+    {
+      "role": "adaptation",
+      "url": "https://github.com/hugosol/pi-babel"
+    }
+  ],
+  "harnesses": [
+    "omp"
+  ],
+  "skills": [
+    "${core.agent.toolkit}/rust-suite/generated/skills",
+    "${cwd}/.omp/rust-skills"
+  ],
+  "extensions": [
+    "${core.agent.toolkit}/rust-suite/omp.ts",
+    "${core.agent.toolkit}/rust-suite/generated"
+  ]
+}

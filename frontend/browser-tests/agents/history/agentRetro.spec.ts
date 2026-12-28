@@ -163,7 +163,7 @@ test('Retro leaves missing defaults unselected and matches a newly registered Do
   const saved = await post('/api/tasks', { name: 'Other task', harness: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '' })
   await registerAgent(server, 'missing-defaults', { harness: 'pi', cwd: root, sessionName: 'Missing defaults' })
   await page.goto(server.baseURL)
-  await page.getByRole('tab', { name: 'agent', exact: true }).click()
+  await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   const retro = page.getByRole('row').filter({ hasText: 'Missing defaults' }).getByRole('button', { name: 'Retro', exact: true })
   await retro.click()

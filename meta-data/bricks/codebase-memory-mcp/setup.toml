@@ -1,0 +1,6 @@
+[features.brick.codebase-memory-mcp.executable]
+type = "file"
+entry = "${features.brick.mcp.codebase_memory_mcp}/codebase-memory-mcp.exe"
+
+[features.brick.codebase-memory-mcp.config]
+features.brick.mcp.codebase_memory_mcp = "/*unset*/"

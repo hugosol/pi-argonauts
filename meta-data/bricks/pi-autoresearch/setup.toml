@@ -1,0 +1,4 @@
+dependencies = ["core.git"]
+
+[features.brick.extensions.pi_extensions.config]
+features.brick.extensions.pi_extensions = "/*unset*/"

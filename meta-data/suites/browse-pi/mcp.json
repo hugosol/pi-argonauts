@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "browse": {
-      "command": "${environment.features.browse}",
-      "args": ["mcp", "--tools", "plain"]
-    }
-  }
-}

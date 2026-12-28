@@ -2,6 +2,7 @@
 
 - 状态：accepted
 - 日期：2026-12-21
+- 部分取代本文的决定：[ADR 0044](0044-brick-dependency-ownership.md) 将 Suite 的声明与检查职责移到 Brick，保留按依赖键合并的规则。
 - 术语：[依赖、关联配置、依赖入口覆盖、启动必需标记](../../GLOSSARY.md#主界面与外部系统)
 - 取代 [ADR 0027](0027-distributed-configuration.md) 的配置声明结构、[ADR 0028](0028-environment-checks.md) 的环境依赖身份与入口规则，以及 [ADR 0029](0029-capability-scope-and-startup-requirements.md) 按配置项和程序分别标记 `required` 的做法。
 

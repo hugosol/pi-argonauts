@@ -2,6 +2,7 @@
 
 - 状态：accepted（[ADR 0030](0030-unified-dependency-declarations.md) 将 `required` 统一归到依赖上，并调整 `dependencies` 的位置。下文声明示例保留历史格式，当前默认不再标记 OMP。能力分类和实际启动条件不变。）
 - 日期：2026-12-21
+- 部分取代本文的决定：[ADR 0044](0044-brick-dependency-ownership.md) 将扩展能力的依赖声明来源从 Suite 改为 Brick，保留产品对核心依赖和启动条件的管理。
 - 术语：[内置能力、扩展能力、启动必需项、依赖声明来源](../../GLOSSARY.md#主界面与外部系统)
 - 取代 [ADR 0027](0027-distributed-configuration.md) 以核心配置是否完整决定启动模式的规则，补充 [ADR 0028](0028-environment-checks.md) 的环境依赖分类依据。
 

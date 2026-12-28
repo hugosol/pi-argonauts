@@ -88,9 +88,7 @@ cd "$BOT" || exit 1
 
 ### Pi-Babel 原生工作流测试模块
 
-在 Pi-Argonauts 根目录运行 `bun scripts/build-test-workflow.mjs`，默认使用同级的 `pi-babel` 源码目录。若两仓不相邻，可指定已安装依赖的 Pi-Babel 源码目录，例如 `bun scripts/build-test-workflow.mjs D:/worktrees/pi-babel-dev`。
-
-浏览器原生工作流测试与 Rust 的 `real_durable_dispatch`、`real_file_variable_handoff` 只使用当前 Pi-Argonauts worktree 的 `.test-artifacts/pi-babel/durable-workflow.mjs`，不读取部署配置，也不需要设置模块路径环境变量。切换或修改 Pi-Babel 源码后，先重新构建，成功后再运行测试；不要在测试期间覆盖该文件。
+在项目根运行 `npm --prefix extensions ci --engine-strict` 和 `npm --prefix extensions run build`。源码和发布构建使用同一锁定提交。浏览器工作流及 Rust 的 `real_durable_dispatch`、`real_file_variable_handoff` 需要 `lib/extensions/durable-workflow.mjs`。不要在测试期间覆盖构建产物。旧专项中通过相邻仓库、全局状态脚本或 Task 选项指定扩展的步骤不再适用于受管会话。
 
 ### Herdr 宿主选择专项（S1／S3）
 
@@ -700,8 +698,10 @@ CLI 安全与故障代理定向回归：`CHIEF_RECOVERY_TOOLKIT="$TOOLKIT_WT" py
 通过 npm 脚本运行，保留网络护栏；直接调用 Vitest／Playwright 会绕过 npm hook。脚本定义以 [package.json](../../frontend/package.json) 为准。
 
 - Vitest 的环境和并发见 [vitest.config.ts](../../frontend/vitest.config.ts)。组件使用 jsdom，纯逻辑测试可使用 Node；保持测试文件 VM 隔离，调整 worker 数而非关闭隔离。
-- Suite 页面须区分宿主原生发现范围和一次性路径检查。两宿主都用路径列表，Pi 可递归，OMP 只查指定目录及直接子目录。检查结果不是技能清单或持续可用状态。
+- 从 Suite 中引用的 Brick 查看状态并进入详情。核对配置说明和资源入口检查只属于该 Brick，不给 Suite 自有资源或整个 Suite 显示检查结论。区分一次性入口检查和宿主原生发现。Pi 可递归，OMP 只查指定目录及直接子目录。检查结果不是技能清单或持续可用状态。
 - 浏览器调度见 [playwright.config.ts](../../frontend/playwright.config.ts)。文件内并行场景保持每个用例独占服务、可变存储和 Herdr 副本；浏览器由 Playwright 按 worker 复用。
+- 业务用例按主导航的可访问名称进入目标页面。[Playwright](../../frontend/browser-tests/support/ui.ts) 用 `await clickMainTab(page, 'bot')`，触屏传第三个参数 `true`，键盘激活用 `await pressMainTab(page, 'task')`；[Vitest](../../frontend/tests/support/navigation.ts) 用 `await clickMainTab(user, 'service')`，同步事件用 `clickMainTab(fireEvent, 'service')`，多页面测试可传第三个参数限定查询范围。由辅助函数按需展开入口，不预设 `localStorage`，不经过无关页面，不用相邻位置推断目标。页面内的标签不走主导航辅助函数。
+- 菜单顺序、分组、默认可见性和方向键首尾行为由两层的 `app/navigation` 专项独立断言，不从产品代码导入预期顺序。草稿离开、深链和自动跳转仍要验证真实结果；不能用辅助函数补点目标页来掩盖跳转失败。
 - 资源受限或诊断并发问题时，给浏览器入口追加 `-- --workers=1`；Vitest 可追加 `-- --maxWorkers=4` 等覆盖参数。
 - 用 `elementFromPoint` 核对 SVG 连线等真实绘制时，先将目标滚入视口；`toBeVisible` 不保证元素位于视口内，不能直接作为命中测试的前提。
 - 以可访问名称、实际命中和公开 HTTP／SSE 读回验证浏览器行为，不用装饰符或无关序列化细节当判据。保存后核对完整对象，显示失败与空结果不能混用。
@@ -715,7 +715,7 @@ CLI 安全与故障代理定向回归：`CHIEF_RECOVERY_TOOLKIT="$TOOLKIT_WT" py
 ## 修改测试或夹具
 
 - **所有权**：每个用例独占可变临时数据与动态回环端口；同一竞争／重启场景保留必要共享。临时夹具目录须原子创建并跳过已有目录，不能因 Windows 重用 PID 而接管旧运行残留的数据。浏览器夹具探测端口后到子进程绑定前仍存在竞争；仅动态端口的已确认地址占用错误可重新分配（最多 32 次），固定地址及其他启动失败直接报错，不重试业务操作。自动发现目标不等于自动消除资源冲突。
-- **路径**：真实子进程使用测试拥有的临时目录。普通相对路径按声明配置文件的父目录解析；固定扩展入口相对元数据文件，Suite 扩展入口相对 Suite 文件解析；cwd 可以与配置目录不同。需要根引用时生成隔离根文件，不读取开发者的 `paths.local.toml`。启动期 `core.roots.data` 与迁移标记也要归测试所有。
+- **路径**：真实子进程使用测试拥有的临时目录。普通相对路径按声明配置文件的父目录解析；固定扩展入口相对元数据文件，Suite 和 Brick 的普通相对资源路径从主配置所在目录解析，外部修改定义后须显式重新加载；cwd 可以与配置目录不同。需要根引用时生成隔离根文件，不读取开发者的 `paths.local.toml`。启动期 `core.roots.data` 与迁移标记也要归测试所有。
 - **环境**：`HERDR_FIXTURE_DIR`、`PI_ARGONAUTS_FIXTURE_RECORD_DIR` 会覆盖默认夹具位置；继承环境时保证它们不把不同用例导向同一可变目录。
 - **进程**：取得真实子进程端口后持续消费 stdout／stderr，直到进程退出。初始化失败与正常结束都执行所属资源清理；同时保留原始错误和清理错误。
 - **并发持久化**：保留完整回执及所属后端诊断，区分事件接受与历史保存。文件原子替换前的身份观察可能已过期，不能用它证明最终文件授权。定向重跑不抹去首次失败。
@@ -736,7 +736,10 @@ npm --prefix frontend run test:browser:build -- suites/ --workers=1
 ```
 
 - 在页面和 HTTP 分别核对同名包、跨宿主拒绝、坏包隔离、原文修复和删除前的 Task 影响清单。核对取消不写入，确认后只移除包内受管文件，包外引用保持原样。两份草稿改不同文件时保留双方结果。竞争创建、改写或删除同一文件时检查 `409` 和未丢失的草稿。删除包不删用户资料。
-- 为路径检查准备存在的空目录、目录内的坏技能和缺失入口。只有入口问题应触发相应路径警告。核对诊断不改文件、不执行命令，移走外部资源不引入新的启动前拒绝。另用损坏的定义、未知配置键和不能发布必要配置的目录核对装配失败。
+- 按 [ADR 0044](../adr/0044-brick-dependency-ownership.md) 在 Suite 根目录旁的 `bricks/<id>/` 放置 `brick.json` 和所需的 `setup.toml`、`setup.md`。用未引用的 Brick、Common 与 Feature 共享的 Brick 和 Builtin Brick 核对 **Config** 的 `bricks` 列表。每个 ID 只出现一次。宿主入口由产品检查，不能因 Pi 缺失判定兼容 Pi 和 OMP 的 Brick 失败。
+- 让两个 Brick 独立声明同一功能依赖，核对各来源、共享的本机值和探测结果。移除其中一份入口或配置键声明后，该 Brick 应报告缺失，不能借用另一份声明。损坏一份 TOML 后，核对 Config 与 Brick 详情指出来源，合法资源、其他声明和 Suite 引用仍保留。核对重新加载只更新资源，重启才采用新的依赖和本机值。
+- 在 Brick 中准备存在的空目录、目录内的坏技能和缺失入口。通过 `POST /api/bricks/{id}/check` 核对路径警告只针对入口，不包含 Suite 自有资源。浏览、重载和入口检查不写配置、不执行探测命令。另行核对本机主动检测时的第三方命令确认。
+- 移走可解析路径下的普通外部资源，不应新增启动前拒绝。另用损坏的定义、未知配置键、无法解析的依赖入口和不能发布必要配置的目录核对装配失败。入口无法解析时要看见资源来源和依赖键。
 - Pi 的启动和恢复参数分别检查 `builtin:mcp`、`builtin:tool-search`、适用的 `builtin:codemode` 和固定 `pi-suite`。不要把内建扩展当作文件入口。
 
 以下跨仓专项只适用于支持包格式与文件编辑请求的 tester 版本。若仍写旧清单或依赖旧白名单、集中选项、入口预检，记录为未验证。不要给产品加兼容路径。按[配对发起](#配对-task-发起ready-与初始输入s1s2s3)及[双端恢复](#同一历史-agent-的双端恢复s1s3)的隔离要求，分别记录 TUI 和 App 上 OMP、Pi 的实际原生行为。一次启动的参数不能证明另一端通过。
@@ -836,7 +839,7 @@ python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" test-real-herdr-suite-ext
 
 验收核对没有生成扩展包链接或 `omp-extensions.json`，来源文件字节不变且固定扩展仍加载。输出的独占 Temp `evidence.json` 保留源入口、公开 HTTP 结果、原生模型请求／工具结果、源码与可执行文件哈希、原始日志和分开的清理错误。此空技能专项不需要符号链接权限；任何真实依赖缺失或工具消费失败均非零退出并记为未验证，配置列表存在或普通套件通过不能替代原生直接加载的 S4 成功证据。
 
-`cargo test --manifest-path backend/Cargo.toml --test suite_omp_extensions` 用于检查入口传递。入口不可用时分别取证手动检查和实际启动。后端不在启动时打开入口或遍历包内资产，实际模块加载由宿主负责。
+`cargo test --manifest-path backend/Cargo.toml --test suite_omp_extensions` 用于检查入口传递。入口不可用时，分别取证 Brick 资源入口检查和实际启动。Suite 自有扩展不参加 Brick 检查。后端不在启动时打开入口或遍历包内资产，实际模块加载由宿主负责。
 
 ## Pi Suite 启动开发烟测
 

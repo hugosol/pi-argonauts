@@ -1,0 +1,5 @@
+[features.brick.skills.wayfinder.config]
+features.brick.skills.wayfinder = "/*unset*/"
+
+[features.brick.skills.wayfinder_skills.config]
+features.brick.skills.wayfinder_skills = "${features.brick.skills.wayfinder}/skills"

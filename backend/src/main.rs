@@ -34,7 +34,7 @@ async fn main() -> anyhow::Result<()> {
     ));
     let (app, state) = match pi_argonauts::try_prepared_app(
         &config, Arc::new(pi_argonauts::SystemPowerOff), Arc::clone(&sessions), |config| {
-            pi_argonauts::tasks::catalog::Catalog::load(&config.tasks.metadata_file, &config.roots)
+            pi_argonauts::tasks::catalog::Catalog::load(&config.tasks.metadata_file)
                 .map_err(|error| anyhow::anyhow!(error.message()))?;
             runtime_data::prepare(config)
         },

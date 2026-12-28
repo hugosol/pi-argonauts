@@ -1,12 +1,14 @@
+import { managedArgs, setCommonExtensions } from '../../support/fixedSuites'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page, type TestInfo, type Locator } from '@playwright/test'
 import { fixtureAgentId, startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 import { historyAgent, historySnapshot, seedHistory } from '../../support/history'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
-type Policy = 'filtered' | 'discovery'
+type Policy = 'managed' | 'discovery'
 type Scenario = {
   harness: 'omp' | 'pi'; policy: Policy; root: string; cwd: string; fixed: string; connect: string
   optional: string; id: string; agentId: string; native: string; name: string
@@ -33,14 +35,14 @@ async function prepare(harness: 'omp' | 'pi', policy: Policy): Promise<Scenario>
   const optional = path.join(cwd, 'optional.ts')
   fs.writeFileSync(fixed, "throw new Error('do not import fixture')\n")
   fs.writeFileSync(optional, "throw new Error('do not import fixture')\n")
-  const connect = path.join(root, 'extensions', `${harness}-connect-argo.ts`)
-  fs.writeFileSync(server.metadataFile, `skills = []\n[[harnesses]]\nid = '${harness}'\nlabel = '${harness}'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[extensions]]\nid = 'identity-fixed'\nlabel = 'Identity fixed'\nharness = '${harness}'\nkind = 'fixed'\nentrypoint = '${fixed}'\n[[extensions]]\nid = 'optional'\nlabel = 'Secondary fixed marker'\nharness = '${harness}'\nkind = 'fixed'\nentrypoint = '${optional}'\n[[extensions]]\nid = '${harness}-connect-argo'\nlabel = 'connect-argo'\nharness = '${harness}'\nkind = 'fixed'\nentrypoint = '${connect}'\n`)
+  const connect = path.join(root, 'lib', 'extensions', `${harness}-connect-argo.mjs`)
+  await setCommonExtensions(server, harness, [fixed, optional])
   const id = `${harness}-integrity-history`
   const native = path.join(cwd, 'original.jsonl')
   fs.writeFileSync(native, `${JSON.stringify({ type: 'session', version: 3, id, cwd })}\n`)
   const identity = { native_session: { agent: harness, source: `herdr:${harness}`, kind: 'id', value: id }, native_cwd: cwd }
   const name = `Integrity ${harness}`
-  if (policy === 'filtered') {
+  if (policy === 'managed') {
     server.setHerdrBehavior({ native_session: { agent: harness, source: `herdr:${harness}`, kind: 'path', value: native } })
     await accepted('/api/docks', { id: 'test/dock', path: cwd })
     const saved = await accepted('/api/tasks', { name, harness, model: 'default', thinking: 'default', prompt: 'INITIAL ONLY' })
@@ -56,12 +58,12 @@ async function prepare(harness: 'omp' | 'pi', policy: Policy): Promise<Scenario>
   }
   await server.restart()
   server.setHerdrBehavior(identity)
-  const agentId = policy === 'filtered' ? fixtureAgentId(server, id) : `agent-${id}`
+  const agentId = policy === 'managed' ? fixtureAgentId(server, id) : `agent-${id}`
   return { harness, policy, root, cwd, fixed, connect, optional, id, agentId, native, identity, name }
 }
 async function openHistory(page: Page, scenario: Scenario) {
   await page.goto(server!.baseURL)
-  await page.getByRole('tab', { name: 'agent', exact: true }).click()
+  await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   return page.getByRole('row').filter({ hasText: scenario.name })
 }
@@ -80,8 +82,8 @@ async function saveEvidence(page: Page, info: TestInfo, label: string, evidence:
 // P15: restore the selected native file while composing the extension and
 // Workspace degradations. Neither fallback can replace the native target.
 for (const harness of ['pi', 'omp'] as const) {
-  for (const policy of ['filtered', 'discovery'] as const) {
-    test(`${harness} ${policy} retains the exact native file through Workspace and extension degradations`, async ({ page }, info) => {
+  for (const policy of ['managed', 'discovery'] as const) {
+    test(`${harness} ${policy} retains the exact native file through Workspace fallback with the correct discovery policy`, async ({ page }, info) => {
       const s = await prepare(harness, policy)
       const nativeBefore = fs.readFileSync(s.native)
       server!.setHerdrBehavior({ ...s.identity, native_session: { ...s.identity.native_session, kind: 'path', value: s.native } })
@@ -93,15 +95,15 @@ for (const harness of ['pi', 'omp'] as const) {
       const result = await response.json()
       expect(response.status()).toBe(200)
       expect(result.outcome).toBe('restored')
-      expect(result.degradations.map((d: { element: string }) => d.element)).toEqual([policy === 'filtered' ? 'extension' : 'extensions'])
+      expect((result.degradations ?? []).map((d: { element: string }) => d.element)).toEqual(policy === 'managed' ? [] : ['extensions'])
       const status = row.getByRole('status')
 
-      await expect(status).toContainText(policy === 'filtered' ? '以下扩展未加载：Secondary fixed marker' : '默认环境')
+      await expect(status).toContainText(policy === 'managed' ? '已恢复会话。' : '默认环境')
       await expect(status).not.toContainText(/w-target|w-fallback|仍关闭扩展自动发现|connect-argo/)
       expect(server!.herdrTabs().at(-1)!.workspace).toBe('w-fallback')
       const calls = server!.herdrCalls().slice(offset)
       expect(calls.filter(c => c.kind === 'agent_start')).toHaveLength(1)
-      expect(calls.find(c => c.kind === 'agent_start')!.args).toEqual([...(policy === 'filtered' ? ['--no-extensions', ...(harness === 'pi' ? ['--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode'] : []), '--extension', s.fixed] : []), '--extension', s.connect, harness === 'pi' ? '--session' : '--resume', s.native])
+      expect(calls.find(c => c.kind === 'agent_start')!.args).toEqual([...(policy === 'managed' ? managedArgs(s.root, harness, [s.fixed, s.optional]) : ['--extension', s.connect]), harness === 'pi' ? '--session' : '--resume', s.native])
       const effects = calls.filter(c => c.kind !== 'workspace_list')
       expect(effects[0].kind).toBe('tab_create')
       expect(effects[1].kind).toBe('agent_start')
@@ -117,11 +119,11 @@ for (const harness of ['pi', 'omp'] as const) {
 
 // P16: independently specified refusal, wrong identity, absent identity and
 // failed focus must remain failed/unconfirmed, never generic degraded success.
-// Missing optional file is real; only Herdr supplies each external condition.
+// Missing Common resource is real; only Herdr supplies each external condition.
 for (const harness of ['pi', 'omp'] as const) {
   for (const fault of ['start', 'mismatch', 'confirm', 'focus']) {
-    test(`${harness} filtered ${fault} keeps authoritative result and prior degradation on HTTP and page`, { tag: fault === 'confirm' ? '@time-contract' : [] }, async ({ page }, info) => {
-      const s = await prepare(harness, 'filtered')
+    test(`${harness} managed ${fault} keeps the authoritative result without inventing degradation on HTTP and page`, { tag: fault === 'confirm' ? '@time-contract' : [] }, async ({ page }, info) => {
+      const s = await prepare(harness, 'managed')
       server!.setHerdrBehavior({ ...s.identity,
         ...(fault === 'start' ? { fail_agent_start: true } : {}),
         ...(fault === 'mismatch' ? { native_session: { agent: harness, source: `herdr:${harness}`, kind: 'id', value: 'different-native-agent' } } : {}),
@@ -138,8 +140,7 @@ for (const harness of ['pi', 'omp'] as const) {
       expect(result.outcome).toBe(fault === 'confirm' ? 'unconfirmed' : 'failed')
       expect(result.stage).toBe(fault === 'mismatch' ? 'confirm' : fault)
       expect(result.code).toBe(fault === 'confirm' ? 'restore-unconfirmed' : fault === 'mismatch' ? 'native-session-mismatch' : 'herdr-command-failed')
-      expect(result.degradations).toHaveLength(1)
-      expect(result.degradations[0].element).toBe('extension')
+      expect(result.degradations ?? []).toEqual([])
       const message = fault === 'confirm' ? '恢复结果未确认，请先检查 Herdr，避免重复启动。'
         : fault === 'focus' ? '会话已恢复，但无法定位到对应终端。请手动检查终端。'
         : fault === 'mismatch' ? '恢复失败，实际会话与所选记录不一致。'
@@ -158,7 +159,7 @@ for (const harness of ['pi', 'omp'] as const) {
       }
       expect(historySnapshot(server!)).toEqual(historyBefore)
       expect(fs.readFileSync(s.native)).toEqual(nativeBefore)
-      await saveEvidence(page, info, `${harness}-filtered-${fault}`, { result, calls, retainedTabs: server!.herdrTabs(), historyUnchanged: true, nativeUnchanged: true })
+      await saveEvidence(page, info, `${harness}-managed-${fault}`, { result, calls, retainedTabs: server!.herdrTabs(), historyUnchanged: true, nativeUnchanged: true })
     })
   }
 }
@@ -174,7 +175,7 @@ for (const harness of ['pi', 'omp'] as const) {
       detail: '找不到名为「bot-playground」的 Herdr TUI Workspace。请先创建该 Workspace，或修改默认 Workspace 配置后重试。' },
   ]) {
     test(`${harness} ${stop} does not invent unreached fallback strategies`, async ({ page }, info) => {
-      const s = await prepare(harness, 'filtered')
+      const s = await prepare(harness, 'managed')
       if (stop === 'session') {
         fs.writeFileSync(s.native, `${JSON.stringify({ type: 'session', version: 3, id: 'another-native-agent', cwd: s.cwd })}\n`)
       } else {
@@ -187,7 +188,7 @@ for (const harness of ['pi', 'omp'] as const) {
       const result = await response.json()
       expect(response.status()).toBe(502)
       expect(result).toMatchObject({ outcome: 'failed', stage, code, detail, harnessStartOutcome: 'not_started', fallback: false })
-      expect(result.degradations.map((d: { element: string }) => d.element)).toEqual(stop === 'session' ? [] : ['extension'])
+      expect(result.degradations ?? []).toEqual([])
       expect(result.message).toBe(`恢复失败，${result.detail}`)
       await expect(row.getByRole('alert')).toHaveText(result.message)
       await expect(row.getByRole('button', { name: 'Resume', exact: true })).toBeEnabled()
@@ -201,7 +202,7 @@ for (const harness of ['pi', 'omp'] as const) {
 // P20: hold the real start boundary to prove concurrent rejection, then verify
 // that an unconfirmed terminal cannot bypass the required connect-argo setup.
 for (const harness of ['pi', 'omp'] as const) {
-  for (const policy of ['filtered', 'discovery'] as const) {
+  for (const policy of ['managed', 'discovery'] as const) {
     test(`${harness} ${policy} rejects overlapping requests and cannot navigate an unconfirmed target as a Resume`, async ({ page }, info) => {
       const s = await prepare(harness, policy)
       const release = path.join(s.root, 'release-start')
@@ -229,7 +230,7 @@ for (const harness of ['pi', 'omp'] as const) {
       expect(result.stage).toBe('start')
       expect(result.code).toBe('restore-unconfirmed')
       expect(result.progress).toEqual({ startSubmitted: true, conversationConfirmed: false, focused: false })
-      expect(result.degradations.map((d: { element: string }) => d.element)).toEqual([policy === 'filtered' ? 'extension' : 'extensions'])
+      expect((result.degradations ?? []).map((d: { element: string }) => d.element)).toEqual(policy === 'managed' ? [] : ['extensions'])
       await expect(row.getByRole('alert')).toHaveText('恢复结果未确认，请先检查 Herdr，避免重复启动。')
       await expect(row.getByRole('status')).toHaveCount(0)
       const startedFile = path.join(s.root, 'herdr', 'started.jsonl')
@@ -240,7 +241,7 @@ for (const harness of ['pi', 'omp'] as const) {
       await expect(row.getByLabel('Resume 目标')).toHaveCount(0)
       await saveEvidence(page, info, `${harness}-${policy}-structured-timeout`, { result, calls: server!.herdrCalls().slice(offset), retainedTarget: started, duplicateStatus: duplicate.status })
 
-      fs.writeFileSync(server!.metadataFile, 'independently broken catalog !!!')
+      fs.unlinkSync(s.connect)
       server!.setHerdrBehavior({ agents: [{ ...started, agent_session: s.identity.native_session }] })
       const retry = await clickResume(page, row)
       const failure = await retry.json()
@@ -253,7 +254,7 @@ for (const harness of ['pi', 'omp'] as const) {
       expect(calls.filter(c => c.kind === 'tab_create')).toHaveLength(1)
       expect(calls.filter(c => c.kind === 'agent_start')).toHaveLength(1)
       expect(calls.filter(c => c.kind === 'agent_focus')).toHaveLength(0)
-      expect(calls.find(c => c.kind === 'agent_start')!.args).toEqual([...(policy === 'filtered' ? ['--no-extensions', ...(harness === 'pi' ? ['--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode'] : []), '--extension', s.fixed] : []), '--extension', s.connect, harness === 'pi' ? '--session' : '--resume', s.native])
+      expect(calls.find(c => c.kind === 'agent_start')!.args).toEqual([...(policy === 'managed' ? managedArgs(s.root, harness, [s.fixed, s.optional]) : ['--extension', s.connect]), harness === 'pi' ? '--session' : '--resume', s.native])
       expect(calls.every(c => ['workspace_list', 'tab_create', 'agent_start'].includes(String(c.kind)) ||
         (c.kind === 'agent_get' && c.target === started.name))).toBe(true)
       expect(server!.herdrTabs().at(-1)!.pane_id).toBe(started.pane_id)

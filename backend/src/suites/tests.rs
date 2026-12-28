@@ -1,6 +1,6 @@
 use std::{fs, path::{Path, PathBuf}};
 use serde_json::{Value, json};
-use super::{Suites, environment_suites};
+use super::Suites;
 use crate::{paths::Roots, tasks::{Harness, TaskError}};
 
 struct Deployment(PathBuf);
@@ -24,20 +24,24 @@ impl Drop for Deployment {
 }
 
 #[test]
-fn suite_commands_use_the_declaring_package_even_without_a_prior_check() {
+fn brick_commands_use_their_own_declaration_even_without_a_prior_check() {
     let d = Deployment::new();
     d.write("setup.toml", "[core.runner.executable]\ntype = 'command'\ncommand = 'run-tool'\n");
     d.write("settings.toml", "[features.tools]\nroot = 'tools'\n");
-    d.write("suites/owner/setup.toml", r#"[features.adapter.executable]
+    d.write("bricks/owner/setup.toml", r#"[features.adapter.config]
+features.tools.root = '/*unset*/'
+[features.adapter.executable]
 type = 'file'
 entry = '${features.tools.root}/custom-adapter'
 "#);
-    d.write("suites/owner/suite.json", r#"{"name":"Debug","harness":"omp","skills":["missing-skill","${cwd}/optional"]}"#);
-    d.write("suites/other/suite.json", r#"{"name":"Other","harness":"pi","codemode":"on"}"#);
-    d.write("suites/owner/dap.json", r#"{"adapters":{"debug":{"command":"${environment.features.adapter}"}}}"#);
-    d.write("suites/owner/lsp.json", r#"{"servers":{"tool":{"command":"${environment.core.runner}","args":["${port}"]}}}"#);
-    d.write("suites/other/mcp.json", r#"{"mcpServers":{"debug":{"command":"${environment.features.adapter}"}}}"#);
-    let suites = Suites::new(d.0.join("suites"), d.0.join("generated"));
+    d.write("suites/owner/suite.json", r#"{"name":"Debug","harness":"omp","bricks":["owner"]}"#);
+    d.write("bricks/owner/brick.json", r#"{"name":"Debug","harnesses":["omp"],"skills":["missing-skill","${cwd}/optional"]}"#);
+    d.write("suites/other/suite.json", r#"{"name":"Other","harness":"pi","bricks":["other"],"codemode":"on"}"#);
+    d.write("bricks/other/brick.json", r#"{"name":"Other","harnesses":["pi","omp"]}"#);
+    d.write("bricks/owner/dap.json", r#"{"adapters":{"debug":{"command":"${environment.features.adapter}"}}}"#);
+    d.write("bricks/owner/lsp.json", r#"{"servers":{"tool":{"command":"${environment.core.runner}","args":["${port}"]}}}"#);
+    d.write("bricks/other/mcp.json", r#"{"mcpServers":{"debug":{"command":"${environment.features.adapter}"}}}"#);
+    let suites = Suites::new(d.0.join("suites"), d.0.join("generated"), d.0.clone());
     let roots = Roots::load_with_suites(&d.0.join("settings.toml"), &suites.directory).unwrap();
     let list = suites.list().unwrap();
     let owner = list.iter().find(|s| s.id == "owner").unwrap();
@@ -49,14 +53,14 @@ entry = '${features.tools.root}/custom-adapter'
         assert!(matches!(result, Err(TaskError::InvalidSuite(message)) if message.contains("features.adapter")));
     }
     assert!(!suites.generated_directory.exists());
-    let snapshot = environment_suites(&suites.directory, &roots, false);
+    let (_, snapshot) = suites.environment_bricks(&roots, false).unwrap();
     let status = snapshot.iter().find(|s| s.id == "owner").unwrap();
-    assert_eq!(status.dependencies, ["core.omp", "core.runner", "features.adapter"]);
+    assert_eq!(status.dependencies, ["core.runner", "features.adapter"]);
     assert!(status.issues.is_empty(), "{:?}", status.issues);
     let status = snapshot.iter().find(|s| s.id == "other").unwrap();
-    assert_eq!(status.dependencies, ["core.pi", "features.adapter"]);
+    assert_eq!(status.dependencies, ["features.adapter"]);
     assert!(status.issues.iter().any(|issue| issue.contains("features.adapter")));
-    let checked = environment_suites(&suites.directory, &roots, true);
+    let (_, checked) = suites.environment_bricks(&roots, true).unwrap();
     let status = checked.iter().find(|s| s.id == "owner").unwrap();
     assert!(status.issues.iter().any(|issue| issue.contains("missing-skill")));
     assert!(!status.issues.iter().any(|issue| issue.contains("optional")));
@@ -69,14 +73,42 @@ entry = '${features.tools.root}/custom-adapter'
 
     d.write("settings.toml", "[environment.features.adapter.executable]\ntype='command'\ncommand='custom-debugger'");
     let overridden = Roots::load_with_suites(&d.0.join("settings.toml"), &suites.directory).unwrap();
-    assert_eq!(overridden.environment_command("owner", "features.adapter").unwrap(), Path::new("custom-debugger"));
+    assert_eq!(overridden.environment_command(Some("owner"), "features.adapter").unwrap(), Path::new("custom-debugger"));
+}
+
+#[test]
+fn suite_override_can_use_an_entry_that_another_brick_cannot_borrow() {
+    let d = Deployment::new();
+    d.write("settings.toml", "");
+    d.write("bricks/provider/brick.json", r#"{"name":"Provider","harnesses":["omp"]}"#);
+    d.write("bricks/provider/setup.toml", "[features.adapter.executable]\ntype='command'\ncommand='debug-adapter'");
+    d.write("bricks/borrower/brick.json", r#"{"name":"Borrower","harnesses":["omp"]}"#);
+    let adapter = r#"{"adapters":{"debug":{"command":"${environment.features.adapter}"}}}"#;
+    d.write("bricks/borrower/dap.json", adapter);
+    d.write("suites/debug/suite.json", r#"{"name":"Debug","harness":"omp","bricks":["borrower"]}"#);
+    d.write("suites/debug/dap.json", adapter);
+    let suites = Suites::new(d.0.join("suites"), d.0.join("generated"), d.0.clone());
+    let roots = Roots::load_with_suites(&d.0.join("settings.toml"), &suites.directory).unwrap();
+    let launch = || {
+        let suite = suites.load("debug").unwrap();
+        suites.prepare_environment(Some(&suite), Harness::Omp, &roots, &d.0)
+    };
+    let args = launch().unwrap();
+    let dir = Path::new(&args.windows(2).find(|pair| pair[0] == "--plugin-dir").unwrap()[1]);
+    let config: Value = serde_json::from_slice(&fs::read(dir.join("dap.json")).unwrap()).unwrap();
+    assert_eq!(config["adapters"]["debug"]["command"], "debug-adapter");
+
+    fs::remove_file(d.0.join("suites/debug/dap.json")).unwrap();
+    suites.reload(None).unwrap();
+    assert!(matches!(launch(), Err(TaskError::InvalidSuite(message))
+        if message.contains("borrower") && message.contains("features.adapter")));
 }
 
 #[test]
 fn only_whole_native_commands_accept_environment_references() {
     let d = Deployment::new();
-    let suites = Suites::new(d.0.join("suites"), d.0.join("generated"));
-    d.write("suites/tools/suite.json", r#"{"name":"Tools","harness":"omp"}"#);
+    let suites = Suites::new(d.0.join("suites"), d.0.join("generated"), d.0.clone());
+    d.write("bricks/tools/brick.json", r#"{"name":"Tools","harnesses":["omp"]}"#);
     for config in [
         json!({"command":"${environment.core.git}/suffix"}),
         json!({"command":"${environment.features..tool}"}),
@@ -85,12 +117,14 @@ fn only_whole_native_commands_accept_environment_references() {
         json!({"args":["${environment.core.git}"]}),
         json!({"env":{"TOOL":"${environment.core.git}"}}),
     ] {
-        d.write("suites/tools/mcp.json", &json!({"mcpServers":{"tool":config}}).to_string());
-        let warnings = suites.check("tools", &Roots::default()).unwrap();
+        d.write("bricks/tools/mcp.json", &json!({"mcpServers":{"tool":config}}).to_string());
+        suites.reload(None).unwrap();
+        let warnings = suites.check_brick("tools", &Roots::default()).unwrap();
         assert!(warnings.iter().any(|message| message.contains("mcp.json") && message.contains("command")), "{config}: {warnings:?}");
     }
-    d.write("suites/tools/suite.json", r#"{"name":"Tools","harness":"omp","extensions":["${environment.core.git}"]}"#);
-    d.write("suites/tools/mcp.json", r#"{"mcpServers":{}}"#);
-    let warnings = suites.check("tools", &Roots::default()).unwrap();
+    d.write("bricks/tools/brick.json", r#"{"name":"Tools","harnesses":["omp"],"extensions":["${environment.core.git}"]}"#);
+    d.write("bricks/tools/mcp.json", r#"{"mcpServers":{}}"#);
+    suites.reload(None).unwrap();
+    let warnings = suites.check_brick("tools", &Roots::default()).unwrap();
     assert!(warnings.iter().any(|message| message.contains("extensions")));
 }

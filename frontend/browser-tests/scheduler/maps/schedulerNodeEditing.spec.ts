@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import { clickMainTab, expectNoHorizontalOverflow, openNodeJson, showMapDirectory, showMapNodes } from '../../support/ui'
+import { clickMainTab, expectNoHorizontalOverflow, openNodeJson, pressMainTab, showMapDirectory, showMapNodes } from '../../support/ui'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { expect, test, type Page } from '@playwright/test'
@@ -49,7 +49,7 @@ test('public Map variables, defaults and in-place delivery survive save and relo
   const untouched = inventory(root)['untouched.json']
   const reopen = async () => {
     await page.reload()
-    await page.getByTestId('tab-scheduler').click()
+    await clickMainTab(page, 'scheduler')
     await page.locator('[data-map-file="work.JSON"]').click()
   }
   const openRules = () => page.getByRole('button', { name: '编辑 Map 公开规则', exact: true }).click()
@@ -165,7 +165,7 @@ test('dynamic dock editor saves no preset and reloads all unrelated node fields'
   expect(inventory(root)['untouched.json']).toBe(before['untouched.json'])
   expect(JSON.parse(fs.readFileSync(path.join(root, 'work.JSON'), 'utf8')).nodes.A.dock).toEqual({ type: 'dynamic' })
   await page.reload()
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.locator('[data-map-file="work.JSON"]').click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '独立审计 A', exact: true }).click()
   await expect(page.getByRole('region', { name: 'node 配置概览', exact: true })).toContainText('Dock：执行时指定')
@@ -238,7 +238,7 @@ test('input-driven dynamic dock accepts unresolved names for checking and lets t
   expect(inventory(root)['untouched.json']).toBe(before['untouched.json'])
 
   await page.reload()
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await page.locator('[data-map-file="work.JSON"]').click()
   await selectNode()
   const declaration = page.getByRole('region', { name: 'node 配置概览', exact: true })
@@ -593,7 +593,8 @@ test('modified node drafts confirm return, Map and page switches, application re
   const raw = '  ' + JSON.stringify(nodeContent(audit), null, 3) + '\n'
   for (const create of [true, false]) {
     await page.setViewportSize({ width: create ? 1280 : 390, height: create ? 900 : 844 })
-    if (!create) await expect(page.getByRole('button', { name: '展开导航' })).toBeVisible()
+    const menu = page.getByRole('button', { name: '展开导航' })
+    if (!create) await expect(menu).toBeVisible()
     for (const action of ['map', 'file', 'bot-tab', 'refresh', 'tab', 'keyboard-tab', 'service', 'browser']) {
       await clickMainTab(page, 'scheduler')
       const back = page.getByRole('button', { name: '返回 Map', exact: true })
@@ -625,11 +626,8 @@ test('modified node drafts confirm return, Map and page switches, application re
       } else {
         const exit = async () => {
           if (action === 'file' || action === 'refresh') await showMapDirectory(page)
-          if (action === 'keyboard-tab') {
-            if (!create) await page.getByRole('button', { name: '展开导航' }).press('Enter')
-            await page.getByTestId('tab-scheduler').focus()
-            await page.keyboard.press('Home')
-          } else if (action === 'tab') await page.getByTestId('tab-console').click()
+          if (action === 'keyboard-tab') await pressMainTab(page, 'task')
+          else if (action === 'tab') await clickMainTab(page, 'console')
           else if (action === 'service') await clickMainTab(page, 'service')
           else if (action === 'bot-tab') await clickMainTab(page, 'bot')
           else if (action === 'file') await page.locator('[data-map-file="untouched.json"]').click()
@@ -637,9 +635,9 @@ test('modified node drafts confirm return, Map and page switches, application re
         }
         page.once('dialog', dialog => { expect(dialog.type()).toBe('confirm'); return dialog.dismiss() })
         await exit()
-        if (!create && (action === 'service' || action === 'keyboard-tab')) {
-          await page.keyboard.press('Escape')
-          await expect(page.getByRole('tab', { name: 'service', exact: true })).toHaveCount(0)
+        if (!create) {
+          if (await page.getByRole('button', { name: '收起导航' }).isVisible()) await page.keyboard.press('Escape')
+          await expect(menu).toHaveAttribute('aria-expanded', 'false')
         }
         await expect(page.getByRole('tab', { name: 'scheduler', exact: true })).toHaveAttribute('aria-selected', 'true')
         await expect(page.getByLabel('node_id', { exact: true })).toHaveValue(create ? 'navigation-draft' : 'B')

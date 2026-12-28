@@ -348,17 +348,27 @@ async fn provider(fixture: &Fixture) -> TestServer {
 
 fn test_workflow_fixture() -> SchedulerFixture {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let module = root.join(".test-artifacts/pi-babel/durable-workflow.mjs");
-    assert!(module.is_file(), "Missing {}. Run bun scripts/build-test-workflow.mjs", module.display());
     let fixture = Fixture::new();
-    let source = fixture.config_source(&node());
-    let quoted = toml::Value::String(module.to_str().unwrap().to_owned());
-    fixture.append_local(&format!("core.agent.pi-durable.native_workflow.module = {quoted}"));
+    let source = fixture.config_source_in(&node(), fixture.root.path());
+    fs::create_dir_all(fixture.path("lib/extensions")).unwrap();
+    fs::copy(root.join(WORKFLOW), fixture.path(WORKFLOW)).expect("run npm --prefix extensions run build");
+    fs::copy(root.join(CLI), fixture.path("lib/console.mjs")).expect("run npm --prefix pi-durable run build");
+    // Observe the real CLI's module loads without modifying either shipped bundle.
+    fs::write(fixture.path("lib/pi-durable.mjs"), r#"
+        import { appendFileSync } from 'node:fs';
+        import { registerHooks } from 'node:module';
+        const base = new URL('./extensions/', import.meta.url).href;
+        registerHooks({ load(url, context, next) {
+            const result = next(url, context);
+            if (url.startsWith(base)) appendFileSync(new URL('../imports', import.meta.url), url.slice(base.length) + '\n');
+            return result;
+        }});
+        await import('./console.mjs');
+    "#).unwrap();
     SchedulerFixture::configured(fixture, source)
 }
 
 #[tokio::test]
-#[ignore = "requires bun scripts/build-test-workflow.mjs"]
 async fn real_durable_dispatch() {
     for end in [false, true] {
         dispatch(end, false, json!({}), None).await;

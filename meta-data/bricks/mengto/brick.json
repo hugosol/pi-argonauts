@@ -1,0 +1,18 @@
+{
+  "name": "MengTo",
+  "description": "设计网页布局和用户界面。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/MengTo/Skills"
+    }
+  ],
+  "harnesses": [
+    "pi",
+    "omp"
+  ],
+  "skills": [
+    "${features.brick.repositories.mengto}/agent-skills/web-design",
+    "${features.brick.repositories.mengto}/agent-skills/ui"
+  ]
+}

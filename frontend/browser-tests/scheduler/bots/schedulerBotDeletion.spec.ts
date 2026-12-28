@@ -20,8 +20,7 @@ async function prepare() {
 }
 async function open(page: Page) {
   await page.goto(server!.baseURL)
-  await clickMainTab(page, 'scheduler')
-  await page.getByTestId('tab-bot').click()
+  await clickMainTab(page, 'bot')
   await page.getByRole('button', { name: '共享审计 · shared', exact: true }).click()
 }
 const api = (page: Page, operation: string, data: unknown) => page.request.post(`${server!.baseURL}/api/scheduler/bots/${operation}`, { data })

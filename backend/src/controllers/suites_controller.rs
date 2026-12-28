@@ -1,6 +1,6 @@
 use axum::{Json, extract::{Path, State}, response::{IntoResponse, Response}};
 use crate::{AppState, suites::{self, CatalogAction, SuiteError}};
-use super::{extractors::catalog::{SuiteCheck, SuiteDelete, SuiteInput}, responses::HttpError};
+use super::{extractors::catalog::{BrickCheck, SuiteDelete, SuiteInput, SuiteReload}, responses::HttpError};
 
 fn response(result: Result<impl serde::Serialize, SuiteError>) -> Response {
     match result {
@@ -13,12 +13,24 @@ pub(crate) async fn list(State(state): State<AppState>) -> Response {
     response(suites::listing(&state, CatalogAction::List))
 }
 
+pub(crate) async fn issues(State(state): State<AppState>) -> Response {
+    response(state.suites.issues())
+}
+
+pub(crate) async fn reload(State(state): State<AppState>, _: SuiteReload) -> Response {
+    change_fixed(state, |suites, db| suites.reload(Some(db))).await
+}
+
+pub(crate) async fn bricks(State(state): State<AppState>) -> Response {
+    response(state.suites.brick_catalog())
+}
+
 pub(crate) async fn get(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     response(state.suites.editor(id))
 }
 
-pub(crate) async fn setup(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    response(state.suites.setup(&id))
+pub(crate) async fn brick_setup(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    response(state.suites.brick_setup(&id))
 }
 
 pub(crate) async fn create(State(state): State<AppState>, SuiteInput(edit): SuiteInput) -> Response {
@@ -26,11 +38,21 @@ pub(crate) async fn create(State(state): State<AppState>, SuiteInput(edit): Suit
 }
 
 pub(crate) async fn update(State(state): State<AppState>, Path(id): Path<String>, SuiteInput(edit): SuiteInput) -> Response {
+    if suites::Suites::is_common(&id) {
+        return change_fixed(state, move |suites, db| suites.save_common(db, &id, edit)).await;
+    }
     response(suites::listing(&state, CatalogAction::Save(Some(&id), edit)))
 }
 
-pub(crate) async fn check(State(state): State<AppState>, Path(id): Path<String>, _: SuiteCheck) -> Response {
-    response(state.suites.check(&id, state.tasks.roots()).map(|warnings| serde_json::json!({"warnings":warnings})))
+// Publish on the SQLite worker, including when the requester disconnects during the commit.
+async fn change_fixed(state: AppState, change: impl FnOnce(&suites::Suites, &rusqlite::Connection) -> Result<(), SuiteError> + Send + 'static) -> Response {
+    let suites = state.suites.clone();
+    let result = state.database.call(move |db| Ok::<_, rusqlite::Error>(change(&suites, db))).await;
+    response(result.map_err(SuiteError::storage).and_then(|status| status).and_then(|_| suites::listing(&state, CatalogAction::List)))
+}
+
+pub(crate) async fn check_brick(State(state): State<AppState>, Path(id): Path<String>, _: BrickCheck) -> Response {
+    response(state.suites.check_brick(&id, state.tasks.roots()).map(|warnings| serde_json::json!({"warnings":warnings})))
 }
 
 pub(crate) async fn removal(State(state): State<AppState>, Path(id): Path<String>) -> Response {

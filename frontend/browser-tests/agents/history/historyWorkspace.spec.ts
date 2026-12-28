@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fixtureAgentConnection, retireAgent, startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -27,7 +28,7 @@ test('AH19 Resume ignores retired placement and selects by cwd after restart', a
   fs.writeFileSync(path.join(directory, 'herdr', 'workspaces.json'), JSON.stringify([{ workspace_id: 'w-other', label: 'other' }, { workspace_id: 'w-cwd', label: path.basename(cwd) }]))
   server.setHerdrBehavior({ native_session: { agent: 'pi', source: 'herdr:pi', kind: 'path', value: native } })
   await page.goto(server.baseURL)
-  await page.getByRole('tab', { name: 'agent', exact: true }).click()
+  await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   const row = page.getByRole('row').filter({ hasText: 'Remembered Workspace' })
   await expect(page.getByRole('columnheader', { name: 'Workspace' })).toHaveCount(0)

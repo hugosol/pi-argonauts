@@ -15,11 +15,12 @@ export function HostMark({ host }: { host: Suite['harness'] }) {
 type Slot = { kind: Capability; count: number; match?: string }
 export type CatalogEntry = { suite: Suite; slots: Slot[] }
 
-export function catalogEntries(data: SuiteList, query: string) {
+export function catalogEntries(data: SuiteList, query: string, fixed: boolean) {
   const needle = query.trim().toLowerCase()
   const matches = (text: string) => text.toLowerCase().includes(needle)
   const entries: CatalogEntry[] = []
   for (const suite of data.suites) {
+    if (!fixed && suite.suiteType !== 'feature') continue
     const slots: Slot[] = []
     for (const kind of byHost[suite.harness]) {
       const values = kind === 'skills' || kind === 'extensions' ? suite[kind]
@@ -27,7 +28,7 @@ export function catalogEntries(data: SuiteList, query: string) {
           : data.nativeNames?.[suite.id]?.[kind]
       if (values?.length) slots.push({ kind, count: values.length, match: needle ? values.find(matches) : undefined })
     }
-    if (!needle || matches(suite.name) || matches(suite.id) || slots.some(slot => slot.match)) entries.push({ suite, slots })
+    if (!needle || matches(suite.name) || matches(suite.id) || suite.bricks?.some(matches) || slots.some(slot => slot.match)) entries.push({ suite, slots })
   }
   return entries.sort((a, b) => a.suite.name.localeCompare(b.suite.name, 'zh-CN') || a.suite.id.localeCompare(b.suite.id))
 }

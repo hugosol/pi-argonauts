@@ -1,0 +1,339 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { harnessLabels, nativeResources, readBricks, type Brick, type BrickList, type SuiteList } from '../controllers/suiteController'
+import { brickCheckLabels, requestEnvironment, type BrickCheck } from '../controllers/environmentController'
+import { useBrickLinks } from './BrickLinks'
+import { BrickDetail, BrickStatus } from './BrickDetail'
+import { capabilities } from './SuiteCapabilities'
+import { SuiteDialog } from './SuiteDialog'
+import { NierButton } from '../app/NierButton'
+import type { EditProps } from './SuiteFields'
+import './bricks.css'
+
+type Checks = Map<string, BrickCheck> | string
+
+function useBricks(refresh: SuiteList) {
+  const [list, setList] = useState<BrickList | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [checks, setChecks] = useState<Checks>('正在读取…')
+  useEffect(() => {
+    const abort = new AbortController()
+    const { signal } = abort
+    let timer: number | undefined
+    function readChecks() {
+      void requestEnvironment({ signal }).then(result => {
+        if (signal.aborted) return
+        if (result === 'forbidden') setChecks('仅服务所在机器可查看')
+        else if (result.running) {
+          setChecks('检测中…')
+          timer = window.setTimeout(readChecks, 750)
+        } else setChecks(new Map(result.bricks.map(item => [item.id, item])))
+      }, () => { if (!signal.aborted) setChecks('无法读取检测状态') })
+    }
+    setList(null)
+    setFailed(false)
+    setChecks('正在读取…')
+    readChecks()
+    readBricks().then(result => { if (!signal.aborted) setList(result) }, () => { if (!signal.aborted) setFailed(true) })
+    return () => { abort.abort(); window.clearTimeout(timer) }
+  }, [refresh])
+  return { list, failed, checks }
+}
+
+function checkFor(checks: Checks, id: string) {
+  return typeof checks === 'string' ? checks : checks.get(id)
+}
+
+function CheckStatus({ checks, id }: { checks: Checks; id: string }) {
+  return <BrickStatus result={checkFor(checks, id)} />
+}
+
+function matches(brick: Brick, needle: string) {
+  if (!needle) return true
+  const contains = (value: string) => value.toLowerCase().includes(needle)
+  return contains(brick.name) || contains(brick.id) || contains(brick.description ?? '') || brick.sources.some(source => contains(source.url))
+    || brick.skills.some(contains) || brick.extensions.some(contains) || brick.prompts.some(contains)
+    || Object.keys(brick.mcpServers).some(contains) || Object.keys(brick.lspServers).some(contains)
+    || Object.keys(brick.dapAdapters).some(contains) || brick.suites.some(contains)
+}
+
+const brickTypes = { builtin: 'Builtin', feature: 'Feature' }
+
+const plaqueEdge = <svg viewBox="0 0 40 44" preserveAspectRatio="none" fill="none" stroke="currentColor">
+  <path d="M10 .5L.5 10V34L10 43.5" />
+  <path d="M4.5 13L13 4.5H40M4.5 31L13 39.5H40" opacity=".65" />
+  <path d="M9 22l4-5 4 5-4 5Z" fill="currentColor" stroke="none" />
+</svg>
+const plaqueFrame = <span aria-hidden="true" className="brick-frame">{plaqueEdge}{plaqueEdge}</span>
+
+function ReferenceAction({ label, path, disabled, onClick }: { label: string; path: string; disabled?: boolean; onClick: () => void }) {
+  return <button type="button" className="brick-action" aria-label={label} title={label} disabled={disabled} onClick={onClick}>
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d={path} /></svg>
+  </button>
+}
+
+export function BrickReferences({ editor, editing, onChange, suites, fixed }: EditProps & { suites: SuiteList; editing: boolean; fixed: boolean }) {
+  const links = useBrickLinks()
+  const { list, failed, checks } = useBricks(suites)
+  const [query, setQuery] = useState('')
+  const [selected, setSelected] = useState<Brick>()
+  const fields = editor.fields!
+  const { harness, bricks } = fields
+  const byId = useMemo(() => new Map(list?.bricks.map(brick => [brick.id, brick])), [list])
+  const needle = query.trim().toLowerCase()
+  const candidates = editing ? list?.bricks.filter(brick => brick.harnesses.includes(harness) && matches(brick, needle)) : undefined
+
+  function replace(ids: string[]) {
+    onChange({ ...editor, fields: { ...fields, bricks: ids } })
+  }
+
+  function move(index: number, offset: number) {
+    const ids = bricks.slice()
+    ids[index] = bricks[index + offset]
+    ids[index + offset] = bricks[index]
+    replace(ids)
+  }
+
+  function references(suiteId: string, ids: string[], editable: boolean) {
+    if (!ids.length) return <span>未引用 Brick</span>
+    return <ol className="brick-order" role="list">{ids.map((id, index) => {
+      const brick = byId.get(id)
+      const problem = list && !brick ? list.errors.find(error => error.id === id)?.message ?? '不存在'
+        : brick && !brick.harnesses.includes(harness) ? `不适用于 ${harnessLabels[harness]}` : undefined
+      const check = typeof checks !== 'string' && checks.get(id)
+      const warning = check && check.state !== 'passed' && check.state !== 'unchecked'
+        ? [brickCheckLabels[check.state], ...check.issues].join('：') : undefined
+      const last = ids.lastIndexOf(id) === index
+      const duplicate = !last || (suiteId !== editor.id && bricks.includes(id))
+      return <li key={index}>
+        {brick ? <button type="button" className="brick-reference" aria-haspopup="dialog" aria-label={`查看 Brick ${id} 详情`}
+          aria-description={warning ?? problem} title={warning ?? (!editing && duplicate ? '已由后续引用接替' : undefined)}
+          {...!problem && links.reference(suiteId, id, last)} onClick={() => { links.reset(); setSelected(brick) }}>
+          {plaqueFrame}<code>{id}</code>{warning && <strong className="brick-problem" aria-hidden="true">!</strong>}
+        </button> : <code>{id}</code>}
+        {problem && <span className="brick-problem">{problem}</span>}
+        {editable && <span className="brick-actions">
+          <ReferenceAction label={`上移 Brick ${id}`} path="M3 8l5-5 5 5M8 3v11" disabled={!index} onClick={() => move(index, -1)} />
+          <ReferenceAction label={`下移 Brick ${id}`} path="M3 8l5 5 5-5M8 13V2" disabled={index === ids.length - 1} onClick={() => move(index, 1)} />
+          <ReferenceAction label={`移除 Brick ${id}`} path="M3 3l10 10M13 3L3 13" onClick={() => replace(bricks.filter((_, i) => i !== index))} />
+        </span>}
+      </li>
+    })}</ol>
+  }
+
+  return <>
+    {references(editor.id, bricks, editing)}
+    {fixed && <section aria-label="固定 Brick 引用" className="brick-fixed">
+      <h3 className="brick-rule"><span>固定 Bricks</span></h3>
+      {(['system', 'common'] as const).map(type => {
+        const suite = suites.suites.find(item => item.suiteType === type && item.harness === harness)
+        if (!suite) return null
+        const warning = suites.errors.find(error => error.id === suite.id)
+        return <div className="brick-layer" key={suite.id}>
+          <h4>{type === 'system' ? 'System' : 'Common'}</h4>
+          {references(suite.id, suite.bricks ?? [], false)}
+          {warning && <span className="brick-problem">{warning.message}</span>}
+        </div>
+      })}
+    </section>}
+    {editing && <p className="brick-guidance">引用变更保存后更新资源。同一个 Brick 仅在最后一次引用处展开。MCP、LSP 和 DAP 同名时采用最后一项声明，Suite 自有声明优先。</p>}
+    {selected && <SuiteDialog title="Brick 详情" onClose={() => setSelected(undefined)}>
+      <BrickDetail brick={selected} result={checkFor(checks, selected.id)} />
+    </SuiteDialog>}
+    {failed ? <p role="alert" className="suites-alert">无法读取 Brick 清单。请重新打开 Suite。</p> : !editing ? null : !candidates ?
+      <span role="status">正在读取 Brick…</span> : <div className="brick-picker">
+        <input type="search" aria-label="搜索可添加的 Brick" placeholder="搜索可添加的 Brick…" className="suite-input" value={query}
+          onKeyDown={event => { if (event.key === 'Enter') event.preventDefault() }} onChange={event => setQuery(event.target.value)} />
+        <div>{candidates.length ? candidates.map(brick => <button type="button" key={brick.id} aria-label={`添加 Brick ${brick.id}`}
+          title={brick.description} onClick={() => { replace([...bricks, brick.id]); setQuery('') }}>
+          <span aria-hidden="true">＋</span> {brick.name}{brick.name !== brick.id && <code>{brick.id}</code>} <small>{brickTypes[brick.brickType]}</small>
+        </button>) : <span>{needle ? '没有匹配的 Brick。' : '没有可添加的 Brick。'}</span>}</div>
+      </div>}
+  </>
+}
+
+const types = ['feature', 'builtin'] as const
+const hosts = ['shared', 'omp', 'pi'] as const
+type Host = typeof hosts[number]
+const hostNames = { shared: '通用', ...harnessLabels }
+const kinds = ['skills', 'extensions', 'prompts', 'mcp', 'lsp', 'dap'] as const
+
+function hostOf(brick: Brick): Host {
+  return brick.harnesses.length > 1 ? 'shared' : brick.harnesses[0]
+}
+
+function groupBricks(list: BrickList, needle: string) {
+  const groups = types.map(type => {
+    const rows: Record<Host, Brick[]> = { shared: [], omp: [], pi: [] }
+    return { type, rows, count: 0 }
+  })
+  for (const brick of list.bricks) {
+    if (!matches(brick, needle)) continue
+    const group = groups.find(item => item.type === brick.brickType)!
+    group.rows[hostOf(brick)].push(brick)
+    group.count++
+  }
+  for (const { rows } of groups) {
+    for (const host of hosts) rows[host].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN') || a.id.localeCompare(b.id))
+  }
+  return groups.filter(group => group.count)
+}
+
+function BrickCard({ brick, checks, onOpen }: { brick: Brick; checks: Checks; onOpen: () => void }) {
+  const label = `${brick.name} · ${brick.id}`
+  return <button type="button" className="suite-plate brick-card" data-host={hostOf(brick)} data-brick-id={brick.id}
+    aria-label={label} title={label} onClick={onOpen}
+    aria-describedby={`brick-state-${brick.id} brick-capabilities-${brick.id}${brick.description ? ` brick-summary-${brick.id}` : ''}`}>
+    <span className="brick-caption">
+      <strong>{brick.name}</strong>
+      <span id={`brick-state-${brick.id}`}><CheckStatus checks={checks} id={brick.id} /></span>
+    </span>
+    {brick.id !== brick.name && <code>{brick.id}</code>}
+    {brick.description && <span id={`brick-summary-${brick.id}`} className="brick-description">{brick.description}</span>}
+    <span id={`brick-capabilities-${brick.id}`} className="brick-capabilities">
+      {kinds.map(kind => {
+        const present = kind === 'mcp' || kind === 'lsp' || kind === 'dap'
+          ? Object.keys(brick[nativeResources[kind]]).length : brick[kind].length
+        if (!present) return null
+        const [name, , icon] = capabilities[kind]
+        return <span key={kind} data-kind={kind}>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true"><path d={icon} /></svg>
+          {kind === 'prompts' ? 'Prompts' : name}
+        </span>
+      })}
+      <small>引用 {brick.suites.length}</small>
+    </span>
+  </button>
+}
+
+function BrickNavigation({ groups, checks, search, id, onSelect, onBack }: {
+  groups: ReturnType<typeof groupBricks>; checks: Checks; search: ReactNode
+  id: string; onSelect: (id: string) => void; onBack: () => void
+}) {
+  const [scope, setScope] = useState<Host | 'all'>('all')
+  const [drawer, setDrawer] = useState(false)
+  const sidebar = useRef<HTMLDivElement>(null)
+  const active = useRef<HTMLButtonElement>(null)
+  const detail = useRef<HTMLDivElement>(null)
+  const visible = useMemo(() => groups.map(({ type, rows }) => ({
+    type, bricks: scope === 'all' ? hosts.flatMap(host => rows[host]) : rows[scope],
+  })).filter(group => group.bricks.length), [groups, scope])
+  let selected: Brick | undefined
+  for (const { bricks } of visible) {
+    selected = bricks.find(brick => brick.id === id)
+    if (selected) break
+  }
+  selected ??= visible[0]?.bricks[0]
+
+  useLayoutEffect(() => {
+    detail.current?.focus({ preventScroll: true })
+  }, [])
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0)
+    if (selected) onSelect(selected.id)
+  }, [selected, onSelect])
+  useLayoutEffect(() => {
+    const list = sidebar.current
+    const row = active.current
+    if (!list || !row || !list.clientHeight) return
+    // Only scroll the switcher, not the page containing the detail.
+    const top = row.offsetTop - list.scrollTop
+    if (top < 0 || top + row.offsetHeight > list.clientHeight) {
+      list.scrollTop = row.offsetTop - (list.clientHeight - row.offsetHeight) / 2
+    }
+  }, [selected, drawer, visible])
+
+  const switcher = <section className="suite-switcher brick-switcher" aria-label="Brick 切换">
+    {search}
+    <div className="suites-filters" role="group" aria-label="按宿主筛选">
+      {(['all', ...hosts] as const).map(host => <button type="button" key={host} aria-pressed={scope === host} onClick={() => setScope(host)}>
+        {host === 'all' ? '全部' : hostNames[host]}
+      </button>)}
+    </div>
+    <div className="suite-switch-list" ref={sidebar}>
+      {!selected && drawer && <p>没有匹配的 Brick。</p>}
+      {visible.map(({ type, bricks }) => <section key={type}>
+        <h3>{brickTypes[type]} <small>{bricks.length}</small></h3>
+        {bricks.map(brick => <button key={brick.id} type="button" className="work-option suite-row"
+          aria-label={brick.name + ' · ' + brick.id} title={brick.id} aria-pressed={brick === selected}
+          ref={brick === selected ? active : undefined} onClick={() => { onSelect(brick.id); setDrawer(false) }}>
+          <span>{brick.name}{brick.id !== brick.name && <code>{brick.id}</code>}</span>
+          <small>{hostNames[hostOf(brick)]}</small>
+        </button>)}
+      </section>)}
+    </div>
+  </section>
+
+  return <div className="brick-workspace">
+    <aside className="suite-rail">
+      <div className="work-actions">
+        <NierButton className="suite-back" variant="quiet" aria-label="返回 Brick 清单" onClick={onBack}>
+          <span aria-hidden="true">‹</span>全部 Brick
+        </NierButton>
+        <NierButton variant="quiet" className="suite-mobile-switch" aria-haspopup="dialog" onClick={() => setDrawer(true)}>切换 Brick</NierButton>
+      </div>
+      {drawer ? <SuiteDialog drawer title="切换 Brick" onClose={() => setDrawer(false)}>{switcher}</SuiteDialog> : switcher}
+    </aside>
+    <div className="suite-workspace" tabIndex={-1} ref={detail}>
+      {selected ? <BrickDetail key={selected.id} brick={selected} result={checkFor(checks, selected.id)} /> :
+        <p role="status">没有匹配的 Brick。</p>}
+    </div>
+  </div>
+}
+
+export function BrickCatalog({ suites }: { suites: SuiteList }) {
+  const { list, failed, checks } = useBricks(suites)
+  const [query, setQuery] = useState('')
+  const [id, setId] = useState<string>()
+  const origin = useRef({ id: '', scroll: 0, query: '' })
+  const catalog = useRef<HTMLDivElement>(null)
+  const needle = query.trim().toLowerCase()
+  const groups = useMemo(() => list ? groupBricks(list, needle) : [], [list, needle])
+  if (failed) return <p role="alert" className="suites-alert">无法读取 Brick 清单。请重新打开清单。</p>
+  if (!list) return <p role="status">正在读取 Brick…</p>
+  const search = <input className="suite-input" type="search" aria-label="搜索 Brick" placeholder={id ? '搜索 Brick…' : '搜索名称、ID、描述、来源或资源…'}
+    value={query} onChange={event => setQuery(event.target.value)} />
+  function open(brick: Brick) {
+    origin.current = { id: brick.id, scroll: window.scrollY, query }
+    setId(brick.id)
+  }
+
+  function back() {
+    setId(undefined)
+    requestAnimationFrame(() => {
+      if (!catalog.current) return
+      const from = origin.current
+      const card = from.query === query && catalog.current.querySelector<HTMLButtonElement>(`[data-brick-id="${from.id}"]`)
+      const target = card || catalog.current.querySelector('input')
+      target?.focus({ preventScroll: true })
+      window.scrollTo(0, card ? from.scroll : 0)
+    })
+  }
+
+  if (id) return <BrickNavigation groups={groups} checks={checks} search={search} id={id} onSelect={setId} onBack={back} />
+  const count = groups.reduce((sum, group) => sum + group.count, 0)
+  const errors = list.errors.filter(error => !needle || [error.id, error.message, ...error.suites].some(text => text.toLowerCase().includes(needle)))
+  return <div ref={catalog}>
+    <div className="suite-search brick-search">
+      {search}
+      <span role="status">{needle ? '匹配 ' + count + ' / ' + list.bricks.length : '共 ' + count + ' 项'}</span>
+    </div>
+    {!!errors.length && <section aria-label="定义错误" className="brick-errors">
+      <h3>定义错误 · {errors.length}</h3>
+      {errors.map(error => <div key={error.id}>
+        <code>{error.id}</code><span>{error.message}</span>
+        <span>{error.suites.length ? '引用 Suite：' + error.suites.join('、') : '暂无 Suite 引用。'}</span>
+      </div>)}
+    </section>}
+    {!count && !errors.length && <p>{needle ? '没有匹配的 Brick。' : '尚未定义 Brick。'}</p>}
+    {groups.map(({ type, rows, count }) => <section className="brick-group" key={type} aria-label={brickTypes[type]}>
+      <h3>{brickTypes[type]} <small>{count}</small></h3>
+      {hosts.map(host => rows[host].length > 0 && <section key={host}>
+        <h4>{hostNames[host]} <small>{rows[host].length}</small></h4>
+        <div className="suite-plates">
+          {rows[host].map(brick => <BrickCard key={brick.id} brick={brick} checks={checks}
+            onOpen={() => open(brick)} />)}
+        </div>
+      </section>)}
+    </section>)}
+  </div>
+}

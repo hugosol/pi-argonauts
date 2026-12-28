@@ -1,0 +1,17 @@
+{
+  "name": "Zephinel",
+  "description": "加载 Zephinel 仓库提供的技能集合。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/Zephinel/skills"
+    }
+  ],
+  "harnesses": [
+    "pi",
+    "omp"
+  ],
+  "skills": [
+    "${features.brick.skills.zephinel}"
+  ]
+}

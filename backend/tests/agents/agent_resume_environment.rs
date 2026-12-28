@@ -37,6 +37,7 @@ impl Drop for Panel {
     fn drop(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); }
 }
 fn configure(root: &Path, herdr: &HerdrFixture) -> PathBuf {
+    common::install_product_extensions(root);
     let data_directory = root.join("runtime");
     herdr.set_workspaces(json!([{"workspace_id":"w-target","label":root.file_name().unwrap().to_str().unwrap()}]));
     fs::write(root.join("panel.toml"), format!(r#"core.server.listen_addr = '127.0.0.1:0'
@@ -55,30 +56,19 @@ directory = 'suites'
 "#, data_directory.display(), std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("agent-host/herdr-tui/index.mts").display(), herdr.executable().display())).unwrap();
     data_directory
 }
-fn catalog(root: &Path, harness: &str, revision: &str, trigger: bool) {
-    let mut text = format!("{}[[harnesses]]\nid = '{harness}'\nlabel = 'Harness'\n[[models]]\nid = 'default'\nlabel = 'Default'\n", if trigger { "" } else { "skills = []\n" });
-    if trigger {
-        text.push_str(&format!("[[models]]\nid = 'launch-model'\nlabel = 'Launch model'\nprovider_model = 'provider/launch-model'\nthinking = {{ {harness} = ['high'] }}\n[[skills]]\nid = 'launch-skill'\nlabel = 'Launch skill'\nnative_name = 'start-only'\n"));
-    }
-    for id in ["fixed", "b", "connect-argo"] {
-        let entry = root.join(format!("{harness}-{id}-{revision}.ts"));
-        let catalog_id = if id == "connect-argo" { format!("{harness}-connect-argo") } else { id.to_owned() };
-        fs::write(&entry, "// Independent valid extension fixture; never execute at validation.\nexport default function () {}\n").unwrap();
-        text.push_str(&format!("[[extensions]]\nid = '{catalog_id}'\nlabel = '{id}'\nharness = '{harness}'\nkind = 'fixed'\nentrypoint = '{}'\n",entry.display()));
-    }
+fn catalog(root: &Path, harness: &str) {
+    let text = format!("[[harnesses]]\nid = '{harness}'\nlabel = 'Harness'\n[[models]]\nid = 'default'\nlabel = 'Default'\n\
+        [[models]]\nid = 'launch-model'\nlabel = 'Launch model'\nprovider_model = 'provider/launch-model'\nthinking = {{ {harness} = ['high'] }}\n\
+        [[skills]]\nid = 'launch-skill'\nlabel = 'Launch skill'\nnative_name = 'start-only'\n");
     fs::write(root.join("options.toml"), text).unwrap();
 }
-// Independent native Pi builtin selection required when extension discovery is
-// disabled. Keep exact argv assertions for the rest of each launch snapshot.
-fn expected_args(harness: &str, mut expected: Value) -> Value {
-    if harness == "pi" {
-        let args = expected.as_array_mut().unwrap();
-        let position = args.iter().position(|value| value == "--no-extensions").unwrap() + 1;
-        args.splice(position..position, [json!("--extension"), json!("builtin:mcp"),
-            json!("--extension"), json!("builtin:tool-search"),
-            json!("--extension"), json!("builtin:codemode")]);
-    }
-    expected
+
+fn assert_managed_resume(start: &Value, root: &Path, harness: &str, file: &Path, extra: &[&str]) {
+    let args = start["args"].as_array().unwrap();
+    let (environment, resume) = args.split_at(args.len() - 2);
+    assert_eq!(resume, [json!(if harness == "omp" { "--resume" } else { "--session" }), json!(file)]);
+    assert_eq!(environment[..4], ["--model", "provider/launch-model", "--thinking", "high"]);
+    common::assert_tui_environment(root, harness, &environment[4..], extra);
 }
 fn task(harness: &str, name: &str) -> Value {
     json!({"name":name,"harness":harness,"model":"launch-model","thinking":"high","skill":"launch-skill","prompt":"INITIAL ONLY"})
@@ -137,24 +127,28 @@ fn native(root: &Path, herdr: &HerdrFixture, harness: &str, id: &str) -> PathBuf
     file
 }
 fn assert_suite_args(harness: &str, args: &[Value], suite: &Path, root: &Path, revision: &str) {
+    let product = root.join("lib").join("extensions");
     let mut expected = vec![json!("--no-extensions"), json!("--no-skills"),
-        json!("--skill"), json!(suite.parent().unwrap().join("native skill")), json!("--skill"), json!(root)];
+        json!("--skill"), json!(root.join("native skill")), json!("--skill"), json!(root)];
+    if harness == "omp" {
+        let plugin = args.windows(2).find(|pair| pair[0] == "--plugin-dir").unwrap()[1].as_str().unwrap();
+        let dap: Value = serde_json::from_slice(&fs::read(Path::new(plugin).join("dap.json")).unwrap()).unwrap();
+        assert_eq!(dap, json!({"adapters":{"resume-adapter":{"command":format!("adapter-{revision}"), "languages":["rust"]}}}));
+        expected.extend([json!("--plugin-dir"), json!(plugin)]);
+    }
+    expected.extend([json!("--extension"), json!(product.join(format!("{harness}-connect-argo.mjs"))),
+        json!("--extension"), json!(product.join(format!("{harness}-herdr-agent-state.ts")))]);
+    if harness == "pi" { expected.extend([json!("--extension"), json!(product.join("pi-suite.mjs"))]); }
+    expected.extend([json!("--extension"), json!(product.join(format!("{harness}-model-cost.mjs"))),
+        json!("--extension"), json!(root.join(format!("common-{revision}.ts"))),
+        json!("--extension"), json!(root.join("from-brick.ts")), json!("--extension"), json!(suite)]);
     if harness == "pi" {
         let config = args.windows(2).find(|pair| pair[0] == "--pi-suite-config").unwrap()[1].as_str().unwrap();
         let manifest: Value = serde_json::from_slice(&fs::read(config).unwrap()).unwrap();
         assert_eq!(manifest, json!({"version":1,"codemode":"on","mcpServers":{}}));
-        expected.extend([json!("--extension"), json!(suite),
-            json!("--extension"), json!("builtin:mcp"), json!("--extension"), json!("builtin:tool-search"),
+        expected.extend([json!("--extension"), json!("builtin:mcp"), json!("--extension"), json!("builtin:tool-search"),
             json!("--no-prompt-templates"), json!("--pi-suite-config"), json!(config)]);
-    } else {
-        let plugin = args.windows(2).find(|pair| pair[0] == "--plugin-dir").unwrap()[1].as_str().unwrap();
-        let dap: Value = serde_json::from_slice(&fs::read(Path::new(plugin).join("dap.json")).unwrap()).unwrap();
-        assert_eq!(dap, json!({"adapters":{"resume-adapter":{"command":format!("adapter-{revision}"), "languages":["rust"]}}}));
-        expected.extend([json!("--plugin-dir"), json!(plugin), json!("--extension"), json!(suite)]);
     }
-    expected.extend([json!("--extension"), json!(root.join(format!("{harness}-fixed-{revision}.ts"))),
-        json!("--extension"), json!(root.join(format!("{harness}-b-{revision}.ts"))),
-        json!("--extension"), json!(root.join(format!("{harness}-connect-argo-{revision}.ts")))]);
     assert_eq!(args, expected);
 }
 
@@ -165,28 +159,31 @@ async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
         let root = TempDir::new("source latest environment");
         let herdr = HerdrFixture::new("source latest environment herdr");
         let data_directory = configure(root.path(),&herdr);
-        catalog(root.path(),harness,"old",true);
-        let write_entry = |id: &str, entry: &str| {
-            let mut definition = json!({"name":id,"harness":harness,"skills":["native skill", "${cwd}/absent", "${cwd}"],"extensions":[entry]});
+        catalog(root.path(),harness);
+        let brick = root.path().join("bricks/feature-tools");
+        fs::create_dir_all(&brick).unwrap();
+        fs::write(brick.join("brick.json"), r#"{"name":"Tools","harnesses":["pi","omp"],"extensions":["from-brick.ts"]}"#).unwrap();
+        for file in ["from-brick.ts", "common-old.ts", "common-current.ts"] {
+            fs::write(root.path().join(file), "// controlled extension").unwrap();
+        }
+        let write_entry = |id: &str, entry: &str, adapter: &str| {
+            let mut definition = json!({"name":id,"harness":harness,"bricks":["feature-tools"],"skills":["native skill", "${cwd}/absent", "${cwd}"],"extensions":[entry,"./from-brick.ts"]});
             if harness == "pi" { definition["codemode"] = json!("on"); }
             let package = common::write_suite(&root.path().join("suites"), &format!("{id}-{harness}"), definition);
-            let path = package.join(entry);
+            if harness == "omp" {
+                fs::write(package.join("dap.json"), json!({"adapters":{
+                    "resume-adapter":{"command":adapter,"languages":["rust"]}
+                }}).to_string()).unwrap();
+            }
+            let path = root.path().join(entry);
             fs::write(&path, "export default function () {}\n").unwrap();
             path
         };
-        let write_dap = |entry: &Path, command: &str| {
-            fs::write(entry.with_file_name("dap.json"), json!({"adapters":{
-                "resume-adapter":{"command":command,"languages":["rust"]}
-            }}).to_string()).unwrap();
-        };
-        let old_suite_entry = write_entry("first-suite", "first-suite.ts");
-        let current_suite_entry = write_entry("current-suite", "current-suite.ts");
-        if harness == "omp" {
-            write_dap(&old_suite_entry, "adapter-old");
-            write_dap(&current_suite_entry, "adapter-current");
-        }
+        let old_suite_entry = write_entry("first-suite", "first-suite.ts", "adapter-old");
+        let current_suite_entry = write_entry("current-suite", "current-suite.ts", "adapter-current");
         let file = native(root.path(),&herdr,harness,"native-full-identity-001");
         let panel = Panel::start(root.path(), &herdr);
+        common::save_common(panel.addr, harness, json!({"bricks":[format!("{harness}-model-cost")],"extensions":["common-old.ts"]})).await;
         let docks = post(&panel,"/api/docks",json!({"id": root.path(), "path":root.path()})).await;
         let dock = docks["docks"][0]["id"].as_str().unwrap();
         let mut preset = task(harness, "Source A");
@@ -208,11 +205,10 @@ async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
         preset["prompt"] = json!("CURRENT SOURCE PROMPT MUST NOT REPLAY");
         let edited = request_json_over_tcp(panel.addr,"PUT",&format!("/api/tasks/{id}"),Some(&preset.to_string())).await;
         assert_eq!(edited.status,200,"{}",edited.body);
+        common::save_common(panel.addr, harness, json!({"bricks":[format!("{harness}-model-cost")],"extensions":["common-current.ts"]})).await;
         drop(panel);
-        let updated_suite_entry = write_entry("first-suite", "updated-first-suite.ts");
-        catalog(root.path(),harness,"current",true);
+        let updated_suite_entry = write_entry("first-suite", "updated-first-suite.ts", "adapter-current");
         let panel = Panel::start(root.path(), &herdr);
-        if harness == "omp" { write_dap(&updated_suite_entry, "adapter-current"); }
         let offset = herdr.calls().len();
         let agent = herdr.agent_registration("native-full-identity-001");
         let result = post(&panel,"/api/agents/resume",agent.selection("native-full-identity-001", harness)).await;
@@ -254,13 +250,13 @@ async fn manual_harness_and_suite_overrides_survive_switch_and_restart() {
     let root = TempDir::new("manual launch options restart");
     let herdr = HerdrFixture::new("manual launch options herdr");
     let data_directory = configure(root.path(), &herdr);
-    catalog(root.path(), "omp", "saved", true);
+    catalog(root.path(), "omp");
     let suites = root.path().join("suites");
     common::write_suite(&suites, "saved-omp", json!({"name":"Saved","harness":"omp"}));
-    let pi = common::write_suite(&suites, "chosen-pi", json!({
+    common::write_suite(&suites, "chosen-pi", json!({
         "name":"Chosen","harness":"pi","codemode":"on","extensions":["chosen-pi-suite.ts"]
     }));
-    let pi_extension = pi.join("chosen-pi-suite.ts");
+    let pi_extension = root.path().join("chosen-pi-suite.ts");
     fs::write(&pi_extension, "export default function () {}\n").unwrap();
     let panel = Panel::start(root.path(), &herdr);
     post(&panel, "/api/docks", json!({"id":"agent-dock","path":root.path()})).await;
@@ -271,7 +267,7 @@ async fn manual_harness_and_suite_overrides_survive_switch_and_restart() {
     let task_path = root.path().join("tasks.json");
     let untouched = fs::read(&task_path).unwrap();
 
-    catalog(root.path(), "pi", "effective", true);
+    catalog(root.path(), "pi");
     let options_file = root.path().join("options.toml");
     let options = fs::read_to_string(&options_file).unwrap().replace("id = 'launch-model'", "id = 'pi-model'");
     fs::write(&options_file, options).unwrap();
@@ -316,7 +312,9 @@ async fn manual_harness_and_suite_overrides_survive_switch_and_restart() {
         assert_eq!(start["agent_kind"], "pi");
         let args = start["args"].as_array().unwrap();
         assert_eq!(args[..4], ["--model","provider/launch-model","--thinking","high"]);
-        assert_eq!(args.contains(&json!("--pi-suite-config")), suite.is_some());
+        let mut entries = vec!["lib/extensions/pi-model-cost.mjs"];
+        if suite.is_some() { entries.push("chosen-pi-suite.ts"); }
+        common::assert_tui_environment(root.path(), "pi", &args[4..], &entries);
         assert_eq!(args.contains(&json!(pi_extension)), suite.is_some());
         let agent = herdr.agent_registration(session);
         assert_eq!(done["agentId"], agent.agent_id);
@@ -344,6 +342,8 @@ async fn manual_harness_and_suite_overrides_survive_switch_and_restart() {
         "forkSources":[{"kind":"fork","sessionId":"native-options-next","parentSessionId":"native-raw-options"}]
     })).await;
     assert_eq!(fork.agent_id, agent.agent_id);
+    fs::write(root.path().join("later.ts"), "// changed Common").unwrap();
+    common::save_common(panel.addr, "pi", json!({"bricks":[],"extensions":["later.ts"]})).await;
     let removed = request_json_over_tcp(panel.addr, "DELETE", &format!("/api/tasks/{source}"), None).await;
     assert_eq!(removed.status, 200, "{}", removed.body);
     drop(panel);
@@ -364,122 +364,87 @@ async fn manual_harness_and_suite_overrides_survive_switch_and_restart() {
     let calls = herdr.calls();
     let started = calls[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap();
     assert_eq!(started["agent_kind"], "pi");
-    assert_eq!(started["args"], expected_args("pi", json!(["--model","provider/launch-model","--thinking","high",
-        "--no-extensions","--extension",root.path().join("pi-fixed-effective.ts"),"--extension",root.path().join("pi-b-effective.ts"),
-        "--extension",root.path().join("pi-connect-argo-effective.ts"),"--session",file])));
+    assert_managed_resume(started, root.path(), "pi", &file, &["later.ts"]);
     assert!(!calls[offset..].iter().any(|call| call["kind"] == "connect_input" || call["kind"] == "agent_input"));
     assert_eq!(common::history_snapshot(&data_directory), before);
 }
 
-// Task optional selection was removed at the Suite cutover; invalid legacy
-// request fields are covered by initial_suite_migration.rs.
-
-// P5/P18: the missing file is real, not a replacement mapping or adapter error.
-// Both fixed and second fixed entries must be independently removable while
-// the other literal entry remains; strict launch must not submit an harness.
+// A missing or unreadable required System entry blocks both paths before a host call.
 #[tokio::test]
-async fn missing_entrypoints_preserve_other_extensions_on_resume_only() {
-    for harness in ["pi", "omp"] {
-        for broken in ["fixed", "b"] {
-            entrypoint_case(harness, broken, "missing").await;
+async fn managed_launch_and_resume_require_the_applicable_system_entries() {
+    for (harness, entry) in [
+        ("pi", "pi-connect-argo.mjs"), ("omp", "omp-connect-argo.mjs"),
+        ("pi", "pi-herdr-agent-state.ts"), ("omp", "omp-herdr-agent-state.ts"),
+        ("pi", "pi-suite.mjs"),
+    ] {
+        let root = TempDir::new("required System entry");
+        let herdr = HerdrFixture::new("required System entry herdr");
+        let data = configure(root.path(), &herdr);
+        catalog(root.path(), harness);
+        let session = "missing-system-entry";
+        native(root.path(), &herdr, harness, session);
+        let panel = Panel::start(root.path(), &herdr);
+        post(&panel, "/api/docks", json!({"id":"work","path":root.path()})).await;
+        let saved = post(&panel, "/api/tasks", task(harness, "Source")).await;
+        let id = saved["tasks"][0]["id"].as_str().unwrap();
+        for unused in ["node-agent", "chief-report"] {
+            fs::remove_file(root.path().join(format!("lib/extensions/{harness}-{unused}.mjs"))).unwrap();
+        }
+        launch_agent(&panel, "work", id).await;
+        history(&panel, 1).await;
+        let agent = herdr.agent_registration(session);
+        unregister(&panel, &agent).await;
+        let original = common::history_snapshot(&data);
+        let preview = post(&panel, "/api/agents/preview", json!({"dock":"work","taskId":id})).await;
+        let path = root.path().join("lib/extensions").join(entry);
+        for fault in ["missing", "unreadable"] {
+            #[cfg(windows)]
+            let _exclusive = if fault == "unreadable" {
+                use std::os::windows::fs::OpenOptionsExt;
+                fs::write(&path, "// denied read").unwrap();
+                Some(fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap())
+            } else { None };
+            #[cfg(not(windows))]
+            if fault == "unreadable" { fs::create_dir(&path).unwrap(); }
+            if fault == "missing" { fs::remove_file(&path).unwrap(); }
+            let offset = herdr.calls().len();
+            let resume = post_json_over_tcp(panel.addr, "/api/agents/resume", &agent.selection(session, harness).to_string()).await;
+            let result: Value = serde_json::from_str(&resume.body).unwrap();
+            assert_eq!(resume.status, 502, "{entry}/{fault}: {result}");
+            assert_eq!(result["outcome"], "failed");
+            assert_eq!(result["stage"], "settings");
+            assert_eq!(result["code"], if entry.ends_with("connect-argo.mjs") { "connect-argo-unavailable" } else { "task-suite-invalid" });
+            assert!(result["target"].is_null());
+            let rejected = post_json_over_tcp(panel.addr, "/api/agents", &json!({"dock":"work","taskId":id,
+                "agentNo":preview["agentNo"],"input":"must not start"}).to_string()).await;
+            assert_eq!(rejected.status, 500, "{entry}/{fault}: {}", rejected.body);
+            assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "extension-entrypoint-invalid");
+            assert!(rejected.body.contains(entry.trim_end_matches(".mjs").trim_end_matches(".ts")), "{}", rejected.body);
+            assert_eq!(herdr.calls().len(), offset);
+            assert_eq!(common::history_snapshot(&data), original);
         }
     }
 }
 
-// P5: fixed identity/kind survives in the current catalog, but its entrypoint
-// mapping is absent. Deleting a whole fixed declaration instead means it is no
-// longer part of the latest fixed set, not a recoverable historical snapshot.
+// Empty Common still requires an explicit environment and admission on Resume.
 #[tokio::test]
-async fn missing_fixed_entry_mappings_are_item_local() {
-    for harness in ["pi", "omp"] {
-        for broken in ["fixed", "b"] {
-            entrypoint_case(harness, broken, "mapping").await;
-        }
-    }
-}
-
-// P5: exclusive Windows handles produce an actual PermissionDenied/sharing
-// failure at File::open, not NotFound. The production file check stays real.
-#[cfg(windows)]
-#[tokio::test]
-async fn unreadable_fixed_entries_keep_the_other_valid_item() {
-    for harness in ["pi", "omp"] {
-        for broken in ["fixed", "b"] {
-            entrypoint_case(harness, broken, "unreadable").await;
-        }
-    }
-}
-
-async fn entrypoint_case(harness: &str, broken: &str, failure: &str) {
-    let root = TempDir::new("filter unavailable entry");
-    let herdr = HerdrFixture::new("filter unavailable entry herdr");
-    configure(root.path(), &herdr);
-    catalog(root.path(), harness, "valid", true);
-    let file = native(root.path(), &herdr, harness, "native-filter-entry");
-    let panel = Panel::start(root.path(), &herdr);
-    let docks = post(&panel, "/api/docks", json!({"id": root.path(), "path":root.path()})).await;
-    let dock = docks["docks"][0]["id"].as_str().unwrap();
-    let saved = post(&panel, "/api/tasks", task(harness, "Entry source")).await;
-    let id = saved["tasks"][0]["id"].as_str().unwrap();
-    launch_agent(&panel, dock, id).await;
-    history(&panel, 1).await;
-    let preview = post(&panel, "/api/agents/preview", json!({"dock":dock,"taskId":id})).await;
-    let broken_file = root.path().join(format!("{harness}-{broken}-valid.ts"));
-    if failure == "mapping" {
-        let options = root.path().join("options.toml");
-        fs::write(&options, fs::read_to_string(&options).unwrap().replace(&format!("entrypoint = '{}'\n", broken_file.display()), "")).unwrap();
-    }
-    #[cfg(windows)]
-    let _exclusive = if failure == "unreadable" {
-        use std::os::windows::fs::OpenOptionsExt;
-        let held = fs::OpenOptions::new().read(true).share_mode(0).open(&broken_file).unwrap();
-        let error = fs::read(&broken_file).expect_err("fixture must genuinely fail to read an existing entry");
-        assert_ne!(error.kind(), std::io::ErrorKind::NotFound);
-        Some(held)
-    } else { None };
-    if failure == "missing" { fs::remove_file(&broken_file).unwrap(); }
-    let before = herdr.calls().len();
-    let agent = herdr.agent_registration("native-filter-entry");
-    unregister(&panel, &agent).await;
-    let result = post(&panel, "/api/agents/resume", agent.selection("native-filter-entry", harness)).await;
-    let after_resume = herdr.calls().len();
-    let rejected = post_json_over_tcp(panel.addr, "/api/agents", &json!({"dock":dock,"taskId":id,"agentNo":preview["agentNo"],"input":"must not start"}).to_string()).await;
-    assert_eq!(rejected.status, 500, "{}", rejected.body);
-    assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "extension-entrypoint-invalid");
-    assert_eq!(herdr.calls().len(), after_resume);
-    assert_eq!(result["outcome"], "restored");
-    assert_eq!(result["message"], format!("已恢复，以下扩展未加载：{broken}。"));
-    let items = result["degradations"].as_array().unwrap();
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0]["element"], "extension");
-    assert!(items[0]["reason"].as_str().unwrap().contains(broken));
-    if failure != "mapping" { assert!(items[0]["reason"].as_str().unwrap().contains(broken_file.to_str().unwrap())); }
-    assert!(items[0]["reason"].as_str().unwrap().contains(match failure { "missing" => "入口不存在", "mapping" => "映射缺失", _ => "入口无法读取" }));
-    assert!(items[0]["strategy"].as_str().unwrap().contains("跳过"));
-    let valid = if broken == "fixed" { "b" } else { "fixed" };
-    let calls = herdr.calls();
-    let resumed = &calls[before..];
-    assert_eq!(resumed.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"], expected_args(harness, json!(["--model","provider/launch-model","--thinking","high","--no-extensions","--extension",root.path().join(format!("{harness}-{valid}-valid.ts")),"--extension",root.path().join(format!("{harness}-connect-argo-valid.ts")),if harness == "omp" {"--resume"} else {"--session"},file])));
-    assert!(!resumed.iter().any(|c| c["kind"] == "connect_input" || c["kind"] == "agent_input"));
-}
-
-// Both optional files disappear, but connect-argo stays in the launch command.
-// Native readiness without its registration cannot confirm Resume.
-#[tokio::test]
-async fn connect_only_explicit_environment_still_requires_admission() {
+async fn empty_common_still_requires_explicit_environment_and_admission() {
     for harness in ["pi", "omp"] {
         let root = TempDir::new("empty explicit environment");
         let herdr = HerdrFixture::new("empty explicit environment herdr");
         configure(root.path(), &herdr);
-        catalog(root.path(), harness, "valid", true);
+        catalog(root.path(), harness);
         let file = native(root.path(), &herdr, harness, "native-empty-explicit");
         let panel = Panel::start(root.path(), &herdr);
         let docks = post(&panel, "/api/docks", json!({"id": root.path(), "path":root.path()})).await;
         let dock = docks["docks"][0]["id"].as_str().unwrap();
         let saved = post(&panel, "/api/tasks", task(harness, "Empty source")).await;
+        common::save_common(panel.addr, harness, json!({"bricks":[],"extensions":[]})).await;
         launch_agent(&panel, dock, saved["tasks"][0]["id"].as_str().unwrap()).await;
         history(&panel, 1).await;
-        for id in ["fixed", "b"] { fs::remove_file(root.path().join(format!("{harness}-{id}-valid.ts"))).unwrap(); }
+        let launches = herdr.calls();
+        let start = launches.iter().find(|c| c["kind"] == "agent_start").unwrap();
+        common::assert_tui_environment(root.path(), harness, &start["args"].as_array().unwrap()[4..], &[]);
         let agent = herdr.agent_registration("native-empty-explicit");
         unregister(&panel, &agent).await;
         herdr.set_behavior(json!({"manual_launch_events":true,"native_session":{"source":format!("herdr:{harness}"),"agent":harness,"kind":"path","value":file}}));
@@ -508,17 +473,11 @@ async fn connect_only_explicit_environment_still_requires_admission() {
         assert_eq!(result["stage"], "confirm");
         assert_eq!(result["message"], "恢复结果未确认，请先检查 Herdr，避免重复启动。");
         assert_eq!(result["progress"]["conversationConfirmed"], false);
-        let items = result["degradations"].as_array().unwrap();
-        assert_eq!(items.len(), 2);
-        for (item, id) in items.iter().zip(["fixed", "b"]) {
-            assert_eq!(item["element"], "extension");
-            assert!(item["reason"].as_str().unwrap().contains(id));
-            assert!(item["reason"].as_str().unwrap().contains("入口不存在"));
-            assert!(item["strategy"].as_str().unwrap().contains("仍关闭扩展自动发现"));
-        }
+        assert_eq!(result["degradations"], json!([]));
         let calls = herdr.calls();
         let resumed = &calls[before..];
-        assert_eq!(resumed.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"], expected_args(harness, json!(["--model","provider/launch-model","--thinking","high","--no-extensions","--extension",root.path().join(format!("{harness}-connect-argo-valid.ts")),if harness == "omp" {"--resume"} else {"--session"},file])));
+        let start = resumed.iter().find(|c| c["kind"] == "agent_start").unwrap();
+        assert_managed_resume(start, root.path(), harness, &file, &[]);
         assert!(!resumed.iter().any(|c| ["agent_prompt","agent_input","agent_focus"].contains(&c["kind"].as_str().unwrap())));
     }
 }
@@ -534,7 +493,7 @@ async fn invalid_model_or_initial_skill_does_not_block_environment_restoration()
             let root = TempDir::new("invalid trigger restore");
             let herdr = HerdrFixture::new("invalid trigger restore herdr");
             configure(root.path(), &herdr);
-            catalog(root.path(), harness, "valid", true);
+            catalog(root.path(), harness);
             let file = native(root.path(), &herdr, harness, "native-trigger-independent");
             let panel = Panel::start(root.path(), &herdr);
             let docks = post(&panel,"/api/docks",json!({"id": root.path(), "path":root.path()})).await;
@@ -558,7 +517,8 @@ async fn invalid_model_or_initial_skill_does_not_block_environment_restoration()
             let calls = herdr.calls();
             let calls = &calls[offset..];
             assert!(!calls.iter().any(|c| c["kind"] == "connect_input"));
-            assert_eq!(calls.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"],expected_args(harness, json!(["--model","provider/launch-model","--thinking","high","--no-extensions","--extension",root.path().join(format!("{harness}-fixed-valid.ts")),"--extension",root.path().join(format!("{harness}-b-valid.ts")),"--extension",root.path().join(format!("{harness}-connect-argo-valid.ts")),if harness == "omp" {"--resume"} else {"--session"},file])));
+            let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();
+            assert_managed_resume(start, root.path(), harness, &file, &[&format!("lib/extensions/{harness}-model-cost.mjs")]);
             let preview = post(&panel,"/api/agents/preview",json!({"dock":dock,"taskId":id})).await;
             let before = herdr.calls().len();
             let rejected = post_json_over_tcp(panel.addr,"/api/agents",&json!({"dock":dock,"taskId":id,"agentNo":preview["agentNo"],"input":"must not start"}).to_string()).await;
@@ -577,7 +537,7 @@ async fn intake_orders_and_concurrent_writes_preserve_each_agents_source_time_an
         let root = TempDir::new(order);
         let herdr = HerdrFixture::new("source isolation herdr");
         configure(root.path(), &herdr);
-        catalog(root.path(), "omp", "merge", true);
+        catalog(root.path(), "omp");
         let id = "native-shared-full-prefix-001";
         let file = native(root.path(), &herdr, "omp", id);
         let original_native = fs::read(&file).unwrap();
@@ -651,15 +611,11 @@ async fn intake_orders_and_concurrent_writes_preserve_each_agents_source_time_an
             assert_eq!(result["outcome"], "restored");
             let calls = herdr.calls();
             let start = calls[offset..].iter().find(|c| c["kind"] == "agent_start").unwrap();
-            let mut expected = Vec::new();
             if agent.agent_id == managed.agent_id {
-                expected.extend(["--model","provider/launch-model","--thinking","high","--no-extensions"].map(Value::from));
-                for item in ["omp-fixed-merge.ts", "omp-b-merge.ts"] {
-                    expected.extend([json!("--extension"), json!(root.path().join(item))]);
-                }
+                assert_managed_resume(start, root.path(), "omp", file, &["lib/extensions/omp-model-cost.mjs"]);
+            } else {
+                assert_eq!(start["args"], json!(["--extension",root.path().join("lib").join("extensions").join("omp-connect-argo.mjs"),"--resume",file]));
             }
-            expected.extend([json!("--extension"), json!(root.path().join("omp-connect-argo-merge.ts")), json!("--resume"), json!(file)]);
-            assert_eq!(start["args"], json!(expected));
             assert_eq!(herdr.agent_registration(id).agent_id, agent.agent_id);
             assert!(!calls[offset..].iter().any(|call| call["kind"] == "connect_input"));
         }
@@ -679,7 +635,7 @@ async fn missing_source_and_deleted_task_load_only_connect_argo_without_guessing
             let root = TempDir::new("native discovery");
             let herdr = HerdrFixture::new("native discovery herdr");
             let data_directory = configure(root.path(), &herdr);
-            catalog(root.path(), harness, "discovery", true);
+            catalog(root.path(), harness);
             let file = native(root.path(), &herdr, harness, "native-discovery-full-001");
             let panel = Panel::start(root.path(), &herdr);
             let saved = post(&panel, "/api/tasks", task(harness, "Same name")).await;
@@ -722,7 +678,7 @@ async fn missing_source_and_deleted_task_load_only_connect_argo_without_guessing
             assert!(degradation["strategy"].as_str().unwrap().contains("connect-argo"), "{result}");
             let calls = herdr.calls();
             assert_eq!(calls[offset..].iter().find(|c| c["kind"] == "agent_start").unwrap()["args"],
-                json!(["--extension",root.path().join(format!("{harness}-connect-argo-discovery.ts")),
+                json!(["--extension",root.path().join("lib").join("extensions").join(format!("{harness}-connect-argo.mjs")),
                     if harness == "omp" { "--resume" } else { "--session" }, file]), "{harness}/{scenario}");
             assert!(!calls[offset..].iter().any(|c| c["kind"] == "connect_input"));
             assert_eq!(common::history_snapshot(&data_directory), before);
@@ -737,7 +693,7 @@ async fn history_reads_are_independent_of_herdr_without_persistent_enrichment() 
     let root = TempDir::new("history read integrity");
     let herdr = HerdrFixture::new("history read integrity herdr");
     let data_directory = configure(root.path(), &herdr);
-    catalog(root.path(), "pi", "read-only", true);
+    catalog(root.path(), "pi");
     let catalog_bytes = fs::read(root.path().join("options.toml")).unwrap();
     common::seed_history(&data_directory, json!({"version":1,
         "agents":[{"agentId":"migrated-independent-agent","firstRecordedAt":123,"memo":"  unchanged\n备注  "}],
@@ -774,7 +730,7 @@ async fn history_reads_are_independent_of_herdr_without_persistent_enrichment() 
     }
     let empty_root = TempDir::new("empty history read");
     let empty_data = configure(empty_root.path(), &herdr);
-    catalog(empty_root.path(), "pi", "empty", true);
+    catalog(empty_root.path(), "pi");
     let panel = Panel::start(empty_root.path(), &herdr);
     assert!(empty_data.join("pi-argonauts.db").is_file());
     assert_eq!(read(&panel, "/api/agents/history").await["total"], 0);
@@ -790,15 +746,15 @@ async fn cwd_skills_use_the_selected_resume_directory_even_when_the_header_diffe
         let herdr = HerdrFixture::new("resume project skill arguments");
         let data_directory = configure(root.path(), &herdr);
         herdr.set_workspaces(json!([{"workspace_id":"w-target", "label":"bot-playground"}]));
-        catalog(root.path(), harness, "current", true);
+        catalog(root.path(), harness);
         let member = root.path().join("member");
         fs::create_dir_all(member.join(".skills")).unwrap();
         fs::create_dir(root.path().join(".skills")).unwrap();
         let mut definition = json!({"name":"Project", "harness":harness,
             "skills":["fixed", "${cwd}/absent", "${cwd}/.skills"]});
         if harness == "pi" { definition["codemode"] = json!("on"); }
-        let package = common::write_suite(&root.path().join("suites"), "project", definition);
-        fs::create_dir(package.join("fixed")).unwrap();
+        common::write_suite(&root.path().join("suites"), "project", definition);
+        fs::create_dir(root.path().join("fixed")).unwrap();
         let session = "native-project-skills";
         let file = native(root.path(), &herdr, harness, session);
         let panel = Panel::start(root.path(), &herdr);
@@ -821,11 +777,84 @@ async fn cwd_skills_use_the_selected_resume_directory_even_when_the_header_diffe
             let start = calls[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap();
             let skills = start["args"].as_array().unwrap().windows(2).filter(|pair| pair[0] == "--skill")
                 .map(|pair| PathBuf::from(pair[1].as_str().unwrap())).collect::<Vec<_>>();
-            assert_eq!(skills, [package.join("fixed"), cwd.join(".skills")]);
+            assert_eq!(skills, [root.path().join("fixed"), cwd.join(".skills")]);
             assert!(!cwd.join("absent").exists());
             unregister(&panel, &herdr.agent_registration(session)).await;
             if cwd == member { fs::rename(&member, root.path().join("moved")).unwrap(); }
         }
+    }
+}
+
+#[tokio::test]
+async fn brick_paths_use_the_deployment_root_and_resume_picks_up_edits_only_after_reload() {
+    for harness in ["pi", "omp"] {
+        let root = TempDir::new("brick launch and resume");
+        let herdr = HerdrFixture::new("brick host");
+        configure(root.path(), &herdr);
+        catalog(root.path(), harness);
+        let a = root.path().join("bricks").join("first");
+        let b = root.path().join("bricks").join("second");
+        for dir in [&a, &b] {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join("brick.json"), r#"{"name":"Library","harnesses":["pi","omp"],"skills":["./skills"]}"#).unwrap();
+        }
+        fs::write(a.join("mcp.json"), r#"{"mcpServers":{"search":{"command":"obsolete","args":["--old"]},"first":{"command":"./bin/tool"}}}"#).unwrap();
+        let write_second = |command: &str| fs::write(b.join("mcp.json"), json!({"mcpServers":{
+            "search":{"command":command,"cwd":"./skills"},"own":{"command":"shadowed"}
+        }}).to_string()).unwrap();
+        write_second("./bin/initial");
+        let mut definition = json!({"name":"Project","harness":harness,"bricks":["first","second"],"skills":["./skills"]});
+        if harness == "pi" { definition["codemode"] = json!("on"); }
+        let package = common::write_suite(&root.path().join("suites"), "project", definition);
+        fs::create_dir(root.path().join("skills")).unwrap();
+        fs::write(package.join("mcp.json"), r#"{"mcpServers":{"own":{"command":"./bin/project","args":["./literal"]}}}"#).unwrap();
+        let session = "brick-native-001";
+        native(root.path(), &herdr, harness, session);
+        let panel = Panel::start(root.path(), &herdr);
+        let docks = post(&panel, "/api/docks", json!({"id":"work","path":root.path()})).await;
+        let mut preset = task(harness, "Work");
+        preset["suite"] = json!("project");
+        let saved = post(&panel, "/api/tasks", preset).await;
+        let observe = |start: &Value, skill: &str, command: &str| {
+            let args = start["args"].as_array().unwrap();
+            let skills = args.windows(2).filter(|p| p[0] == "--skill").map(|p| PathBuf::from(p[1].as_str().unwrap())).collect::<Vec<_>>();
+            let mut expected = vec![root.path().join("skills")];
+            if skill != "skills" { expected.push(root.path().join(skill)); }
+            assert_eq!(skills, expected);
+            let config = args.windows(2).find_map(|p| {
+                let path = PathBuf::from(p[1].as_str()?);
+                if p[0] == "--pi-suite-config" { Some(path) }
+                else if p[0] == "--extension" && path.ends_with("mcp") { Some(path.join(".mcp.json")) }
+                else { None }
+            }).unwrap();
+            let raw = fs::read(&config).unwrap();
+            let doc: Value = serde_json::from_slice(&raw).unwrap();
+            assert_eq!(doc["mcpServers"], json!({
+                "first":{"command":root.path().join("bin").join("tool")},
+                "search":{"command":root.path().join("bin").join(command),"cwd":root.path().join("skills")},
+                "own":{"command":root.path().join("bin").join("project"),"args":["./literal"]}
+            }));
+            (config, raw)
+        };
+        launch_agent(&panel, docks["docks"][0]["id"].as_str().unwrap(), saved["tasks"][0]["id"].as_str().unwrap()).await;
+        history(&panel, 1).await;
+        let (old, bytes) = observe(herdr.calls().iter().find(|c| c["kind"] == "agent_start").unwrap(), "skills", "initial");
+        let agent = herdr.agent_registration(session);
+        unregister(&panel, &agent).await;
+        fs::create_dir(root.path().join("next")).unwrap();
+        fs::write(b.join("brick.json"), r#"{"name":"New","harnesses":["pi","omp"],"skills":["./next"]}"#).unwrap();
+        write_second("./bin/new");
+        let offset = herdr.calls().len();
+        let cached = post(&panel, "/api/agents/resume", agent.selection(session, harness)).await;
+        assert_eq!(cached["outcome"], "restored");
+        observe(herdr.calls()[offset..].iter().find(|c| c["kind"] == "agent_start").unwrap(), "skills", "initial");
+        unregister(&panel, &herdr.agent_registration(session)).await;
+        post(&panel, "/api/suite-definitions/reload", json!({})).await;
+        let offset = herdr.calls().len();
+        let restored = post(&panel, "/api/agents/resume", agent.selection(session, harness)).await;
+        assert_eq!(restored["outcome"], "restored");
+        observe(herdr.calls()[offset..].iter().find(|c| c["kind"] == "agent_start").unwrap(), "next", "new");
+        assert_eq!(fs::read(old).unwrap(), bytes);
     }
 }
 
@@ -835,11 +864,11 @@ async fn resume_rejects_unavailable_declared_suite_resources_before_starting() {
     let root = TempDir::new("unavailable declared suite resource");
     let herdr = HerdrFixture::new("unavailable suite herdr");
     let data_directory = configure(root.path(), &herdr);
-    catalog(root.path(), "omp", "valid", true);
+    catalog(root.path(), "omp");
     let package = common::write_suite(&root.path().join("suites"), "selected-omp", json!({
         "name":"Selected", "harness":"omp", "extensions":["declared-available.ts"]
     }));
-    let entry = package.join("declared-available.ts");
+    let entry = root.path().join("declared-available.ts");
     fs::write(&entry, "export default function () {}\n").unwrap();
     let session = "native-declared-resource-001";
     native(root.path(), &herdr, "omp", session);
@@ -857,6 +886,7 @@ async fn resume_rejects_unavailable_declared_suite_resources_before_starting() {
     fs::remove_file(&entry).unwrap();
     let dap = package.join("dap.json");
     fs::write(&dap, r#"{"adapters":false}"#).unwrap();
+    post(&panel, "/api/suite-definitions/reload", json!({})).await;
     let offset = herdr.calls().len();
     let reply = post_json_over_tcp(panel.addr, "/api/agents/resume", &agent.selection(session, "omp").to_string()).await;
     let response: Value = serde_json::from_str(&reply.body).unwrap();
@@ -869,6 +899,7 @@ async fn resume_rejects_unavailable_declared_suite_resources_before_starting() {
     assert_eq!(common::history_snapshot(&data_directory), before);
 
     fs::remove_file(dap).unwrap();
+    post(&panel, "/api/suite-definitions/reload", json!({})).await;
     let restored = post(&panel, "/api/agents/resume", agent.selection(session, "omp")).await;
     assert_eq!(restored["outcome"], "restored");
     assert_eq!(restored["degradations"], json!([]));
@@ -879,22 +910,19 @@ async fn resume_rejects_unavailable_declared_suite_resources_before_starting() {
     assert_eq!(common::history_snapshot(&data_directory), before);
 }
 
-// New Agents ignore broken source Task storage but require a valid selected
-// package. Legacy history retains its native discovery fallback.
+// Stored launch options survive Task or metadata damage. A selected Feature
+// remains mandatory, including when a legacy record identifies it via the Task.
 #[tokio::test]
 async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
     for harness in ["pi", "omp"] {
-        for mechanism in ["tasks-corrupt", "tasks-corrupt-legacy", "tasks-unreadable", "catalog-parse", "catalog-unreadable", "suite-invalid", "suite-invalid-legacy", "connect-missing-entry", "connect-missing-file"] {
+        for mechanism in ["tasks-corrupt", "tasks-corrupt-legacy", "tasks-unreadable", "catalog-parse", "catalog-unreadable", "suite-invalid", "suite-invalid-legacy"] {
             let legacy = mechanism.ends_with("-legacy");
             let root = TempDir::new("resume storage failures");
             let herdr = HerdrFixture::new("resume storage failure herdr");
             let data_directory = configure(root.path(), &herdr);
-            catalog(root.path(), harness, "failures", true);
+            catalog(root.path(), harness);
             let id = "native-error-full-001";
             let file = native(root.path(), &herdr, harness, id);
-            let panel = Panel::start(root.path(), &herdr);
-            let docks = post(&panel, "/api/docks", json!({"id": root.path(), "path":root.path()})).await;
-            let dock = docks["docks"][0]["id"].as_str().unwrap();
             let mut preset = task(harness, "Source");
             let suite_id = format!("chosen-{harness}");
             let suites = root.path().join("suites");
@@ -904,6 +932,9 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
                 common::write_suite(&suites, &suite_id, suite);
                 preset["suite"] = json!(suite_id);
             }
+            let panel = Panel::start(root.path(), &herdr);
+            let docks = post(&panel, "/api/docks", json!({"id": root.path(), "path":root.path()})).await;
+            let dock = docks["docks"][0]["id"].as_str().unwrap();
             let saved = post(&panel, "/api/tasks", preset).await;
             let source = saved["tasks"][0]["id"].as_str().unwrap();
             launch_agent(&panel, dock, source).await;
@@ -917,22 +948,13 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
             }
             let agent = herdr.agent_registration(id);
             unregister(&panel, &agent).await;
-            let connect = root.path().join(format!("{harness}-connect-argo-failures.ts"));
+            let connect = root.path().join("lib").join("extensions").join(format!("{harness}-connect-argo.mjs"));
             let affected = match mechanism {
-                "connect-missing-file" => connect.clone(),
                 "suite-invalid" | "suite-invalid-legacy" => suites.join(&suite_id).join("suite.json"),
                 mechanism if mechanism.starts_with("tasks") => root.path().join("tasks.json"),
                 _ => root.path().join("options.toml"),
             };
             let damaged = match mechanism {
-                "connect-missing-file" => {
-                    fs::remove_file(&affected).unwrap();
-                    None
-                }
-                "connect-missing-entry" => {
-                    let raw = fs::read_to_string(&affected).unwrap();
-                    Some(raw.replace(&format!("id = '{harness}-connect-argo'"), "id = 'not-the-required-connection'"))
-                }
                 mechanism if mechanism.ends_with("unreadable") => {
                     fs::remove_file(&affected).unwrap();
                     fs::create_dir(&affected).unwrap();
@@ -942,51 +964,41 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
                 _ => Some("{ independently invalid document !!!".to_owned()),
             };
             if let Some(damaged) = &damaged { fs::write(&affected, damaged).unwrap(); }
+            if mechanism.starts_with("suite-invalid") {
+                post(&panel, "/api/suite-definitions/reload", json!({})).await;
+            }
             let offset = herdr.calls().len();
             let response = post_json_over_tcp(panel.addr, "/api/agents/resume", &agent.selection(id, harness).to_string()).await;
             let result: Value = serde_json::from_str(&response.body).unwrap();
             let calls = herdr.calls();
             let resume_calls = &calls[offset..];
-            if !mechanism.starts_with("tasks") && !legacy {
+            if mechanism.starts_with("suite-invalid") {
                 assert_eq!(response.status, 502, "{harness}/{mechanism}: {result}");
                 assert_eq!(result["outcome"], "failed");
                 assert_eq!(result["stage"], "settings");
-                let (code, message) = if mechanism == "suite-invalid" {
-                    ("task-suite-invalid", "恢复失败，Suite 不可用。")
-                } else {
-                    ("connect-argo-unavailable", "恢复失败，connect-argo 不可用。")
-                };
-                assert_eq!(result["code"], code);
-                assert!(result["message"].as_str().unwrap().starts_with(message), "{result}");
+                assert_eq!(result["code"], "task-suite-invalid");
+                assert!(result["message"].as_str().unwrap().starts_with("恢复失败，Suite 不可用。"), "{result}");
                 assert!(resume_calls.is_empty());
             } else {
                 assert_eq!(response.status, 200, "{harness}/{mechanism}: {result}");
                 assert_eq!(result["outcome"], "restored");
                 assert_eq!(herdr.agent_registration(id).agent_id, agent.agent_id);
-                let flag = if harness == "omp" { "--resume" } else { "--session" };
-                let expected = if legacy {
-                    let (expected_reason, message) = if mechanism == "suite-invalid-legacy" {
-                        ("Suite 配置", "原 Suite 不可用，已使用默认环境恢复。")
-                    } else {
-                        ("无法读取来源 Task", "无法读取来源 Task，已使用默认环境恢复。")
-                    };
-                    assert_eq!(result["message"], message, "{result}");
+                let starts: Vec<_> = resume_calls.iter().filter(|call| call["kind"] == "agent_start").collect();
+                assert_eq!(starts.len(), 1);
+                if legacy {
+                    assert_eq!(result["message"], "无法读取来源 Task，已使用默认环境恢复。", "{result}");
                     assert_eq!(result["degradations"].as_array().unwrap().len(), 1, "{result}");
                     let warning = &result["degradations"][0];
                     assert_eq!(warning["element"], "extensions");
                     let reason = warning["reason"].as_str().unwrap();
-                    assert!(reason.contains(source) && reason.contains(expected_reason), "{result}");
+                    assert!(reason.contains(source) && reason.contains("无法读取来源 Task"), "{result}");
                     assert!(warning["strategy"].as_str().unwrap().contains("connect-argo"), "{result}");
-                    json!(["--extension",connect,flag,file])
+                    let flag = if harness == "omp" { "--resume" } else { "--session" };
+                    assert_eq!(starts[0]["args"], json!(["--extension",connect,flag,file]));
                 } else {
                     assert_eq!(result["degradations"], json!([]));
-                    expected_args(harness, json!(["--model","provider/launch-model","--thinking","high","--no-extensions",
-                        "--extension",root.path().join(format!("{harness}-fixed-failures.ts")),
-                        "--extension",root.path().join(format!("{harness}-b-failures.ts")),"--extension",connect,flag,file]))
-                };
-                let starts: Vec<_> = resume_calls.iter().filter(|call| call["kind"] == "agent_start").collect();
-                assert_eq!(starts.len(), 1);
-                assert_eq!(starts[0]["args"], expected);
+                    assert_managed_resume(starts[0], root.path(), harness, &file, &[&format!("lib/extensions/{harness}-model-cost.mjs")]);
+                }
                 assert_eq!(resume_calls.iter().filter(|call| call["kind"] == "tab_create").count(), 1);
                 assert!(!resume_calls.iter().any(|call| call["kind"] == "connect_input" || call["kind"] == "agent_input"));
             }

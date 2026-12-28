@@ -36,7 +36,7 @@ pub(crate) enum State {
 }
 
 #[derive(Clone, Debug, Serialize)]
-pub(crate) struct SuiteStatus {
+pub(crate) struct BrickStatus {
     pub id: String,
     pub name: String,
     pub dependencies: Vec<String>,
@@ -44,7 +44,28 @@ pub(crate) struct SuiteStatus {
     pub state: State,
 }
 
-#[derive(Debug, Serialize)]
+impl BrickStatus {
+    pub(crate) fn include_manifest(&mut self, catalog: &Catalog) {
+        if let Some(group) = catalog.bricks.get(&self.id) {
+            self.dependencies.extend(group.keys.iter().cloned());
+            self.issues.extend(group.errors.iter().cloned());
+            self.issues.extend(group.settings.iter().map(|key| format!("配置未满足：{key}")));
+        }
+        self.dependencies.sort();
+        self.dependencies.dedup();
+        for key in &self.dependencies {
+            match catalog.dependencies.get(key) {
+                None => self.issues.push(format!("未声明依赖：{key}")),
+                Some(dep) => if let Some(error) = dep.error.as_ref().or(dep.check_error.as_ref()) {
+                    self.issues.push(format!("{key}：{error}"));
+                },
+            }
+        }
+        if !self.issues.is_empty() { self.state = State::Invalid; }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DependencyStatus {
     key: String,
@@ -129,18 +150,20 @@ fn locate(entry: &Path) -> Option<PathBuf> {
     None
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Report {
+    #[serde(skip)]
+    definitions: Option<crate::suites::BrickSnapshot>,
     checked_at: Option<u64>,
     confirmation: Option<String>,
     dependencies: Vec<DependencyStatus>,
-    suites: Vec<SuiteStatus>,
+    bricks: Vec<BrickStatus>,
     errors: Vec<String>,
 }
 
 impl Report {
-    fn initial(roots: &Roots, directory: Option<&Path>) -> Self {
+    fn initial(roots: &Roots, suites: Option<&crate::suites::Suites>) -> Self {
         let catalog = &roots.1;
         let mut dependencies = Vec::new();
         let mut confirmation = None;
@@ -169,19 +192,35 @@ impl Report {
             });
         }
         let mut report = Self {
+            definitions: None,
             checked_at: None,
             confirmation,
             dependencies,
-            suites: Vec::new(),
+            bricks: Vec::new(),
             errors: catalog.errors.clone(),
         };
-        report.suites =
-            directory.map(|dir| crate::suites::environment_suites(dir, roots, false)).unwrap_or_default();
-        report.summarize(catalog);
+        if let Some(suites) = suites {
+            report.refresh_bricks(suites, roots);
+        }
         report
     }
 
-    fn summarize(&mut self, catalog: &Catalog) {
+    fn refresh_bricks(&mut self, suites: &crate::suites::Suites, roots: &Roots) {
+        self.errors.clone_from(&roots.1.errors);
+        match suites.environment_bricks(roots, false) {
+            Ok((definitions, bricks)) => {
+                self.definitions = Some(definitions);
+                self.bricks = bricks;
+            }
+            Err(error) => {
+                self.definitions = None;
+                self.bricks.clear();
+                self.errors.push(error.message);
+            }
+        }
+    }
+
+    fn summarize(&mut self) {
         let mut status: BTreeMap<_, _> =
             self.dependencies.iter().map(|item| (item.key.clone(), item.state)).collect();
         // Each direct probe runs independently. Only after all finish do we propagate missing prerequisites.
@@ -202,24 +241,9 @@ impl Report {
                 break;
             }
         }
-        for suite in &mut self.suites {
-            if let Some(group) = catalog.suites.get(&suite.id) {
-                suite.dependencies.extend(group.keys.iter().cloned());
-                suite.issues.extend(group.errors.iter().cloned());
-                suite.issues.extend(group.settings.iter().map(|s| format!("配置未满足：{s}")));
-            }
-            suite.dependencies.sort();
-            suite.dependencies.dedup();
-            for key in &suite.dependencies {
-                if !status.contains_key(key) {
-                    suite.issues.push(format!("未声明依赖：{key}"));
-                }
-            }
-            suite.state = if !suite.issues.is_empty() {
-                State::Invalid
-            } else if self.checked_at.is_none() {
-                State::Unchecked
-            } else if suite.dependencies.iter().all(|k| status.get(k) == Some(&State::Passed)) {
+        for brick in &mut self.bricks {
+            if brick.state == State::Invalid { continue; }
+            brick.state = if brick.dependencies.iter().all(|k| status.get(k) == Some(&State::Passed)) {
                 State::Passed
             } else {
                 State::Blocked
@@ -230,7 +254,7 @@ impl Report {
 
 struct Checks {
     roots: Roots,
-    directory: Option<PathBuf>,
+    suites: Option<Arc<crate::suites::Suites>>,
     latest: Mutex<Snapshot>,
 }
 
@@ -251,28 +275,32 @@ impl Checks {
                 item.check(dependency)
             })
             .await;
-        if let Some(directory) = self.directory.clone() {
+        if let Some(suites) = self.suites.clone() {
             let roots = self.roots.clone();
             match tokio::task::spawn_blocking(move || {
-                crate::suites::environment_suites(&directory, &roots, true)
+                suites.environment_bricks(&roots, true)
             })
             .await
             {
-                Ok(suites) => next.suites = suites,
-                Err(_) => next.errors.push("Suite 资源检查未完成".into()),
+                Ok(Ok((definitions, bricks))) => {
+                    next.definitions = Some(definitions);
+                    next.bricks = bricks;
+                }
+                Ok(Err(error)) => next.errors.push(error.message),
+                Err(_) => next.errors.push("Brick 资源检查未完成".into()),
             }
         }
         next.checked_at =
             Some(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64);
-        next.summarize(catalog);
+        next.summarize();
         next
     }
 }
 
-pub(crate) fn routes(roots: Roots, directory: Option<PathBuf>) -> Router {
-    let report = Report::initial(&roots, directory.as_deref());
+pub(crate) fn routes(roots: Roots, suites: Option<Arc<crate::suites::Suites>>) -> Router {
+    let report = Report::initial(&roots, suites.as_deref());
     let checks =
-        Checks { roots, directory, latest: Mutex::new(Snapshot { running: false, report: report.into() }) };
+        Checks { roots, suites, latest: Mutex::new(Snapshot { running: false, report: report.into() }) };
     Router::new()
         .route("/api/config/environment", get(read))
         .route("/api/config/environment/check", post(start))
@@ -295,7 +323,15 @@ async fn read(
     if !local {
         return error(StatusCode::FORBIDDEN, "仅本机可查看环境检测");
     }
-    let snapshot = checks.latest.lock().unwrap().clone();
+    let snapshot = {
+        let mut last = checks.latest.lock().unwrap();
+        if let Some(suites) = &checks.suites
+            && !last.report.definitions.as_ref().is_some_and(|snapshot| suites.has_snapshot(snapshot))
+        {
+            Arc::make_mut(&mut last.report).refresh_bricks(suites, &checks.roots);
+        }
+        last.clone()
+    };
     response(snapshot)
 }
 

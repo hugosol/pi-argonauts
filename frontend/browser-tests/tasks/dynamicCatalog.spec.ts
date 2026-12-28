@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer, type E2EServer } from '../support/support'
-import { switchToTaskList } from '../support/ui'
+import { clickMainTab, switchToTaskList } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -21,7 +21,7 @@ test('同一真实进程重新打开编辑、保存和发起各自读取当前�
   expect(savedResponse.ok).toBe(true)
   const saved = (await savedResponse.json()).tasks[0]
   await page.goto(current.baseURL)
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await switchToTaskList(page)
   await page.getByTestId('task-edit').click()
   await expect(page.getByTestId('task-prompt')).toHaveValue('固定第一行\n固定第二行')

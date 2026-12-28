@@ -428,7 +428,7 @@ fn task(harness: &str, name: &str) -> Value {
 }
 
 /// P23/P24，S4（经公开创建 HTTP 驱动受控 Herdr）：原生存储选择留给 harness。
-/// 独立期望来自 contract：仅加载扩展，不传目录或强制新建/恢复参数。
+/// 自动应用固定 Suite，但不传存储目录或强制新建/恢复参数。
 /// 具体违规：旧实现分配 bot-sessions 并覆盖 --session-dir；两种 harness 的完整 argv
 /// 和真实目录清单都可辨别此违规。真实原生落盘/发现另行隔离运行，不以此冒充。
 #[tokio::test(flavor = "multi_thread")]
@@ -464,14 +464,9 @@ async fn each_harness_keeps_its_native_storage_selection_without_allocating_dire
     assert_ne!(names[0], names[1], "两个 Agent 的控制别名不得相同");
 
     for start in &starts {
-        let args = string_args(start);
-        assert_eq!(args[0], "--no-extensions", "不得覆盖 harness 原生存储选择：{args:?}");
-        assert!(args[1..].chunks(2).all(|pair| pair.len() == 2 && pair[0] == "--extension"),
-            "默认Task只显式选择扩展：{args:?}");
-        let expected = format!("{}-connect-argo.ts", start["agent_kind"].as_str().unwrap());
-        assert_eq!(args[1..].chunks_exact(2).filter(|pair| {
-            Path::new(&pair[1]).file_name().and_then(|name| name.to_str()) == Some(expected.as_str())
-        }).count(), 1, "{args:?}");
+        let harness = start["agent_kind"].as_str().unwrap();
+        common::assert_tui_environment(storage.path(), harness, start["args"].as_array().unwrap(),
+            &[&format!("lib/extensions/{harness}-model-cost.mjs")]);
     }
     assert!(!storage.path().join("bot-sessions").exists(), "不得预分配原生目录");
     assert_eq!(fs::read(&old_conversation).unwrap(), b"{\"type\":\"session\",\"id\":\"old\"}\n");

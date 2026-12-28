@@ -58,8 +58,7 @@ impl Roots {
         if let Some(directory) = suites {
             let mut diagnostics = Vec::new();
             let files = crate::config::setup::read(base, Some(directory), &mut diagnostics);
-            if let Some(error) = diagnostics.first() { bail!("{error}"); }
-            roots.1 = crate::environment::Catalog::build(&files, &roots, overrides.as_ref(), base).into();
+            roots.1 = crate::environment::Catalog::build(&files, &roots, overrides.as_ref(), base, None).into();
         }
         Ok(roots)
     }
@@ -68,8 +67,15 @@ impl Roots {
         self.1.entry(key)
     }
 
-    pub(crate) fn environment_command(&self, suite_id: &str, key: &str) -> Result<PathBuf> {
-        self.1.command(suite_id, key)
+    pub(crate) fn environment_command(&self, brick_id: Option<&str>, key: &str) -> Result<PathBuf> {
+        self.1.command(brick_id, key)
+    }
+
+    pub(crate) fn check_brick_path(&self, brick_id: &str, path: &Path) -> Result<()> {
+        if let Some(key) = feature_reference(path)? {
+            self.1.check_setting(brick_id, key)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn base<'a>(&'a self, key: &str, fallback: &'a Path) -> &'a Path {
@@ -114,6 +120,13 @@ pub(crate) fn path_value(text: &str, base: &Path, command: bool) -> Result<PathB
         return Ok(value.to_path_buf());
     }
     absolute(value, base)
+}
+
+pub(crate) fn feature_reference(path: &Path) -> Result<Option<&str>> {
+    if !path.as_os_str().as_encoded_bytes().starts_with(b"${features") {
+        return Ok(None);
+    }
+    Ok(expression(path)?.map(|(key, _)| key).filter(|key| keys::feature(key)))
 }
 
 /// Expressions occupy only the path prefix, followed by an optional `/relative` suffix.

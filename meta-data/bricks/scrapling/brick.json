@@ -1,0 +1,14 @@
+{
+  "name": "Scrapling",
+  "description": "抓取网页并提取结构化内容。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/D4Vinci/Scrapling"
+    }
+  ],
+  "harnesses": [
+    "pi",
+    "omp"
+  ]
+}

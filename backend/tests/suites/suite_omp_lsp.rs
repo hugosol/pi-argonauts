@@ -33,7 +33,7 @@ async fn omp_agent_delivers_lsp_declarations_as_incremental_native_plugin() {
     assert!(directory.starts_with(root.path().join(".data/suites/native-lsp")));
     let delivered: Value = serde_json::from_slice(&fs::read(directory.join("lsp.json")).unwrap()).unwrap();
     assert_eq!(delivered, json!({"servers":{"rust-analyzer":{
-        "command":package.join("rust-service.exe"), "args":["./literal"], "fileTypes":[".rs"],
+        "command":root.path().join("rust-service.exe"), "args":["./literal"], "fileTypes":[".rs"],
         "rootMarkers":["Cargo.toml","rust-analyzer.toml"], "futureNativeOption":{"preserve":true}
     }}, "extra":{"enabled":true}}));
     assert!(!directory.join("dap.json").exists());

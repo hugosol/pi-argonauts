@@ -4,6 +4,7 @@ import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { clickMainTab } from '../support/navigation'
 import { announceGroupChange } from '../../src/app/entityGroups'
 import { AgentLaunchDialog } from '../../src/agents/AgentLaunchDialog'
 import { previewAgent, type NativeSessionRecord } from '../../src/controllers/agentController'
@@ -84,7 +85,7 @@ function dockOverview(...paths: string[]) {
 }
 
 async function openDialog(user: UserEvent, rowIndex = 1) {
-  await user.click(screen.getByTestId('tab-files'))
+  await clickMainTab(user, 'dock')
   const list = await screen.findByTestId('dock-list')
   const rows = within(list).getAllByTestId('dock-item')
   await user.click(within(rows[rowIndex]).getByTestId('dock-launch-agent'))
@@ -208,7 +209,7 @@ it('console:launch selects each new initialized Agent and keeps failed attempts 
     return jsonResponse(404, {})
   }, undefined, activeAgents)
   render(<App />)
-  await user.click(screen.getByRole('tab', { name: 'task' }))
+  await clickMainTab(user, 'task')
   await user.click(await screen.findByTestId('task-launch-agent'))
   const submit = async () => {
     await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent('Agent · a7f3c2'))
@@ -327,7 +328,7 @@ it('console:auth_errors displays a failed startup in the launch alert, not as an
   })
 
   render(<App />)
-  await user.click(screen.getByRole('tab', { name: 'task' }))
+  await clickMainTab(user, 'task')
   await user.click(await screen.findByTestId('task-launch-agent'))
   const dialog = within(screen.getByTestId('agent-launch-dialog'))
   await vi.waitFor(() => expect(dialog.getByTestId('agent-name-preview')).toHaveTextContent('Agent · a7f3c2'))
@@ -385,8 +386,8 @@ describe('chief 委派 Task 型 Bot', () => {
     const options: TaskOptions = {
       ...baseOptions, harnesses: ['omp', 'pi', 'pi-durable'],
       suites: [
-        { id: 'audit', name: '检查', harness: 'omp', skills: [], extensions: [] },
-        { id: 'report', name: '报告', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' },
+        { suiteType: 'feature', id: 'audit', name: '检查', harness: 'omp', skills: [], extensions: [] },
+        { suiteType: 'feature', id: 'report', name: '报告', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' },
       ],
     }
     const catalog = { tasks: [task, { ...TASK, id: 'other' }], options }
@@ -623,7 +624,7 @@ function mockHistoryLaunch(history: Partial<NativeSessionRecord>, getTasks: () =
 
 async function openHistoryRerun(user: UserEvent) {
   render(<App />)
-  await user.click(screen.getByRole('tab', { name: 'agent' }))
+  await clickMainTab(user, 'agent')
   await user.click(screen.getByRole('button', { name: '查看 Agent 历史' }))
   await user.click(await screen.findByRole('button', { name: 'Rerun' }))
   return within(await screen.findByRole('dialog'))
@@ -967,7 +968,7 @@ it.each(['code-review', ''])('本次 Skill %s 可替换或取消，切换 Task �
       options: {
         harnesses: ['omp', 'pi'], models: ['default', 'pi-model'],
         thinking: { omp: { default: [] }, pi: { default: [], 'pi-model': ['minimal'] } }, skills: ['teach', 'code-review'],
-        suites: [{ id: 'pi-tools', name: '工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' }],
+        suites: [{ suiteType: 'feature', id: 'pi-tools', name: '工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' }],
       },
     })
     if (url === '/api/agents/preview') {
@@ -1028,6 +1029,36 @@ it.each(['code-review', ''])('本次 Skill %s 可替换或取消，切换 Task �
   await vi.waitFor(() => expect(skill).toHaveValue('code-review'))
 })
 
+it.each(['working', ''])('默认 Suite 无法组合时保留 Task，只按手选的 %s 预览和发起', async choice => {
+  const user = userEvent.setup()
+  const task = { ...TASK, suite: 'broken' }
+  const { calls } = mockFetch((url, method) => {
+    if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
+    if (url === '/api/tasks') return jsonResponse(200, { tasks: [task], options: {
+      harnesses: ['omp'], models: ['default'], thinking: { omp: { default: [] } }, skills: [],
+      suites: [{ suiteType: 'feature', id: 'working', name: '可用', harness: 'omp', skills: [], extensions: [], bricks: ['tools'] }],
+    } })
+    if (url === '/api/agents/preview') return jsonResponse(200, PREVIEW)
+    if (url === '/api/agents' && method === 'POST') return jsonResponse(202, launch('succeeded'))
+    return jsonResponse(404, {})
+  })
+  render(<AgentLaunchDialog dock="test/alpha" initialTaskId={task.id} onClose={() => {}} />)
+  const suite = await screen.findByRole('combobox', { name: 'Suite' })
+  expect(suite).toHaveValue('broken')
+  expect(within(suite).getByRole('option', { name: /broken.*保留引用/ })).toBeDisabled()
+  const submit = screen.getByTestId('agent-launch-submit')
+  expect(submit).toBeDisabled()
+  expect(calls.some(call => call.url === '/api/agents/preview')).toBe(false)
+  await user.selectOptions(suite, choice)
+  await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent(PREVIEW.name))
+  await user.click(submit)
+  expect(await screen.findByTestId('agent-launch-success')).toBeVisible()
+  const requests = calls.filter(call => call.url === '/api/agents/preview' || call.url === '/api/agents')
+  expect(requests.map(call => call.url)).toEqual(['/api/agents/preview', '/api/agents'])
+  for (const request of requests) expect(JSON.parse(request.body!)).toMatchObject({ taskId: task.id, suite: choice || null })
+  expect(calls.filter(call => call.url.startsWith('/api/tasks') && call.method !== 'GET')).toEqual([])
+})
+
 it.each(['pi-tools', ''])('切换 harness 保留不兼容的 Suite，显式选择 %s 后才预览和发起', async (choice) => {
   const user = userEvent.setup()
   const task = { ...TASK, suite: 'omp-tools', model: 'omp-model', thinking: 'high', skill: 'teach' }
@@ -1037,8 +1068,9 @@ it.each(['pi-tools', ''])('切换 harness 保留不兼容的 Suite，显式选�
     thinking: { omp: { default: [], 'omp-model': ['high'] }, pi: { default: [], 'pi-model': ['minimal'] } },
     skills: ['teach'],
     suites: [
-      { id: 'omp-tools', name: '工具', harness: 'omp', skills: [], extensions: [] },
-      { id: 'pi-tools', name: '工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' },
+      { suiteType: 'system', id: 'omp-system', name: 'OMP System', harness: 'omp', skills: [], extensions: [] },
+      { suiteType: 'feature', id: 'omp-tools', name: '工具', harness: 'omp', skills: [], extensions: [] },
+      { suiteType: 'feature', id: 'pi-tools', name: '工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' },
     ],
   }
   const { calls } = mockFetch((url, method, body) => {
@@ -1122,7 +1154,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     })
 
     render(<App />)
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     const list = await screen.findByTestId('dock-list')
     const rows = within(list).getAllByTestId('dock-item')
 

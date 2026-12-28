@@ -4,6 +4,7 @@ import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { clickMainTab } from '../support/navigation'
 import { createSseSessionFeed } from '../../src/sessions/sseSessionFeed'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 
@@ -42,7 +43,7 @@ describe('主界面接线（真实 SSE 数据源）', () => {
   it('keeps same-Agent native cards independent through status changes and unregister', async () => {
     const feed = createSseSessionFeed({ eventSourceFactory: url => new FakeSessionEventSource(url) })
     render(<App sessionFeed={feed} />)
-    await userEvent.setup().click(screen.getByTestId('tab-agent'))
+    await clickMainTab(userEvent.setup(), 'agent')
     const source = FakeSessionEventSource.instances.at(-1)!
     const root = wireSession('shared-agent', 'Root session', { harness: 'omp', sessionId: 'root-native', business: false })
     const fork = wireSession('shared-agent', 'Fork session', { harness: 'omp', sessionId: 'fork-native', business: false })
@@ -83,7 +84,7 @@ describe('主界面接线（真实 SSE 数据源）', () => {
     })
     const user = userEvent.setup()
     const { unmount } = render(<App sessionFeed={feed} />)
-    await user.click(screen.getByTestId('tab-agent'))
+    await clickMainTab(user, 'agent')
 
     const source = FakeSessionEventSource.instances.at(-1)!
     expect(source.url).toBe('/api/sessions/events')

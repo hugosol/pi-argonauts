@@ -2,13 +2,13 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
-import { startServer, writeSuite, type E2EServer } from '../support/support'
-import { expectDialogInsideViewport, jsonPost, openAgentOptions, switchToTaskList, dockRowFor } from '../support/ui'
+import { installShippedSuite, startServer, writeSuite, type E2EServer } from '../support/support'
+import { clickMainTab, reloadSuiteDefinitions, expectDialogInsideViewport, jsonPost, openAgentOptions, switchToTaskList, dockRowFor } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
-const ompSuite = { id: 'shared-omp', name: '共享工具', harness: 'omp', skills: [], extensions: [] } as const
-const piSuite = { id: 'shared-pi', name: '共享工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' } as const
+const ompSuite = { suiteType: 'feature', id: 'shared-omp', name: '共享工具', harness: 'omp', skills: [], extensions: [] } as const
+const piSuite = { suiteType: 'feature', id: 'shared-pi', name: '共享工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' } as const
 function definitions(server: E2EServer) {
   const directory = writeSuite(server, { id: ompSuite.id, name: ompSuite.name, harness: 'omp' })
   writeSuite(server, { id: piSuite.id, name: piSuite.name, harness: 'pi' })
@@ -21,8 +21,9 @@ function definitions(server: E2EServer) {
 test('P1 browser offers only one compatible Suite or none and never silently changes it', async ({ page }) => {
   server = await startServer()
   definitions(server)
+  await reloadSuiteDefinitions(server.baseURL)
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await page.getByTestId('task-create-open').click()
   await page.getByTestId('task-name').fill('Browser source')
   await page.getByTestId('task-next').click()
@@ -83,8 +84,7 @@ test('pstack P1: only OMP can select, save and launch the shipped pstack Suite',
   server = await startServer({ herdr: {} })
   const root = path.dirname(server.configPath)
   const suiteId = 'pstack-grilling-suite-omp'
-  fs.cpSync(new URL(`../../../meta-data/suites/${suiteId}`, import.meta.url),
-    path.join(root, 'meta-data', 'suites', suiteId), { recursive: true })
+  installShippedSuite(server, suiteId)
   // Isolate the CLI boundary: P1 exercises host compatibility, not native
   // consumption of the delivered toolkit (which has separate acceptance).
   const toolkit = path.join(root, 'toolkit')
@@ -98,16 +98,16 @@ test('pstack P1: only OMP can select, save and launch the shipped pstack Suite',
   fs.appendFileSync(server.localConfigPath, `
 [core.agent]
 toolkit = '${toolkit}'
-[features.suite.skills]
+[features.brick.skills]
 matt_pocock_skills = '${path.join(root, 'matt-pocock')}'
 wayfinder = '${path.join(root, 'wayfinder')}'
-[features.suite.mcp]
+[features.brick.mcp]
 codebase_memory_mcp = '${path.join(root, 'codebase-memory')}'
-[features.suite.lsp]
+[features.brick.lsp]
 jdtls = '${path.join(root, 'jdtls.cmd')}'
 pyright = '${path.join(root, 'pyright-langserver.cmd')}'
 typescript_language_server = '${path.join(root, 'typescript-language-server.cmd')}'
-[features.suite.dap]
+[features.brick.dap]
 codelldb = '${path.join(root, 'codelldb')}'
 `)
   const dockPath = path.join(root, 'pstack-dock')
@@ -120,7 +120,7 @@ codelldb = '${path.join(root, 'codelldb')}'
   expect(registered.ok(), await registered.text()).toBe(true)
 
   await page.goto(baseURL)
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await page.getByTestId('task-create-open').click()
   await page.getByTestId('task-name').fill('P1 pstack Task')
   await page.getByTestId('task-next').click()
@@ -164,7 +164,7 @@ codelldb = '${path.join(root, 'codelldb')}'
   expect((await (await page.request.get(taskURL)).json()).task).toEqual(saved)
   expect(fs.readFileSync(server.storageFile, 'utf8')).toBe(persisted)
 
-  await page.getByTestId('tab-files').click()
+  await clickMainTab(page, 'dock')
   await dockRowFor(page, dock).getByTestId('dock-launch-agent').click()
   const dialog = page.getByTestId('agent-launch-dialog')
   await dialog.getByTestId('agent-input').fill('P1 owned input')
@@ -230,6 +230,7 @@ test('P33 previews 20 external references once, cancels without writes and remov
   fs.writeFileSync(path.join(directory, 'setup.toml'), '[features.example.config]\nfeatures.example.value = "sample"\n')
   fs.writeFileSync(path.join(directory, 'setup.md'), '安装说明')
   fs.writeFileSync(path.join(directory, 'entry.ts'), 'user-owned extension')
+  await reloadSuiteDefinitions(server.baseURL)
   const dock = 'removal'
   const dockPath = path.join(server.cwd, dock)
   fs.mkdirSync(dockPath)
@@ -237,7 +238,7 @@ test('P33 previews 20 external references once, cancels without writes and remov
   const selection = { dock, taskId: root[0].id }
   const { agentNo, name } = await jsonPost(baseURL, '/api/agents/preview', selection)
   await page.goto(baseURL)
-  await page.getByTestId('tab-suite').click()
+  await clickMainTab(page, 'suite')
   const suite = page.getByRole('button', { name: '共享工具 · shared-omp', exact: true })
   await suite.click()
   await page.getByRole('button', { name: '编辑 Suite', exact: true }).click()
@@ -274,6 +275,7 @@ test('P33 previews 20 external references once, cancels without writes and remov
     await expect(confirm).toBeEnabled()
     await expect(cancel).toBeFocused()
     await expect(dialog).not.toContainText('未保存的修改将丢失')
+    await expect(dialog).not.toContainText(/setup\.(toml|md)/)
     await expect(dialog.getByRole('alert')).toContainText('清单可能不完整')
     await expect(dialog.getByRole('alert')).toContainText(corrupt)
     const removed = dialog.getByRole('list', { name: /包内 Task.*随包删除/ })
@@ -319,8 +321,9 @@ test('P33 previews 20 external references once, cancels without writes and remov
   await expect(suite).toHaveCount(0)
   await expect(remove).toHaveCount(0)
   expect(requests).toEqual([preview, preview, 'DELETE /api/suites/shared-omp'])
-  expect(fs.readdirSync(directory)).toEqual(['entry.ts'])
-  for (const file of [storageFile, configPath, localConfigPath, sibling, corrupt, path.join(directory, 'entry.ts')]) {
+  const retainedFiles = ['entry.ts', 'setup.md', 'setup.toml']
+  expect(fs.readdirSync(directory).sort()).toEqual(retainedFiles)
+  for (const file of [storageFile, configPath, localConfigPath, sibling, corrupt, ...retainedFiles.map(name => path.join(directory, name))]) {
     expect(fs.readFileSync(file)).toEqual(before[file])
   }
   expect((await server.getTasks()).tasks).toEqual([...root, unrelated, other])
@@ -328,7 +331,7 @@ test('P33 previews 20 external references once, cancels without writes and remov
   expect(failed.status(), await failed.text()).toBe(400)
   expect(await failed.json()).toMatchObject({ code: 'task-suite-invalid', message: expect.stringContaining('shared-omp') })
   expect(server.herdrTabs()).toEqual([])
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await page.getByTestId('task-item').filter({ has: page.getByRole('heading', { name: root[0].name, exact: true }) }).getByTestId('task-launch-agent').click()
   const launch = page.getByTestId('agent-launch-dialog')
   await openAgentOptions(launch)
@@ -341,6 +344,7 @@ test('P33 previews 20 external references once, cancels without writes and remov
 test('P18 malformed suite.json isolates one package and raw repair restores the existing Task reference', async ({ page }) => {
   server = await startServer()
   const directory = definitions(server)
+  await reloadSuiteDefinitions(server.baseURL)
   const input = { name: '保留引用', harness: 'omp', model: 'default', thinking: 'default', skill: null, prompt: 'Keep trigger', suite: 'shared-omp' }
   const created = await page.request.post(`${server.baseURL}/api/tasks`, { data: input })
   expect(created.status()).toBe(200)
@@ -350,11 +354,12 @@ test('P18 malformed suite.json isolates one package and raw repair restores the 
   const mcp = fs.readFileSync(path.join(directory, 'mcp.json'))
   const broken = '{"harness":"omp", "name":'
   fs.writeFileSync(manifest, broken)
+  await reloadSuiteDefinitions(server.baseURL)
   const { options } = await server.getTasks()
   expect(options).toMatchObject({ suites: [piSuite] })
   expect(options).not.toHaveProperty('mcp')
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await switchToTaskList(page)
   await page.getByTestId('task-edit').click()
   await page.getByTestId('task-next').click()
@@ -368,7 +373,7 @@ test('P18 malformed suite.json isolates one package and raw repair restores the 
   expect((await server.getTasks()).tasks).toEqual([saved])
   await page.getByTestId('task-cancel').click()
 
-  await page.getByTestId('tab-suite').click()
+  await clickMainTab(page, 'suite')
   await expect(page.getByRole('button', { name: '共享工具 · shared-pi', exact: true })).toBeVisible()
   await page.locator('summary').filter({ hasText: '配置错误' }).click()
   await page.getByRole('button', { name: '修复 shared-omp', exact: true }).click()
@@ -384,7 +389,7 @@ test('P18 malformed suite.json isolates one package and raw repair restores the 
   const restored = await server.getTasks()
   expect(restored.tasks).toEqual([saved])
   expect(restored.options).toMatchObject({ suites: expect.arrayContaining([ompSuite, piSuite]) })
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await page.getByTestId('task-edit').click()
   await page.getByTestId('task-next').click()
   await expect(picker).toHaveValue('shared-omp')

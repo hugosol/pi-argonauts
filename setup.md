@@ -6,20 +6,19 @@
 
 ## 准备对话目录
 
-不填以下三个目录也可以打开主界面。**Config** 中的星号表示「启动必需」。默认标记 Node.js、Pi 和 toolkit，不标记 OMP。Pi 的程序入口和数据目录共用一个标记，检查结果分开显示。toolkit 只有配置，不列入「依赖清单」。星号不会触发检查。实际原因见「阻止正常启动」。
+不填对话目录也可以打开主界面。**Config** 中的星号表示「启动必需」。默认标记 Node.js 和 Pi。Pi 的程序入口和数据目录共用一个标记，检查结果分开显示。星号不会触发检查。实际原因见「阻止正常启动」。
 
-按需替换本机文件中已有的 `/*unset*/`，不要重复添加表或键。终端对话需要 `toolkit` 和对应 Harness 的目录。示例路径请换成实际安装位置。
+按需将本机文件中已有的 `/*unset*/` 替换为相应宿主的原生数据目录，不要重复添加表或键。
 
 ```toml
-[core.agent]
-toolkit = 'D:/Tools/pi-babel'
-
 [core.agent.harnesses]
 omp = 'D:/Agents/omp/agent'
 pi = 'D:/Agents/pi/agent'
 ```
 
-`toolkit` 指向 Pi-Babel 根目录，`omp` 和 `pi` 指向各自的原生数据目录。`core.agent.pi-durable.auth_file` 默认从 Pi 目录派生为 `${core.agent.harnesses.pi}/auth.json`。只填写路径，不要把凭据内容放进 TOML。
+受管接入和 Herdr TUI 状态扩展随产品交付，不需要单独安装 Pi-Babel 或指定状态脚本。Console 的 chief 和 Map 使用主配置目录下的 `lib/extensions/durable-workflow.mjs`，不加载 Pi 或 OMP 的 Suite。缺少该文件时请恢复对应版本的产品文件。
+
+`core.agent.pi-durable.auth_file` 默认从 Pi 目录派生为 `${core.agent.harnesses.pi}/auth.json`。只填写路径，不要把凭据内容放进 TOML。
 
 保存后重启，再看 **Config**。启动只补缺，不覆盖已填值。相对路径以填写它的配置文件所在目录为基准。要改端口、宿主或数据目录，在本机文件覆盖 `pi-argonauts.toml` 中对应的键。提示词使用的 `core.values.api_url` 随实际监听地址变化，无需填写。
 
@@ -60,7 +59,11 @@ command = 'node-dev'
 | 配置键 | 填写内容 |
 | --- | --- |
 | `core.roots.dock_parent` | 新建 Dock 的父目录，必须已经存在。浏览和登记已有 Dock 不需要它。 |
-| `core.agent.pi-durable.native_workflow.module` | 使用原生 chief 或 Map 时，在 Pi-Babel 运行 `bun run build:native-workflow -- --outfile D:/Tools/native/durable-workflow.mjs`，填入产物的完整路径。 |
-| `core.server.proxy` | 不用代理就保留占位符。使用时填写带端口、无凭据的代理地址，例如 `http://127.0.0.1:10808`。pi-durable 和勾选「使用代理」的 Service 只支持 HTTP 代理。 |
+| `core.agent.toolkit` | 仅使用依赖外部 Pi-Babel 资源的 Feature Brick 时填写，例如 `codebase-tools-pi`、`codebase-tools-omp`、`pstack` 或 `rust-skill`。填入 Pi-Babel 根目录，如 `D:/Tools/pi-babel`。 |
+| `core.server.proxy` | 不用代理就保留占位符。使用时填写带端口的代理地址，例如 `http://127.0.0.1:10808`，不含凭据、路径或查询参数。「GitHub Trending 推荐」也使用这个地址。pi-durable 和勾选「使用代理」的 Service 只支持 HTTP 代理。 |
+| `features.cleanup.temp` | 「C盘清理大师」要检查的用户临时目录，例如 `C:/Users/your-user/AppData/Local/Temp`。不要填整个磁盘。填写目录不会触发清理。 |
+| `features.roots.myhub` | 「GitHub Trending 推荐」用来比对已下载项目的本地仓库父目录，例如 `D:/projects/github`。 |
 
-各 Suite 所需的工具、路径及安装说明见对应包的 `setup.md`。启动不会安装工具，也不会批量执行声明中的探测命令。
+Pi 的 codemode 由随产品交付的 `pi-suite` 扩展提供，无需配置 `core.agent.toolkit` 或手写 `pi-suite.json`。
+
+在 Brick 详情查看对应的配置说明。Feature Brick 的 `setup.md` 说明如何安装工具和填写本机路径。多个 Brick 共用的键只需填写一次。修改 `setup.toml` 或 `config.toml` 后须重启服务，仅重新加载定义不会更新依赖配置。启动不会安装工具，也不会批量执行声明中的探测命令。

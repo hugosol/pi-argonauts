@@ -42,8 +42,7 @@ test('browses configured Trigger definitions without changing files or executing
     })
 
     await page.goto(server.baseURL)
-    await clickMainTab(page, 'bot')
-    await page.keyboard.press('ArrowRight')
+    await clickMainTab(page, 'trigger')
     await expect(page.getByRole('tab', { name: 'trigger', exact: true })).toBeFocused()
     const panel = page.getByRole('tabpanel', { name: 'trigger', exact: true })
     await expect(panel.getByRole('button', { name: '重新加载规则' })).toBeVisible()

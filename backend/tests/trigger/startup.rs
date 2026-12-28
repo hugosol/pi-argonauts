@@ -45,6 +45,7 @@ impl Fixture {
     pub(super) fn new() -> Self {
         let root = TempDir::new("startup trigger data");
         let host = HerdrFixture::new("startup trigger external host");
+        crate::common::install_product_extensions(root.path());
         let config = format!(r#"core.server.listen_addr = '127.0.0.1:0'
 static_directory = 'page'
 [mdns]
@@ -233,6 +234,10 @@ async fn startup_uses_one_snapshot_per_backend_run_without_a_browser() {
     let starts: Vec<_> = calls.iter().filter(|call| call["kind"] == "agent_start").collect();
     assert_eq!(starts.len(), 2);
     assert_eq!([&starts[0]["agent_kind"], &starts[1]["agent_kind"]], [&json!("omp"), &json!("pi")]);
+    for (start, harness) in starts.iter().zip(["omp", "pi"]) {
+        crate::common::assert_tui_environment(fixture.path(), harness, start["args"].as_array().unwrap(),
+            &[&format!("lib/extensions/{harness}-model-cost.mjs")]);
+    }
     let submitted = fixture.submitted();
     assert_eq!(submitted[0]["text"], "固定 Task 指示\n\n  首次 input\r\n\tkeep blanks  ");
     assert_eq!(submitted[1]["text"], "固定 Task 指示\n\n  新定义\n第二行  ");
@@ -274,10 +279,10 @@ async fn cutover_overrides_startup_but_not_trigger_validation_or_storage() {
 async fn startup_preserves_named_files_input_and_task_environment() {
     let fixture = Fixture::new();
     let meta = fixture.path().join("meta-data");
-    let package = crate::common::write_suite(&meta.join("suites"), "startup-omp", json!({
+    crate::common::write_suite(&meta.join("suites"), "startup-omp", json!({
         "name":"Startup","harness":"omp","extensions":["startup-owned.ts"]
     }));
-    let extension = package.join("startup-owned.ts");
+    let extension = fixture.path().join("startup-owned.ts");
     fs::write(&extension, "// owned environment fixture").unwrap();
     let (worker_bot, _) = fixture.configure_bots(json!({
         "suite":"startup-omp","model":"gpt-6.1-sol","thinking":"high","skill":"teach"
@@ -310,9 +315,8 @@ async fn startup_preserves_named_files_input_and_task_environment() {
     assert!(args.contains(&json!("--no-skills")));
     assert!(!fixture.path().join(".data/suites").exists());
     assert!(args.windows(4).any(|args| args == ["--model", "openai-codex/gpt-6.1-sol", "--thinking", "high"]));
-    for expected in [extension, crate::common::test_metadata_file().with_file_name("omp-connect-argo.ts")] {
-        assert_eq!(args.windows(2).filter(|args| args[0] == "--extension" && args[1] == json!(expected)).count(), 1, "{args:?}");
-    }
+    crate::common::assert_tui_environment(fixture.path(), "omp", &args[4..],
+        &["lib/extensions/omp-model-cost.mjs", "startup-owned.ts"]);
     let history = ok(get_over_tcp(backend.addr, "/api/agents/history").await);
     assert_eq!(history["total"], 1);
     let native = &history["sessions"][0]["records"][0];
@@ -320,6 +324,29 @@ async fn startup_preserves_named_files_input_and_task_environment() {
     assert_eq!(native["launchOptions"]["dockId"], "selected");
     assert_eq!(native["launchOptions"]["suite"], "startup-omp");
     assert_eq!(native["launchOptions"]["input"], FIRST);
+
+    let mut manual = json!({"dock":"selected","taskId":worker_bot.task_id});
+    let preview = ok(post_json_over_tcp(backend.addr, "/api/agents/preview", &manual.to_string()).await);
+    manual["agentNo"] = preview["agentNo"].clone();
+    manual["sendInitialMessage"] = json!(false);
+    let response = post_json_over_tcp(backend.addr, "/api/agents", &manual.to_string()).await;
+    assert_eq!(response.status, 202, "{}", response.body);
+    let launch: Value = serde_json::from_str(&response.body).unwrap();
+    let path = format!("/api/agents/{}", launch["launchId"].as_str().unwrap());
+    tokio::time::timeout(DEADLINE, async {
+        loop {
+            let view = ok(get_over_tcp(backend.addr, &path).await);
+            assert_ne!(view["stage"], "failed", "{view}");
+            if view["stage"] == "succeeded" { break; }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await.unwrap();
+    let both = fixture.host.calls();
+    let starts = both.iter().filter(|call| call["kind"] == "agent_start").collect::<Vec<_>>();
+    assert_eq!(starts.len(), 2);
+    assert_eq!(starts[1]["agent_kind"], "omp");
+    assert_eq!(starts[1]["args"].as_array().unwrap(), args);
+    assert_eq!(fixture.submitted(), submitted);
 }
 
 // P11/P19: a known valid worker is used in each negative definition. If a bad

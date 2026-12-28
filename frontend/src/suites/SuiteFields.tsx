@@ -26,14 +26,16 @@ export function FileEditor({ editor, onChange, name }: EditProps & { name: Suite
   const original = editor.source?.files[name]
   const value = editor.edits[name] ?? original?.text ?? ''
   const optional = name !== 'suite.json'
+  const common = editor.source?.suiteType === 'common'
   const deleting = original && optional && editor.edits[name] !== undefined && !value.trim()
   return <div className="suite-file">
     {(name === 'lsp.json' || name === 'dap.json') && <p>LSP、DAP 仅适用于 OMP，配置不表示服务已安装或可用。</p>}
+    {optional && <p>路径形式的 command{name !== 'dap.json' && ' 和 cwd'} 使用相对路径时，基于部署根目录。裸命令通过 PATH 查找。</p>}
     {optional && <div className="suite-file-actions">
-      {deleting ? <strong>保存时删除</strong> : <span>{original ? '清空后保存会删除此文件。' : '可选，留空不创建文件。'}</span>}
+      {common ? <span>留空不保留此项配置。</span> : deleting ? <strong>保存时删除</strong> : <span>{original ? '清空后保存会删除此文件。' : '可选，留空不创建文件。'}</span>}
       {original && <NierButton variant={deleting ? 'secondary' : 'danger'}
         onClick={() => onChange(updateFile(editor, name, deleting ? original.text : ''))}>
-        {deleting ? '恢复' : '删除'} {name}</NierButton>}
+        {deleting ? '恢复' : common ? '清空' : '删除'} {name}</NierButton>}
     </div>}
     <Suspense fallback={<p role="status">正在加载编辑器…</p>}>
       <JsonEditor name={name} value={value} onChange={text => onChange(updateFile(editor, name, text))} />
@@ -53,8 +55,8 @@ const pathLabels = { skills: 'skill 路径', extensions: 'extension 路径', pro
 export function ResourceEditor({ editor, onChange, kind }: EditProps & { kind: keyof typeof pathLabels }) {
   const fields = editor.fields!
   return <>
-    <p id="suite-path-note">每行一个路径。相对路径基于当前 Suite 目录，也可使用本机配置变量。
-      {kind === 'skills' && <>可填目录或 SKILL.md；Pi 递归查找，OMP 只检查当前目录和直接子目录。留空不加载 skill。
+    <p id="suite-path-note">每行一个路径。相对路径基于部署根目录（主配置 pi-argonauts.toml 所在目录），也可使用本机配置变量。
+      {kind === 'skills' && <>可填目录或 SKILL.md；Pi 递归查找，OMP 只检查当前目录和直接子目录。留空不添加自有技能来源。
         仅技能来源可用 <code>{'${cwd}'}</code> 表示本次发起或恢复的工作目录，入口不存在时跳过。</>}
       {kind === 'extensions' && <>{harnessLabels[fields.harness]} extension 填写源入口文件{fields.harness === 'omp' && '或原生 extension 目录'}。</>}
     </p>

@@ -303,20 +303,64 @@ pub fn load_local_config(mut config: pi_argonauts::Config, directory: &Path, loc
     pi_argonauts::Config::load(&main).unwrap()
 }
 
-/// Isolated extension files retain the delivered catalog IDs without machine paths.
 pub fn test_metadata_file() -> PathBuf {
-    static METADATA: std::sync::LazyLock<TempDir> = std::sync::LazyLock::new(|| {
-        let root = TempDir::new("isolated metadata extensions");
-        let mut metadata: toml::Value = toml::from_str(include_str!("../../../meta-data/task-options.toml")).unwrap();
-        for extension in metadata["extensions"].as_array_mut().unwrap() {
-            let file = root.path().join(format!("{}.ts", extension["id"].as_str().unwrap()));
-            std::fs::write(&file, "// isolated extension fixture\n").unwrap();
-            extension["entrypoint"] = toml::Value::String(file.to_string_lossy().into_owned());
+    repo_root().join("meta-data/task-options.toml")
+}
+
+/// The controlled hosts record argv. Validation must read these files, never execute them.
+pub fn install_product_extensions(base: &Path) {
+    assert!(base.starts_with(std::env::temp_dir()));
+    let directory = base.join("lib/extensions");
+    fs::create_dir_all(&directory).unwrap();
+    for entry in [
+        "pi-connect-argo.mjs", "pi-herdr-agent-state.ts", "pi-node-agent.mjs",
+        "pi-chief-report.mjs", "pi-suite.mjs", "pi-model-cost.mjs",
+        "omp-connect-argo.mjs", "omp-herdr-agent-state.ts", "omp-node-agent.mjs",
+        "omp-chief-report.mjs", "omp-model-cost.mjs",
+    ] {
+        fs::write(directory.join(entry), "throw new Error('controlled launch must not execute extensions');\n").unwrap();
+    }
+}
+
+pub async fn save_common(addr: SocketAddr, harness: &str, mut definition: serde_json::Value) {
+    use serde_json::json;
+    let id = format!("{harness}-common");
+    definition["harness"] = json!(harness);
+    definition["name"] = json!(match harness { "pi" => "Pi Common", "omp" => "OMP Common", _ => unreachable!() });
+    let body = json!({"id":id,"files":{"suite.json":{"text":definition.to_string(),"hash":null}}});
+    let reply = request_json_over_tcp(addr, "PUT", &format!("/api/suites/{id}"), Some(&body.to_string())).await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+}
+
+/// Complete managed environment for a standalone TUI Task with no skills or native services.
+pub fn assert_tui_environment(base: &Path, harness: &str, args: &[serde_json::Value], extra: &[&str]) {
+    use serde_json::{Value, json};
+    let product = base.join("lib").join("extensions");
+    let mut expected = vec![json!("--no-extensions"), json!("--no-skills"),
+        json!("--extension"), json!(product.join(format!("{harness}-connect-argo.mjs"))),
+        json!("--extension"), json!(product.join(format!("{harness}-herdr-agent-state.ts")))];
+    if harness == "pi" {
+        expected.extend([json!("--extension"), json!(product.join("pi-suite.mjs"))]);
+    }
+    for entry in extra {
+        expected.extend([json!("--extension"), json!(base.join(entry))]);
+    }
+    if harness == "pi" {
+        let config = &args.windows(2).find(|pair| pair[0] == "--pi-suite-config").unwrap()[1];
+        let manifest: Value = serde_json::from_slice(&fs::read(config.as_str().unwrap()).unwrap()).unwrap();
+        assert_eq!(manifest, json!({"version":1,"codemode":"on","mcpServers":{}}));
+        expected.extend([json!("--extension"), json!("builtin:mcp"), json!("--extension"), json!("builtin:tool-search"),
+            json!("--no-prompt-templates"), json!("--pi-suite-config"), config.clone()]);
+    }
+    assert_eq!(args.len(), expected.len(), "{args:?}");
+    for (actual, expected) in args.iter().zip(expected) {
+        let expected = expected.as_str().unwrap();
+        if Path::new(expected).is_absolute() {
+            assert_eq!(Path::new(actual.as_str().unwrap()), Path::new(expected), "{args:?}");
+        } else {
+            assert_eq!(actual, expected, "{args:?}");
         }
-        std::fs::write(root.path().join("options.toml"), toml::to_string(&metadata).unwrap()).unwrap();
-        root
-    });
-    METADATA.path().join("options.toml")
+    }
 }
 
 pub fn official_host(
@@ -360,13 +404,14 @@ pub fn config_with_countdown(directory: &Path, countdown_seconds: u32) -> pi_arg
         "test runtime data requires a temporary working directory: {}",
         directory.display()
     );
+    install_product_extensions(directory);
     let data_directory = directory.join(".data");
     pi_argonauts::Config {
         local_file: None,
         roots: pi_argonauts::paths::Roots::default(),
         values: Default::default(),
         source: Default::default(),
-        base_directory: repo_root().to_path_buf(),
+        base_directory: directory.to_path_buf(),
         static_directory: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("static"),
         listen_addr: "0.0.0.0:0".to_string(),
         proxy: None,

@@ -1,0 +1,7 @@
+[features.brick.ok-use.python.executable]
+type = "file"
+entry = "${features.brick.repositories.ok_use}/.venv/Scripts/python.exe"
+check_params = ["--version"]
+
+[features.brick.ok-use.python.config]
+features.brick.repositories.ok_use = "/*unset*/"

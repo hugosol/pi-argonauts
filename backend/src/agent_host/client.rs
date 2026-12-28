@@ -4,7 +4,7 @@ use super::host::AgentHost;
 /// One supervised Worker for the selected TypeScript implementation.
 pub(crate) struct HostClient {
     host: Arc<dyn AgentHost>,
-    pub(super) tui_status: bool,
+    pub(crate) tui_status: bool,
 }
 
 impl HostClient {

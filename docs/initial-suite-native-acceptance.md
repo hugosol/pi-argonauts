@@ -45,21 +45,24 @@ omp_package = 'D:/node_modules/@oh-my-pi/pi-coding-agent'
 pi_state_extension = 'D:/readonly-integrations/herdr-agent-state.ts'
 omp_state_extension = 'D:/readonly-integrations/herdr-omp-agent-state.ts'
 
-[features.suite.skills]
+[features.brick.skills]
+matt_pocock = 'D:/sources/matt-pocock'
+matt_pocock_skills = '${features.brick.skills.matt_pocock}/skills'
 wayfinder = 'D:/sources/oh-my-wayfinder'
-wayfinder_skills = '${features.suite.skills.wayfinder}/skills'
-expert_translate = 'D:/sources/expert-tranlate'
+wayfinder_skills = '${features.brick.skills.wayfinder}/skills'
+zephinel = 'D:/sources/Zephinel/skills'
+expert_translate = 'D:/sources/expert-translate'
 pdf_book_translate = 'D:/sources/pdf-book-translate'
 
-[features.suite.extensions]
+[features.brick.extensions]
 pi_extensions = 'D:/sources/pi-extension'
 
-[features.suite.dap]
+[features.brick.dap]
 codelldb = 'D:/tools/codelldb'
 ```
 
-The current exploration Pi declaration names the `pi-web-access/index.ts` source
-entry directly in the Pi Suite's `extensions` array. Prepare that source and its runtime dependencies
+The Pi exploration Suite references the `pi-web-access` Brick, which declares
+the `pi-web-access/index.ts` extension entry. Prepare that source and its runtime dependencies
 before running acceptance. Pi entries must name a concrete file, not a package
 directory. Suite paths preserve root references, including the owned toolkit
 replacement; there is no optional metadata catalog.
@@ -93,22 +96,22 @@ python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-initial-suites `
 ## Independent native observations
 
 Use an independent list of expected names and source paths. Copy the delivered
-`meta-data/suites/<id>/` packages into an isolated deployment. Bind local keys
+`meta-data/suites/<id>/` packages and their referenced `meta-data/bricks/<id>/`
+directories into an isolated deployment. Bind local keys
 to the approved sources and the owned Toolkit copy. Do not derive expected
 skills from the packages under test. If the external runner still copies a
 single catalog, record the matrix as unverified.
 
-For the two OMP scenarios, check the Wayfinder skills directory and the
-corresponding `dependent-skills/codebase-exploration` or
-`dependent-skills/code-implementation` directory. Both exploration Suites
-also select the translation sources through `expert_translate` and
-`pdf_book_translate`. Pi names individual paths. Compare each host's actual
+For both hosts, check the full Wayfinder skills directory and the skills from
+`grill-me` and `matt-toolkit` in the Matt Pocock repository. Both exploration
+Suites also select `expert_translate` and `pdf_book_translate`. OMP exploration
+adds `zephinel`. Compare each host's actual
 names and files under its [native discovery rules](adr/0024-portable-suite-packages.md).
 The product passes extension and skill paths directly. It does not copy the
 sources, create links or expand package manifests.
 
 Exclude live access records from the owned Toolkit copy. Redirect connect-argo
-and workflow traffic to the loopback backend. Point the package's MCP command
+and workflow traffic to the loopback backend. Point the `codebase-memory-mcp` Brick’s command
 at a controlled external server and use the real native MCP manager. This does
 not test the real
 codebase-memory service.

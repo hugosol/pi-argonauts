@@ -9,10 +9,10 @@ use axum::{
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-fn manifest(suite: Option<&str>, text: &str) -> Manifest {
+fn manifest(brick: Option<&str>, text: &str) -> Manifest {
     Manifest::parse(
-        std::env::current_dir().unwrap().join(suite.unwrap_or("product")).join("setup.toml"),
-        suite.map(str::to_string),
+        std::env::current_dir().unwrap().join(brick.unwrap_or("product")).join("setup.toml"),
+        brick.map(str::to_string),
         toml::from_str(text).unwrap(),
     )
 }
@@ -24,6 +24,7 @@ fn load(files: &[Manifest], overrides: &str) -> Roots {
         &roots,
         Some(&toml::from_str(overrides).unwrap()),
         &std::env::current_dir().unwrap(),
+        None,
     )
     .into();
     roots
@@ -56,10 +57,22 @@ core.node.executable={type='command',command='node'}"#,
         assert_eq!(dep(key).state, State::Invalid, "{key}");
     }
     assert_eq!(dep("core.node").state, State::Unchecked);
-    assert_eq!(roots.environment_command("c", "features.broken").unwrap(), Path::new("broken"));
+    assert_eq!(roots.environment_command(Some("c"), "features.broken").unwrap(), Path::new("broken"));
     assert_eq!(dep("features.shared").sources, ["a", "b"]);
-    assert_eq!(roots.environment_command("a", "features.shared").unwrap(), Path::new("shared"));
-    assert!(roots.environment_command("c", "features.shared").is_err());
+    assert_eq!(roots.environment_command(None, "features.shared").unwrap(), Path::new("shared"));
+    assert_eq!(roots.environment_command(Some("c"), "core.node").unwrap(), Path::new("node"));
+    assert_eq!(roots.environment_command(Some("a"), "features.shared").unwrap(), Path::new("shared"));
+    assert!(roots.environment_command(Some("c"), "features.shared").is_err());
+}
+
+#[test]
+fn derived_settings_require_their_own_feature_roots() {
+    let roots = load(&[
+        manifest(Some("owner"), "features.repo.config.features.root = '/*unset*/'"),
+        manifest(Some("other"), "features.repo.config.features.skills = '${features.root}/skills'"),
+    ], "");
+    let report = Report::initial(&roots, None);
+    assert!(report.errors.iter().any(|message| message.contains("other") && message.contains("features.root")));
 }
 
 #[test]
@@ -86,20 +99,30 @@ fn invalid_startup_markers_cannot_add_requirements_or_replace_core_declarations(
 
 #[tokio::test]
 async fn required_is_display_only_and_dependencies_do_not_inherit_it() {
-    let files = [
-        manifest(
-            None,
-            "[core.git]\nrequired=true\nexecutable={type='file',entry='absent/git.exe',check_params=['--version']}\n[core.pi]\ndependencies=['core.git']\nexecutable={type='command',command='pi'}",
-        ),
-        manifest(Some("owner"), "dependencies=['core.git']"),
-    ];
     let directory = std::env::temp_dir().join(format!("env-{}", crate::agents::new_launch_id()));
-    let suite = directory.join("owner");
-    std::fs::create_dir_all(&suite).unwrap();
-    std::fs::write(suite.join("suite.json"), r#"{"name":"Owner","harness":"pi","codemode":"on"}"#).unwrap();
-    let router = routes(load(&files, ""), Some(directory.clone()));
-    std::fs::remove_dir_all(directory).unwrap();
+    let brick = directory.join("bricks/owner");
+    std::fs::create_dir_all(&brick).unwrap();
+    std::fs::create_dir(directory.join("suites")).unwrap();
+    std::fs::write(brick.join("brick.json"), r#"{"name":"Owner","harnesses":["pi","omp"]}"#).unwrap();
+    std::fs::write(directory.join("setup.toml"), r#"
+        [core.git]
+        required = true
+        executable = {type='file',entry='absent/git.exe',check_params=['--version']}
+        [core.pi]
+        dependencies = ['core.git']
+        executable = {type='command',command='pi'}
+    "#).unwrap();
+    std::fs::write(directory.join("config.toml"), "").unwrap();
+    std::fs::write(brick.join("setup.toml"), "dependencies=['core.git']").unwrap();
+    let roots = Roots::load_with_suites(&directory.join("config.toml"), &directory.join("suites")).unwrap();
+    let suites = Arc::new(crate::suites::Suites::new(directory.join("suites"), directory.join("generated"), directory.clone()));
+    let router = routes(roots, Some(suites.clone()));
     let report = request(&router, None, "127.0.0.1:3000").await.1;
+    std::fs::write(brick.join("brick.json"), r#"{"name":"Updated","harnesses":["omp"]}"#).unwrap();
+    std::fs::write(brick.join("setup.toml"), "dependencies=['core.pi']").unwrap();
+    suites.reload(None).unwrap();
+    let refreshed = request(&router, None, "127.0.0.1:3000").await.1;
+    std::fs::remove_dir_all(directory).unwrap();
     let git = &report["dependencies"][0];
     assert_eq!(git["required"], true);
     assert_eq!(git["state"], "unchecked");
@@ -108,22 +131,31 @@ async fn required_is_display_only_and_dependencies_do_not_inherit_it() {
     let pi = &report["dependencies"][1];
     assert_eq!(pi["required"], false);
     assert_eq!(pi["dependencies"], json!(["core.git"]));
-    assert_eq!(report["suites"][0]["dependencies"], json!(["core.git", "core.pi"]));
-    assert_eq!(report["suites"][0]["state"], "unchecked");
+    assert!(report.get("suites").is_none());
+    let bricks = report["bricks"].as_array().unwrap();
+    assert!(bricks.windows(2).all(|rows| rows[0]["id"].as_str().unwrap() < rows[1]["id"].as_str().unwrap()));
+    assert!(bricks.iter().any(|row| row["id"] == "pi-connect-argo"));
+    let owner = bricks.iter().find(|item| item["id"] == "owner").unwrap();
+    assert_eq!(owner["name"], "Owner");
+    assert_eq!(owner["dependencies"], json!(["core.git"]));
+    assert_eq!(owner["state"], "unchecked");
+    let updated = refreshed["bricks"].as_array().unwrap().iter().find(|item| item["id"] == "owner").unwrap();
+    assert_eq!(updated["name"], "Updated");
+    assert_eq!(updated["dependencies"], json!(["core.git"]));
     assert!(report["confirmation"].is_null());
 }
 
 #[tokio::test]
-async fn suite_ids_matching_builtin_labels_still_require_confirmation_and_own_only_their_declarations() {
+async fn brick_ids_matching_builtin_labels_still_require_confirmation_and_own_only_their_declarations() {
     for id in ["builtin", "产品"] {
         let files = [
             manifest(None, "features.private.executable={type='command',command='private'}\nfeatures.shared.executable={type='command',command='shared',check_params=['--version']}"),
             manifest(Some(id), "features.shared.executable={type='command',command='shared',check_params=['--version']}\nfeatures.adapter.executable={type='file',entry='bin/adapter'}"),
         ];
         let roots = load(&files, "");
-        assert!(roots.environment_command(id, "features.private").is_err());
+        assert!(roots.environment_command(Some(id), "features.private").is_err());
         assert_eq!(
-            roots.environment_command(id, "features.adapter").unwrap(),
+            roots.environment_command(Some(id), "features.adapter").unwrap(),
             files[1].path.parent().unwrap().join("bin/adapter")
         );
         let router = routes(roots, None);
@@ -148,7 +180,7 @@ async fn explicit_missing_path_does_not_fall_back_and_parent_still_runs() {
     let report = Arc::new(Report::initial(&roots, None));
     let checks = Checks {
         roots,
-        directory: None,
+        suites: None,
         latest: Mutex::new(Snapshot { running: false, report: report.clone() }),
     };
     let done = checks.run().await;

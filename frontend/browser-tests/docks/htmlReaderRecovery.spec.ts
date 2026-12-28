@@ -5,7 +5,7 @@ import path from 'node:path'
 import { expect, test } from '@playwright/test'
 
 import { startServer, type E2EServer } from '../support/support'
-import { expectNoHorizontalOverflow, jsonPost, dockRowFor } from '../support/ui'
+import { clickMainTab, expectNoHorizontalOverflow, jsonPost, dockRowFor } from '../support/ui'
 
 let server: E2EServer | null = null
 let root: string | null = null
@@ -32,7 +32,7 @@ test('手机恢复 HTML 文件与滚动位置，切换文件和退出保持其�
 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(`${server.baseURL}?source=library&collection=guides#anchor`)
-  await page.getByTestId('tab-files').click()
+  await clickMainTab(page, 'dock')
   await dockRowFor(page, 'test/reader').getByTestId('open-dock').click()
   await page.getByTestId(`entry:${first}`).click()
   await page.getByTestId('read-html').click()
@@ -95,7 +95,7 @@ test('预览与整页阅读各自定位锚点，文档内 Esc 保存阅读位置
   fs.writeFileSync(path.join(root, 'theme.css'), 'h2 { color: rgb(53, 79, 66); }')
   await jsonPost(server.baseURL, '/api/docks', { id: 'test/reader', path: root })
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-files').click()
+  await clickMainTab(page, 'dock')
   await dockRowFor(page, 'test/reader').getByTestId('open-dock').click()
   await page.getByTestId('entry:page.html').click()
   const preview = page.frameLocator('[data-testid="html-preview-frame"]')

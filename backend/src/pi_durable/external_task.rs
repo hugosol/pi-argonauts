@@ -14,7 +14,7 @@ use crate::{
 #[derive(Clone, Deserialize, Serialize)]
 pub(super) struct PreparedTask {
     task: Task,
-    preset: ResolvedPreset,
+    trigger: crate::tasks::catalog::ResolvedTriggerConfig,
     prompt: String,
     title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -23,6 +23,15 @@ pub(super) struct PreparedTask {
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 pub(super) enum Purpose { Node, EndNode }
+
+impl Purpose {
+    fn scope(self) -> ExtensionScope {
+        match self {
+            Self::Node => ExecutionRole::Node.into(),
+            Self::EndNode => ExecutionRole::Standalone.into(),
+        }
+    }
+}
 
 #[derive(Deserialize, Serialize)]
 pub(super) struct Work {
@@ -75,18 +84,13 @@ impl PreparedTask {
         let catalog = state.tasks.catalog().map_err(|e| e.message())?;
         state.cutover.apply(&mut task, &catalog).map_err(|e| e.message())?;
         let prompt = state.prompts.task(&task.trigger.prompt, "", &[]).map_err(|error| error.to_string())?;
-        let scope = match purpose {
-            Purpose::Node => ExtensionScope::from(ExecutionRole::Node),
-            Purpose::EndNode => ExtensionScope::from(ExecutionRole::Standalone),
-        };
-        let mut preset = catalog.resolve_for_scope(&task, scope).map_err(|e| e.message())?;
-        crate::agent_host::native_status::select_host(&state.agent_host, &mut preset.env);
-        preset.env.check_entrypoints()?;
-        preset.env.suite_args = state.tasks.prepare_environment(&task, cwd.as_ref()).map_err(|e| e.message())?;
-        if skill_args.is_some() && preset.trigger.native_skill.is_none() {
+        let trigger = catalog.resolve_trigger_for_launch(&task, true).map_err(|e| e.message())?;
+        let suite = state.tasks.resolve_environment_suite(task.env.suite.as_deref(), task.harness).map_err(|e| e.message())?;
+        crate::agents::managed_environment(state, &suite, cwd.as_ref(), purpose.scope(), false).map_err(|e| e.message())?;
+        if skill_args.is_some() && trigger.native_skill.is_none() {
             return Err("skill_args requires an initial Skill on the node Task".into());
         }
-        Ok(Self { task: task.into_launch(), preset, prompt, title, skill_args })
+        Ok(Self { task: task.into_launch(), trigger, prompt, title, skill_args })
     }
 
     fn text(&self, purpose: Purpose, background: Option<&str>, request: &DurableInput, output_rule: &[OutputRule]) -> String {
@@ -103,11 +107,16 @@ impl PreparedTask {
         let before = |message| StartFailure { message, agent_id: None };
         let Input { purpose, dock_id, cwd, background, request, output_rule } = input;
         crate::docks::browse::checked_root(cwd).map_err(|e| before(e.message()))?;
-        self.preset.env.check_entrypoints().map_err(before)?;
         let text = self.text(purpose, background, request, output_rule);
+        let scope = purpose.scope();
+        let suite = state.tasks.resolve_environment_suite(self.task.env.suite.as_deref(), self.task.harness)
+            .map_err(|error| before(error.message()))?;
+        let env = crate::agents::managed_environment(state, &suite, cwd.as_ref(), scope, true)
+            .map_err(|error| before(error.message()))?;
+        let preset = ResolvedPreset { trigger: self.trigger, scope, env };
         let name = crate::agents::render_agent_name(&self.task.name, dock_id, &crate::agents::new_agent_no(), None);
         let started = startup::start_task(state.agent_host.launcher(), &state.launches,
-            Destination { cwd: Some(cwd), title: &name, kind: self.task.harness.label() }, &self.preset, &self.task,
+            Destination { cwd: Some(cwd), title: &name, kind: self.task.harness.label() }, &preset, &self.task,
             LaunchSelection { events: None, deadline: None, role: match purpose { Purpose::Node => LaunchRole::Business, Purpose::EndNode => LaunchRole::Standalone },
                 dock_id: Some(dock_id),
                 quick_title: None, input: Some(request.input.clone()), retro: None,
@@ -119,6 +128,6 @@ impl PreparedTask {
                 };
                 StartFailure { message: herdr.message(), agent_id: error.admitted.map(|(agent_id, _)| agent_id) }
             })?;
-        Ok((started, Work { purpose, instructions: text, skill: self.preset.trigger.native_skill, skill_args: self.skill_args }))
+        Ok((started, Work { purpose, instructions: text, skill: preset.trigger.native_skill, skill_args: self.skill_args }))
     }
 }

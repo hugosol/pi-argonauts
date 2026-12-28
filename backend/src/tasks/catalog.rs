@@ -2,11 +2,7 @@
 //! No generated defaults, watcher, or stale-cache fallback.
 use crate::tasks::{Harness, Task, TaskError, TaskType};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -14,7 +10,6 @@ pub struct Catalog {
     pub harnesses: Vec<HarnessOption>,
     pub models: Vec<ModelOption>,
     pub skills: Vec<SkillOption>,
-    pub extensions: Vec<ExtensionOption>,
 }
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -38,24 +33,6 @@ pub struct SkillOption {
     pub label: String,
     pub native_name: String,
 }
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ExtensionOption {
-    pub id: String,
-    pub label: String,
-    pub harness: Harness,
-    pub kind: ExtensionKind,
-    #[serde(default)]
-    pub entrypoint: PathBuf,
-    #[serde(skip)]
-    entrypoint_error: Option<String>,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ExtensionKind {
-    Fixed,
-}
-
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskOptions {
@@ -64,15 +41,6 @@ pub struct TaskOptions {
     thinking: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     skills: Vec<String>,
     labels: BTreeMap<String, BTreeMap<String, String>>,
-    extensions: Vec<ExtensionOption>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct FixedExtensionOption {
-    #[serde(flatten)]
-    extension: ExtensionOption,
-    roles: Vec<&'static str>,
 }
 
 /// Runtime context is supplied by the launch owner, never by extension metadata.
@@ -93,9 +61,9 @@ impl From<TaskType> for ExecutionRole {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize)]
 pub(crate) struct ExtensionScope {
-    role: ExecutionRole,
+    pub(crate) role: ExecutionRole,
     delivery: Option<DeliveryMode>,
 }
 
@@ -110,64 +78,24 @@ impl From<ExecutionRole> for ExtensionScope {
 impl ExtensionScope {
     pub(crate) fn with_single_delivery(self) -> Self { Self { delivery: Some(DeliveryMode::Single), ..self } }
 
-    pub(crate) fn required_ids(self, harness: Harness) -> impl Iterator<Item = &'static str> {
-        FIXED_CAPABILITIES.into_iter().filter_map(move |(capability, omp, pi)| {
-            if !capability.enabled(self) { return None; }
-            match harness {
-                Harness::Omp => Some(omp),
-                Harness::Pi => Some(pi),
-                Harness::PiDurable => None,
-            }
-        })
+    pub(crate) fn has_business_tools(self) -> bool { self.delivery.is_some() }
+
+    pub(crate) fn applies_to(self, id: &str, tui: bool) -> bool {
+        match id {
+            "omp-node-agent" | "pi-node-agent" => self.delivery == Some(DeliveryMode::Stepped),
+            "omp-chief-report" | "pi-chief-report" => self.delivery == Some(DeliveryMode::Single),
+            "omp-herdr-agent-state" | "pi-herdr-agent-state" => tui,
+            _ => true,
+        }
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 enum DeliveryMode { Stepped, Single }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FixedCapability { Manager, Chief, Delivery(DeliveryMode) }
-
-// Manager and Chief remain mapped only so older metadata entries cannot fall
-// through as generic fixed extensions. They never apply to a scope.
-const FIXED_CAPABILITIES: [(FixedCapability, &str, &str); 4] = [
-    (FixedCapability::Manager, "omp-manager-agent", "pi-manager-agent"),
-    (FixedCapability::Delivery(DeliveryMode::Stepped), "omp-node-agent", "pi-node-agent"),
-    (FixedCapability::Chief, "omp-chief-agent", "pi-chief-agent"),
-    (FixedCapability::Delivery(DeliveryMode::Single), "omp-chief-report", "pi-chief-report"),
-];
-
-impl FixedCapability {
-    fn enabled(self, scope: ExtensionScope) -> bool {
-        match self {
-            Self::Manager | Self::Chief => false,
-            Self::Delivery(mode) => scope.delivery == Some(mode),
-        }
-    }
-}
-
 impl Catalog {
-    pub fn load(path: &Path, roots: &crate::paths::Roots) -> Result<Self, TaskError> {
-        Self::parse_paths(path, roots, &Self::read(path)?)
-    }
-
-    /// Display resolved global fixed entries without requiring installed resources.
-    pub(crate) fn suite_extensions(path: &Path, roots: &crate::paths::Roots) -> Result<Vec<FixedExtensionOption>, TaskError> {
-        let catalog = Self::load(path, roots)?;
-        let mut options = Vec::with_capacity(catalog.extensions.len());
-        for extension in catalog.extensions {
-            if extension.entrypoint.as_os_str().is_empty() {
-                return Err(TaskError::Metadata(format!("选项元数据 {}：扩展 {} 缺少入口路径", path.display(), extension.id)));
-            }
-            let roles: Vec<&str> = [
-                (ExecutionRole::Standalone.into(), "standalone"),
-                (ExecutionRole::Node.into(), "node"),
-                (ExtensionScope::from(ExecutionRole::Standalone).with_single_delivery(), "chief-delegated"),
-            ].into_iter().filter_map(|(scope, name)| extension.applies_to(extension.harness, scope).then_some(name)).collect();
-            if roles.is_empty() { continue; }
-            options.push(FixedExtensionOption { extension, roles });
-        }
-        Ok(options)
+    pub fn load(path: &Path) -> Result<Self, TaskError> {
+        Self::parse(path, &Self::read(path)?)
     }
 
     pub(super) fn read(path: &Path) -> Result<String, TaskError> {
@@ -175,22 +103,10 @@ impl Catalog {
             .map_err(|error| TaskError::Metadata(format!("选项元数据 {}：读取失败：{error}", path.display())))
     }
 
-    pub(super) fn parse_paths(path: &Path, roots: &crate::paths::Roots, raw: &str) -> Result<Self, TaskError> {
+    pub(super) fn parse(path: &Path, raw: &str) -> Result<Self, TaskError> {
         let result = (|| -> Result<Self, String> {
-            let mut catalog: Self = toml::from_str(raw).map_err(|e| format!("TOML：{e}"))?;
+            let catalog: Self = toml::from_str(raw).map_err(|e| format!("TOML：{e}"))?;
             catalog.validate()?;
-            let base = path.parent().unwrap_or_else(|| Path::new("."));
-            for extension in &mut catalog.extensions {
-                if !extension.entrypoint.as_os_str().is_empty() {
-                    match roots.resolve(&extension.entrypoint, base) {
-                        Ok(path) => extension.entrypoint = path,
-                        Err(error) if matches!(crate::paths::expression(&extension.entrypoint), Ok(Some(_))) => {
-                            extension.entrypoint_error = Some(format!("{error:#}"));
-                        }
-                        Err(error) => return Err(format!("扩展 {} 路径：{error:#}", extension.id)),
-                    }
-                }
-            }
             Ok(catalog)
         })();
         result.map_err(|reason| {
@@ -229,12 +145,6 @@ impl Catalog {
                 .iter()
                 .map(|v| (v.id.as_str(), v.label.as_str())),
             "skill",
-        )?;
-        identifiers(
-            self.extensions
-                .iter()
-                .map(|v| (v.id.as_str(), v.label.as_str())),
-            "extension",
         )?;
         if self.harnesses.is_empty() {
             return Err("harnesses 不能为空".into());
@@ -283,35 +193,6 @@ impl Catalog {
                 || skill.native_name.contains(char::is_whitespace)
             {
                 return Err(format!("skill {} 的 native_name 无效", skill.id));
-            }
-        }
-        for extension in &self.extensions {
-            if extension.harness == Harness::PiDurable {
-                return Err(format!("pi-durable 不支持扩展 {}", extension.id));
-            }
-            if let Some((harness, _)) = extension.capability() {
-                if extension.harness != harness || extension.kind != ExtensionKind::Fixed {
-                    return Err(format!("角色扩展 {} 必须属于对应 harness 且为固定扩展", extension.id));
-                }
-            }
-            if !self.harnesses.iter().any(|v| v.id == extension.harness) {
-                return Err(format!(
-                    "extension {} 引用未知 harness {}",
-                    extension.id,
-                    extension.harness.label()
-                ));
-            }
-            // A missing entrypoint is an item-local availability failure. Strict
-            // launch rejects it below; Resume can skip it without losing peers.
-        }
-        for harness in &self.harnesses {
-            if harness.id == Harness::PiDurable { continue; }
-            if !self
-                .extensions
-                .iter()
-                .any(|v| v.harness == harness.id && v.kind == ExtensionKind::Fixed)
-            {
-                return Err(format!("harness {} 缺少固定扩展", harness.id.label()));
             }
         }
         Ok(())
@@ -418,27 +299,7 @@ impl Catalog {
             skills: self.skills.iter().map(|v| v.id.clone()).collect(),
             thinking,
             labels,
-            extensions: self.extensions.iter().filter(|extension| extension.kind == ExtensionKind::Fixed).cloned().collect(),
         }
-    }
-
-    /// Resolve stable IDs once, before any external work; the caller owns this snapshot.
-    pub fn resolve(&self, task: &Task, send_initial_message: bool) -> Result<ResolvedPreset, TaskError> {
-        self.resolve_preset(task, ExecutionRole::from(task.task_type).into(), send_initial_message)
-    }
-
-    pub fn resolve_for_role(&self, task: &Task, role: ExecutionRole) -> Result<ResolvedPreset, TaskError> {
-        self.resolve_for_scope(task, role.into())
-    }
-
-    pub(crate) fn resolve_for_scope(&self, task: &Task, scope: ExtensionScope) -> Result<ResolvedPreset, TaskError> {
-        self.resolve_preset(task, scope, true)
-    }
-
-    fn resolve_preset(&self, task: &Task, scope: ExtensionScope, send_initial_message: bool) -> Result<ResolvedPreset, TaskError> {
-        task.harness.require_herdr()?;
-        let trigger = self.resolve_trigger_for_launch(task, send_initial_message)?;
-        Ok(ResolvedPreset { role: scope.role, env: self.resolve_env(task.harness, scope)?, trigger })
     }
 
     pub(crate) fn resolve_trigger_for_launch(&self, task: &Task, send_initial_message: bool) -> Result<ResolvedTriggerConfig, TaskError> {
@@ -454,36 +315,19 @@ impl Catalog {
         })
     }
 
-    pub(crate) fn connect_argo(&self, harness: Harness) -> Result<&ExtensionOption, TaskError> {
-        self.extensions.iter().find(|extension| extension.harness == harness && extension.is_connect_argo())
-            .ok_or_else(|| TaskError::Metadata(format!("缺少 {} 的必需 connect-argo 固定扩展。", harness.label())))
-    }
-
-    /// Resolve only the current session environment. Trigger choices may have
-    /// become invalid since the Task was saved and are deliberately not consulted.
-    fn resolve_env(&self, harness: Harness, scope: ExtensionScope) -> Result<ResolvedEnvConfig, TaskError> {
-        self.connect_argo(harness)?;
-        for id in scope.required_ids(harness) {
-            if !self.extensions.iter().any(|extension| extension.id == id) {
-                return Err(TaskError::Metadata(format!("当前目录缺少必需的固定扩展「{id}」。")));
-            }
-        }
-        Ok(ResolvedEnvConfig {
-            suite_args: Vec::new(),
-            extensions: self.extensions.iter().filter(|extension| {
-                extension.applies_to(harness, scope) && extension.kind == ExtensionKind::Fixed
-            }).cloned().collect(),
-        })
-    }
 }
 
-/// A creation snapshot keeps launch-only actions separate from session resources.
-/// The persisted Task and HTTP representation do not change format.
-#[derive(Clone, Deserialize, Serialize)]
-pub struct ResolvedPreset {
-    pub(crate) role: ExecutionRole,
-    pub trigger: ResolvedTriggerConfig,
-    pub env: ResolvedEnvConfig,
+#[derive(Serialize)]
+pub(crate) struct ResolvedPreset {
+    pub(crate) scope: ExtensionScope,
+    pub(crate) trigger: ResolvedTriggerConfig,
+    pub(crate) env: ResolvedEnvConfig,
+}
+
+#[derive(Serialize)]
+pub(crate) struct ResolvedEnvConfig {
+    pub(crate) suite_args: Vec<String>,
+    pub(crate) connect_argo_entrypoint: String,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -493,90 +337,3 @@ pub struct ResolvedTriggerConfig {
     pub native_skill: Option<String>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
-pub struct ResolvedEnvConfig {
-    pub extensions: Vec<ExtensionOption>,
-    pub suite_args: Vec<String>,
-}
-
-impl ResolvedEnvConfig {
-    pub(crate) fn has_business_tools(&self) -> bool {
-        self.extensions.iter().any(|extension| extension.capability().is_some())
-    }
-
-    /// Inspect this creation's extension files or directory roots for readability.
-    /// Directory discovery and package interpretation remain owned by the target harness.
-    /// Never import, execute, or probe extension services.
-    /// A successful check is not a promise that files cannot change before the harness loads them.
-    pub fn check_entrypoints(&self) -> Result<(), String> {
-        for extension in &self.extensions {
-            extension.check_entrypoint()?;
-        }
-        Ok(())
-    }
-}
-
-impl ExtensionOption {
-    pub(crate) fn is_connect_argo(&self) -> bool {
-        matches!((self.harness, self.id.as_str()), (Harness::Omp, "omp-connect-argo") | (Harness::Pi, "pi-connect-argo"))
-    }
-
-    fn capability(&self) -> Option<(Harness, FixedCapability)> {
-        FIXED_CAPABILITIES.into_iter().find_map(|(capability, omp, pi)| {
-            if self.id == omp { Some((Harness::Omp, capability)) }
-            else if self.id == pi { Some((Harness::Pi, capability)) }
-            else { None }
-        })
-    }
-
-    pub(crate) fn applies_to(&self, harness: Harness, scope: ExtensionScope) -> bool {
-        self.harness == harness && self.capability().is_none_or(|(_, capability)| capability.enabled(scope))
-    }
-
-    /// Check availability only; the harness remains responsible for loading.
-    pub fn check_entrypoint(&self) -> Result<(), String> {
-        use std::io::Read;
-        let extension = self;
-        let check = || -> Result<(), String> {
-                if let Some(reason) = &extension.entrypoint_error {
-                    return Err(reason.clone());
-                }
-                if extension.entrypoint.as_os_str().is_empty() {
-                    return Err("入口映射缺失".into());
-                }
-                if fs::metadata(&extension.entrypoint).is_ok_and(|metadata| metadata.is_dir()) {
-                    let mut entries = fs::read_dir(&extension.entrypoint)
-                        .map_err(|error| format!("入口目录无法读取：{error}"))?;
-                    entries
-                        .next()
-                        .transpose()
-                        .map_err(|error| format!("入口目录无法读取：{error}"))?;
-                    return Ok(());
-                }
-                let mut file = fs::File::open(&extension.entrypoint).map_err(|error| {
-                    if error.kind() == std::io::ErrorKind::NotFound {
-                        format!("入口不存在：{error}")
-                    } else {
-                        format!("入口无法读取：{error}")
-                    }
-                })?;
-                let metadata = file
-                    .metadata()
-                    .map_err(|error| format!("无法检查文件类型：{error}"))?;
-                if !metadata.is_file() {
-                    return Err("入口不是文件".into());
-                }
-                file.read(&mut [0u8; 1])
-                    .map_err(|error| format!("入口无法读取：{error}"))?;
-                Ok(())
-            };
-            check().map_err(|reason| {
-                format!(
-                    "扩展「{}」（{}）入口 {}：{reason}。",
-                    extension.label,
-                    extension.id,
-                    extension.entrypoint.display()
-                )
-            })
-    }
-}

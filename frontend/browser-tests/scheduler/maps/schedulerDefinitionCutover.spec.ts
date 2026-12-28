@@ -17,8 +17,7 @@ test.afterEach(async () => { await server?.cleanup(); server = null })
 test('P1.01 P2.01 P3.01 Bot documents round-trip independently without a Task binding', async ({ page }, testInfo) => {
   server = await startServer({ separateCwd: true, herdr: {} })
   await page.goto(server.baseURL)
-  await clickMainTab(page, 'scheduler')
-  await page.getByTestId('tab-bot').click()
+  await clickMainTab(page, 'bot')
   await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
   const content = { name: '合同能力', when: 'WHEN_ONLY **何时选用**', description: 'PLAN_ONLY\n- 规划说明', input_rule: 'NODE_ONLY\n# 非校验规则：必须有业务输入', output_rule: '', visible: true }
   await page.getByLabel('Bot ID', { exact: true }).fill('shared-contract')

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { startServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 import { blockHistoryReads } from '../../support/history'
 
 // S1/P21: a fresh read after a previously successful view must show failure,
@@ -13,7 +14,7 @@ test('history read failure is visible and cannot impersonate a fresh successful 
     })
     expect(registered.status).toBe(200)
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'agent', exact: true }).click()
+    await clickMainTab(page, 'agent')
     await page.getByRole('button', { name: '查看 Agent 历史' }).click()
     await expect(page.getByRole('cell', { name: 'Preserved conversation', exact: true })).toBeVisible()
     await page.getByRole('button', { name: '查看当前会话' }).click()

@@ -1,0 +1,22 @@
+{
+  "servers": {
+    "pyright": {
+      "args": [
+        "--stdio"
+      ],
+      "command": "${environment.features.brick.pyright-langserver}",
+      "fileTypes": [
+        ".py",
+        ".pyi"
+      ],
+      "rootMarkers": [
+        "pyproject.toml",
+        "pyrightconfig.json",
+        "setup.py",
+        "setup.cfg",
+        "requirements.txt",
+        "Pipfile"
+      ]
+    }
+  }
+}

@@ -54,7 +54,8 @@ Once you've allowed LAN access, open `http://pi-argonauts.local:18787/` or use t
 | Task | Choose a harness, model, instructions, initial skill and optional Suite. You can launch multiple Agents with one Task. |
 | Agent | A conversation with a persistent identity. Through `connect-argo`, one Agent can group multiple native sessions. Choose a specific session to resume. |
 | Harness | The software that runs an Agent. Choose Pi, OMP or pi-durable to match the Task. |
-| Suite | Which skills, MCP servers and extensions to load for Pi or OMP. Each Suite targets one of the two. |
+| Suite | Choose resources and Bricks for one harness, either Pi or OMP. |
+| Brick | Group reusable resources, such as an MCP server and its skills, with their dependency declarations and setup instructions. |
 | Dock | Where to work. Register a local directory, manage its Git repository and use it as the session's working directory. |
 | Bot | A reusable capability backed by a Task, a TypeScript script or a workflow. Call it on its own or use it as a step. |
 | Scheduler | How Bots work together. Define a workflow as a **Map** of steps, dependencies and handoffs. A Map can call another Map. |
@@ -77,7 +78,7 @@ You can work on Pi-Argonauts itself, too. Register its checkout as a Dock and ru
 
 ## Share your workflows
 
-To share a Suite, copy its directory, such as [`pstack-grilling-suite-omp/`](./meta-data/suites/pstack-grilling-suite-omp/), into `meta-data/suites/` on the other machine. Keep the directory name so existing Tasks can find it. The recipient supplies the tools and sets their local paths.
+To share a Suite, copy its directory, such as [`pstack-grilling-suite-omp/`](./meta-data/suites/pstack-grilling-suite-omp/), into `meta-data/suites/` on the other machine. Copy each referenced Feature Brick into `meta-data/bricks/` with its `setup.toml` and `setup.md` if present. Builtin Bricks ship with Pi-Argonauts. Keep the directory names and compare any existing definitions before replacing them. The recipient installs the tools and supplies local settings, including those used directly by the Suite.
 
 For a whole workflow, put the [Map and its supporting files](./meta-data/workflow-maps/), referenced [Bots](./meta-data/bots/), [scripts](./meta-data/scripts/) and Suites in a Git repository or archive. Include entries from the [root Task file](./meta-data/tasks.json) only if they are not already in a Suite’s `tasks.json`. Keep each Task ID in exactly one file. List the Dock IDs and dependencies they'll need to configure.
 
@@ -91,9 +92,9 @@ Review commands, prompts and credentials before sharing. Keep `config.toml`, `co
 
 Extract `pi-argonauts-<version>-windows-x64.zip` into an empty folder. Double-click `pi-argonauts.exe` to generate `config.toml`. Open **Config** and follow [setup.md](./setup.md) for the capabilities you use. An explicit `--config` takes priority. Otherwise, the service looks for `pi-argonauts.toml` beside the EXE first and in the working directory only if that file is absent. The release defaults to Direct and listens on `127.0.0.1:18787`. Follow the [installation guide in Chinese](./docs/GETTING-STARTED.md), also included as `GETTING-STARTED.md` beside the EXE.
 
-Install Node.js with native TypeScript support. The release includes pi-durable and its npm dependencies. For terminal sessions, install Pi or OMP and set up Pi-Babel with Bun. OMP and script Bots also need Bun at runtime. See `toolchain.node.minimum_version` and `toolchain.bun.version` in [pi-argonauts.toml](./pi-argonauts.toml) for the minimum supported versions. At startup, Pi-Argonauts warns and tries to run on older Node.js versions. It does not check the Bun version when launching OMP or running a script Bot. Direct doesn't need Herdr. App needs `herdr-app` and `hc`, TUI needs `herdr`, and Git operations need Git.
+Install Node.js with native TypeScript support. The release includes pi-durable and its npm dependencies. For terminal sessions, install Pi or OMP. OMP and script Bots also need Bun at runtime. See `toolchain.node.minimum_version` and `toolchain.bun.version` in [pi-argonauts.toml](./pi-argonauts.toml) for the minimum supported versions. At startup, Pi-Argonauts warns and tries to run on older Node.js versions. It does not check the Bun version when launching OMP or running a script Bot. Direct doesn't need Herdr. App needs `herdr-app` and `hc`, TUI needs `herdr`, and Git operations need Git.
 
-Stop all writers and back up the installation and runtime data. Use only `pi-argonauts-<version>-windows-x64-update.zip` to replace product files. It preserves `config.toml`, `meta-data/` and `.data/`. See [how to upgrade and preserve your data](./docs/GETTING-STARTED.md#升级并保留数据).
+Stop all writers and back up the installation, definitions, and runtime data. Before you upgrade, [migrate old Suite declarations offline](./docs/GETTING-STARTED.md#离线迁移依赖声明). Startup ignores setup files in Suite directories. Use only `pi-argonauts-<version>-windows-x64-update.zip` to replace product files. It preserves `config.toml`, `meta-data/` and `.data/`. See [how to upgrade and preserve your data](./docs/GETTING-STARTED.md#升级并保留数据).
 
 ### Build on Windows
 
@@ -106,6 +107,7 @@ git clone https://github.com/hugosol/pi-argonauts.git
 cd pi-argonauts
 bun install --cwd=frontend --frozen-lockfile
 npm --prefix pi-durable ci --engine-strict
+npm --prefix extensions ci --engine-strict
 ```
 
 To produce both ZIPs, run this command in the checkout:
@@ -126,6 +128,7 @@ To run in the checkout instead, build the web UI in `backend/static/`, the backe
 npm --prefix frontend run build
 cargo build --release --locked --manifest-path backend/Cargo.toml --bin pi-argonauts
 npm --prefix pi-durable run build
+npm --prefix extensions run build
 ```
 
 ### Configure the source checkout
@@ -136,21 +139,21 @@ From the repository root, run:
 .\backend\target\release\pi-argonauts.exe --config .\pi-argonauts.toml
 ```
 
-Open [Config](http://127.0.0.1:18787/). First launch creates `config.toml` from the root and Suite declarations. You can open the main interface without setting the toolkit or harness directories. Before starting a terminal Agent, set `core.agent.toolkit` and the matching `core.agent.harnesses.omp` or `core.agent.harnesses.pi` directory, then restart. See [setup.md](./setup.md). Leave unused features at `/*unset*/`. The service fills gaps on restart without replacing your choices. Override shared defaults from [pi-argonauts.toml](./pi-argonauts.toml) locally.
+Open [Config](http://127.0.0.1:18787/). First launch creates `config.toml` from product and Feature Brick declarations, even for Bricks no Suite references. You can open the main interface without setting the toolkit or harness directories. Before starting a terminal Agent, set the matching `core.agent.harnesses.omp` or `core.agent.harnesses.pi` directory, then restart. See [setup.md](./setup.md). Leave unused features at `/*unset*/`. The service fills gaps on restart without replacing your choices. Override shared defaults from [pi-argonauts.toml](./pi-argonauts.toml) locally.
 
-[Config](./docs/usage.md#config-只读页面) shows the main and local files as they were read at startup. Run the dependency check from the local machine to see which Suites are affected. In normal mode, open **Task** to find unreadable definitions or duplicate Task IDs.
+[Config](./docs/usage.md#config-只读页面) shows the main and local files as they were read at startup. Run the dependency check locally to see results for the product and each Brick. Review third-party commands and arguments before you confirm. Pi and OMP are product checks. A Brick’s supported harnesses do not add checks. In normal mode, open **Task** to find unreadable definitions or duplicate Task IDs.
 
 | To use | Set up |
 | --- | --- |
 | Console in the browser | `auth_file` defaults to `${core.agent.harnesses.pi}/auth.json`. Check that it points to your existing [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证). A plain conversation doesn't require Herdr. |
-| Pi or OMP in a terminal | Install and sign in to Pi or OMP. Point the matching entry in `core.agent.harnesses` at its data directory and `core.agent.toolkit` at a [Pi-Babel](https://github.com/hugosol/pi-babel) checkout with dependencies installed via `bun install --frozen-lockfile`. It provides `connect-argo`. Choose a host below. |
-| Chief or Maps | Configure pi-durable, then run `bun run build:native-workflow -- --outfile C:/deployment/pi-babel/native/durable-workflow.mjs` in Pi-Babel. Set `core.agent.pi-durable.native_workflow.module` to the [built module](./docs/usage.md#console-中的-chief-与-map-编排). Pi and OMP steps need their terminal host. Script Bots need Bun on `PATH`. |
+| Pi or OMP in a terminal | Install and sign in to Pi or OMP. Point the matching entry in `core.agent.harnesses` at its data directory. The release includes `connect-argo`. Only external Pi-Babel tools need `core.agent.toolkit`. Choose a host below. |
+| Chief or Maps | Configure pi-durable. It uses the [bundled workflow module](./docs/usage.md#console-中的-chief-与-map-编排). Pi and OMP steps need their terminal host. Script Bots need Bun on `PATH`. |
 
 Select a [terminal host](./docs/usage.md#选择-herdr-宿主) in `[core.agent_host]`. The source checkout defaults to App.
 
 - **Direct**: set `active = 'direct'` for standalone Pi or OMP terminals without Herdr.
 - **App**: set `active = 'app'`. Install `herdr-app` and its matching core CLI, `hc`. Open a Space named `bot-playground`.
-- **TUI**: set `active = 'tui'`. Install `herdr` and run `herdr integration install pi` or `herdr integration install omp` for your harness. Open a Workspace named `bot-playground`.
+- **TUI**: set `active = 'tui'`. Install `herdr`. The release includes both status extensions. Open a Workspace named `bot-playground`.
 
 If you use another name, set `workspace_name` to match it exactly.
 
@@ -162,13 +165,17 @@ If you use another name, set `workspace_name` to match it exactly.
 
 ### Use a Suite
 
-Suite authors can [declare an executable and settings per dependency](./docs/usage.md#随包配置声明) in `setup.toml` and explain installation in `setup.md`. Restart to pick up new declarations. [Bundled Tasks](./meta-data/docs/usage.md#随包-task) appear alongside root Tasks and edits go back to their source. Review the deletion preview carefully. Deleting a Suite removes its bundled Tasks but keeps external references and local settings.
+Open a referenced Brick in a Suite to see its status, read its setup instructions, or check its resource paths without running any commands. A Suite has no separate check. Its own resources can use existing settings and dependency entries, but a passing Brick check does not cover them.
+
+Feature Brick authors [declare dependencies and settings](./docs/usage.md#随包配置声明) in `meta-data/bricks/<id>/setup.toml` and explain installation in `setup.md` alongside it. Restart after changing declarations or `config.toml`. Reloading definitions updates resources only.
+
+[Bundled Tasks](./meta-data/docs/usage.md#随包-task) appear alongside root Tasks and edits go back to their source. Review the deletion preview carefully. Deleting a Suite removes its bundled Tasks but keeps external references and local settings.
 
 For Rust, run `bun run rust:build` in Pi-Babel and select [Rust](./meta-data/suites/rust-omp/) for an OMP Task. You don't need pstack or Claude Code. Use `/rust-mode` to toggle automatic routing and `/sync-crate-skills` to generate project skills on demand. See the [Rust Suite setup](./meta-data/docs/usage.md#rust-omp) for optional tools and workspace discovery.
 
-For pstack, run `bun run pstack:build` in Pi-Babel. In `config.toml`, set the paths for [codebase-memory-mcp](./meta-data/suites/pstack-grilling-suite-omp/mcp.json), the [language servers](./meta-data/suites/pstack-grilling-suite-omp/lsp.json) and [CodeLLDB](./meta-data/suites/pstack-grilling-suite-omp/dap.json). Set `features.suite.dap.codelldb` to the extracted VSIX directory.
+For pstack, run `bun run pstack:build` in Pi-Babel. In `config.toml`, set the paths for [codebase-memory-mcp](./meta-data/bricks/codebase-memory-mcp/mcp.json), the [language servers](./meta-data/docs/usage.md#omp-语言服务与调试器) and [CodeLLDB](./meta-data/bricks/codelldb/dap.json). Set `features.brick.dap.codelldb` to the extracted VSIX directory.
 
-The pstack Suite also requires [Matt Pocock's skills](https://github.com/mattpocock/skills) and [Oh My Wayfinder](https://github.com/hugosol/oh-my-wayfinder). In `config.toml`, set `features.suite.skills.matt_pocock` and `features.suite.skills.wayfinder` to their respective repository roots.
+The pstack Suite also requires [Matt Pocock's skills](https://github.com/mattpocock/skills) and [Oh My Wayfinder](https://github.com/hugosol/oh-my-wayfinder). In `config.toml`, set `features.brick.skills.matt_pocock` and `features.brick.skills.wayfinder` to their respective repository roots.
 
 Restart the backend after editing TOML. Select **pstack** as the Suite for an OMP Task and launch a new Agent. Use `/skill:setup-pstack` in OMP to configure models for pstack roles.
 

@@ -8,7 +8,7 @@ import type { Page } from '@playwright/test'
 
 import { confirmAgentAdmission, fixtureAgentConnection, registerAgent, startServer, writeSuite, type E2EServer } from '../../support/support'
 import { historySnapshot } from '../../support/history'
-import { openAgentOptions, selectAgentOption, switchToTaskList, dockRowFor } from '../../support/ui'
+import { clickMainTab, reloadSuiteDefinitions, openAgentOptions, selectAgentOption, switchToTaskList, dockRowFor } from '../../support/ui'
 
 const TASK = {
   name: '审查',
@@ -69,7 +69,7 @@ async function prepareTask(baseURL: string, task: Record<string, unknown> = TASK
 }
 
 async function openAgentDialog(page: Page, dockPath: string) {
-  await page.getByTestId('tab-files').click()
+  await clickMainTab(page, 'dock')
   const row = dockRowFor(page, dockPath)
   await expect(row).toHaveCount(1)
   await row.getByTestId('dock-launch-agent').click()
@@ -96,6 +96,7 @@ test('发起 Agent 只标记入口带入的选项，改回原值不恢复，切�
   const docks = await prepareDocks(server.baseURL)
   writeSuite(server, { id: 'review', name: '审查工具', harness: 'omp' })
   writeSuite(server, { id: 'other', name: '其他工具', harness: 'omp' })
+  await reloadSuiteDefinitions(server.baseURL)
   await page.emulateMedia({ reducedMotion: 'reduce' })
   const preset = { ...TASK, suite: 'review', defaultDock: docks.normal }
   const first = await prepareTask(server.baseURL, preset)
@@ -126,7 +127,7 @@ test('发起 Agent 只标记入口带入的选项，改回原值不恢复，切�
   await selectAgentOption(dock, docks.git)
   await expectBorders(plain, plain, secondary)
   await dialog.getByTestId('agent-launch-close').click()
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   const launch = async (name: string) => {
     await page.getByTestId('task-item')
       .filter({ has: page.getByRole('heading', { name, exact: true }) }).getByTestId('task-launch-agent').click()
@@ -202,7 +203,7 @@ test('发起 Agent 和 Task 页按 Bot 可见性筛选，隐藏项不可发起',
   await expect(select).toContainText('先可见后隐藏')
   await page.screenshot({ path: testInfo.outputPath('task-visibility.png'), fullPage: true })
   await dialog.getByRole('button', { name: '关闭', exact: true }).click()
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   const toggle = page.getByRole('button', { name: '仅显示 visible Task' })
   const list = page.getByTestId('task-list')
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')
@@ -226,8 +227,8 @@ test('发起 Agent 和 Task 页按 Bot 可见性筛选，隐藏项不可发起',
   await page.getByRole('button', { name: '清除筛选', exact: true }).click()
   await expect(toggle).toHaveAttribute('aria-pressed', 'false')
   await expect(list.getByTestId('task-item')).toHaveCount(cases.length)
-  await page.getByTestId('tab-files').click()
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'dock')
+  await clickMainTab(page, 'task')
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')
   await expect(list.getByTestId('task-item')).toHaveCount(cases.filter(entry => entry.shown).length)
   await page.setViewportSize({ width: 390, height: 844 })
@@ -288,6 +289,7 @@ test('AH19 Agent 单次切换 harness 和 Suite 后保存实际启动选项，�
   fs.writeFileSync(entrypoint, "throw new Error('The browser fixture must not execute Suite extensions')\n")
   writeSuite(server, { id: 'omp-source', name: '来源工具', harness: 'omp' })
   writeSuite(server, { id: 'pi-launch', name: '启动工具', harness: 'pi', extensions: [entrypoint] })
+  await reloadSuiteDefinitions(server.baseURL)
   const native = path.join(docks.normalPath, 'override-native.jsonl')
   fs.writeFileSync(native, `${JSON.stringify({ type: 'session', version: 3, id: 'override-native', cwd: docks.normalPath })}\n`)
   server.setHerdrBehavior({ native_session: { agent: 'pi', source: 'herdr:pi', kind: 'path', value: native } })
@@ -542,7 +544,7 @@ test('AH07 手动重新投递保留原始失败，刷新不重发', async ({ pag
   })
   await page.screenshot({ path: info.outputPath('launch-resent.png') })
   await page.reload()
-  await page.getByRole('tab', { name: 'agent', exact: true }).click()
+  await clickMainTab(page, 'agent')
   await expect(page.getByTestId('session-card').filter({ hasText: native.value })).toBeVisible()
   await expect(resend).toHaveCount(0)
   expect(sends).toEqual([`POST ${launchURL}/resend`])
@@ -596,12 +598,12 @@ for (const rejected of [true, false]) {
     expect((await page.content()).includes(token) || backend.diagnostics().includes(token)).toBe(false)
     await page.screenshot({ path: info.outputPath('launch.png'), fullPage: true })
     await dialog.getByTestId('agent-launch-close').click()
-    await page.getByRole('tab', { name: 'agent', exact: true }).click()
+    await clickMainTab(page, 'agent')
     const card = page.getByTestId('session-card').filter({ hasText: nativeId })
     await expect(card).toContainText(reason)
     await expect(card).toContainText('不会自动重发')
     await page.reload()
-    await page.getByRole('tab', { name: 'agent', exact: true }).click()
+    await clickMainTab(page, 'agent')
     await expect(card).toContainText(reason)
     await expect(card).toContainText('不会自动重发')
     await expect(card).toContainText('原生终端继续')

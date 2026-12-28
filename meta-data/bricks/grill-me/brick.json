@@ -1,0 +1,22 @@
+{
+  "name": "grill-me",
+  "description": "通过追问澄清需求，维护领域术语和决策，分析代码架构。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/mattpocock/skills"
+    }
+  ],
+  "harnesses": [
+    "pi",
+    "omp"
+  ],
+  "skills": [
+    "${features.brick.skills.matt_pocock_skills}/engineering/grill-with-docs",
+    "${features.brick.skills.matt_pocock_skills}/engineering/improve-codebase-architecture",
+    "${features.brick.skills.matt_pocock_skills}/productivity/grilling",
+    "${features.brick.skills.matt_pocock_skills}/engineering/domain-modeling",
+    "${features.brick.skills.matt_pocock_skills}/engineering/codebase-design",
+    "${features.brick.skills.matt_pocock_skills}/productivity/grill-me"
+  ]
+}

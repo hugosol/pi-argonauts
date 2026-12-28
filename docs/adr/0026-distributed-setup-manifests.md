@@ -250,16 +250,16 @@ type = "directory"
 contains = [".venv/Scripts/python.exe", ".build/skills/ok-use/SKILL.md"]
 ```
 
-[原生 MCP](../../meta-data/suites/ok-use-pi/mcp.json) 需要仓库内解释器，[技能来源](../../meta-data/suites/ok-use-pi/suite.json) 需要生成后的技能。只克隆仓库或全局安装同名工具不满足这两个条件。如何生成技能、为何不要套用会修改其他客户端的安装流程，可由作者写进包内 `setup.md`；没有文档时也能定位具体缺口，但不承诺 Agent 能推断出未公开的构建步骤。
+[原生 MCP](../../meta-data/bricks/ok-use/mcp.json) 需要仓库内解释器，[技能来源](../../meta-data/bricks/ok-use/brick.json) 需要生成后的技能。只克隆仓库或全局安装同名工具不满足这两个条件。如何生成技能、为何不要套用会修改其他客户端的安装流程，可由作者写进包内 `setup.md`；没有文档时也能定位具体缺口，但不承诺 Agent 能推断出未公开的构建步骤。
 
 ### 6.4 其他声明的归类
 
 | 场景 | 机器检查 | 说明或调用方负责 |
 | --- | --- | --- |
-| [代码探索 MCP](../../meta-data/suites/codebase-exploration-omp/mcp.json) | 目录包含 `codebase-memory-mcp.exe` | 多包共用目录；Windows x64 选择 ZIP 而非 MCPB。 |
-| [CodeLLDB](../../meta-data/suites/code-implementation-omp/dap.json) | 解压根含 `extension/adapter/codelldb.exe` | 保留完整 VSIX 内容，不只复制 exe。 |
-| [Browse](../../meta-data/suites/browse-pi/mcp.json) 与 [Scrapling](../../meta-data/suites/scrapling-pi/mcp.json) | 前者为包含 `browse.exe` 的目录，后者为 `scrapling-mcp` 命令 | npm 或 uv 的安装方式、浏览器准备与配对。 |
-| [语言服务器](../../meta-data/suites/code-implementation-omp/lsp.json) | JDTLS、Pyright、TypeScript 填具体启动入口；Rust 查 `rust-analyzer` | 配套 JDK、Python、TypeScript 和版本条件。 |
+| [代码探索 MCP](../../meta-data/bricks/codebase-memory-mcp/mcp.json) | 目录包含 `codebase-memory-mcp.exe` | 多包共用目录；Windows x64 选择 ZIP 而非 MCPB。 |
+| [CodeLLDB](../../meta-data/bricks/codelldb/dap.json) | 解压根含 `extension/adapter/codelldb.exe` | 保留完整 VSIX 内容，不只复制 exe。 |
+| [Browse](../../meta-data/bricks/browse/mcp.json) 与 [Scrapling](../../meta-data/bricks/scrapling/mcp.json) | 前者为包含 `browse.exe` 的目录，后者为 `scrapling-mcp` 命令 | npm 或 uv 的安装方式、浏览器准备与配对。 |
+| [JDTLS](../../meta-data/bricks/jdtls/lsp.json)、[Pyright](../../meta-data/bricks/pyright/lsp.json)、[TypeScript](../../meta-data/bricks/typescript-language-server/lsp.json)、[Rust](../../meta-data/bricks/rust-analyzer/lsp.json) | JDTLS、Pyright、TypeScript 填具体启动入口；Rust 查 `rust-analyzer` | 配套 JDK、Python、TypeScript 和版本条件。 |
 | [Modern Web Guidance](../../meta-data/suites/modern-web-guidance-omp/suite.json) | 仓库根含 `dist/skills-cli/skills/modern-web-guidance` | 克隆后还需构建。 |
 | 技能、扩展 | Wayfinder、Matt 等用根与派生目录；Zephinel 填技能集合目录；`pi_extensions` 是包含 `pi-web-access/index.ts` 的父目录 | 不把仓库根、子目录和父目录混为一谈。 |
 | 本机业务资源 | zone 创建父目录、脚本工作目录、临时目录、Pi/OMP 数据目录 | 允许没有下载地址；用户选择路径，不猜测作者的个人目录。 |

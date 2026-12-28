@@ -1,11 +1,12 @@
 {
   "name": "日常工作",
   "harness": "omp",
-  "skills": [
-    "${features.suite.skills.expert_translate}",
-    "${features.suite.skills.pdf_book_translate}",
-    "${features.suite.skills.matt_pocock_skills}/productivity/grill-me",
-    "${features.suite.skills.matt_pocock_skills}/productivity/grilling"
+  "bricks": [
+    "expert-translate",
+    "pdf-book-translate",
+    "grill-me",
+    "browse"
   ],
+  "skills": [],
   "extensions": []
 }

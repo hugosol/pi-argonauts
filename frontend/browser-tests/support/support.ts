@@ -27,9 +27,9 @@ const herdrFixtureBinary = path.join(targetDirectory, 'debug', 'herdr-fixture.ex
 const localConfigName = 'config.toml'
 
 export function testWorkflowModule(): string {
-  const file = path.join(repoRoot, '.test-artifacts/pi-babel/durable-workflow.mjs')
+  const file = path.join(repoRoot, 'lib/extensions/durable-workflow.mjs')
   if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
-    throw new Error(`缺少测试工作流模块 ${file}，请在项目根目录运行 bun scripts/build-test-workflow.mjs`)
+    throw new Error(`缺少测试工作流模块 ${file}，请在项目根目录运行 npm --prefix extensions run build`)
   }
   return file
 }
@@ -56,6 +56,7 @@ export type HerdrFixtureSetup = {
 export type StartServerOptions = {
   /** Existing record-only PowerOff shell; required for tests sending shutdown commands. */
   safeShutdown?: boolean
+  nativeWorkflow?: boolean
   /** Keep the real process cwd separate from its configuration file. */
   separateCwd?: boolean
   /** Start without a local file. Append these declarations to the isolated fixture roots. */
@@ -90,14 +91,31 @@ export type E2EServer = {
   cleanup: () => Promise<void>
 }
 
+export function installShippedSuite(server: E2EServer, id: string) {
+  const metadata = path.join(path.dirname(server.configPath), 'meta-data')
+  const copy = (folder: string, name: string) => {
+    fs.cpSync(path.join(repoRoot, 'meta-data', folder, name), path.join(metadata, folder, name), { recursive: true })
+  }
+  copy('suites', id)
+  const suite = JSON.parse(fs.readFileSync(path.join(metadata, 'suites', id, 'suite.json'), 'utf8'))
+  for (const brick of suite.bricks ?? []) copy('bricks', brick)
+}
+
+export function writeBrick(server: Pick<E2EServer, 'configPath'>, id: string, definition: object = {}) {
+  const directory = path.join(path.dirname(server.configPath), 'meta-data', 'bricks', id)
+  fs.mkdirSync(directory, { recursive: true })
+  fs.writeFileSync(path.join(directory, 'brick.json'), JSON.stringify({ name: id, harnesses: ['omp', 'pi'], ...definition }))
+  return directory
+}
+
 export function writeSuite(server: E2EServer, suite: {
-  id: string; name: string; harness: 'omp' | 'pi'; skills?: string[]; extensions?: string[]
+  id: string; name: string; harness: 'omp' | 'pi'; skills?: string[]; extensions?: string[]; bricks?: string[]
 }) {
-  const { id, name, harness, skills = [], extensions = [] } = suite
+  const { id, name, harness, skills = [], extensions = [], bricks } = suite
   const directory = path.join(path.dirname(server.configPath), 'meta-data', 'suites', id)
   fs.mkdirSync(directory, { recursive: true })
   fs.writeFileSync(path.join(directory, 'suite.json'), JSON.stringify({
-    name, harness, skills, extensions, ...(harness === 'pi' ? { prompts: [], codemode: 'on' } : {}),
+    name, harness, skills, extensions, bricks, ...(harness === 'pi' ? { prompts: [], codemode: 'on' } : {}),
   }))
   return directory
 }
@@ -413,11 +431,21 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
     fs.mkdirSync(cwd, { recursive: true })
     for (const key of ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'OMP_CODING_AGENT_DIR', 'PI_CODING_AGENT_DIR']) fs.mkdirSync(path.join(directory, 'environment', key), { recursive: true })
     // Real isolated entry files: browser acceptance must not depend on a developer toolkit installation.
-    const extensionDirectory = path.join(directory, 'extensions')
-    fs.mkdirSync(extensionDirectory)
+    const extensionDirectory = path.join(directory, 'lib', 'extensions')
+    fs.mkdirSync(extensionDirectory, { recursive: true })
+    const entries = ['pi-suite.mjs']
+    for (const host of ['pi', 'omp']) {
+      entries.push(`${host}-herdr-agent-state.ts`)
+      for (const name of ['connect-argo', 'model-cost', 'node-agent', 'chief-report']) entries.push(`${host}-${name}.mjs`)
+    }
+    for (const relative of entries) {
+      fs.writeFileSync(path.join(extensionDirectory, relative),
+        `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(path.join(directory, 'extension-executed'))}, ${JSON.stringify(relative)}); throw new Error('FILE CHECK MUST NOT EXECUTE')\n`)
+    }
+    if (options.nativeWorkflow) fs.copyFileSync(testWorkflowModule(), path.join(extensionDirectory, 'durable-workflow.mjs'))
     const localConfigPath = path.join(directory, localConfigName)
     const dataDirectory = path.join(cwd, '.data')
-    const roots = `data = '${dataDirectory}'\nbrowser_extensions = '${extensionDirectory}'\n`
+    const roots = `data = '${dataDirectory}'\n`
     const node = `[core.node]
 required = true
 [core.node.executable]
@@ -428,24 +456,11 @@ check_params = ["--version"]
     const setup = options.firstRunSetup === undefined ? '' : `[core.browser.config.core.roots]\n${roots}${options.firstRunSetup}`
     fs.writeFileSync(path.join(directory, 'setup.toml'), node + setup)
     if (options.firstRunSetup === undefined) fs.writeFileSync(localConfigPath, `[core.roots]\n${roots}`)
-    else {
-      const suite = path.join(directory, 'meta-data', 'suites', 'translate')
-      fs.mkdirSync(suite, { recursive: true })
-      fs.writeFileSync(path.join(suite, 'suite.json'), JSON.stringify({ name: 'Translate', harness: 'omp' }))
-      fs.writeFileSync(path.join(suite, 'setup.toml'), '[features.translate.config]\nfeatures.translate.root = "/*unset*/"\n')
-    }
     if (options.history) {
       const { createHistory } = await import('./history')
       createHistory(dataDirectory, options.history)
     }
-    const metadata = fs.readFileSync(path.join(repoRoot, 'meta-data', 'task-options.toml'), 'utf8')
-    fs.writeFileSync(metadataFile, metadata.replace(/(\[\[extensions\]\][\s\S]*?entrypoint = )'[^']+'/g, (_line, prefix: string) => {
-      const id = prefix.match(/^id = '([^']+)'/m)![1]
-      const relative = `${id}.ts`
-      const entrypoint = path.join(extensionDirectory, relative)
-      fs.writeFileSync(entrypoint, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(path.join(directory, 'extension-executed'))}, ${JSON.stringify(relative)}); throw new Error('FILE CHECK MUST NOT EXECUTE')\n`)
-      return `${prefix}'\${core.roots.browser_extensions}/${relative}'`
-    }))
+    fs.copyFileSync(path.join(repoRoot, 'meta-data', 'task-options.toml'), metadataFile)
     if (options.herdr !== undefined) {
       if (!fs.existsSync(herdrFixtureBinary)) {
         throw new Error(
@@ -485,6 +500,11 @@ check_params = ["--version"]
       await browserListenAddress(listenAddr),
       cwd,
     )
+
+    if (options.firstRunSetup !== undefined) {
+      const brick = writeBrick({ configPath }, 'translate', { name: 'Translate' })
+      fs.writeFileSync(path.join(brick, 'setup.toml'), '[features.translate.config]\nfeatures.translate.root = "/*unset*/"\n')
+    }
 
     async function start() {
       for (let attempt = 0; ; attempt++) {

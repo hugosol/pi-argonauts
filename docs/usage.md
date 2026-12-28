@@ -10,7 +10,11 @@
 
 停止服务和其他写入进程，备份 `config.toml`、定义目录和运行数据目录。发布版按[升级并保留数据](GETTING-STARTED.md#升级并保留数据)更新，源码版按[从源码运行](../README.cn.md#从源码运行)重新构建。启动前核对 `core.roots.meta_data` 和 `core.roots.data`，避免从空目录加载定义或新建空库。
 
-服务只支持结构版本 8 的 `pi-argonauts.db`。缺库时新建空库，已有库损坏或版本不兼容时拒绝启动，不会覆盖原库。
+将 `brick.json` 中旧的 `source` 改成 `sources` 数组。例如，ok-use 的来源写为 `"sources": [{"role": "upstream", "url": "https://github.com/ok-oldking/ok-use"}]`。没有链接时可省略 `sources`。旧字段会导致该 Brick 和引用它的 Suite 不可用。源码版和发布版都须在升级前[离线迁移依赖声明](GETTING-STARTED.md#离线迁移依赖声明)。只合并需要的 Feature Brick 和 Suite 改动，保留本机定义和已有赋值。新版不读取或改写 Suite 目录中的旧声明和说明。
+
+Suite 和 Brick 中的普通相对路径现在从主配置文件所在目录解析，不再从各自的包目录解析。升级前核对路径，优先改用本机配置键或绝对路径。Brick 原生配置只能包含对应的资源映射，其他顶层选项应放在 Suite 中。见[Brick 定义](../meta-data/docs/usage.md#brick-定义)。
+
+服务只支持结构版本 9 的 `pi-argonauts.db`。仅新建数据库时初始化 Pi Common 和 OMP Common，分别引用本宿主的 `model-cost`。已有库损坏或版本不兼容时，服务拒绝启动，不覆盖原库。
 
 ## Console 平台支持与工具权限
 
@@ -60,21 +64,7 @@ pi-durable 裸连 Agent 目前仅支持 Windows；Linux 尚未适配或验收。
 
 ### Console 中的 chief 与 Map 编排
 
-普通裸连 Agent 不加载业务角色。要使用原生 chief 或 Map，先在配对的 Pi-Babel 仓库构建模块：
-
-```sh
-bun run build:native-workflow -- --outfile C:/owned/native/durable-workflow.mjs
-```
-
-构建产物放在部署目录，不要放仓库的 `dist/` 或 `.data/`。pi-durable 与服务使用同一个 Node.js 入口。要更换程序，按[手动指定程序](../setup.md#手动指定程序)设置本机 `environment.core.node.executable`。在本机配置中填写模块路径，然后重启后端。Map 使用已有的 `scheduler.map_directory`。
-
-```toml
-[core.agent.pi-durable]
-auth_file = 'C:/owned/native/auth.json'
-
-[core.agent.pi-durable.native_workflow]
-module = 'C:/owned/native/durable-workflow.mjs'
-```
+普通裸连 Agent 不加载业务角色。chief 和 Map 使用随包的 `lib/extensions/durable-workflow.mjs`，无需从 Pi-Babel 单独编译或配置模块路径。pi-durable 与服务共用 Node.js。要更换程序，按[手动指定程序](../setup.md#手动指定程序)设置 `environment.core.node.executable`。Map 使用已有的 `scheduler.map_directory`。
 
 - **chief bot**：创建 `harness=pi-durable`、类型为 chief 的 Task，选择模型与思考级别，不选择 Suite 或初始 Skill。在弹窗中选中该 Task，在请求中指定 Map 的 JSON 文件名，例如 `deliver.json`。已有当前 chief 时，按钮直接打开对应会话。重启后端后，可新建 chief 或从 Console 历史明确 Resume 原 chief。
 - **scheduler**：选择 `harness=pi-durable`、类型为 manager 的 Task。点击 **确认发起** 后创建独立根 Map，不经过 chief。manager Task 不从普通 Agent 发起窗口直接启动。
@@ -108,52 +98,58 @@ chief 委派时，按 Bot 的目标打开 **发起 Agent** 或 **发起 Map**。
 
 ## 本机根目录与解析规则
 
-源码版和发布版首次启动时都在 `pi-argonauts.toml` 旁生成 `config.toml`。打开 **Config**，按[本机填写说明](../setup.md)设置要用的目录后重启。三个目录未填写时仍可正常启动，使用相应能力时再提示缺失的配置键。系统配置 `pi-argonauts.toml` 通过顶层 `local_file` 指定本机文件，位置相对服务配置目录。启动时按部署根和各 Suite 包的 `setup.toml` 补缺，不覆盖已填值。隔离部署可以省略 `local_file`，将全部设置放在自己的服务 TOML 中，服务不会将声明写入主文件。
+源码版和发布版首次启动时都在 `pi-argonauts.toml` 旁生成 `config.toml`。打开 **Config**，按[本机填写说明](../setup.md)设置要用的目录后重启。三个目录未填写时仍可正常启动，使用相应能力时再提示缺失的配置键。系统配置 `pi-argonauts.toml` 通过顶层 `local_file` 指定本机文件，位置相对服务配置目录。启动时读取部署根和全部 Feature Brick 的 `setup.toml`，即使没有 Suite 引用该 Brick。服务只补缺，不覆盖已填值。隔离部署可以省略 `local_file`，将全部设置放在自己的服务 TOML 中，服务不会将声明写入主文件。
 
 两份文件在启动时合并。同名表逐项合并，本机标量和数组覆盖共享值；缺省项使用服务默认值。提示词直接引用同一份已加载配置，例如 `${core.roots.project}`，仅供提示词使用的文字可放在 `[core.values]`。修改这两份文件后均须重启，页面和提示词不会提前使用尚未生效的内容。不要在普通参考值中保存凭据。
 
 - `core.roots.project` 定位项目；`core.roots.meta_data = '${core.roots.project}/meta-data'` 定位定义与共享文档；`core.roots.data = '${core.roots.project}/.data'` 定位运行数据。各根也可独立改为绝对目录，不需要新增配置文件。
-- 交付配置中的 Task、Bot、Map、Suite 包及运行说明引用 `core.roots.meta_data`；历史、Dock 登记和 Run 引用 `core.roots.data`。运行数据路径由此根目录统一推导。静态页面仍通过 `core.roots.project` 定位。已有部署先做[升级前检查](#升级前检查)。
+- 交付配置中的 Task、Bot、Map、Suite 包、Feature Brick 及运行说明引用 `core.roots.meta_data`；历史、Dock 登记和 Run 引用 `core.roots.data`。运行数据路径由此根目录统一推导。静态页面仍通过 `core.roots.project` 定位。已有部署先做[升级前检查](#升级前检查)。
 - Dock 本机绑定、Agent 历史及 Run 中的实际路径仍属于运行数据，不随配置迁移或改写。
 
 `core` 表示 Pi-Argonauts 的内置能力，`features` 表示用户无需修改 Pi-Argonauts 源码就能通过 Suite 添加的扩展能力。Suite 能引用内置能力，不代表它能提供这项能力。不要按 `core` 前缀判断启动必需项。例如 `core.node` 和 `core.hc` 都是核心环境依赖，正常启动需要 Node.js，只有 Herdr App 托管用到 `hc`。
 
-`core.roots` 保存基础目录，`core.server` 保存监听地址，`core.agent_host` 保存宿主设置，`core.agent` 保存固定接入工具与 Harness 数据目录。Suite 资源按 `features.suite.skills`、`mcp`、`lsp`、`dap`、`extensions`、`repositories` 分类，也可自行命名 `features` 分组。清理参考目录位于 `features.cleanup.temp`。
+`core.roots` 保存基础目录，`core.server` 保存监听地址，`core.agent_host` 保存宿主设置，`core.agent` 保存固定接入工具与 Harness 数据目录。随附 Feature Brick 的配置键和环境依赖键统一以 `features.brick.` 开头。资源路径按 `skills`、`mcp`、`lsp`、`dap`、`extensions`、`repositories` 分组，例如 `features.brick.mcp.browse`。第三方 Brick 可自行命名 `features` 下的键。声明来源取决于谁提供 `setup.toml`，不取决于键名前缀。
 
-新建 Dock、代理和 pi-durable 原生编排使用 `core.roots.dock_parent`、`core.server.proxy` 和 `core.agent.pi-durable.native_workflow.module`。按[本机填写说明](../setup.md)设置。Suite 直接引用共享代理，不在包内重复声明。
+新建 Dock 和代理分别使用 `core.roots.dock_parent` 和 `core.server.proxy`。按[本机填写说明](../setup.md)设置。Suite 直接引用共享代理，不在包内重复声明。
 
 ### 随包配置声明
 
-作者按需在 Suite 目录中手建 `setup.toml`，在 `setup.md` 说明安装和填写方法。创建或升级 Suite 不会自动生成声明。根和 Suite 都按完整依赖键组织声明，没有顶层 `config` 或 `environment`。根可定义 `core` 和 `features`，Suite 只能定义 `features`。下面的 Suite 额外需要 Git，使用 Rust Analyzer 和 CodeLLDB：
+部署根的 `setup.toml` 和 `setup.md` 由产品维护。只有产品能声明 `core` 和标记启动必需项。随附 Task 用的 `features.cleanup.temp` 和 `features.roots.myhub` 也由产品声明，仍归 `features`。
+
+Feature Brick 作者按需在 `meta-data/bricks/<id>/` 手建 `setup.toml`，在同目录的 `setup.md` 写安装步骤和填写示例。说明只供阅读，不参与配置编译或执行。Suite 不提供这两个文件。声明按完整依赖键组织，没有顶层 `config` 或 `environment`。下面以一个同时需要 Git、Rust Analyzer 和 CodeLLDB 的自定义 Brick 为例：
 
 ```toml
 dependencies = ["core.git"]
 
-[features.rust-analyzer.executable]
+[features.brick.rust-analyzer.executable]
 type = "command"
 command = "rust-analyzer"
 check_params = ["--version"]
 expect_pattern = '^rust-analyzer'
 
-[features.codelldb.executable]
+[features.brick.codelldb.executable]
 type = "file"
-entry = "${features.suite.dap.codelldb}/extension/adapter/codelldb.exe"
+entry = "${features.brick.dap.codelldb}/extension/adapter/codelldb.exe"
 
-[features.codelldb.config]
-features.suite.dap.codelldb = "/*unset*/"
+[features.brick.codelldb.config]
+features.brick.dap.codelldb = "/*unset*/"
 ```
 
-`config` 下用 TOML 点号键或子表写完整配置键，直接赋值。上例只向本机文件补入 `features.suite.dap.codelldb`，填写 VSIX 解压目录即可。引用可以是整个值或带相对后缀的前缀，可以逐级传递，不能循环。`core` 不得依赖 `features`。路径相对提供值的文件解析。只有完整字符串 `"/*unset*/"` 表示未填，空字符串、`false`、`0` 和空数组都是已赋值。
+`config` 下用 TOML 点号键或子表写完整配置键，直接赋值。上例只向本机文件补入 `features.brick.dap.codelldb`，填写 VSIX 解压目录即可。引用可以是整个值或带相对后缀的前缀，可以逐级传递，不能循环。`core` 不得依赖 `features`。路径相对提供值的文件解析。只有完整字符串 `"/*unset*/"` 表示未填，空字符串、`false`、`0` 和空数组都是已赋值。
 
-多个包可独立声明同一依赖，不自动加包名前缀。每个配置键只能归属一项依赖，其他依赖可引用它。即使值相同，也不要把同一键声明在不同依赖下。同一依赖的配置按键合并，只补缺键和未填值。值或结构冲突时跳过冲突分支并列出来源，已有本机值不能消除冲突。移除 Suite 不会清理本机配置。
+多个 Brick 可独立声明同一依赖，按完整依赖键合并并保留每个来源。每个配置键只能归属一项依赖，其他依赖可引用它。即使值相同，也不要把同一键声明在不同依赖下。同一依赖的配置按键合并，只补缺键和未填值。值或结构冲突时跳过冲突分支并列出来源，已有本机值不能消除冲突。移除 Brick 或 Suite 都不会清理本机配置。
+
+如果某个 Brick 的 `setup.toml` 不可读或 TOML 语法错误，服务忽略该文件，继续处理其他声明并加载该 Brick 中合法的资源。Config 和 Brick 详情会标出来源和问题，缺失的检查项不会算作通过。修复声明后重启。
 
 ### 环境依赖
 
-每项依赖可只声明配置，也可声明一个 `executable`。`type = "command"` 必须配 `command`，按命令名查找服务的 `PATH`。`type = "file"` 必须配 `entry`，指定文件。两种字段互斥，命令名和文件名不必等于依赖键末段。不同命令分开声明。多个包共用同一依赖时，入口和验证方式必须一致。
+每项依赖可只声明配置，也可声明一个 `executable`。`type = "command"` 必须配 `command`，按命令名查找服务的 `PATH`。`type = "file"` 必须配 `entry`，指定文件。两种字段互斥，命令名和文件名不必等于依赖键末段。不同命令分开声明。多个 Brick 共用同一依赖时，入口和验证方式必须一致。它们共用本机设置和检查结果。
 
-在 DAP 的 JSON 中写 `"command": "${environment.features.codelldb}"`，检测和调用都使用[本机选定的入口](../setup.md#手动指定程序)。引用中不追加 `.executable`。普通配置引用只替换值，不采用入口覆盖，也不建立运行依赖。不要在普通配置中引用环境依赖。
+在 DAP 的 JSON 中写 `"command": "${environment.features.brick.codelldb}"`，检测和调用都使用[本机选定的入口](../setup.md#手动指定程序)。引用中不追加 `.executable`。普通配置引用只替换值，不采用入口覆盖，也不建立运行依赖。不要在普通配置中引用环境依赖。
 
-每个包自行声明所用的 `features` 依赖。Pi 或 OMP 随宿主自动加入，直接引用 `${environment.core.git}` 时也不必再列 Git。仅 Suite 可在文件开头用顶层 `dependencies` 列出额外的核心依赖。根声明把依赖关系写在具体依赖下，例如 `[core.pi]` 下的 `dependencies = ["core.node"]`。不能循环依赖。
+每个 Brick 都要在自己的 `setup.toml` 中完整声明所用的 `features` 依赖，包括资源路径、入口和配置值所引用的功能配置键。即便另一个 Brick 提供了同一声明，也不能省略。引用产品的 `core` 不需要重定义。例如直接引用 `${environment.core.git}` 时不必再列 Git。额外需要 Git 时，像 `pi-autoresearch` 一样在文件开头写 `dependencies = ["core.git"]`。产品在具体依赖下声明运行关系，例如 `[core.pi]` 下的 `dependencies = ["core.node"]`。不能循环依赖。
+
+产品统一检查 `core.pi`、`core.omp` 的入口和关联配置。Brick 的 `harnesses` 只说明兼容范围，不增加宿主检查项。例如只安装 OMP 不会因缺少 Pi 导致 `ok-use` 检查失败。实际运行 Pi 会话仍需要 Pi。
 
 省略 `check_params` 时只查入口，空数组表示无参数执行。有参数时逐项填写，不要拼接 Shell 命令。探测要求退出码为零。若声明 `expect_pattern`，还须有一个输出流去掉首尾空白后匹配正则。无论是否匹配，都会显示两个输出流。超过 5 秒或合计超过 64 KiB 时终止并说明原因。接口中的探测参数字段由 `probe` 改为 `checkParams`。
 
@@ -165,19 +161,19 @@ features.suite.dap.codelldb = "/*unset*/"
 
 ### Config 只读页面
 
-在第三组打开 `config`。宽屏下「环境依赖」和「配置诊断」按 5:7 分列，下方依次是通栏的「Suite 检查」和「配置浏览」。同一页面会话内切到其他入口再回来，会恢复折叠状态、所选文件和滚动位置，不恢复筛选或搜索。
+在第三组打开 `config`。宽屏下「环境依赖」和「配置诊断」按 5:7 分列，下方依次是通栏的「Brick 检查」和「配置浏览」。同一页面会话内切到其他入口再回来，会恢复折叠状态、所选文件和滚动位置，不恢复筛选或搜索。
 
-**定位异常。**「环境依赖」「配置诊断」「Suite 检查」各有独立的「仅看异常」。开启后隐藏正常项和空分组，展开含异常的分支；关闭后恢复原来的展开状态。未检测不代表失败，本机覆盖、本次新增和本次填充也不算异常。错误用暗红色、警告用赭黄色标出，提示色逐层传到上级分组，收起时仍可定位问题，不另计异常数量。
+**定位异常。**「环境依赖」「配置诊断」「Brick 检查」各有独立的「仅看异常」。开启后隐藏正常项和空分组，展开含异常的分支；关闭后恢复原来的展开状态。未检测不代表失败，本机覆盖、本次新增和本次填充也不算异常。错误用暗红色、警告用赭黄色标出，提示色逐层传到上级分组，收起时仍可定位问题，不另计异常数量。
 
-「依赖清单」只列有 `executable` 的依赖，按 `core` 和 `features` 分组。组内先列「用命令验证」，再列「仅检查入口」，同类按名称升序。名称旁的图标对应底部图例。展开单项可查看入口、参数和探测输出。`features` 额外列出声明来源，`builtin` 表示系统内置声明，其他名称是 Suite ID。
+「依赖清单」只列有 `executable` 的依赖，按 `core` 和 `features` 分组。组内先列「用命令验证」，再列「仅检查入口」，同类按名称升序。名称旁的图标对应底部图例。展开单项可查看入口、参数和探测输出。`features` 额外列出声明来源，产品来源标为 `builtin`，Brick 来源用 Brick ID。接口中的 `thirdParty` 决定是否属于第三方，不能只凭来源字符串判断。
 
-「依赖清单」和配置「声明来源」中的星号表示「启动必需」。只有根声明的 `core` 依赖可以设置 `required`，省略时为 `false`。例如 `[core.pi]` 下的 `required = true` 同时标记 Pi 入口和它的全部关联配置，不传递给 Node.js。默认标记 Pi、Node.js 和 toolkit，不标记 OMP。toolkit 只有配置，只在配置诊断中显示。
+「依赖清单」和配置「声明来源」中的星号表示「启动必需」。只有根声明的 `core` 依赖可以设置 `required`，省略时为 `false`。例如 `[core.pi]` 下的 `required = true` 同时标记 Pi 入口和它的全部关联配置，不传递给 Node.js。默认标记 Pi 和 Node.js。OMP 与外部工具目录 toolkit 不标记。
 
 星号不会随检测结果变化，不会触发命令或阻止启动。实际阻止正常启动的原因单独列出。「依赖清单」和「声明来源」可以分别「展开全部」或「收起全部」明细，收起明细后仍能浏览各项结果。点击分组名可单独收起整个分支。
 
-「配置诊断 → 声明来源」按配置树列出本次启动的生效值。展开配置项，可对照完整键名、每份 `setup.toml` 的声明值和本机配置文件中的原值。用 `${…}` 引用其他键时，本机一栏保留表达式，生效一栏显示解析结果。多个包声明同一键时只列一次本机值和生效值。本机覆盖、待填、引用失败和声明冲突会分别标注。声明有冲突时，已有的本机值仍可能生效。仅配置模式下不显示业务生效值。敏感值及其解析结果会隐藏。
+「配置诊断 → 声明来源」按配置树列出本次启动的生效值。展开配置项，可对照完整键名、每份 `setup.toml` 的声明值和本机配置文件中的原值。用 `${…}` 引用其他键时，本机一栏保留表达式，生效一栏显示解析结果。多个来源声明同一键时只列一次本机值和生效值。本机覆盖、待填、引用失败和声明冲突会分别标注。声明有冲突时，已有的本机值仍可能生效。仅配置模式下不显示业务生效值。敏感值及其解析结果会隐藏。
 
-**Suite 检查。** 区域默认展开，各 Suite 默认收起，显示名称、ID 和综合状态。可单独展开，也可「展开全部」或「收起全部」。开启「仅看异常」后，仍能查看异常 Suite 的全部依赖和具体问题。点击依赖名会定位到上方「依赖清单」，展开并短暂高亮对应明细；若目标被筛掉，会解除环境依赖的筛选。未声明或没有对应条目的依赖只显示原因，不能跳转。检查由本机用户点击「检查依赖」统一触发，汇总配置、宿主、环境依赖和资源入口的结果。展开、筛选或跳转都不会执行检测。
+**Brick 检查。** 首次检测前默认收起，可以手动展开。每个 Brick 只列一次，包括 Builtin Brick 和没有 Suite 引用的 Brick。展开条目可查看依赖、资源入口及具体问题。开启「仅看异常」后，仍能查看异常 Brick 的全部依赖。点击已列入「依赖清单」的依赖名可定位并展开明细。没有对应条目时只显示原因。只有本机用户点击「检查依赖」才进行环境检测。浏览、展开、筛选和跳转都不执行探测命令。检查结果不代表宿主实际加载成功。
 
 **配置浏览。** 默认收起，只列出主配置和已指定的本机配置（默认分别是 `pi-argonauts.toml` 和 `config.toml`）。一次查看一个文件的启动快照，不合并文件、不补默认值，也不展开 `${core.roots.project}/meta-data` 等引用。即使本机文件覆盖某个值，切回主配置仍显示原值。修改文件后须重启才会显示新值。读取失败时显示错误，不显示为空配置。
 
@@ -191,7 +187,7 @@ features.suite.dap.codelldb = "/*unset*/"
 
 ## 定义数据与运行数据
 
-`meta-data/` 存放可共享的 Task、Bot、Map 和 Suite 定义。`.data/` 保存本机 Dock 登记、Agent 历史和 Run 记录。复制定义不会复制本机绑定或历史。目录可在[本机根目录](#本机根目录与解析规则)中分别指定。
+`meta-data/` 存放可共享的 Task、Bot、Map、Feature Suite 和 Feature Brick 定义。`.data/` 保存本机 Dock 登记、Agent 历史和 Run 记录。复制定义不会复制本机绑定或历史。目录可在[本机根目录](#本机根目录与解析规则)中分别指定。
 
 ## 脚本空白 Bot 创建
 
@@ -332,29 +328,51 @@ TUI 的 Task 固定扩展向对应 Pane 报告 agent 状态；App 的 OMP／Pi �
 
 ## Suite 管理与权威定义
 
-打开 **Suite** 后，按 OMP、Pi 分区浏览，可折叠分区、按宿主筛选，或搜索名称、ID、资源路径和 MCP／LSP／DAP 声明的名称。点铭牌进入概览，点铭牌下方的能力图标直达明细。点“收起”返回概览。已配置的能力优先展示，空项集中为可点击的虚线入口。能力预览单列展示短名称，Skills 和 Extensions 最多显示 5 项，MCP 最多 4 项，其余最多 3 项。Skills 的数字是声明的来源数，不是宿主实际发现的技能数。顶部“固定扩展”按宿主展示 Task 固定扩展，不计入 Suite 的扩展。
+打开 **Suite** 后，按 OMP、Pi 分区浏览，可折叠分区、按宿主筛选，或搜索名称、ID、资源路径和 MCP／LSP／DAP 声明的名称。点铭牌进入概览，点铭牌下方的能力图标直达明细。点“收起”返回概览。已配置的能力优先展示，空项集中为可点击的虚线入口。能力预览单列展示短名称，每类最多显示 5 项。Skills 的数字是声明的来源数，不是宿主实际发现的技能数。默认只列可选的 Feature。开启 **显示固定 Suite** 可以搜索并打开各宿主的 System 和 Common。
+
+每次用 Task 发起或恢复 Pi、OMP 时，都会应用当前宿主的固定 Suite。System 只读，按终端和实际执行角色提供接入、状态和交付工具。Common 保存在本机 SQLite，可像 Feature 一样编辑，也可清空。新库预置对应宿主的 model-cost，移除后不会自动补回。多个页面保存 Common 时，最后成功提交的整份内容生效。
+
+在 Feature 详情开启 **显示固定资源**，可查看合并后的资源和来源，以及按 System、Common 分组的只读 Brick 铭牌。固定资源在此只读。两个开关都不改变发起、保存或分享内容。
 
 在工作区用侧栏（手机点“切换 Suite”）浏览同一批筛选结果。切换 Suite 时保留展开项，目标宿主不支持该能力时返回概览。保存后即使当前 Suite 不再匹配，也会停留在详情。可在侧栏清除筛选，或返回列表修改搜索条件。
 
-Pi 的 **Codemode only** 开关位于能力区顶部。关闭时为 `on`，开启时为 `only`，两种模式都启用 Codemode。切换会进入编辑状态，点“保存 Suite”才写入包，取消编辑可放弃修改。
+Pi Feature 的 **Codemode only** 开关位于能力区顶部。关闭时为 `on`，开启时为 `only`，两种模式都启用 Codemode。切换会进入编辑状态，点“保存 Suite”才写入包，取消编辑可放弃修改。
 
-“配置说明”只读展示包内已有的 `setup.toml` 和 `setup.md`，优先显示 TOML。检查配置只检查已保存的资源入口，不启动服务；本机依赖检测见 **Config**。
+在 Suite 概览中，悬停 Brick 铭牌可查看它在各类资源中的贡献数量，预览优先显示关联项。悬停能力徽章可反查提供该类资源的 Brick；悬停单条资源可查看同一 Brick 的其他贡献。展开后的明细始终保持原顺序。编辑时暂停联动，保存或取消后恢复。
 
-创建时先填写 ID、名称和宿主，再展开需要配置的区块。在编辑模式中，各区块共用一份草稿。原生文件直接编辑完整 JSON，只有主动格式化才重新排版；清空已有文件后保存会删除该文件。点“保存 Suite”统一提交。若提示文件已被其他人修改，先复制需要保留的草稿，刷新页面读取最新内容后再合并。配置错误的包从列表顶部展开“配置错误”进入原文修复。
+较淡的铭牌表示该引用没有资源保留在当前组合中，例如同一 Brick 在后面再次被引用。铭牌上的感叹号表示 Brick 检查出现问题，悬停可查看原因。点击相应的 Brick 进入详情，可阅读 `setup.toml`、`setup.md` 并检查该 Brick 的资源入口和声明问题。入口检查不运行探测命令，也不连接服务。要执行环境检测，请在本机打开 **Config**。Suite 没有独立的配置说明或检查结论。
+
+创建时先填写 ID、名称和宿主，再展开需要配置的区块。在编辑模式中，各区块共用一份草稿。原生文件直接编辑完整 JSON，只有主动格式化才重新排版；清空已有文件后保存会删除该文件。点“保存 Suite”统一提交。若提示文件已被其他人修改，先复制需要保留的草稿，退出编辑，点“重新加载定义”后再合并。配置错误的包从列表顶部展开“配置错误”进入原文修复。
+
+### 用 Brick 组合 Suite
+
+在 **Suite** 列表切换到 **Brick**，只读清单先列出 Feature，再列出 Builtin，包括尚未被引用的组件。每区依次展示通用（同时支持 OMP 和 Pi）、仅 OMP、仅 Pi 的卡片。每个 Brick 只出现一次。卡片列出已声明的能力类型、检测状态和引用它的 Suite 数量。定义错误集中显示在顶部；缺少本机依赖的 Brick 仍在原分区。
+
+可以搜索名称、ID、描述、来源地址、资源或引用方 Suite ID。点卡片查看完整声明、引用关系、依赖检查和已有的配置说明。详情按声明顺序展示「原始仓库」和「二次开发」链接。用侧栏（手机点 **切换 Brick**）筛选和切换组件。点 **全部 Brick** 返回清单时保留搜索词，清除宿主筛选。
+
+Builtin Brick 随产品更新，Feature Brick 由用户[通过文件维护](../meta-data/docs/usage.md#brick-定义)。外部定义重号时保留原文件，引用仍指向内置定义。
+
+编辑 Suite 时，在 **Brick 引用** 中添加、移除或调整顺序。保存后，各资源区域显示组合结果和来源。只能编辑 Suite 自有的条目。按 System、Common、Feature 排列，每层先加入 Brick，再加入自有资源。同一 Brick 只在最后一次引用的位置展开。技能、扩展和提示模板分别保留相同路径声明的第一次出现。启动时，解析后路径相同的扩展入口只传第一次。MCP、LSP、DAP 各自按 ID 组合，同名时后一项整体替换前一项，不逐字段合并。
+
+在外部修改 Suite 或 Brick 定义后，点 **重新加载定义**。服务启动时也会加载全部定义。切换页面或刷新浏览器不会采用外部修改。保存 Feature 只更新该场景。保存 Common 会更新同一宿主的所有组合，不重读外部定义。发起和新进程 Resume 使用已加载的组合结果，已运行的进程不受影响。重新加载只更新资源定义。新增、修改或移除 `setup.toml`，或修改 `config.toml` 后，须重启服务。否则可能已能看到新资源，却还不能使用新增的依赖入口。
+
+Suite 导航入口的数字提示定义错误。进入页面查看原因和受影响的引用。Brick 缺失、损坏或不支持目标宿主时，修复文件后重新加载，或在受影响的 Suite 中移除或替换引用。Common 会跳过无效的 Brick。Common 整体损坏时跳过该层。引用错误的 Feature 不可用，无关 Suite 仍可用。Task 保留原选择，手动发起时可以改选其他兼容的 Suite 或明确不选 Suite。
+
+Common 和 Feature 都可以引用同一个带功能依赖的 Brick，也可以直接填写路径、命令或引用已有配置和依赖入口。Suite 自有资源不增加声明来源，不参加 Brick 检查。即使所有 Brick 都通过，也要另行核实自有资源。依赖未配置或检查失败不会使资源定义失效，也不会移除引用。若实际装配无法解析必要入口，服务会拒绝本次装配，指出资源来源和依赖键。
 
 ### 复制一个 Suite 到另一台机器
 
-先审查扩展、脚本、服务命令及 `env`、`headers`、URL 中的敏感值。只复制选定的 `<id>/` 到目标的 `[suites].directory` 下，不覆盖已有同名目录。保留目录名才能沿用已有引用。若要独立副本，复制时换用未占用的 ID。
+先审查扩展、脚本、服务命令及 `env`、`headers`、URL 中的敏感值。将选定的 `<id>/` 复制到目标的 `[suites].directory` 下。Feature 包只包含本场景的资源定义、引用和随包文件，不含 Brick、依赖声明、配置说明或本机设置。接收方使用自己的 System 和 Common。把 `suite.json` 引用的各个 Feature Brick 连同已有的 `setup.toml` 和 `setup.md` 复制到目标 Suite 根目录旁的 `bricks/`。Builtin Brick 无需另装。不要覆盖同名目录，替换共享 Brick 会影响其他 Suite。保留目录名才能沿用已有引用。若要独立副本，复制时换用未占用的 ID。
 
-在目标机准备外部依赖，按[包格式与路径规则](../meta-data/docs/usage.md#suite-管理与权威定义)核对相对路径和本机配置键。刷新可发现包和随包 Task，读取新增声明并补齐本机键则须重启。新建 Task 进入根文件，改动已有 Task 只写回原来源。删除 Suite 前核对预览中的包内 Task 和包外引用。确认会删除包内受管文件，保留外部引用、本机值和历史。不要复制认证、缓存或备份。配置检查不验证技能成员、依赖或服务连接，实际结果以宿主为准。
+在目标机准备外部依赖和 Suite 自有资源所需的本机配置，按[包格式与路径规则](../meta-data/docs/usage.md#suite-管理与权威定义)核对相对路径和本机配置键。点 **重新加载定义** 加载新包。读取新增依赖声明并补齐本机键仍须重启。新建 Task 进入根文件，改动已有 Task 只写回原来源。删除 Suite 前核对预览中的包内 Task 和包外引用。确认会删除包内受管文件，保留外部引用、本机值和历史。不要复制认证、缓存或备份。Brick 入口检查不验证技能成员或服务连接，实际结果以宿主为准。
 
 ### OMP Suite 调试器（DAP）
 
 #### Windows Rust / CodeLLDB 安装与使用
 
 1. 从 [CodeLLDB v1.12.3 发布页](https://github.com/vadimcn/codelldb/releases/tag/v1.12.3) 下载完整 `codelldb-win32-x64.vsix`，不是 bootstrap 包。按 ZIP 解压，保留整个 `extension` 目录及其 LLDB、DLL 和脚本，不要只复制 exe。
-2. 在本机配置 `[features.suite.dap]` 中设置 `codelldb = 'E:/实际解压目录'`，使 `${features.suite.dap.codelldb}/extension/adapter/codelldb.exe` 指向真实程序。启动补缺只添加配置项，不安装工具。修改配置后重启服务。
-3. 打开 `code-implementation-omp`，核对包内的 [dap.json](../meta-data/suites/code-implementation-omp/dap.json)。其他 OMP Suite 合并 `adapters.codelldb` 时，也要在自己的 `setup.toml` 中[声明 `features.codelldb`](#随包配置声明)。保存并重启服务。用所选 Suite 发起新的 Agent。
+2. 在本机配置 `[features.brick.dap]` 中设置 `codelldb = 'E:/实际解压目录'`，使 `${features.brick.dap.codelldb}/extension/adapter/codelldb.exe` 指向真实程序。启动补缺只添加配置项，不安装工具。修改配置后重启服务。
+3. 打开 `code-implementation-omp`，核对引用的 [CodeLLDB 配置](../meta-data/bricks/codelldb/dap.json)。[codelldb Brick](../meta-data/bricks/codelldb/setup.toml) 已声明 `features.brick.codelldb`，其他 OMP Suite 也可直接引用该 Brick。用所选 Suite 发起新的 Agent。
 4. 用带调试符号的 Rust 构建产物，例如 `cargo build` 后的 `target/debug/app.exe`。明确让 OMP 使用 `adapter: "codelldb"`，以该 exe 为 `program`，在源码设置断点，再继续、单步和读取变量；不是以 `.rs` 文件充当可执行程序。
 
 [Suite 配置与装配检查](agents/testing.md#suite-配置与-task-api-格式)覆盖保存、修复和原生配置交付。它不启动 CodeLLDB，不能代替下面的原生调试验收。
@@ -369,7 +387,7 @@ Pi 的 **Codemode only** 开关位于能力区顶部。关闭时为 `on`，开�
 
 ### Scrapling MCP 安装与更新
 
-`scrapling-pi` 在 [mcp.json](../meta-data/suites/scrapling-pi/mcp.json) 声明 `scrapling` MCP，并加载 `pi-web-access` 扩展。扩展安装和随包 Task 的本机设置见 [Scrapling 配置说明](../meta-data/suites/scrapling-pi/setup.md)。本包使用 `codemode: "on"`，不会修改现有 Task 的 Suite 选择。
+`scrapling-pi` 引用 [Scrapling MCP](../meta-data/bricks/scrapling/mcp.json) 和 [pi-web-access 扩展](../meta-data/bricks/pi-web-access/brick.json) 两个 Brick。扩展安装见 [pi-web-access 配置说明](../meta-data/bricks/pi-web-access/setup.md)。随包 Task “GitHub Trending 推荐”使用的 `features.roots.myhub` 和 `core.server.proxy` 见[产品填写说明](../setup.md)。本包使用 `codemode: "on"`，不会修改现有 Task 的 Suite 选择。
 
 通过 uv 安装官方 PyPI 包并准备浏览器依赖：
 
@@ -378,7 +396,7 @@ uv tool install "scrapling[ai]"
 scrapling install
 ```
 
-包内定义使用 `"command": "${environment.features.scrapling-mcp}"`。默认通过 `PATH` 查找 `scrapling-mcp`。用 `uv tool dir --bin` 查看工具入口目录，更新 `PATH` 后重启服务。也可以[手动指定程序](../setup.md#手动指定程序)。
+Scrapling Brick 使用 `"command": "${environment.features.brick.scrapling-mcp}"`。默认通过 `PATH` 查找 `scrapling-mcp`。用 `uv tool dir --bin` 查看工具入口目录，更新 `PATH` 后重启服务。也可以[手动指定程序](../setup.md#手动指定程序)。
 
 更新前结束使用 Scrapling 的 Agent，再执行：
 

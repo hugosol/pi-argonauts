@@ -1,13 +1,13 @@
 import fs from 'node:fs'
 import { expect, test } from '@playwright/test'
 import { startServer } from '../support/support'
-import { activate, expectNoHorizontalOverflow, saveTask, switchToTaskList } from '../support/ui'
+import { activate, clickMainTab, expectNoHorizontalOverflow, saveTask, switchToTaskList } from '../support/ui'
 
 test('卡面预览与保存结果一致，滚出视口停止播放，两种视图的分组悬停色相同', async ({ page }, info) => {
   const server = await startServer()
   try {
     await page.goto(server.baseURL)
-    await page.getByTestId('tab-tasks').click()
+    await clickMainTab(page, 'task')
     await page.getByTestId('task-create-open').click()
     const editor = page.getByTestId('task-dialog')
     await editor.getByTestId('task-name').fill('夜间审查')
@@ -53,7 +53,7 @@ test('卡面预览与保存结果一致，滚出视口停止播放，两种视�
     fs.writeFileSync(server.storageFile, JSON.stringify({ tasks }))
     await page.setViewportSize({ width: 1280, height: 540 })
     await page.reload()
-    await page.getByTestId('tab-tasks').click()
+    await clickMainTab(page, 'task')
     const first = list.getByTestId('task-item').first()
     const last = list.getByTestId('task-item').last()
     const playing = () => first.evaluate(node => node.getAnimations({ subtree: true }).some(animation => animation.playState === 'running'))
@@ -90,8 +90,7 @@ for (const touch of [false, true]) {
         ] }))
         async function openTasks() {
           await page.goto(server.baseURL)
-          if (touch) await page.getByRole('button', { name: '展开导航' }).tap()
-          await activate(page.getByTestId('tab-tasks'), touch)
+          await clickMainTab(page, 'task', touch)
         }
         await openTasks()
         const list = page.getByTestId('task-list')

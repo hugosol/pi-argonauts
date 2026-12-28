@@ -1,0 +1,13 @@
+{
+  "name": "typescript-language-server",
+  "description": "为 TypeScript 和 JavaScript 项目提供语言服务。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/typescript-language-server/typescript-language-server"
+    }
+  ],
+  "harnesses": [
+    "omp"
+  ]
+}

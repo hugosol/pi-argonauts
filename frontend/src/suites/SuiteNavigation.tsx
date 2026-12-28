@@ -1,7 +1,8 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
-import { harnessLabels, type Suite, type SuiteList } from '../controllers/suiteController'
+import { harnessLabels, type BrickList, type Suite, type SuiteList } from '../controllers/suiteController'
+import { BrickCatalog } from './Bricks'
 import type { Capability } from './SuiteCapabilities'
 import { SuiteDialog } from './SuiteDialog'
 import { catalogEntries, HostMark, SuitePlate } from './SuitePlate'
@@ -12,6 +13,8 @@ const hosts = ['omp', 'pi'] as const
 
 type NavigationProps = {
   data: SuiteList
+  brickIssues: BrickList['errors'] | null
+  onReload: () => void
   notice: ReactNode
   current?: string
   workspace: boolean
@@ -22,7 +25,11 @@ type NavigationProps = {
   onBack: () => void
 }
 
-export function SuiteNavigation({ data, notice, current, workspace, busy, onCreate, onSelect, onRepair, onBack }: NavigationProps) {
+export function SuiteNavigation({ data, brickIssues, notice, current, workspace, busy, onCreate, onSelect, onRepair, onBack, onReload }: NavigationProps) {
+  const issueCount = data.errors.length + (brickIssues?.length ?? 0)
+  const reload = <NierButton variant="quiet" disabled={busy} onClick={onReload}
+    title="从磁盘读取 Suite 和 Brick 资源定义。修改 setup.toml 或 config.toml 后需重启服务。">重新加载定义</NierButton>
+  const [bricks, setBricks] = useState(false)
   const [scope, setScope] = useState<Host | 'all'>('all')
   const [query, setQuery] = useState('')
   const [folded, setFolded] = useState({ omp: false, pi: false })
@@ -30,7 +37,7 @@ export function SuiteNavigation({ data, notice, current, workspace, busy, onCrea
   const [fixed, setFixed] = useState(false)
   const [errorsOpen, setErrorsOpen] = useState(false)
   const groups = useMemo(() => {
-    const entries = catalogEntries(data, query)
+    const entries = catalogEntries(data, query, fixed)
     return hosts.filter(host => scope === 'all' || host === scope).map(host => {
       const rows = entries.filter(({ suite }) => suite.harness === host)
       const names = new Set<string>()
@@ -41,7 +48,7 @@ export function SuiteNavigation({ data, notice, current, workspace, busy, onCrea
       }
       return { host, rows, duplicates }
     }).filter(group => group.rows.length)
-  }, [data, query, scope])
+  }, [data, query, scope, fixed])
   const count = groups.reduce((sum, group) => sum + group.rows.length, 0)
   const filter = [scope === 'all' ? '' : harnessLabels[scope], query.trim()].filter(Boolean).join(' · ')
   const back = <NierButton className="suite-back" variant="quiet" onClick={onBack} disabled={busy} aria-label="返回 Suite 列表">
@@ -66,7 +73,7 @@ export function SuiteNavigation({ data, notice, current, workspace, busy, onCrea
       </div>
     </section>
     return <aside className="suite-rail">
-      <div className="work-actions">{back}
+      <div className="work-actions">{back}{reload}
         <NierButton variant="quiet" className="suite-mobile-switch" aria-haspopup="dialog" onClick={() => setDrawer(true)}>切换 Suite</NierButton>
       </div>
       {!drawer && switcher}
@@ -74,18 +81,38 @@ export function SuiteNavigation({ data, notice, current, workspace, busy, onCrea
     </aside>
   }
 
-  return <section className="suite-catalog" aria-label="Suite 列表">
-    <header className="work-actions">
-      <h1><NierTitleText>Suite</NierTitleText></h1>
-      <NierButton variant="quiet" disabled={busy} aria-haspopup="dialog" onClick={() => setFixed(true)}>固定扩展</NierButton>
+  const header = <header className="work-actions">
+    <h1><NierTitleText>Suite</NierTitleText></h1>
+    {bricks && <h2 className="brick-title">Brick 清单</h2>}
+    {reload}
+    <NierButton disabled={busy} aria-label={bricks ? '查看 Suite 列表' : '查看 Brick 清单'} onClick={() => setBricks(!bricks)}>
+      {bricks ? 'Suite' : 'Brick'}
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d={bricks ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'} /></svg>
+    </NierButton>
+    {!bricks && <>
+      <label className="suite-fixed-toggle"><input type="checkbox" checked={fixed} onChange={event => setFixed(event.target.checked)} />显示固定 Suite</label>
       <NierButton variant="primary" disabled={busy} onClick={() => onCreate(scope === 'pi' ? 'pi' : 'omp')} aria-label="创建 Suite"><span aria-hidden="true">＋</span>创建</NierButton>
-    </header>
+    </>}
+  </header>
+  if (bricks) return <section className="suite-catalog" aria-label="Brick 清单">
+    {header}
     {notice}
-    {!!data.errors.length && <details className="suites-errors" open={errorsOpen} onToggle={event => setErrorsOpen(event.currentTarget.open)}>
-      <summary>配置错误 · {data.errors.length}</summary>
+    <BrickCatalog suites={data} />
+  </section>
+  return <section className="suite-catalog" aria-label="Suite 列表">
+    {header}
+    {notice}
+    {!brickIssues && <p className="suites-alert" role="alert">无法读取 Brick 错误清单，以下仅显示 Suite 错误。</p>}
+    {issueCount > 0 && <details className="suites-errors" open={errorsOpen} onToggle={event => setErrorsOpen(event.currentTarget.open)}>
+      <summary>配置错误 · {issueCount}</summary>
+      {brickIssues?.map(error => <div key={error.id}>
+        <p><strong>Brick · {error.id}</strong><br />{error.message}</p>
+        <span>{error.suites.length ? `引用 Suite：${error.suites.join('、')}` : '暂无 Suite 引用。'}</span>
+      </div>)}
       {data.errors.map(error => <div key={error.id}>
-        <p>{error.message}</p>
-        <NierButton disabled={busy} onClick={() => onRepair(error.id)}>修复 {error.id}</NierButton>
+        <p><strong>Suite · {error.id}</strong><br />{error.message}</p>
+        {data.suites.find(suite => suite.id === error.id)?.suiteType !== 'system' &&
+          <NierButton disabled={busy} onClick={() => onRepair(error.id)}>修复 {error.id}</NierButton>}
       </div>)}
     </details>}
     <div className="suite-search">
@@ -106,27 +133,5 @@ export function SuiteNavigation({ data, notice, current, workspace, busy, onCrea
         {rows.map(entry => <SuitePlate key={entry.suite.id} {...entry} busy={busy} onSelect={onSelect} />)}
       </div>}
     </section>)}
-    {fixed && <SuiteDialog title="固定扩展" onClose={() => setFixed(false)}><FixedExtensions data={data} /></SuiteDialog>}
-  </section>
-}
-
-const roleNames = {
-  standalone: '普通独立Agent', manager: '管理者', node: 'workflow节点', chief: '需求分流者', 'chief-delegated': 'chief 直接委派的 Agent',
-}
-
-export function FixedExtensions({ data }: { data: SuiteList }) {
-  const [host, setHost] = useState<Host>('omp')
-  const extensions = data.fixedExtensions.filter(item => item.harness === host)
-  return <section className="suites-fixed" aria-label="Task 固定扩展">
-    <h2>Task 固定扩展</h2>
-    <p>按宿主、执行角色和实际委派关联加载，不受 Suite 选择影响。这里只展示已配置的入口，不表示已连接或正在运行。</p>
-    <div className="suites-filters" role="group" aria-label="固定扩展宿主">
-      {hosts.map(item => <button type="button" key={item} aria-pressed={host === item} onClick={() => setHost(item)}>{harnessLabels[item]}</button>)}
-    </div>
-    {extensions.length ? <ul>{extensions.map(extension => <li key={extension.id}>
-      <strong>{extension.label}</strong>{extension.label !== extension.id && <> · <code>{extension.id}</code></>}
-      <div><code>{extension.entrypoint}</code></div>
-      <span>适用：{extension.roles.map(role => roleNames[role]).join('、') || '无适用角色'}</span>
-    </li>)}</ul> : <p>此宿主暂无固定扩展。</p>}
   </section>
 }

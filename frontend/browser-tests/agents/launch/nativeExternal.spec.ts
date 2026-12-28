@@ -2,14 +2,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { fixtureAgentId, postWorkflowFixture, startLoopbackHttpServer, startServer, testWorkflowModule, writeSuite } from '../../support/support'
+import { fixtureAgentId, postWorkflowFixture, startLoopbackHttpServer, startServer, writeSuite } from '../../support/support'
 import { clickMainTab, selectAgentOption } from '../../support/ui'
 import { historySnapshot } from '../../support/history'
 
 // Native orchestration and HTTP are real. Herdr records the original Pi/OMP launch boundary;
 // the authenticated fixture acts as the external node, not as a real model or Suite runtime.
 for (const [harness, cutover] of [['pi', false], ['omp', false], ['omp', true]] as const) test(`native nested Map retains ${harness} Task and Suite launch and consumes its result${cutover ? ' with mid-run Cutover' : ''}`, async ({ page }, info) => {
-  const module = testWorkflowModule()
   let artifact = ''
   let managerTaskId = ''
   const requests: unknown[] = []
@@ -58,7 +57,7 @@ for (const [harness, cutover] of [['pi', false], ['omp', false], ['omp', true]] 
     response.writeHead(200, { 'content-type': 'text/event-stream' })
     response.end(frame(delta, null) + frame({}, command ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n')
   })
-  const server = await startServer({ herdr: {} })
+  const server = await startServer({ nativeWorkflow: true, herdr: {} })
   try {
     const directory = path.dirname(server.localConfigPath)
     const dock = path.join(directory, 'external-dock')
@@ -89,7 +88,7 @@ provider_model = 'fixture/child'
 thinking = { omp = ['high'], pi = ['high'], pi-durable = ['high'] }
 `)
     const project = fileURLToPath(new URL('../../../../', import.meta.url))
-    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.agent.pi-durable]\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(module) + '\n')
+    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.agent.pi-durable]\nauth_file = "auth.json"\n')
     const sessionId = 'native-' + harness + '-leaf'
     const sessionFile = path.join(dock, 'session.jsonl')
     fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd: dock }) + '\n')

@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type TestInfo } from '@playwright/test'
-import { fixtureAgentId, postWorkflowFixture, startLoopbackHttpServer, startServer, testWorkflowModule, writeSuite, type E2EServer } from '../../support/support'
+import { fixtureAgentId, postWorkflowFixture, startLoopbackHttpServer, startServer, writeSuite, type E2EServer } from '../../support/support'
 import { clickMainTab, jsonPost } from '../../support/ui'
 import { installCreateBot, mapFile, release, stages } from '../../scheduler/bots/createBot'
 
@@ -29,8 +29,7 @@ test.use({ hasTouch: true })
 async function withNativeScheduler(harness: 'pi' | 'omp', info: TestInfo, run: (fixture: {
   server: E2EServer; requests: ProviderRequest[]; followUpInput: string; followUpReply: string
 }) => Promise<void>) {
-  const module = testWorkflowModule()
-  const server = await startServer({ herdr: {} })
+  const server = await startServer({ nativeWorkflow: true, herdr: {} })
   const directory = path.dirname(server.localConfigPath)
   const requests: ProviderRequest[] = []
   const followUpInput = `Child manager follow-up ${harness}.`
@@ -79,7 +78,7 @@ async function withNativeScheduler(harness: 'pi' | 'omp', info: TestInfo, run: (
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "scheduler-model"\nlabel = "Scheduler fixture model"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["low"] }\n')
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(fileURLToPath(new URL('../../../../', import.meta.url))) +
       '\n[core.agent.pi-durable]' +
-      '\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(module) + '\n')
+      '\nauth_file = "auth.json"\n')
     await run({ server, requests, followUpInput, followUpReply })
   } finally {
     try {
@@ -311,7 +310,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     // P6: reopening Console after a refresh restores the focused conversation
     // while the run lives, without falling back to the root body.
     await page.reload()
-    await consoleTab.click()
+    await clickMainTab(page, 'console')
     await expect(tree.getByRole('button', { name: 'Map manager Gather results', exact: true }))
       .toHaveAttribute('aria-current', 'true')
     await expect(tree.getByRole('button', { name: 'conversation', exact: true })).not.toHaveAttribute('aria-current')

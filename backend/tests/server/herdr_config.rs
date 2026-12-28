@@ -53,14 +53,13 @@ fn shipped_setup_needs_only_machine_inputs_and_respects_overrides_across_restart
     assert!(initial.pi_durable.is_none());
     let reason = initial.feature_error("core.agent.pi-durable.auth_file").unwrap();
     assert!(reason.contains("core.agent.harnesses.pi"), "{reason}");
-    let options = Path::new(env!("CARGO_MANIFEST_DIR")).join("../meta-data/task-options.toml");
-    let catalog = pi_argonauts::tasks::catalog::Catalog::load(&options, &initial.roots).unwrap();
-    assert!(catalog.extensions.iter().any(|ext| ext.check_entrypoint().is_err_and(|error| error.contains("core.agent.toolkit"))));
+    assert!(initial.feature_error("core.agent.toolkit").is_some());
     assert!(!root.join(".data").exists());
     let mut settings: toml::Table = toml::from_str(&fs::read_to_string(&local).unwrap()).unwrap();
     let core = settings["core"].as_table_mut().unwrap();
     assert_eq!(core["roots"]["dock_parent"].as_str(), Some("/*unset*/"));
     assert_eq!(core["agent"]["toolkit"].as_str(), Some("/*unset*/"));
+    assert!(core["agent"]["pi-durable"].get("native_workflow").is_none());
     assert_eq!(core["server"]["proxy"].as_str(), Some("/*unset*/"));
     for (toolkit, omp, pi) in [("/*unset*/", "omp", "pi"), ("tools", "/*unset*/", "pi"), ("tools", "omp", "/*unset*/")] {
         fs::write(&local, format!("[core.agent]\ntoolkit = '{toolkit}'\n[core.agent.harnesses]\nomp = '{omp}'\npi = '{pi}'")).unwrap();
@@ -79,12 +78,13 @@ fn shipped_setup_needs_only_machine_inputs_and_respects_overrides_across_restart
     assert_eq!(fs::read_to_string(&local).unwrap(), filled);
 
     settings["core"]["server"].as_table_mut().unwrap().insert("listen_addr".into(), "127.0.0.1:0".into());
-    let custom = format!("{}\n[core.agent_host]\nactive = 'direct'\n", toml::to_string(&settings).unwrap());
+    let custom = format!("{}\n[core.agent_host]\nactive = 'direct'\n[core.agent.pi-durable.native_workflow]\nmodule = 'old-install.mjs'\n", toml::to_string(&settings).unwrap());
     fs::write(&local, &custom).unwrap();
     let Startup::Normal(config) = Config::load_for_startup(&main).unwrap() else { panic!("local overrides rejected") };
     assert_eq!(config.listen_addr, "127.0.0.1:0");
     assert_eq!(config.agent_host.active, "direct");
     assert_eq!(config.agent_host.implementations["direct"].entry, root.join("agent-host/direct/index.mts"));
+    assert_eq!(config.pi_durable.unwrap().native_workflow.module, root.join("lib/extensions/durable-workflow.mjs"));
     assert_eq!(fs::read_to_string(&local).unwrap(), custom);
 }
 
@@ -106,7 +106,7 @@ static_directory = 'page'
 core.server.listen_addr = '${core.values.listen}'
 core.values.listen = '0.0.0.0:0'
 core.roots.data = 'state'
-core.roots.packages = 'packages'
+core.roots.packages = 'workspace/packages'
 suites.directory = '${core.roots.packages}'
 "#).unwrap();
     fs::write(root.join("setup.toml"), r#"[core.toolkit]
@@ -124,14 +124,18 @@ check_params = ['--version']
 "#).unwrap();
     for (id, source) in [
         ("a", "[features.share.config]\nfeatures.share.token = 'hide-alpha'\nfeatures.share.temp = '/*unset*/'"),
-        ("b", "[features.share.config]\nfeatures.share.token = 'hide-beta'\nfeatures.share.tool = '${features.share.temp}/tool'"),
+        ("b", "[features.share.config]\nfeatures.share.token = 'hide-beta'\nfeatures.share.temp = '/*unset*/'\nfeatures.share.tool = '${features.share.temp}/tool'"),
         ("c", "[features.share.config]\nfeatures.share.password = 'hide-parser-error"),
         ("d", "[features.share.config]\ncore.agent.toolkit = 'unauthorized'\nfeatures.share.other = 'ignored'"),
     ] {
-        let package = root.join("packages").join(id);
-        fs::create_dir_all(&package).unwrap();
-        fs::write(package.join("setup.toml"), source).unwrap();
+        let brick = root.join("workspace/bricks").join(id);
+        fs::create_dir_all(&brick).unwrap();
+        fs::write(brick.join("brick.json"), serde_json::json!({"name":id,"harnesses":["pi","omp"]}).to_string()).unwrap();
+        fs::write(brick.join("setup.toml"), source).unwrap();
     }
+    let suite = common::write_suite(&root.join("workspace/packages"), "legacy", serde_json::json!({"name":"Legacy","harness":"omp"}));
+    let ignored = "[features.legacy.config]\nfeatures.legacy.value = 'not a declaration'";
+    fs::write(suite.join("setup.toml"), ignored).unwrap();
     fs::write(&machine, "core.server.listen_addr = 'bad-address'\n").unwrap();
     let Startup::ConfigOnly(page) = Config::load_for_startup(&main).unwrap() else { panic!("invalid listener") };
     assert!(page.listen_addr.ip().is_loopback());
@@ -146,6 +150,8 @@ check_params = ['--version']
     assert_eq!(table["features"]["share"]["tool"].as_str(), Some("${features.share.temp}/tool"));
     assert!(table["features"]["share"].get("token").is_none());
     assert!(table["features"]["share"].get("other").is_none());
+    assert!(table["features"].get("legacy").is_none());
+    assert_eq!(fs::read_to_string(suite.join("setup.toml")).unwrap(), ignored);
     assert!(!root.join("state").exists());
     let read_config = |path: &'static str| {
         let router = app.clone();
@@ -158,9 +164,25 @@ check_params = ['--version']
         }
     };
     let environment = read_config("/api/config/environment").await;
+    assert!(environment.get("suites").is_none());
+    let bricks = environment["bricks"].as_array().unwrap();
+    for id in ["a", "b", "c", "d", "omp-connect-argo"] {
+        let brick = bricks.iter().find(|item| item["id"] == id).unwrap();
+        assert_eq!(brick["dependencies"], serde_json::json!([]), "{brick}");
+    }
+    assert!(!bricks.iter().any(|item| item["id"] == "legacy"));
+    let malformed = bricks.iter().find(|item| item["id"] == "c").unwrap();
+    assert_eq!(malformed["state"], "invalid", "{malformed}");
+    assert!(malformed["issues"].as_array().unwrap().iter().any(|issue| issue.as_str().unwrap().contains("TOML")), "{malformed}");
+    assert!(environment["errors"].as_array().unwrap().iter().any(|error| {
+        error.as_str().unwrap().replace('\\', "/").contains("bricks/c/setup.toml")
+    }), "{environment}");
+    assert!(!environment.to_string().contains("hide-"));
     let dependencies = environment["dependencies"].as_array().unwrap();
     assert_eq!(dependencies.len(), 1, "{environment}");
     assert_eq!(dependencies[0]["key"], "core.node");
+    assert_eq!(dependencies[0]["sources"], serde_json::json!(["builtin"]));
+    assert_eq!(dependencies[0]["thirdParty"], false);
     assert_eq!(dependencies[0]["required"], true);
     assert_eq!(dependencies[0]["checkParams"], serde_json::json!(["--version"]));
     assert!(dependencies[0].get("probe").is_none());

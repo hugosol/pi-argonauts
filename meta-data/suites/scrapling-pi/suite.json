@@ -1,10 +1,12 @@
 {
   "name": "Scrapling",
   "harness": "pi",
-  "skills": [],
-  "extensions": [
-    "${features.suite.extensions.pi_extensions}/pi-web-access/index.ts"
+  "bricks": [
+    "scrapling",
+    "pi-web-access"
   ],
+  "skills": [],
+  "extensions": [],
   "prompts": [],
   "codemode": "on"
 }

@@ -46,7 +46,6 @@ export type TaskOptions = {
   skills: TaskSkill[]
   suites?: Suite[]
   labels?: Record<string, Record<string, string>>
-  extensions?: { id: string; label: string; harness: TaskHarness; kind: 'fixed' | 'optional'; entrypoint: string }[]
 }
 
 export type TaskIssue =

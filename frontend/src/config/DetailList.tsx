@@ -7,7 +7,7 @@ const paths = {
   collapse: 'm7 4 5 5 5-5M7 20l5-5 5 5',
   environment: 'm3 7 9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4',
   diagnostic: 'M3 12h4l3-8 4 16 3-8h4',
-  suite: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  brick: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   check: 'M20 12a8 8 0 1 1-5-7.4M9 11l3 3 9-10',
   running: 'M20 12a8 8 0 1 1-8-8',
   warning: 'M12 3 2 21h20zM12 10v4m0 3v.1',

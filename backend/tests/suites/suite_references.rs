@@ -1,12 +1,14 @@
 //! S2 Task/Suite reference contracts. All expectations are independent literals.
 #[path = "../common/mod.rs"]
 mod common;
+mod definitions;
 use common::{TempDir, TestServer, get_over_tcp, request_json_over_tcp};
 use serde_json::{Value, json};
 use std::fs;
 
 fn config(root: &TempDir) -> pi_argonauts::Config {
     let mut config = common::config(root.path());
+    config.base_directory = root.path().to_owned();
     config.tasks.storage_file = root.path().join("tasks.json");
     let shared = common::write_suite(&config.suites.directory, "shared-omp", json!({"name":"Shared tools","harness":"omp"}));
     fs::write(shared.join("mcp.json"), r#"{"mcpServers":{"search":{"command":"controlled-search"}}}"#).unwrap();
@@ -43,7 +45,7 @@ async fn task_accepts_one_compatible_suite_or_none_and_shares_stable_references(
         assert_eq!(body(&read)["task"]["prompt"], "Keep my trigger");
     }
     let before = body(&get_over_tcp(server.addr(), "/api/tasks").await)["tasks"].clone();
-    for invalid in [json!(["shared-omp", "pi-only-pi"]), json!("pi-only-pi"), json!("missing"), json!("")] {
+    for invalid in [json!(["shared-omp", "pi-only-pi"]), json!("pi-only-pi"), json!("missing"), json!("omp-common"), json!("omp-system"), json!("")] {
         for (method, path) in [("POST", "/api/tasks".to_owned()), ("PUT", format!("/api/tasks/{id1}"))] {
             let rejected = send(&server, method, &path, &task("Invalid", invalid.clone())).await;
             assert_eq!(rejected.status, 400, "{}", rejected.body);
@@ -71,8 +73,6 @@ async fn task_accepts_one_compatible_suite_or_none_and_shares_stable_references(
     assert_eq!(body(&get_over_tcp(server.addr(), &path).await)["task"]["suite"], Value::Null);
 }
 
-// P1/P46: re-reading at save and launch must catch an external Suite deletion
-// or Task host change after preview. A save-only validator would accept launch.
 #[tokio::test]
 async fn deleted_or_incompatible_suite_after_preview_never_starts_an_empty_environment() {
     for external_task_change in [false, true] {
@@ -98,6 +98,7 @@ async fn deleted_or_incompatible_suite_after_preview_never_starts_an_empty_envir
             fs::write(&config.tasks.storage_file, json!({"tasks":[persisted]}).to_string()).unwrap();
         } else {
             fs::remove_file(config.suites.directory.join("shared-omp/suite.json")).unwrap();
+            definitions::reload(&server).await;
         }
         let rejected = send(&server, "PUT", &format!("/api/tasks/{id}"), &input).await;
         assert_eq!(rejected.status, 400, "{}", rejected.body);
@@ -155,8 +156,15 @@ async fn referenced_suite_deletion_lists_tasks_and_preserves_references() {
         "input_rule":"","output_rule":"","task_id":"worker"}).to_string()).unwrap();
     let local = root.path().join("config.toml");
     config.local_file = Some(local.clone());
-    fs::write(&local, "[features.suite.mcp]\nsearch = 'controlled-search'\n").unwrap();
-    fs::write(package.join("setup.toml"), "[features.search.config]\nfeatures.suite.mcp.search = '/*unset*/'\n").unwrap();
+    fs::write(&local, "[features.brick.mcp]\nsearch = 'controlled-search'\n").unwrap();
+    let brick = root.path().join("bricks/search");
+    fs::create_dir_all(&brick).unwrap();
+    fs::write(brick.join("brick.json"), r#"{"name":"Search","harnesses":["omp"]}"#).unwrap();
+    let setup = brick.join("setup.toml");
+    let instructions = brick.join("setup.md");
+    fs::write(&setup, "[features.search.config]\nfeatures.brick.mcp.search = '/*unset*/'\n").unwrap();
+    fs::write(&instructions, "Install search").unwrap();
+    fs::write(package.join("suite.json"), r#"{"name":"Shared tools","harness":"omp","bricks":["search"]}"#).unwrap();
     let tool = root.path().join("controlled-search");
     fs::write(&tool, "installed tool").unwrap();
     common::seed_history(&config.data_directory, json!({"version":1,
@@ -170,7 +178,7 @@ async fn referenced_suite_deletion_lists_tasks_and_preserves_references() {
     let dock = send(&server, "POST", "/api/docks", &json!({"id":"dock", "path":root.path()})).await;
     assert_eq!(dock.status, 200, "{}", dock.body);
     let history = common::history_snapshot(&config.data_directory);
-    let outsiders = || [root_file, &external, &bot, &local, &tool].map(|file| fs::read(file).unwrap());
+    let outsiders = || [root_file, &external, &bot, &local, &tool, &setup, &instructions].map(|file| fs::read(file).unwrap());
     let before = outsiders();
     let bundled_before = fs::read(&bundled).unwrap();
     let preview = removal_preview(&server, SHARED).await;
@@ -241,24 +249,18 @@ async fn stale_removal_rejects_package_task_and_external_association_changes_bef
     let package = config.suites.directory.join("shared-omp");
     let suite = package.join("suite.json");
     let mcp = package.join("mcp.json");
-    let setup = package.join("setup.toml");
-    let instructions = package.join("setup.md");
     let bundled = package.join("tasks.json");
     let outside = &config.tasks.storage_file;
     let mut worker = stored_task("worker", "Worker", "shared-omp");
     fs::write(&bundled, json!({"tasks":[worker]}).to_string()).unwrap();
     fs::write(outside, r#"{"tasks":[]}"#).unwrap();
-    fs::write(&setup, "[features.search.config]\nfeatures.suite.mcp.search = 'search'\n").unwrap();
-    fs::write(&instructions, "Install search").unwrap();
     let server = TestServer::start(&config).await;
-    let files = [&suite, &mcp, &setup, &instructions, &bundled, outside];
+    let files = [&suite, &mcp, &bundled, outside];
     let contents = || files.map(|file| fs::read(file).unwrap());
     worker["prompt"] = json!("Changed without changing the preview row");
     for (file, change) in [
         (&suite, r#"{"name":"Renamed","harness":"omp"}"#.to_owned()),
         (&mcp, r#"{"mcpServers":{}}"#.to_owned()),
-        (&setup, "[features.search.config]\nfeatures.suite.mcp.search = '/*unset*/'\n".to_owned()),
-        (&instructions, "Updated instructions".to_owned()),
         (&bundled, json!({"tasks":[worker]}).to_string()),
         (outside, json!({"tasks":[stored_task("new", "New", "shared-omp")]}).to_string()),
     ] {
@@ -351,6 +353,7 @@ async fn malformed_native_config_preserves_saved_task_but_blocks_save_and_launch
     let package = config.suites.directory.join("shared-omp");
     let definition = fs::read(package.join("suite.json")).unwrap();
     fs::write(package.join("mcp.json"), "{broken").unwrap();
+    definitions::reload(&server).await;
     let read = get_over_tcp(server.addr(), &format!("/api/tasks/{id}")).await;
     assert_eq!(read.status, 200, "{}", read.body);
     assert_eq!(body(&read)["task"]["suite"], "shared-omp");

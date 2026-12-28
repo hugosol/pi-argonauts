@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer, writeSuite } from '../support/support'
-import { expectDialogInsideViewport, expectNoHorizontalOverflow, jsonPost, scrollToDialogAction, switchToTaskList, dockRowFor } from '../support/ui'
+import { clickMainTab, reloadSuiteDefinitions, expectDialogInsideViewport, expectNoHorizontalOverflow, jsonPost, scrollToDialogAction, switchToTaskList, dockRowFor } from '../support/ui'
 
 // P49 approved seam: production browser UI + public HTTP, real disk and TOML.
 // Source: ticket 07. Plausible violation: navigation loses concrete selections, a
@@ -18,7 +18,6 @@ for (const profile of [
     const server = await startServer()
     // Shipped options with isolated real entry files and a test-owned roots snapshot.
     // Launch is rejected before Herdr; no local toolkit installation is required.
-    const metadata = fs.readFileSync(server.metadataFile, 'utf8')
     const actions: string[] = []
     const responses: unknown[] = []
     page.on('response', async response => {
@@ -48,8 +47,8 @@ for (const profile of [
     }
     try {
       await page.goto(server.baseURL)
-      if (profile.name === 'mobile-viewport') await page.getByRole('button', { name: '展开导航' }).click()
-      await action('tab-tasks')
+      await clickMainTab(page, 'task')
+      actions.push('click task tab')
       await action('task-create-open')
       await page.getByTestId('task-name').fill(draft.name)
       await page.getByTestId('task-model').selectOption('gpt-6.1-sol')
@@ -61,14 +60,14 @@ for (const profile of [
       await capture('preset')
       await action('task-next')
       await expect(page.getByTestId('task-suite')).toHaveValue('')
-      await capture('extensions')
+      await capture('suite')
       await action('task-back')
       for (const [id, expected] of [['name', draft.name], ['harness', 'omp'], ['model', 'gpt-6.1-sol'], ['thinking', 'high'], ['skill', 'code-review'], ['prompt', draft.prompt]]) {
         await expect(page.getByTestId(`task-${id}`)).toHaveValue(expected)
       }
       await action('task-next')
       await action('task-next')
-      for (const [id, expected] of Object.entries({ name: draft.name, harness: 'oh-my-pi', model: 'GPT-6.1-Sol', thinking: 'high', skill: '/code-review', prompt: draft.prompt, discovery: '关闭' })) {
+      for (const [id, expected] of Object.entries({ name: draft.name, harness: 'oh-my-pi', model: 'GPT-6.1-Sol', thinking: 'high', skill: '/code-review', prompt: draft.prompt, fixed: 'System 和 Common 自动应用' })) {
         await expect(page.getByTestId(`summary-${id}`)).toHaveText(expected)
       }
       expect((await server.getTasks()).tasks).toEqual([])
@@ -122,6 +121,7 @@ for (const profile of [
       // Suite replaces the retired optional-extension picker. A missing Suite
       // remains an explicit invalid reference until the user chooses none.
       const directory = writeSuite(server, { id: 'responsive-tools-pi', name: '视口工具集', harness: 'pi' })
+      await reloadSuiteDefinitions(server.baseURL)
       await action('task-edit')
       await action('task-next')
       await page.getByTestId('task-suite').selectOption('responsive-tools-pi')
@@ -131,6 +131,7 @@ for (const profile of [
       const selected = { ...edited, suite: 'responsive-tools-pi' }
       expect((await server.getTasks()).tasks).toEqual([selected])
       fs.unlinkSync(path.join(directory, 'suite.json'))
+      await reloadSuiteDefinitions(server.baseURL)
       await action('task-edit')
       await expect(page.getByTestId('task-selection-error')).toContainText('responsive-tools-pi')
       await action('task-next')
@@ -146,15 +147,13 @@ for (const profile of [
 
       // Real missing-file dependency, not a mocked error response. No real harness
       // or fixture is launched: the service must reject during dependency checks.
-      const missing = path.join(path.dirname(server.metadataFile), 'missing-model-cost.ts')
-      const broken = metadata.replace(/(id = 'pi-model-cost'[\s\S]*?entrypoint = )'[^']+'/, `$1'${missing}'`)
-      expect(broken).not.toBe(metadata)
-      fs.writeFileSync(server.metadataFile, broken)
+      const missing = path.join(path.dirname(server.configPath), 'lib', 'extensions', 'pi-connect-argo.mjs')
+      fs.renameSync(missing, missing + '.off')
       const dockPath = path.join(path.dirname(server.metadataFile), 'p49-dock')
       fs.mkdirSync(dockPath)
       const dock = (await jsonPost(server.baseURL, '/api/docks', { id: 'test/dock', path: dockPath })).docks[0].id
-      if (profile.name === 'mobile-viewport') await page.getByRole('button', { name: '展开导航' }).click()
-      await action('tab-files')
+      await clickMainTab(page, 'dock')
+      actions.push('click dock tab')
       await dockRowFor(page, dock).getByTestId('dock-launch-agent').click()
       await expect(page.getByTestId('agent-name-preview')).toHaveAttribute('data-state', 'ready')
       await page.getByTestId('agent-input').fill('P49 依赖失败后修正\n保留本次输入')
@@ -168,12 +167,12 @@ for (const profile of [
       await scrollToDialogAction(page.getByTestId('agent-launch-dialog'), page.getByTestId('agent-launch-close'))
       await capture('dependency-actions', 'agent-launch-dialog')
       await expect(page.getByTestId('agent-input')).toHaveValue('P49 依赖失败后修正\n保留本次输入')
-      fs.writeFileSync(server.metadataFile, metadata)
+      fs.renameSync(missing + '.off', missing)
       await action('agent-launch-close')
       await dockRowFor(page, dock).getByTestId('dock-launch-agent').click()
       await expect(page.getByTestId('agent-name-preview')).toHaveAttribute('data-state', 'ready')
       await action('agent-launch-close')
-      actions.push('missing real dependency rejected before side effects; input retained; restored metadata; reopened launch; no successful real harness launch claimed')
+      actions.push('missing real dependency rejected before side effects; input retained; restored System entry; reopened launch; no successful real harness launch claimed')
       await server.restart()
       expect((await server.getTasks()).tasks).toEqual([{ ...edited }])
       actions.push('real process restart retains corrected edited task')

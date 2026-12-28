@@ -2,12 +2,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { startLoopbackHttpServer, startServer, testWorkflowModule } from '../support/support'
+import { startLoopbackHttpServer, startServer } from '../support/support'
 import { clickMainTab } from '../support/ui'
 
 // Real CLI, SQLite, native workflow and provider transport; no user credentials.
 test('pi-durable Trigger starts a silent Agent, a chief and a Map manager without replacing the occupied chief @time-contract', async ({ page }, info) => {
-  const module = testWorkflowModule()
   const received: string[] = []
   const provider = await startLoopbackHttpServer(async (request, response) => {
     if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== 'Bearer owned-native-trigger') {
@@ -26,7 +25,7 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
     response.writeHead(200, { 'content-type': 'text/event-stream' })
     response.end(frame({ role: 'assistant', content: 'TRIGGER-NATIVE-RECEIVED' }, null) + frame({}, 'stop') + 'data: [DONE]\n\n')
   })
-  const server = await startServer({ herdr: {} })
+  const server = await startServer({ nativeWorkflow: true, herdr: {} })
   try {
     const directory = path.dirname(server.configPath)
     const dock = path.join(directory, 'native-trigger-dock')
@@ -39,7 +38,7 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
     } } }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native trigger"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(fileURLToPath(new URL('../../../', import.meta.url))) +
-      '\n[core.agent.pi-durable]\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(module) + '\n')
+      '\n[core.agent.pi-durable]\nauth_file = "auth.json"\n')
     await server.restart()
     const registered = await page.request.post(server.baseURL + '/api/docks', { data: { id: 'native-trigger', path: dock } })
     expect(registered.ok(), await registered.text()).toBe(true)
@@ -90,7 +89,7 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
       launch: { harness: 'pi-durable', model: 'native-model', thinking: 'off', prompt: 'CHIEF-FIXED-INSTRUCTIONS' },
     } }
     const triggerFile = path.join(directory, 'meta-data', 'triggers.json')
-    await page.getByRole('tab', { name: 'trigger', exact: true }).click()
+    await clickMainTab(page, 'trigger')
     const triggers = page.getByRole('tabpanel', { name: 'trigger', exact: true })
     await triggers.getByRole('button', { name: '新增 Trigger', exact: true }).click()
     await triggers.getByLabel('启用规则').check()
@@ -206,7 +205,7 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
       await expect(body).toContainText('TRIGGER-NATIVE-RECEIVED')
       await expect(panel.getByRole('button', { name: /^(显示|隐藏)工具详情$/ })).toHaveCount(0)
     }
-    await page.getByRole('tab', { name: 'trigger', exact: true }).click()
+    await clickMainTab(page, 'trigger')
     await expect(triggers.getByRole('switch', { name: 'chief-occupied', exact: true })).toBeChecked()
     await triggers.getByRole('button', { name: 'chief-occupied', exact: true }).click()
     await expect(triggers.getByRole('switch', { name: '停用规则' })).toBeChecked()

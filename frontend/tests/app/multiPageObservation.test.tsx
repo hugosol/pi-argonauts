@@ -14,6 +14,7 @@ import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { clickMainTab } from '../support/navigation'
 import { emptyTaskCatalog } from '../support/taskCatalog'
 import { createSseSessionFeed } from '../../src/sessions/sseSessionFeed'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
@@ -104,8 +105,8 @@ describe('多页面经由各自的观察连接收敛', () => {
     const user = userEvent.setup()
     const pageA = openPage()
     const pageB = openPage()
-    await user.click(within(pageA.container).getByTestId('tab-agent'))
-    await user.click(within(pageB.container).getByTestId('tab-agent'))
+    await clickMainTab(user, 'agent', within(pageA.container))
+    await clickMainTab(user, 'agent', within(pageB.container))
 
     // 两页各自的观察连接各收到首帧快照。
     const snapshot = {

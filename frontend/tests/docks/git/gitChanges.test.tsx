@@ -3,6 +3,7 @@ import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../../src/app/App'
+import { clickMainTab } from '../../support/navigation'
 import type { BrowseEntry } from '../../../src/controllers/dockBrowserController'
 import type { GitChange, GitStatus, DockSummary } from '../../../src/controllers/dockGitController'
 import { treeResponse } from '../support/treeResponse'
@@ -149,7 +150,7 @@ function standardHandler(url: URL, status: () => GitStatus): Response | undefine
 }
 
 async function openDock(user: UserEvent) {
-  await user.click(screen.getByTestId('tab-files'))
+  await clickMainTab(user, 'dock')
   await screen.findByTestId('dock-list')
   await user.click(screen.getByTestId('open-dock'))
   await screen.findByTestId('dock-browser')
@@ -340,7 +341,7 @@ describe('Git Dock：分支、内部视图与待提交定位', () => {
     })
 
     render(<App />)
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-list')
     await user.click(screen.getByTestId('open-dock'))
 
@@ -356,7 +357,7 @@ describe('Git Dock：分支、内部视图与待提交定位', () => {
     mockFetch((url) => standardHandler(url, plainStatus))
 
     render(<App />)
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-list')
     await user.click(screen.getByTestId('open-dock'))
     await screen.findByTestId('dock-browser')
@@ -392,7 +393,7 @@ describe('Dock 待提交角标', () => {
     })
 
     render(<App />)
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-list')
 
     const badge = await screen.findByTestId('dock-badge')
@@ -422,7 +423,7 @@ describe('Dock 待提交角标', () => {
     })
 
     render(<App />)
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-list')
 
     const badge = await screen.findByTestId('dock-badge')
@@ -448,7 +449,7 @@ describe('Dock 待提交角标', () => {
     })
 
     render(<App />)
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
 
     const error = await screen.findByTestId('dock-overview-error')
     expect(error).toHaveTextContent('拒绝访问')

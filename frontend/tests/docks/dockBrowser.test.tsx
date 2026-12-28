@@ -3,6 +3,7 @@ import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { clickMainTab } from '../support/navigation'
 import type { BrowseEntry, DirectoryListing, FileView } from '../../src/controllers/dockBrowserController'
 import { treeResponse } from './support/treeResponse'
 
@@ -173,7 +174,7 @@ function standardHandler(url: URL): Response | undefined {
 }
 
 async function openDock(user: UserEvent) {
-  await user.click(screen.getByTestId('tab-files'))
+  await clickMainTab(user, 'dock')
   await screen.findByTestId('dock-list')
   await user.click(screen.getByTestId('open-dock'))
   await screen.findByTestId('dock-browser')
@@ -285,7 +286,7 @@ describe('Dock 只读文件浏览', () => {
     })
 
     render(<App />)
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-list')
     await user.click(screen.getByTestId('open-dock'))
     await screen.findByTestId('dock-browser')
@@ -345,7 +346,7 @@ describe('Dock 只读文件浏览', () => {
     })
 
     render(<App />)
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-list')
     await user.click(screen.getByTestId('open-dock'))
     await screen.findByTestId('dock-browser')
@@ -426,8 +427,8 @@ describe('Dock 只读文件浏览', () => {
       (url) => url.pathname === '/api/docks/git-status',
     ).length
 
-    await user.click(screen.getByTestId('tab-agent'))
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'agent')
+    await clickMainTab(user, 'dock')
 
     await waitFor(() =>
       expect(
@@ -550,10 +551,10 @@ describe('Dock 只读文件浏览', () => {
     tree.scrollTop = 123
     fireEvent.scroll(tree)
 
-    await user.click(screen.getByTestId('tab-agent'))
+    await clickMainTab(user, 'agent')
     expect(screen.getByTestId('panel-files')).not.toBeVisible()
 
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     expect(await screen.findByTestId('browser-dock')).toHaveTextContent(DOCK)
     expect(screen.getByRole('heading', { name: 'dock' })).toBeVisible()
     expect(await screen.findByTestId('file-text')).toHaveTextContent('console.log(1)')
@@ -616,7 +617,7 @@ describe('Dock 只读文件浏览', () => {
     })
 
     render(<App />)
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-list')
     await user.click(screen.getByTestId('open-dock'))
     await screen.findByTestId('entry:many')
@@ -821,7 +822,7 @@ describe('Dock 只读文件浏览', () => {
     })
 
     render(<App />)
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-list')
     await user.click(screen.getByTestId('open-dock'))
 

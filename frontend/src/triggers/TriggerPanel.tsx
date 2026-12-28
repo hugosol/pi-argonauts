@@ -7,6 +7,7 @@ import { ConditionEditor } from './ConditionEditor'
 import { TriggerCatalog } from './TriggerCatalog'
 import { RuleId, TriggerDetails } from './TriggerDetails'
 import { emptyAction, readTrigger, readTriggerMetadata, type DraftAction, type Trigger, type TriggerCondition, type TriggerMetadata } from './triggerModel'
+import { useSuiteRefresh } from '../suites/useSuiteRefresh'
 import './triggers.css'
 import './triggerDetail.css'
 
@@ -26,6 +27,7 @@ function ready({ revision, items }: TriggerDocument): LoadState {
 }
 
 export function TriggerPanel({ active }: { active: boolean }) {
+  const suiteRevision = useSuiteRefresh(active)
   const [state, setState] = useState<LoadState>({ kind: 'loading' })
   const [metadata, setMetadata] = useState<TriggerMetadata | null>(null)
   const [selection, setSelection] = useState<Pick<Trigger, 'index' | 'id'> | null>(null)
@@ -62,7 +64,7 @@ export function TriggerPanel({ active }: { active: boolean }) {
       if (!abort.signal.aborted) setMetadata(value)
     })
     return () => { abort.abort(); setMetadata(null) }
-  }, [active, selected, editing, needBots])
+  }, [active, selected, editing, needBots, suiteRevision])
 
   useLayoutEffect(() => {
     if (selection || editing) heading.current?.focus()

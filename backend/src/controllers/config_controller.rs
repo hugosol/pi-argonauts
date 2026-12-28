@@ -67,9 +67,12 @@ fn readback(files: Files<'_>, diagnostics: &[Diagnostic]) -> Response {
 }
 
 impl ConfigOnly {
-    pub fn into_router(self) -> Router {
+    pub fn into_router(mut self) -> Router {
         let page = ServeDir::new(&self.static_directory);
-        let checks = crate::environment::routes(self.roots.clone(), self.suite_directory.clone());
+        let suites = self.suite_directory.take().map(|directory| Arc::new(crate::suites::Suites::new(
+            directory, self.base_directory.join(".data/suites"), self.base_directory.clone(),
+        )));
+        let checks = crate::environment::routes(self.roots.clone(), suites);
         Router::new()
             .route("/api/config/mode", route_get(|| async { mode("config-only") }))
             .route(

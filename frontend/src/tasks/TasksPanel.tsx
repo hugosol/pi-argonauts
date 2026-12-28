@@ -30,6 +30,7 @@ import { listBots, type Bot } from '../controllers/botController'
 import { EntityGroups, GroupButton } from '../app/entityGroups'
 import { EntityLinkLabel } from '../app/EntityLinkLabel'
 import { suiteOption } from '../controllers/suiteController'
+import { useSuiteRefresh } from '../suites/useSuiteRefresh'
 import { type SchedulerNavigation, createBotLaunch } from '../scheduler/navigation'
 
 const cardFaces = [
@@ -84,7 +85,7 @@ function skillLabel(task: Pick<Task, 'skill'>): string {
 
 function suiteLabel(task: Pick<Task, 'suite'>, options: TaskOptions): string {
   if (task.suite == null) return '不选 Suite'
-  const suite = options.suites?.find(suite => suite.id === task.suite)
+  const suite = options.suites?.find(suite => suite.suiteType === 'feature' && suite.id === task.suite)
   return suite ? suiteOption(suite) : `${task.suite}（不可用）`
 }
 
@@ -273,7 +274,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     return () => element.close()
   }, [deleteTarget])
 
-  // 进入这个顶层入口时读取后端共享列表；切走时取消尚未落地的读取结果。
+  const suiteRevision = useSuiteRefresh(active)
   useEffect(() => {
     if (!active) return
 
@@ -293,7 +294,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     return () => {
       cancelled = true
     }
-  }, [active])
+  }, [active, suiteRevision])
 
   useEffect(() => {
     if (!active || !editRequest) return
@@ -665,10 +666,10 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
             <div className="task-dialog-heading">
               <h2 className="dock-dialog__title">{dialog.kind === 'create' ? '新增 Task' : '编辑 Task'}</h2>
               {dialog.kind === 'edit' && (() => { const task = data.tasks.find(item => item.id === dialog.id); return task && <GroupButton name={task.name} group={task.group} names={groups} disabled={saving} onSave={group => changeGroup(task, group)} /> })()}
-              <p data-testid="task-step" role="status">{step} / 3 · {step === 1 ? 'Task 预设' : step === 2 ? '扩展配置' : '确认保存'}</p>
+              <p data-testid="task-step" role="status">{step} / 3 · {step === 1 ? 'Task 预设' : step === 2 ? 'Suite 选择' : '确认保存'}</p>
             </div>
             <ol className="task-steps" aria-label="Task 编辑步骤">
-              {['Task 预设', '扩展配置', '确认保存'].map((label, index) => (
+              {['Task 预设', 'Suite 选择', '确认保存'].map((label, index) => (
                 <li className="work-option" key={label} aria-current={step === index + 1 ? 'step' : undefined}>{label}</li>
               ))}
             </ol>
@@ -775,11 +776,11 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
             </fieldset>
             )}
 
-            {step === 2 && <section aria-label="扩展配置">
+            {step === 2 && <section aria-label="Suite 选择">
               <TaskSuiteControl value={draft} options={data.options} prefix="task" disabled={saving}
                 onChange={suite => setDraft(current => ({ ...current, suite }))} />
               <p>Suite 不替代初始 Skill、固定 prompt、模型。切换 Harness 不会自动更换 Suite。</p>
-              <p>{durable ? 'pi-durable 不支持扩展选择。' : '扩展自动发现：关闭。发起时仅加载对应 Harness 的固定项与所选 Suite 声明。'}</p>
+              {durable && <p>pi-durable 不支持 Suite。</p>}
             </section>}
 
             {step === 3 && <section data-testid="task-summary" aria-label="确认保存摘要">
@@ -797,11 +798,11 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                 <div><dt>model</dt><dd data-testid="summary-model">{data.options.labels?.models?.[draft.model] ?? modelLabel(draft)}</dd></div>
                 <div><dt>thinking</dt><dd data-testid="summary-thinking">{thinkingLabel(draft)}</dd></div>
                 <div><dt>Skill</dt><dd data-testid="summary-skill">{draft.skill === null ? '无' : (data.options.labels?.skills?.[draft.skill] ?? skillLabel(draft))}</dd></div>
-                <div><dt>扩展自动发现</dt><dd data-testid="summary-discovery">关闭</dd></div>
+                {!durable && <div><dt>固定 Suite</dt><dd data-testid="summary-fixed">System 和 Common 自动应用</dd></div>}
               </dl>
               <h4>固定 prompt</h4>
               <pre className="task-item__prompt" data-testid="summary-prompt">{draft.prompt}</pre>
-              <p>仅在点击保存并收到成功确认后更新共享 Task；摘要不表示扩展已实际加载。</p>
+              <p>仅在点击保存并收到成功确认后更新共享 Task；摘要不表示资源已加载。</p>
             </section>}
 
             {formError !== null && (

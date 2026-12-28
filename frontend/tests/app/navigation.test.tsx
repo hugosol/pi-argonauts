@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { emptyTaskCatalog } from '../support/taskCatalog'
+import { clickMainTab } from '../support/navigation'
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/')
@@ -39,6 +41,48 @@ describe('App navigation', () => {
     expect(screen.getByTestId('panel-agent')).not.toBeVisible()
     await user.click(screen.getByRole('button', { name: '收起更多入口' }))
     expect(screen.queryByRole('tab', { name: 'console' })).toBeNull()
+  })
+
+  it.each(['desktop', 'mobile'])('shows Suite and Brick errors before opening the %s catalog and clears them on reload', async layout => {
+    if (layout === 'mobile') mobileViewport()
+    const user = userEvent.setup()
+    const issues = {
+      suites: [{ id: 'lab', message: '环境无法组合' }, { id: 'other', message: '其他引用失败' }],
+      bricks: [{ id: 'tools', message: '无效服务', suites: ['lab', 'other'] }, { id: 'unused', message: '清单损坏', suites: [] }],
+    }
+    let reloaded = false
+    const calls: string[] = []
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      calls.push(url)
+      if (url === '/api/suite-definitions/issues') return Response.json(reloaded ? { suites: [], bricks: [] } : issues)
+      if (url === '/api/suites') return Response.json({ suites: [], errors: issues.suites })
+      if (url === '/api/suite-definitions/reload' && init?.method === 'POST') {
+        reloaded = true
+        return Response.json({ suites: [], errors: [] })
+      }
+      return emptyTaskCatalog(url, init) ?? Response.json({}, { status: 404 })
+    })
+    render(<App />)
+    const tab = await screen.findByRole('tab', { name: 'suite', description: '配置错误 · 4' })
+    expect(within(tab).getByText('4')).toBeVisible()
+    expect(calls).not.toContain('/api/bricks')
+    expect(calls).not.toContain('/api/suites')
+    expect(reloaded).toBe(false)
+    await clickMainTab(user, 'suite')
+    await user.click(await screen.findByText('配置错误 · 4'))
+    expect(screen.getByText('Brick · tools')).toBeVisible()
+    expect(screen.getByText('无效服务')).toBeVisible()
+    expect(screen.getByText('引用 Suite：lab、other')).toBeVisible()
+    expect(screen.getByText('Brick · unused')).toBeVisible()
+    expect(screen.getByText('暂无 Suite 引用。')).toBeVisible()
+    expect(screen.getByRole('button', { name: '修复 lab' })).toBeVisible()
+    expect(screen.getByText('环境无法组合')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '重新加载定义' }))
+    expect(await screen.findByText(/已重新加载 Suite 和 Brick 定义/)).toHaveTextContent(/setup\.toml.*config\.toml.*重启服务/)
+    await vi.waitFor(() => expect(tab).not.toHaveAccessibleDescription())
+    expect(tab).toHaveAccessibleName('suite')
+    expect(within(tab).queryByText('4')).toBeNull()
+    expect(screen.queryByText(/配置错误/)).toBeNull()
   })
 
   it('retains native keyboard activation and wraps through visible mobile entries', async () => {

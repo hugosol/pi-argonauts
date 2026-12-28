@@ -787,24 +787,10 @@ async fn concurrent_launches_keep_their_own_accepted_task_snapshots() {
     assert_eq!(calls_of_kind(&herdr, "unsupported").len(), 0);
 }
 
-/// P36/P37 的预写元数据：保持稳定标识，替换完整 provider/model、Skill 和两类扩展映射。
-/// 文件在真实磁盘改写；期望参数在断言处独立写明，不调用生产解析或参数合成函数。
 fn write_snapshot_catalog(storage: &TempDir, revision: &str) -> PathBuf {
-    let (model, native_skill, fixed, tools, connect) = match revision {
-        "old" => (
-            "old-provider/old-model",
-            "old-native",
-            "old-fixed.ts",
-            "old-tools.ts",
-            "old-connect.ts",
-        ),
-        "new" => (
-            "new-provider/new-model",
-            "new-native",
-            "new-fixed.ts",
-            "new-tools.ts",
-            "new-connect.ts",
-        ),
+    let (model, native_skill) = match revision {
+        "old" => ("old-provider/old-model", "old-native"),
+        "new" => ("new-provider/new-model", "new-native"),
         _ => panic!("未知样例版本"),
     };
     let metadata = storage.path().join("snapshot-options.toml");
@@ -827,32 +813,19 @@ thinking = {{ omp = ['low', 'high'] }}
 id = 'mapped-skill'
 label = '映射 Skill'
 native_name = '{native_skill}'
-[[extensions]]
-id = 'fixed'
-label = '固定扩展'
-harness = 'omp'
-kind = 'fixed'
-entrypoint = '{}'
-[[extensions]]
-id = 'omp-connect-argo'
-label = 'Connect Argo'
-harness = 'omp'
-kind = 'fixed'
-entrypoint = '{}'
 "#,
-            storage.path().join(fixed).display(),
-            storage.path().join(connect).display()
         ),
     )
     .expect("写入真实元数据");
-    for name in [fixed, tools, connect] {
-        fs::write(
-            storage.path().join(name),
-            "// controlled extension entrypoint\n",
-        )
-        .expect("写扩展入口");
-    }
     metadata
+}
+
+async fn save_snapshot_common(server: &TestServer, storage: &TempDir, revision: &str) {
+    let entries = [format!("{revision}-fixed.ts"), format!("{revision}-tools.ts")];
+    for entry in &entries {
+        fs::write(storage.path().join(entry), "// controlled extension entrypoint\n").unwrap();
+    }
+    common::save_common(server.addr(), "omp", json!({"bricks":[],"extensions":entries})).await;
 }
 
 fn snapshot_task(revision: &str) -> Value {
@@ -883,16 +856,7 @@ fn assert_snapshot_launch(start: &Value, storage: &TempDir, expected: &[&str], e
             .collect::<Vec<_>>()
     );
 
-    let mut expected_tail = vec![json!("--no-extensions")];
-    for entry in entries {
-        expected_tail.push(json!("--extension"));
-        expected_tail.push(json!(storage.path().join(entry)));
-    }
-    assert_eq!(
-        &args[4..],
-        expected_tail.as_slice(),
-        "只能使用接受时的固定扩展（Suite 资源由专项覆盖）"
-    );
+    common::assert_tui_environment(storage.path(), "omp", &args[4..], entries);
 }
 
 /// S2 / P36：旧创建停在 Tab 返回之前，另一客户端改 Task 和真实元数据后新建。
@@ -917,6 +881,7 @@ async fn p36_accepted_launch_keeps_full_mapping_while_new_launch_finishes_indepe
     let dock = storage.path().join("alpha");
     fs::create_dir(&dock).unwrap();
     let dock = register(&server, &dock).await;
+    save_snapshot_common(&server, &storage, "old").await;
     let saved = save_task(&server, snapshot_task("old")).await;
     let task_id = saved["id"].as_str().unwrap();
     let (old_id, old_accepted) =
@@ -935,6 +900,7 @@ async fn p36_accepted_launch_keeps_full_mapping_while_new_launch_finishes_indepe
     assert!(calls_of_kind(&herdr, "agent_start").is_empty());
 
     write_snapshot_catalog(&storage, "new");
+    save_snapshot_common(&server, &storage, "new").await;
     update_task(&server, task_id, snapshot_task("new")).await;
     let (new_id, _) = accept_launch(&server, &dock, task_id, "新本次输入\n保留换行").await;
     let new_finished = wait_stage(&server, &new_id, "succeeded").await;
@@ -955,7 +921,7 @@ async fn p36_accepted_launch_keeps_full_mapping_while_new_launch_finishes_indepe
         &new_start,
         &storage,
         &["--model", "new-provider/new-model", "--thinking", "low"],
-        &["new-fixed.ts", "new-connect.ts"],
+        &["new-fixed.ts", "new-tools.ts"],
     );
     assert_eq!(
         new_prompt["input"], json!({"name":"new-native","args":"","instructions":"新固定指示\n第二行\n\n新本次输入\n保留换行"})
@@ -1021,7 +987,7 @@ async fn p36_accepted_launch_keeps_full_mapping_while_new_launch_finishes_indepe
         &old_start,
         &storage,
         &["--model", "old-provider/old-model", "--thinking", "high"],
-        &["old-fixed.ts", "old-connect.ts"],
+        &["old-fixed.ts", "old-tools.ts"],
     );
     assert_ne!(old_start["name"], new_start["name"], "并发创建的 Herdr 控制对象必须独立");
     assert_eq!(
@@ -1049,6 +1015,7 @@ async fn p37_task_and_metadata_changes_leave_existing_agents_untouched() {
     let dock = storage.path().join("alpha");
     fs::create_dir(&dock).unwrap();
     let dock = register(&server, &dock).await;
+    save_snapshot_common(&server, &storage, "old").await;
     let saved = save_task(&server, snapshot_task("old")).await;
     let task_id = saved["id"].as_str().unwrap();
     let (id, _) = accept_launch(&server, &dock, task_id, "已有 Agent 的输入").await;
@@ -1060,7 +1027,7 @@ async fn p37_task_and_metadata_changes_leave_existing_agents_untouched() {
         &original_start,
         &storage,
         &["--model", "old-provider/old-model", "--thinking", "high"],
-        &["old-fixed.ts", "old-connect.ts"],
+        &["old-fixed.ts", "old-tools.ts"],
     );
     assert_eq!(
         original_prompt["input"], json!({"name":"old-native","args":"","instructions":"旧固定指示\n第二行\n\n已有 Agent 的输入"})
@@ -1070,6 +1037,7 @@ async fn p37_task_and_metadata_changes_leave_existing_agents_untouched() {
     assert_eq!(control_calls(&herdr), original_calls, "编辑Task不触碰外部 Agent");
     assert_eq!(herdr.tabs(), original_tabs);
     write_snapshot_catalog(&storage, "new");
+    save_snapshot_common(&server, &storage, "new").await;
     // 经公开读取触发当前元数据加载，而非仅写一个无人读取的文件。
     let read = get_over_tcp(server.addr(), &format!("/api/tasks/{task_id}")).await;
     assert_eq!(read.status, 200, "{}", read.body);
@@ -1085,7 +1053,7 @@ async fn p37_task_and_metadata_changes_leave_existing_agents_untouched() {
         &new_start,
         &storage,
         &["--model", "new-provider/new-model", "--thinking", "low"],
-        &["new-fixed.ts", "new-connect.ts"],
+        &["new-fixed.ts", "new-tools.ts"],
     );
     assert_eq!(
         new_prompt["input"], json!({"name":"new-native","args":"","instructions":"新固定指示\n第二行\n\n后续 Agent 的输入"})

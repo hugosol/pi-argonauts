@@ -3,6 +3,7 @@ import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { clickMainTab } from '../support/navigation'
 import { TasksPanel } from '../../src/tasks/TasksPanel'
 import { pickLaunchOption } from '../support/agentLaunch'
 
@@ -213,6 +214,37 @@ it('只有未关联的普通 Task 能创建 Bot，关联冲突和管理角色不
   for (const role of roles) expect(action(role.name)).toBeDisabled()
 })
 
+it('重新加载定义在返回 Task 后才完成时，更新可选 Suite 并保留默认引用', async () => {
+  const user = userEvent.setup()
+  const task = { ...TASK, suite: 'shared' }
+  const suite = { suiteType: 'feature', id: 'shared', name: '共享工具', harness: 'omp', skills: [], extensions: ['tools/shared.ts'], bricks: ['tools'] }
+  const errors = [{ id: 'shared', message: '缺少 tools' }]
+  const reload = Promise.withResolvers<Response>()
+  let repaired = false
+  const { calls } = mockTaskFetch((url, method) => {
+    if (url === '/api/tasks') return jsonResponse(200, { tasks: [task], options: { ...OPTIONS, suites: repaired ? [suite] : [] } })
+    if (url === '/api/suite-definitions/issues') return jsonResponse(200, { suites: repaired ? [] : errors, bricks: [] })
+    if (url === '/api/suites') return jsonResponse(200, { suites: [], errors })
+    if (url === '/api/suite-definitions/reload' && method === 'POST') return reload.promise
+    return jsonResponse(404, {})
+  })
+  render(<App />)
+  await user.click(await screen.findByRole('button', { name: '切换到列表视图' }))
+  expect(await screen.findByRole('button', { name: '发起 Agent' })).toBeEnabled()
+  expect(screen.getByText(/Suite「shared」不存在或配置有误/)).toBeVisible()
+  await clickMainTab(user, 'suite')
+  await user.click(await screen.findByRole('button', { name: '重新加载定义' }))
+  await clickMainTab(user, 'task')
+  expect(await screen.findByText(/Suite「shared」不存在或配置有误/)).toBeVisible()
+  await act(async () => {
+    repaired = true
+    reload.resolve(jsonResponse(200, { suites: [suite], errors: [] }))
+  })
+  expect((await screen.findAllByText('共享工具 · OMP · shared'))[0]).toBeVisible()
+  expect(screen.queryByText(/Suite「shared」不存在或配置有误/)).toBeNull()
+  expect(calls.filter(call => call.url.startsWith('/api/tasks') && call.method !== 'GET')).toEqual([])
+})
+
 it('从创建 Bot 窗口去管理 Task 后，另一条快捷发起不沿用之前的目标或要求', async () => {
   const user = userEvent.setup()
   const fields = ['target_type', 'target_ref']
@@ -231,7 +263,7 @@ it('从创建 Bot 窗口去管理 Task 后，另一条快捷发起不沿用之�
     return jsonResponse(404, { message: '未知请求' })
   })
   render(<App />)
-  await openTasks(user)
+  await clickMainTab(user, 'task')
   await user.click(await screen.findByRole('button', { name: '切换到列表视图' }))
   async function launchFor(name: string) {
     const row = (await screen.findByRole('heading', { name })).closest('li')!
@@ -373,10 +405,6 @@ it('Bot 关联未读到或读取失败时不显示发起按钮，仍可取消筛
   expect(screen.queryByTestId('task-launch-agent')).not.toBeInTheDocument()
 })
 
-async function openTasks(user: UserEvent) {
-  await user.click(screen.getByTestId('tab-tasks'))
-}
-
 async function openTaskLaunch(
   user: UserEvent,
   preference: { defaultDock?: string | null },
@@ -407,7 +435,7 @@ async function openTaskLaunch(
   }, () => delayed === 'docks' ? pending : docksReply)
 
   render(<App />)
-  await openTasks(user)
+  await clickMainTab(user, 'task')
   await user.click(await screen.findByRole('button', { name: `发起 Agent：${TASK.name}` }))
   const dialog = within(screen.getByTestId('agent-launch-dialog'))
   return { dialog, calls, release: () => settle(delayed === 'tasks' ? tasksReply : docksReply) }
@@ -633,7 +661,7 @@ describe('Task tab：读取与展示', () => {
     }, () => jsonResponse(200, { docks: REGISTERED_DOCKS }))
 
     render(<App />)
-    await openTasks(user)
+    await clickMainTab(user, 'task')
     await user.click(await screen.findByTestId('task-edit'))
     const dialog = screen.getByTestId('task-dialog')
     const select = within(dialog).getByRole('combobox', { name: '默认 Dock' })
@@ -670,7 +698,7 @@ describe('Task tab：读取与展示', () => {
 
     render(<App />)
 
-    await openTasks(user)
+    await clickMainTab(user, 'task')
     const card = await screen.findByTestId('task-item')
     expect(within(card).getByRole('heading', { name: literal.name })).toBeVisible()
     expect(card).toHaveAttribute('title', literal.name)
@@ -695,14 +723,13 @@ describe('Task tab：读取与展示', () => {
     expect(row.textContent).toContain('第二行：保留 "引号" 与反斜杠 \\')
 
     // 既有 tab 仍可操作。
-    await user.click(screen.getByRole('button', { name: '展开更多入口' }))
-    await user.click(screen.getByTestId('tab-service'))
+    await clickMainTab(user, 'service')
     expect(screen.getByTestId('panel-service')).toBeVisible()
     expect(screen.getByRole('button', { name: '新增服务' })).toBeEnabled()
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     expect(screen.getByTestId('panel-files')).toBeVisible()
     expect(await screen.findByTestId('dock-list')).toBeVisible()
-    await openTasks(user)
+    await clickMainTab(user, 'task')
     expect(await screen.findByRole('button', { name: '切换到卡片视图' })).toBeEnabled()
     expect(await screen.findByText('查看配置与提示词')).toBeVisible()
   })
@@ -717,7 +744,7 @@ describe('Task tab：读取与展示', () => {
     })
 
     render(<App />)
-    await openTasks(user)
+    await clickMainTab(user, 'task')
     await screen.findByTestId('task-empty')
     await user.click(screen.getByTestId('task-create-open'))
     const dialog = screen.getByTestId('task-dialog')
@@ -812,8 +839,8 @@ describe('Task tab：读取与展示', () => {
   it.each(['omp', 'pi'] as const)('%s 的 chief 与 manager 类型已退役且不可选', async (harness) => {
     const user = userEvent.setup()
     const suite = harness === 'omp'
-      ? { id: 'role-omp', name: '角色工具', harness: 'omp', skills: [], extensions: [] }
-      : { id: 'role-pi', name: '角色工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' }
+      ? { suiteType: 'feature', id: 'role-omp', name: '角色工具', harness: 'omp', skills: [], extensions: [] }
+      : { suiteType: 'feature', id: 'role-pi', name: '角色工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' }
     const original = { id: 'role-task', name: '角色编辑', harness,
       taskType: 'normal', model: 'deepseek-flash', thinking: 'high', skill: null, prompt: '', suite: suite.id }
     const options = { ...OPTIONS, suites: [suite] }
@@ -823,7 +850,7 @@ describe('Task tab：读取与展示', () => {
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
     })
     render(<App />)
-    await openTasks(user)
+    await clickMainTab(user, 'task')
     await user.click(await screen.findByTestId('task-edit'))
     const dialog = screen.getByTestId('task-dialog')
     const type = within(dialog).getByTestId('task-type')
@@ -832,6 +859,7 @@ describe('Task tab：读取与展示', () => {
     expect(within(type).getByRole('option', { name: '普通（normal）' })).toBeEnabled()
     await user.click(within(dialog).getByTestId('task-next'))
     expect(within(dialog).getByTestId('task-suite')).toHaveValue(suite.id)
+    expect(within(dialog).queryByRole('option', { name: /OMP Common/ })).toBeNull()
     await user.click(within(dialog).getByTestId('task-back'))
     await saveTask(user, dialog)
     expect(JSON.parse(calls.find(call => call.method === 'PUT')!.body!)).toMatchObject({ taskType: 'normal', harness })
@@ -840,14 +868,14 @@ describe('Task tab：读取与展示', () => {
   it('console:launch disables Suite, extensions and Skill without silently dropping prior selections', async () => {
     // S1 / P8: changing the harness while editing a valid Pi Task must not erase its choices to make the save pass.
     const user = userEvent.setup()
-    const suite = { id: 'pi-tools', name: '场景工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' }
+    const suite = { suiteType: 'feature', id: 'pi-tools', name: '场景工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' }
     const options = { ...OPTIONS, harnesses: ['omp', 'pi', 'pi-durable'], suites: [suite],
       thinking: { ...OPTIONS.thinking, 'pi-durable': { 'gpt-6.1-sol': ['high'] } } }
     const { calls } = mockTaskFetch(() => jsonResponse(200, {
       tasks: [{ ...TASK, harness: 'pi', skill: 'teach', suite: suite.id }], options,
     }))
     render(<App />)
-    await openTasks(user)
+    await clickMainTab(user, 'task')
     await user.click(await screen.findByTestId('task-edit'))
     const dialog = screen.getByTestId('task-dialog')
     await user.selectOptions(within(dialog).getByTestId('task-harness'), 'pi-durable')
@@ -856,7 +884,7 @@ describe('Task tab：读取与展示', () => {
     await user.click(within(dialog).getByTestId('task-next'))
     expect(within(dialog).getByTestId('task-suite')).toBeDisabled()
     expect(within(dialog).getByTestId('task-suite')).toHaveValue('pi-tools')
-    expect(within(dialog).getByText('pi-durable 不支持扩展选择。')).toBeVisible()
+    expect(within(dialog).getByText('pi-durable 不支持 Suite。')).toBeVisible()
     expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument()
     await user.click(within(dialog).getByTestId('task-next'))
     expect(within(dialog).getByTestId('save-task')).toBeDisabled()
@@ -884,7 +912,7 @@ describe('Task tab：读取与展示', () => {
     })
 
     render(<App />)
-    await openTasks(user)
+    await clickMainTab(user, 'task')
     await screen.findByTestId('task-empty')
     await user.click(screen.getByTestId('task-create-open'))
 
@@ -950,7 +978,7 @@ describe('Task tab：读取与展示', () => {
     })
 
     render(<App />)
-    await openTasks(user)
+    await clickMainTab(user, 'task')
     await user.click(await screen.findByRole('button', { name: '切换到列表视图' }))
     const list = await screen.findByTestId('task-list')
     const rows = within(list).getAllByTestId('task-item')
@@ -1009,7 +1037,7 @@ describe('Task tab：读取与展示', () => {
     })
 
     render(<App />)
-    await openTasks(user)
+    await clickMainTab(user, 'task')
     await screen.findByTestId('task-list')
     await user.click(screen.getByTestId('task-create-open'))
     const dialog = screen.getByTestId('task-dialog')
@@ -1043,7 +1071,7 @@ describe('Task tab：读取与展示', () => {
     })
 
     render(<App />)
-    await openTasks(user)
+    await clickMainTab(user, 'task')
     await screen.findByTestId('task-empty')
     await user.click(screen.getByTestId('task-create-open'))
     const dialog = screen.getByTestId('task-dialog')

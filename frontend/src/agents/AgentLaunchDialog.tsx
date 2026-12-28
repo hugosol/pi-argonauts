@@ -23,6 +23,7 @@ import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompati
 import { fetchDocks, type DockRegistration } from '../controllers/dockController'
 import { NierButton } from '../app/NierButton'
 import { useGroupRefresh } from '../app/entityGroups'
+import { useSuiteRefresh } from '../suites/useSuiteRefresh'
 import { observeVisualViewport, useIsMobile } from '../app/viewport'
 import { AgentComposer, AgentPrompt, agentTaskSelection } from './AgentLaunchFields'
 import { DelegationActions, type DelegationReview } from './DelegationReview'
@@ -140,6 +141,7 @@ export function AgentLaunchDialog({
   const lastTask = useRef<Task | undefined>(undefined)
   const [taskChanged, setTaskChanged] = useState(false)
   const [taskRevision, setTaskRevision] = useState(0)
+  const suiteRevision = useSuiteRefresh(active)
   // Capture sources before the first available Task and its defaults are auto-selected.
   const [prefilled, setPrefilled] = useState(() => ({
     dock: Boolean(dock || initialCwd || (useTaskDefaultDock && taskId)),
@@ -270,7 +272,7 @@ export function AgentLaunchDialog({
     return () => {
       cancelled = true
     }
-  }, [active, groupRevision, chief, consoleOnly, allowConsole, startingTaskId, reviewing, taskRevision, history])
+  }, [active, groupRevision, suiteRevision, chief, consoleOnly, allowConsole, startingTaskId, reviewing, taskRevision, history])
 
   useEffect(() => {
     if (!active) return

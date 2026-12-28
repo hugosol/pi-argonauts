@@ -263,6 +263,7 @@ pub enum TaskError {
     DurableOptionsUnsupported,
     DurableExecutionUnsupported,
     InvalidSuite(String),
+    InvalidExtension { id: &'static str, reason: String },
     InvalidCutover(String),
     CutoverWriteFailed(String),
     Metadata(String),
@@ -291,6 +292,7 @@ impl TaskError {
             Self::DurableOptionsUnsupported => "durable-options-unsupported",
             Self::DurableExecutionUnsupported => "durable-execution-unsupported",
             Self::InvalidSuite(_) => "task-suite-invalid",
+            Self::InvalidExtension { .. } => "extension-entrypoint-invalid",
             Self::InvalidCutover(_) => "cutover-invalid",
             Self::CutoverWriteFailed(_) => "cutover-write-failed",
             Self::Metadata(_) => "metadata-invalid",
@@ -352,7 +354,7 @@ impl TaskError {
             Self::RoleRetired => "pi/omp 的 chief 与 manager Task 已退役；请改选 normal，或使用 pi-durable。".into(),
             Self::DurableOptionsUnsupported => "pi-durable 不支持 Suite、扩展或初始 Skill。".into(),
             Self::DurableExecutionUnsupported => "pi-durable 不支持此操作。发起普通 Agent 或 chief 请使用 Console 或 Trigger 的「调用 Bot」。".into(),
-            Self::InvalidSuite(detail) | Self::InvalidCutover(detail) | Self::Conflict(detail) => detail.clone(),
+            Self::InvalidSuite(detail) | Self::InvalidExtension { reason: detail, .. } | Self::InvalidCutover(detail) | Self::Conflict(detail) => detail.clone(),
             Self::CutoverWriteFailed(detail) => format!("保存 Cutover 设置失败：{detail}"),
             Self::Metadata(detail) => detail.clone(),
             Self::NotFound => "目标Task不存在：可能已被删除。".to_string(),
@@ -415,12 +417,8 @@ impl Tasks {
 
     pub fn catalog(&self) -> Result<Arc<catalog::Catalog>, TaskError> {
         self.options.get(catalog::Catalog::read(&self.metadata_file)?, |raw| {
-            catalog::Catalog::parse_paths(&self.metadata_file, &self.roots, raw)
+            catalog::Catalog::parse(&self.metadata_file, raw)
         })
-    }
-
-    pub(crate) fn suite_extensions(&self) -> Result<Vec<catalog::FixedExtensionOption>, TaskError> {
-        catalog::Catalog::suite_extensions(&self.metadata_file, &self.roots)
     }
 
     /// 存储文件位置（启动日志与测试观察用）。
@@ -433,40 +431,28 @@ impl Tasks {
     }
 
     pub(crate) fn validate_suite(&self, task: &Task) -> Result<(), TaskError> {
-        self.resolve_environment_suite(task.env.suite.as_deref(), task.harness).map(|_| ())
+        self.suites.resolve_selection(task.env.suite.as_deref(), task.harness).map(drop)
     }
 
     pub(crate) fn roots(&self) -> &crate::paths::Roots { &self.roots }
 
-    pub(crate) fn validate_environment(&self, task: &Task) -> Result<(), TaskError> {
-        let suite = self.resolve_environment_suite(task.env.suite.as_deref(), task.harness)?;
-        self.suites.validate_environment(suite.as_ref(), task.harness, &self.roots)
-    }
-
-    /// Re-read authority immediately before launch; do not hold coordination
-    /// across Herdr or any other external effect.
+    /// Prepare the environment for a standalone, non-TUI Task.
     pub fn prepare_environment(&self, task: &Task, cwd: &Path) -> Result<Vec<String>, TaskError> {
         let suite = self.resolve_environment_suite(task.env.suite.as_deref(), task.harness)?;
-        self.prepare_selected_environment(suite.as_ref(), task.harness, cwd)
+        let scope = catalog::ExecutionRole::Standalone.into();
+        self.suites.managed_environment(&suite, &self.roots, cwd, scope, false, true).map(|env| env.suite_args)
     }
 
-    pub(crate) fn resolve_environment_suite(&self, suite: Option<&str>, harness: Harness) -> Result<Option<crate::suites::Suite>, TaskError> {
-        if suite.is_none() { return Ok(None); }
-        self.files.with(std::slice::from_ref(&self.suites.directory), |access| {
-            self.suites.resolve_selection(access, suite, harness)
-        }).map_err(TaskError::Unreadable)?
-    }
-
-    pub(crate) fn prepare_selected_environment(&self, suite: Option<&crate::suites::Suite>, harness: Harness, cwd: &Path) -> Result<Vec<String>, TaskError> {
-        self.suites.prepare_environment(suite, harness, &self.roots, cwd)
+    pub(crate) fn resolve_environment_suite(&self, suite: Option<&str>, harness: Harness) -> Result<Arc<crate::suites::Suite>, TaskError> {
+        self.suites.resolve_selection(suite, harness)?.ok_or(TaskError::DurableExecutionUnsupported)
     }
 
     /// 新增一个 Task；成功返回保存后的完整列表。
     pub async fn create(&self, input: TaskInput) -> Result<TaskList, TaskError> {
         let fields = input.validate(self.catalog()?.as_ref())?;
 
-        self.change(|access, tasks| {
-            self.suites.resolve_selection(access, fields.suite.as_ref().and_then(|value| value.as_deref()), fields.harness)?;
+        self.change(|tasks| {
+            self.suites.resolve_selection(fields.suite.as_ref().and_then(|value| value.as_deref()), fields.harness)?;
             tasks.create(&self.storage_file, |id| Task {
                 id,
                 name: fields.name,
@@ -494,8 +480,8 @@ impl Tasks {
     ) -> Result<TaskList, TaskError> {
         let fields = input.validate(self.catalog()?.as_ref())?;
 
-        self.change(|access, tasks| tasks.modify(id, |target| {
-            self.suites.resolve_selection(access, fields.suite.as_ref().and_then(|value| value.as_deref()), fields.harness)?;
+        self.change(|tasks| tasks.modify(id, |target| {
+            self.suites.resolve_selection(fields.suite.as_ref().and_then(|value| value.as_deref()), fields.harness)?;
             if fields.harness == Harness::PiDurable && (
                 fields.suite.is_none() && target.env.suite.is_some()
                 || fields.skill.is_none() && target.trigger.skill.is_some()
@@ -521,7 +507,7 @@ impl Tasks {
 
     pub(crate) async fn set_group(&self, id: &str, group: Option<String>) -> Result<TaskList, TaskError> {
         if !valid_group(group.as_deref()) { return Err(TaskError::InvalidGroup); }
-        self.change(|_, tasks| tasks.modify(id, |target| {
+        self.change(|tasks| tasks.modify(id, |target| {
             target.group = group;
             Ok(())
         }))
@@ -529,7 +515,7 @@ impl Tasks {
 
     /// 删除一个 Task；不改变任何已经创建的 Agent。
     pub async fn delete(&self, id: &str) -> Result<TaskList, TaskError> {
-        self.change(|_, tasks| tasks.delete(id))
+        self.change(|tasks| tasks.delete(id))
     }
 }
 
@@ -595,7 +581,7 @@ struct TaskOptionsResponse {
     catalog: catalog::TaskOptions,
     #[serde(flatten)]
     cutover: cutover::Options,
-    suites: Vec<crate::suites::Suite>,
+    suites: Vec<Arc<crate::suites::Suite>>,
 }
 
 

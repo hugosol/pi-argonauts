@@ -4,6 +4,7 @@ import { act } from 'react'
 import { describe, expect, it } from 'vitest'
 
 import App from '../../src/app/App'
+import { clickMainTab } from '../support/navigation'
 import type { SessionFeed, SessionFeedSnapshot, SessionView } from '../../src/sessions/sessionFeed'
 import { NO_SHUTDOWN } from '../../src/server/shutdown/shutdownView'
 
@@ -50,7 +51,7 @@ function liveFeed(sessions: SessionView[]) {
 async function showSessions(sessions: SessionView[]) {
   const user = userEvent.setup()
   render(<App sessionFeed={staticFeed(sessions)} />)
-  await user.click(screen.getByTestId('tab-agent'))
+  await clickMainTab(user, 'agent')
 }
 
 describe('等待组与 tier 排序', () => {
@@ -134,7 +135,7 @@ describe('等待组与 tier 排序', () => {
     ])
     const user = userEvent.setup()
     render(<App sessionFeed={feed} />)
-    await user.click(screen.getByTestId('tab-agent'))
+    await clickMainTab(user, 'agent')
     expect(screen.getByTestId('waiting-group')).toBeVisible()
 
     await push([
@@ -163,7 +164,7 @@ describe('轮次结束不产生强调', () => {
     ])
     const user = userEvent.setup()
     render(<App sessionFeed={feed} />)
-    await user.click(screen.getByTestId('tab-agent'))
+    await clickMainTab(user, 'agent')
 
     await push([
       session('ends', '转为等待的会话', { state: 'awaiting-input' }),
@@ -223,7 +224,7 @@ describe('会话列表 tab 不显示等待提示', () => {
     expect(sessionsTab).toHaveAttribute('aria-selected', 'false')
 
     // 场景确实到达了条件：会话列表里的等待组非空，等待者就在里面。
-    await user.click(sessionsTab)
+    await clickMainTab(user, 'agent')
     expect(sessionsTab).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('waiting-group')).toBeVisible()
     expect(within(screen.getByTestId('waiting-group')).getByTestId('session-name')).toHaveTextContent('等待输入')

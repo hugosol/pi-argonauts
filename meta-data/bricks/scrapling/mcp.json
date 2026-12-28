@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "scrapling": {
+      "command": "${environment.features.brick.scrapling-mcp}"
+    }
+  }
+}

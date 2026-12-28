@@ -180,7 +180,6 @@ struct ReviewedTask {
     files: Vec<Binding>,
     outputs: Vec<OutputRule>,
     auto_complete: bool,
-    suite: Option<crate::suites::Suite>,
     digest: String,
 }
 
@@ -208,16 +207,11 @@ impl TaskSelection {
             }
             preflight::check_input_file(&file.path).map_err(|error| rejected("delegation-material-invalid", error))?;
         }
-        let mut prepared = self.options.prepare(state, task.into_launch(), agent_no).await.map_err(|error| match error {
+        let prepared = self.options.prepare(state, task.into_launch(), agent_no).await.map_err(|error| match error {
             agents::Error::Task(error, _) => Error::Task(error),
             other => Error::Agent(other),
         })?;
         let task = &prepared.task;
-        let suite = state.tasks.resolve_environment_suite(task.env.suite.as_deref(), task.harness).map_err(Error::Task)?;
-        prepared.preset.env.suite_args = match &suite {
-            Some(suite) => state.suites.review_environment(suite, state.tasks.roots(), prepared.dock.as_ref()),
-            None => state.tasks.prepare_selected_environment(None, task.harness, prepared.dock.as_ref()),
-        }.map_err(Error::Task)?;
         let fixed = state.prompts.task(&task.trigger.prompt, "", &[])
             .map_err(|error| rejected("prompt-dictionary-invalid", error.to_string()))?;
         let selected = &prepared.selection;
@@ -225,11 +219,11 @@ impl TaskSelection {
         let digest = fingerprint(&(
             agent_id, args, &bot, (&expected.harness, &expected.trigger, &expected.env),
             (&task.id, &task.name, task.task_type, task.harness, &task.trigger, &task.env),
-            &prepared.preset, &suite, &prepared.dock, &selected.dock_id,
+            &prepared.preset, &prepared.suite, &prepared.dock, &selected.dock_id,
             (selected.send_initial_message, &selected.quick_title, &selected.input, &selected.skill_args),
             fixed, &files, &self.output_rule, self.auto_complete,
         ));
-        Ok(ReviewedTask { bot, prepared, files, outputs: self.output_rule, auto_complete: self.auto_complete, suite, digest })
+        Ok(ReviewedTask { bot, prepared, files, outputs: self.output_rule, auto_complete: self.auto_complete, digest })
     }
 }
 
@@ -255,16 +249,14 @@ pub(super) async fn approved_task(
     let Selection::Task(selected) = selection else { return Err(stale()); };
     let reviewed = selected.prepare(state, agent_id, args, original, agents::new_agent_no()).await?;
     if reviewed.digest != digest { return Err(stale()); }
-    let ReviewedTask { mut prepared, files, outputs, suite, auto_complete, .. } = reviewed;
+    let ReviewedTask { mut prepared, files, outputs, auto_complete, .. } = reviewed;
     let selection = &prepared.selection;
     let prompt = state.prompts.chief_delegated_task(&prepared.task.trigger.prompt, &crate::prompts::ChiefDelegationContext {
         id, bot_id: &args.bot_id, chief_agent_id: agent_id, dock_id: &selection.dock_id,
         cwd: &prepared.dock, materials: &files, output_rule: &outputs,
     }, selection.input.as_deref().expect("delegated input")).map_err(|error| rejected("prompt-dictionary-invalid", error.to_string()))?;
-    if suite.is_some() {
-        prepared.preset.env.suite_args = state.tasks.prepare_selected_environment(
-            suite.as_ref(), prepared.task.harness, prepared.dock.as_ref(),
-        ).map_err(Error::Task)?;
-    }
+    prepared.preset.env = agents::managed_environment(
+        state, &prepared.suite, prepared.dock.as_ref(), prepared.preset.scope, true,
+    ).map_err(Error::Task)?;
     Ok((prepared, prompt, outputs, auto_complete))
 }

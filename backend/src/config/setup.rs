@@ -2,12 +2,43 @@
 mod discovery;
 pub(crate) use discovery::read;
 
+#[derive(Default)]
 pub(crate) struct Manifest {
     pub path: std::path::PathBuf,
-    pub suite: Option<String>,
+    pub brick: Option<String>,
     pub requirements: BTreeMap<String, Requirement>,
     pub dependencies: std::collections::BTreeSet<String>,
     pub errors: Vec<String>,
+}
+
+impl Manifest {
+    pub(crate) fn settings(&self) -> BTreeMap<String, &Value> {
+        fn add<'a>(settings: &mut BTreeMap<String, &'a Value>, key: String, value: &'a Value) {
+            match value {
+                Value::Table(table) => {
+                    for (name, child) in table {
+                        add(settings, field_key(&key, name), child);
+                    }
+                    return;
+                }
+                Value::Array(items) => {
+                    for (index, child) in items.iter().enumerate() {
+                        add(settings, format!("{key}[{index}]"), child);
+                    }
+                }
+                _ => {}
+            }
+            settings.insert(key, value);
+        }
+
+        let mut settings = BTreeMap::new();
+        for requirement in self.requirements.values() {
+            for (scope, value) in &requirement.config {
+                add(&mut settings, scope.clone(), value);
+            }
+        }
+        settings
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -78,6 +109,33 @@ fn compile(
 ) -> Result<String> {
     let files = read(main_dir, suites, report);
     apply(&files, local_path, original, report)
+}
+
+pub(crate) fn declaration_issues(files: &[Manifest], report: Option<&[Diagnostic]>) -> BTreeMap<String, Vec<String>> {
+    let mut issues = BTreeMap::<String, Vec<String>>::new();
+    if !files.iter().any(|file| file.brick.is_some() && file.requirements.values().any(|r| !r.config.is_empty())) {
+        return issues;
+    }
+    // Read-only callers do not run the local publication plan at startup.
+    let mut readonly = Vec::new();
+    let report = match report {
+        Some(report) => report,
+        None => {
+            plan(files, "", None, &mut readonly);
+            &readonly
+        }
+    };
+    for item in report {
+        if item.key.is_empty() || !matches!(item.kind, "conflict" | "error") { continue; }
+        for (source, _) in &item.sources {
+            let messages = issues.entry(source.clone()).or_default();
+            let message = format!("{}：{}", item.key, item.message);
+            if messages.last() != Some(&message) {
+                messages.push(message);
+            }
+        }
+    }
+    issues
 }
 
 pub(super) fn describe(files: &[Manifest], local_path: &Path, report: &mut Vec<Diagnostic>) {

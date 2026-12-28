@@ -75,6 +75,8 @@ export default function App({
   const initialTab: TabKey = initialReader ? 'files' : historyAgentId !== null ? 'agent' : TAB_GROUPS[0][0]
   const [tab, setTab] = useState<TabKey>(initialTab)
   const [configSession] = useState(createConfigSession)
+  const [suiteIssueCount, setSuiteIssueCount] = useState(0)
+  const suiteIssueLabel = suiteIssueCount ? `配置错误 · ${suiteIssueCount}` : undefined
   const [consoleLaunchOpen, setConsoleLaunchOpen] = useState(false)
   const [consoleView, setConsoleView] = useState<'conversation' | 'history'>('conversation')
   const retiredConsoleRuns = useRef(new Set<string>())
@@ -318,8 +320,11 @@ export default function App({
           <div className="layout-nav-viewport" ref={navViewport}>
           <div role="tablist" aria-label="Pi-Argonauts 主界面分区" onKeyDown={selectAdjacentTab} className="layout-nav-track" ref={navTrack} style={layout === 'compact' ? { transform: `translateX(calc(${-100 * group}% + var(--drag-offset, 0px)))` } : undefined}>
             {TAB_GROUPS.map((tabs, index) => (showAll || index === 0) && <div key={index} className="layout-nav-group" inert={layout === 'compact' && group !== index} aria-hidden={layout === 'compact' && group !== index ? true : undefined}>
-              {tabs.map((key) => <button key={key} type="button" role="tab" id={`tab-${key}`} className={tab === key ? 'layout-nav-item is-active' : 'layout-nav-item'} data-testid={`tab-${key}`} aria-selected={tab === key} aria-controls={key === 'bot' ? 'panel-scheduler' : `panel-${key}`} ref={(node) => { tabRefs.current[key] = node }} onClick={() => { if (selectTab(key) && drawerOpen) dismissDrawer() }}>
+              {tabs.map((key) => <button key={key} type="button" role="tab" id={`tab-${key}`} className={tab === key ? 'layout-nav-item is-active' : 'layout-nav-item'} data-testid={`tab-${key}`}
+                title={key === 'suite' ? suiteIssueLabel : undefined} aria-description={key === 'suite' ? suiteIssueLabel : undefined}
+                aria-selected={tab === key} aria-controls={key === 'bot' ? 'panel-scheduler' : `panel-${key}`} ref={(node) => { tabRefs.current[key] = node }} onClick={() => { if (selectTab(key) && drawerOpen) dismissDrawer() }}>
                 <svg className="layout-nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={TAB_ICONS[key]} /></svg><span>{TAB_LABELS[key]}</span>
+                {key === 'suite' && suiteIssueCount > 0 && <b className="layout-nav-issues" aria-hidden="true">{suiteIssueCount}</b>}
               </button>)}
               {!mobile && index === 0 && (group === 0
                 ? <button type="button" className="nav-disclosure" aria-label={expanded ? '收起更多入口' : '展开更多入口'}
@@ -403,7 +408,7 @@ export default function App({
       </div>
 
       <div id="panel-suite" role="tabpanel" aria-labelledby="tab-suite" className="tabpanel" hidden={tab !== 'suite'}>
-        <SuitesPanel active={tab === 'suite'} />
+        <SuitesPanel active={tab === 'suite'} onIssueCount={setSuiteIssueCount} />
       </div>
 
       <div

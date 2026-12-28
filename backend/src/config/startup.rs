@@ -61,6 +61,7 @@ pub struct ConfigOnly {
     pub(crate) static_directory: PathBuf,
     pub(crate) files: std::sync::Arc<[ConfigFile]>,
     pub(crate) suite_directory: Option<PathBuf>,
+    pub(crate) base_directory: PathBuf,
     pub(crate) roots: Roots,
     pub(crate) diagnostics: Vec<Diagnostic>,
 }
@@ -133,7 +134,7 @@ impl Deployment<'_> {
         })
         .map_err(|_| {
             let source = if local_keys.contains("suites.directory") { self.local.unwrap() } else { self.source };
-            diagnostics.push(Diagnostic::problem("suites.directory", "无法定位 Suite 目录，环境检测不完整。", source));
+            diagnostics.push(Diagnostic::problem("suites.directory", "无法根据 suites.directory 定位 Brick 目录，环境检测不完整。", source));
         })
         .ok();
         let mut listen_addr = keys::listen_addr(&merged)
@@ -163,7 +164,9 @@ impl Deployment<'_> {
             }
         }
         let (mut roots, _) = keys::snapshot(&mut merged, |key| if local_keys.contains(key) { local_base } else { base });
-        roots.1 = crate::environment::Catalog::build(manifests, &roots, merged.get("environment"), local_base).into();
+        roots.1 = crate::environment::Catalog::build(
+            manifests, &roots, merged.get("environment"), local_base, self.local.map(|_| diagnostics.as_slice()),
+        ).into();
         Ok(Startup::ConfigOnly(ConfigOnly {
             roots,
             listen_addr,
@@ -171,6 +174,7 @@ impl Deployment<'_> {
             files: files.into(),
             diagnostics,
             suite_directory,
+            base_directory: base.to_path_buf(),
         }))
     }
 }
@@ -196,6 +200,7 @@ impl Config {
         Ok(ConfigOnly {
             listen_addr, static_directory: self.static_directory.clone(), files: self.source.files.clone(),
             suite_directory: Some(self.suites.directory.clone()),
+            base_directory: self.base_directory.clone(),
             roots: self.roots.clone(), diagnostics,
         })
     }
@@ -224,7 +229,7 @@ impl Config {
                 Err(_) => {
                     report.push(Diagnostic::problem(
                         "suites.directory",
-                        "无法定位 Suite 目录，声明发现不完整。",
+                        "无法根据 suites.directory 定位 Brick 目录，声明发现不完整。",
                         &source,
                     ));
                     None

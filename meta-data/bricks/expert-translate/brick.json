@@ -1,0 +1,17 @@
+{
+  "name": "Expert Translate",
+  "description": "翻译专业文本并提供双语对照。",
+  "sources": [
+    {
+      "role": "upstream",
+      "url": "https://github.com/hugosol/expert-translate"
+    }
+  ],
+  "harnesses": [
+    "pi",
+    "omp"
+  ],
+  "skills": [
+    "${features.brick.skills.expert_translate}"
+  ]
+}

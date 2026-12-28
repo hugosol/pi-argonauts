@@ -1,0 +1,3 @@
+[features.brick.scrapling-mcp.executable]
+type = "command"
+command = "scrapling-mcp"

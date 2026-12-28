@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from 'react'
+import { useId, useMemo, useRef } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { NierButton } from '../app/NierButton'
@@ -112,46 +112,23 @@ export function JsonEditor({ name, value, onChange }: EditorProps) {
 }
 
 const markdownComponents: Components = {
-  h1: 'h3', h2: 'h4', h3: 'h5', h4: 'h6',
-  table: ({ children }) => <div className="suite-setup__table"><table>{children}</table></div>,
+  h1: 'h4', h2: 'h5', h3: 'h6', h4: 'h6', h5: 'h6',
+  table: ({ children }) => <div className="brick-setup__table"><table>{children}</table></div>,
   img: ({ alt }) => alt,
   a: ({ href, children }) => href && /^https?:\/\//i.test(href)
     ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
     : children,
 }
 
-const setupNames = ['setup.toml', 'setup.md'] as const
-type SetupName = typeof setupNames[number]
-
-export function SetupDocuments({ files }: { files: Partial<Record<SetupName, string>> }) {
-  const id = useId()
-  const [selected, select] = useState<SetupName>('setup.toml')
-  const names = setupNames.filter(name => files[name] !== undefined)
-  if (!names.length) return <p className="suite-setup__empty">此 Suite 未提供 setup.toml 或 setup.md。</p>
-  const current = names.includes(selected) ? selected : names[0]
-  const text = files[current]!
-
-  return <div className="suite-setup">
-    <div className="suite-setup__bar">
-      <div role="tablist" aria-label="配置说明文件">
-        {names.map((name, index) => <NierButton key={name} variant="quiet" role="tab" id={`${id}-${name}`}
-          aria-selected={name === current} aria-controls={`${id}-panel`} tabIndex={name === current ? 0 : -1}
-          onClick={() => select(name)} onKeyDown={event => {
-            const next = event.key === 'Home' ? 0 : event.key === 'End' ? names.length - 1
-              : event.key === 'ArrowRight' ? (index + 1) % names.length
-              : event.key === 'ArrowLeft' ? (index + names.length - 1) % names.length : undefined
-            if (next === undefined) return
-            event.preventDefault()
-            select(names[next])
-            document.getElementById(`${id}-${names[next]}`)?.focus()
-          }}>{name}</NierButton>)}
-      </div>
-      <span>只读</span>
-    </div>
-    <div key={current} id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${current}`} tabIndex={0}>
-      {!text ? <p className="suite-setup__empty">{current} 为空。</p>
-        : current === 'setup.toml' ? <CodePreview path={current} content={text} />
-        : <article className="suite-setup__markdown"><Markdown skipHtml remarkPlugins={[remarkGfm]} components={markdownComponents}>{text}</Markdown></article>}
-    </div>
-  </div>
+export function SetupDocuments({ markdown, toml }: { markdown?: string; toml?: string }) {
+  return <>
+    {markdown && <section className="brick-setup" aria-label="setup.md">
+      <h3><span>配置说明</span> · <code>setup.md</code></h3>
+      <article className="brick-setup__markdown"><Markdown skipHtml remarkPlugins={[remarkGfm]} components={markdownComponents}>{markdown}</Markdown></article>
+    </section>}
+    {toml && <section className="brick-setup" aria-label="setup.toml">
+      <h3><span>依赖声明</span> · <code>setup.toml</code></h3>
+      <div className="brick-setup__source"><CodePreview path="setup.toml" content={toml} /></div>
+    </section>}
+  </>
 }

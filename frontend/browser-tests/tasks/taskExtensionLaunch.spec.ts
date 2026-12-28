@@ -1,9 +1,10 @@
+import { managedArgs, setCommonExtensions } from '../support/fixedSuites'
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { expect, test, type Page } from '@playwright/test'
 import { startServer, type E2EServer } from '../support/support'
-import { openAgentOptions, dockRowFor } from '../support/ui'
+import { clickMainTab, openAgentOptions, dockRowFor } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -44,7 +45,7 @@ async function finish(response: Response) {
 }
 async function dialog(page: Page, dock: string) {
   await page.goto(server!.baseURL)
-  await page.getByTestId('tab-files').click()
+  await clickMainTab(page, 'dock')
   await dockRowFor(page, dock).getByTestId('dock-launch-agent').click()
   await expect(page.getByTestId('agent-name-preview')).toHaveAttribute('data-state', 'ready')
   return page.getByTestId('agent-launch-dialog')
@@ -54,16 +55,12 @@ async function dialog(page: Page, dock: string) {
 // Violation: ambient discovery remains on, fixed item is omitted, or unselected entries leak into args.
 test('两宿主固定集合准确显式启动，固定项不可取消，发起页面没有临时扩展选择', async ({ page }, testInfo) => {
   const { root, dock, dockPath } = await setup()
-  const ext = path.join(root, 'extensions')
-  const cases = [
-    { harness: 'omp', entries: ['omp-herdr-agent-state.ts', 'omp-model-cost.ts', 'omp-connect-argo.ts'] },
-    { harness: 'pi', entries: ['pi-herdr-agent-state.ts', 'pi-model-cost.ts', 'pi-suite.ts', 'pi-connect-argo.ts'] },
-  ]
+  const cases = ['omp', 'pi']
   // Harness settings are sentinels, never launch configuration output.
   const settings = ['.omp/config.yml', '.omp/config.yaml', '.omp/settings.json', '.pi/settings.json'].map(relative => path.join(dockPath, relative))
   for (const file of settings) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, '{"extensions":["ambient.ts"]}\n') }
-  for (const [index, scenario] of cases.entries()) {
-    const saved = await save({ ...task, ...scenario, entries: undefined })
+  for (const [index, harness] of cases.entries()) {
+    const saved = await save({ ...task, harness })
     if (index === 0) {
       const form = await dialog(page, dock)
       await openAgentOptions(form)
@@ -88,9 +85,10 @@ test('两宿主固定集合准确显式启动，固定项不可取消，发起�
       await finish(await launchAgent(dock, saved.id))
     }
     const start = server!.herdrCalls().filter(call => call.kind === 'agent_start').at(-1)!
-    expect(start.agent_kind).toBe(scenario.harness)
+    expect(start.agent_kind).toBe(harness)
     const args = start.args as string[]
-    expect(args).toEqual(['--no-extensions', ...(scenario.harness === 'pi' ? ['--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode'] : []), ...scenario.entries.flatMap(entry => ['--extension', path.join(ext, entry)])])
+    expect(args).toEqual(managedArgs(root, harness))
+    if (harness === 'pi') expect(JSON.parse(fs.readFileSync(args.at(-1)!, 'utf8'))).toMatchObject({ codemode: 'on' })
     expect(server!.herdrCalls().filter(call => call.kind === 'connect_input')).toHaveLength(index + 1)
     expect(server!.herdrCalls().filter(call => call.kind === 'connect_input').at(-1)!.input).toMatch(/^固定指示\n\n本次输入(?:\n\n|$)/)
   }
@@ -104,21 +102,20 @@ test('两宿主固定集合准确显式启动，固定项不可取消，发起�
 // P25/P26/P34/P39: same stable IDs resolve a fresh mapping, while unselected missing entries stay irrelevant.
 // Violation: stale task path copies, or checking all files in the catalog instead of this launch's set.
 test('同进程相同已保存标识使用新入口且忽略未选缺失入口，不执行扩展', async ({}, testInfo) => {
-  const { root, dock, original } = await setup()
+  const { root, dock } = await setup()
   const saved = await save({ ...task })
   const persistedBefore = fs.readFileSync(server!.storageFile, 'utf8')
-  fs.unlinkSync(path.join(root, 'extensions', 'pi-model-cost.ts'))
+  fs.unlinkSync(path.join(root, 'lib', 'extensions', 'pi-model-cost.mjs'))
   await finish(await launchAgent(dock, saved.id))
   const freshFixed = path.join(root, 'next-fixed.ts')
   fs.writeFileSync(freshFixed, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(path.join(root, 'extension-executed'))}, 'EXECUTED'); throw new Error('must not execute during check')`)
-  const oldFixed = path.join(root, 'extensions', 'omp-model-cost.ts')
-  fs.writeFileSync(server!.metadataFile, original.replace('${core.roots.browser_extensions}/omp-model-cost.ts', freshFixed))
+  const oldFixed = path.join(root, 'lib', 'extensions', 'omp-model-cost.mjs')
+  await setCommonExtensions(server!, 'omp', [freshFixed])
   fs.unlinkSync(oldFixed)
   await finish(await launchAgent(dock, saved.id))
   const starts = server!.herdrCalls().filter(call => call.kind === 'agent_start')
-  const official = path.join(root, 'extensions', 'omp-herdr-agent-state.ts')
-  expect(starts[0].args).toEqual(['--no-extensions', '--extension', official, '--extension', oldFixed, '--extension', path.join(root, 'extensions', 'omp-connect-argo.ts')])
-  expect(starts[1].args).toEqual(['--no-extensions', '--extension', official, '--extension', freshFixed, '--extension', path.join(root, 'extensions', 'omp-connect-argo.ts')])
+  expect(starts[0].args).toEqual(managedArgs(root, 'omp'))
+  expect(starts[1].args).toEqual(managedArgs(root, 'omp', [freshFixed]))
   expect(fs.readFileSync(server!.storageFile, 'utf8')).toBe(persistedBefore)
   expect((await server!.getTasks()).tasks[0]).toEqual(saved)
   expect(fs.existsSync(path.join(root, 'extension-executed'))).toBe(false)
@@ -150,8 +147,8 @@ for (const entry of ['omp-model-cost']) {
   test(`目录入口 ${entry} 按原路径交给 harness 且不执行入口内容`, async ({ page }) => {
     const { root, dock } = await setup()
     await save({ ...task })
-    const directory = path.join(root, 'extensions', `${entry}.ts`)
-    fs.unlinkSync(directory)
+    const directory = path.join(root, `${entry}-directory`)
+    await setCommonExtensions(server!, 'omp', [directory])
     fs.mkdirSync(directory)
     fs.writeFileSync(path.join(directory, 'index.ts'), `throw new Error('DIRECTORY CHECK MUST NOT EXECUTE')\n`)
     const form = await dialog(page, dock)
@@ -165,15 +162,14 @@ for (const entry of ['omp-model-cost']) {
   })
 }
 
-// P33/P35: genuine missing/sharing-denied files, for fixed AND selected optional items.
-// Violation: check only fixed items, only existence, or start a tab before validating. Real files and adapter stay in path.
-for (const entry of ['omp-model-cost']) {
+// Applicable System entries must be readable before any launch side effects.
+for (const entry of ['omp-connect-argo.mjs', 'omp-herdr-agent-state.ts']) {
   for (const fault of ['missing', 'unreadable']) {
     test(`自动入口检查 ${entry}/${fault} 在页面及HTTP拒绝且无三个副作用`, async ({ page }) => {
       const { root, dock, expectNoLaunch } = await setup()
       const saved = await save({ ...task })
       const form = await dialog(page, dock)
-      const file = path.join(root, 'extensions', `${entry}.ts`)
+      const file = path.join(root, 'lib', 'extensions', entry)
       let unlock: (() => Promise<void>) | undefined
       if (fault === 'missing') fs.unlinkSync(file)
       if (fault === 'unreadable') unlock = await denyRead(file)
@@ -182,7 +178,7 @@ for (const entry of ['omp-model-cost']) {
         expect(response.status).toBe(500)
         const error = await response.json()
         expect(error.code).toBe('extension-entrypoint-invalid')
-        expect(error.message).toContain(entry === 'omp-model-cost' ? 'omp-model-cost' : 'omp-codebase-tools')
+        expect(error.message).toContain(path.parse(entry).name)
         expect(error.message).toContain(file)
         expect(error.message).toContain({ missing: '不存在', unreadable: '无法读取' }[fault])
         expect(error.message).toContain('未创建 Herdr Tab、未启动 harness、未提交输入')

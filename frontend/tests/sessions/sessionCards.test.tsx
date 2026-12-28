@@ -4,6 +4,7 @@ import { act } from 'react'
 import { describe, expect, it } from 'vitest'
 
 import App from '../../src/app/App'
+import { clickMainTab } from '../support/navigation'
 import type { SessionFeed, SessionFeedSnapshot, SessionView } from '../../src/sessions/sessionFeed'
 import { NO_SHUTDOWN } from '../../src/server/shutdown/shutdownView'
 
@@ -20,7 +21,7 @@ function feedOf(sessions: SessionView[]): SessionFeed {
 async function showSessions(sessions: SessionView[]) {
   const user = userEvent.setup()
   render(<App sessionFeed={feedOf(sessions)} />)
-  await user.click(screen.getByTestId('tab-agent'))
+  await clickMainTab(user, 'agent')
 }
 
 /** 在线、会话工作中、各展示字段齐全的常规会话。 */
@@ -204,7 +205,7 @@ describe('会话列表（卡片流）', () => {
 
     const user = userEvent.setup()
     render(<App sessionFeed={feed} />)
-    await user.click(screen.getByTestId('tab-agent'))
+    await clickMainTab(user, 'agent')
     expect(screen.getByTestId('sessions-empty')).toBeVisible()
 
     snapshot = { historyRevision: 0, sessions: [WORKING], connection: 'live', shutdown: NO_SHUTDOWN }

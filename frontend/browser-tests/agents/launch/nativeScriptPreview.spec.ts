@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type APIResponse, type Locator } from '@playwright/test'
-import { startLoopbackHttpServer, startServer, testWorkflowModule, type E2EServer } from '../../support/support'
+import { startLoopbackHttpServer, startServer, type E2EServer } from '../../support/support'
 import { clickMainTab } from '../../support/ui'
 
 const modes = ['success', 'failure', 'silent', 'crash', 'terminated'] as const
@@ -49,7 +49,6 @@ async function json(response: APIResponse) {
 }
 
 test('shows bounded live Script Bot output and recovers saved previews without exposing logs to the model', async ({ page }, info) => {
-  const bundle = testWorkflowModule()
   const requests: string[] = []
   const provider = await startLoopbackHttpServer(async (request, response) => {
     if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== `Bearer ${fixtureKey}`) {
@@ -74,7 +73,7 @@ test('shows bounded live Script Bot output and recovers saved previews without e
   })
   let server: E2EServer | undefined
   try {
-    server = await startServer({ herdr: {} })
+    server = await startServer({ nativeWorkflow: true, herdr: {} })
     const endpoint = server.baseURL
     const directory = path.dirname(server.localConfigPath)
     const dock = path.join(directory, 'preview-dock')
@@ -96,7 +95,7 @@ test('shows bounded live Script Bot output and recovers saved previews without e
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "script-preview"\nlabel = "Preview fixture model"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) +
       '\n[core.agent.pi-durable]' +
-      '\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(bundle) + '\n')
+      '\nauth_file = "auth.json"\n')
     await server.restart()
     await json(await page.request.post(endpoint + '/api/docks', { data: { id: 'preview-dock', path: dock } }))
     const task = await json(await page.request.post(endpoint + '/api/tasks', { data: { name: 'Preview manager', taskType: 'manager', harness: 'pi-durable',

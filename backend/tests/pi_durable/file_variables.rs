@@ -65,7 +65,6 @@ async fn handoff_provider(fixture: &Fixture) -> TestServer {
 }
 
 #[tokio::test]
-#[ignore = "requires bun scripts/build-test-workflow.mjs"]
 async fn real_file_variable_handoff() {
     let host = HerdrFixture::new("durable-handoff");
     let setup = test_workflow_fixture();
@@ -120,4 +119,9 @@ async fn real_file_variable_handoff() {
     assert_eq!(call["outputs"], json!([{"id":"published","path":revised}]));
     assert_eq!(call["bindings"].as_array().unwrap().len(), 3);
     release(server, agent, owner).await;
+    assert_eq!(fs::read_to_string(setup.fixture.path("imports")).unwrap(), "durable-workflow.mjs\n");
+    let record = setup.fixture.history_record(done["agentId"].as_str().unwrap()).unwrap();
+    assert_eq!(record["runtimeKind"], "native");
+    assert_eq!(record["launchOptions"]["harness"], "pi-durable");
+    assert!(record["launchOptions"].get("suite").is_none());
 }

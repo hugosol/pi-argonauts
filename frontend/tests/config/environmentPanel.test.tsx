@@ -9,7 +9,7 @@ const inspect: Dependency = {
   required: false, dependencies: [], sources: ['tools'], thirdParty: true, state: 'unchecked', message: null, stdout: '', stderr: '',
 }
 const first: EnvironmentSnapshot = {
-  running: false, checkedAt: null, confirmation: 'this-run', dependencies: [inspect], suites: [], errors: [],
+  running: false, checkedAt: null, confirmation: 'this-run', dependencies: [inspect], bricks: [], errors: [],
 }
 
 afterEach(() => {
@@ -20,7 +20,7 @@ afterEach(() => {
 it('asks once per run for all third-party argv, including an empty argv but not file checks', async () => {
   const user = userEvent.setup()
   const dependencies = [inspect,
-    { ...inspect, key: 'features.info', entry: 'info', checkParams: [] },
+    { ...inspect, key: 'features.info', entry: 'info', checkParams: [], sources: ['builtin'] },
     { ...inspect, key: 'features.viewer', entry: 'viewer', checkParams: null },
     { ...inspect, key: 'core.bun', entry: 'bun', thirdParty: false },
   ]
@@ -38,6 +38,7 @@ it('asks once per run for all third-party argv, including an empty argv but not 
   expect(dialog.getByText(inspect.entry)).toBeVisible()
   expect(dialog.getByText('["--check","two words",""]')).toBeVisible()
   expect(dialog.getByText('info')).toBeVisible()
+  expect(dialog.getByText('Brick · builtin')).toBeVisible()
   expect(dialog.getByText('[]')).toBeVisible()
   expect(dialog.queryByText('viewer')).not.toBeInTheDocument()
   expect(dialog.queryByText('bun')).not.toBeInTheDocument()
@@ -92,9 +93,8 @@ it('orders each scope by method then name, keeping marks and sources separate fr
   expect(row(node.key).getByRole('img', { name: '用命令验证' })).toBeVisible()
   expect(row('core.bun').queryByRole('img', { name: '启动必需' })).not.toBeInTheDocument()
   await user.click(list.getByRole('button', { name: '展开全部' }))
-  expect(row(node.key).queryByText('声明来源')).not.toBeInTheDocument()
-  expect(row(node.key).queryByText('builtin')).not.toBeInTheDocument()
-  expect(row(inspect.key).getByText('声明来源').nextElementSibling?.textContent).toBe('builtin\ntools')
+  expect(row(node.key).getByText('声明来源').nextElementSibling).toHaveTextContent('Pi-Argonauts')
+  expect(row(inspect.key).getByText('声明来源').nextElementSibling?.textContent).toBe('Pi-Argonauts\nBrick · tools')
   expect(row(inspect.key).getByText('core.node').closest('li')).toHaveTextContent('未检测')
   await user.click(screen.getByRole('button', { name: '检查依赖' }))
   await user.click(screen.getByRole('button', { name: '确认并检查' }))
@@ -116,7 +116,7 @@ it('orders each scope by method then name, keeping marks and sources separate fr
   expect(restored.getByRole('group', { name: inspect.key })).toHaveAttribute('open')
 })
 
-it('shows declaration errors and each Suite requirement separately from failed probe output', async () => {
+it('shows declaration errors and each Brick requirement separately from failed probe output', async () => {
   const stdout = '  first\n\nlast\n'
   const stderr = 'diagnostic\ttext\n'
   const snapshot: EnvironmentSnapshot = {
@@ -125,8 +125,8 @@ it('shows declaration errors and each Suite requirement separately from failed p
       { ...inspect, state: 'failed', stdout, stderr, message: '退出码 1' },
       { ...inspect, key: 'core.bun', state: 'invalid', thirdParty: false, message: '循环依赖' },
     ],
-    suites: [
-      { id: 'example-omp', name: 'Example', dependencies: [inspect.key, 'core.bun', 'core.omp'], issues: ['扩展入口不存在'], state: 'invalid' },
+    bricks: [
+      { id: 'example', name: 'Example', dependencies: [inspect.key, 'core.bun', 'core.git'], issues: ['扩展入口不存在'], state: 'invalid' },
       { id: 'waiting', name: 'Waiting', dependencies: [inspect.key], issues: [], state: 'blocked' },
       { id: 'ready', name: 'Ready', dependencies: [], issues: [], state: 'passed' },
       { id: 'pending', name: 'Pending', dependencies: [], issues: [], state: 'unchecked' },
@@ -154,36 +154,36 @@ it('shows declaration errors and each Suite requirement separately from failed p
   expect(list.getByText('循环依赖')).not.toBeVisible()
   expect(within(list.getByRole('group', { name: 'core.bun' })).getByText('声明错误')).toBeVisible()
   expect(item.getByLabelText('标准输出')).not.toBeVisible()
-  const suites = screen.getByRole('group', { name: 'Suite 检查' })
-  expect(suites).toHaveAttribute('open')
-  expect(screen.getByRole('region', { name: '环境依赖' })).not.toContainElement(suites)
+  const bricks = screen.getByRole('group', { name: 'Brick 检查' })
+  expect(bricks).toHaveAttribute('open')
+  expect(screen.getByRole('region', { name: '环境依赖' })).not.toContainElement(bricks)
   expect(screen.getAllByRole('button', { name: '检查依赖' })).toHaveLength(1)
-  const summary = (name: string) => within(suites).getByText(new RegExp(name)).closest('summary')!
-  expect(summary('example-omp')).toHaveTextContent('检查项有误')
+  const summary = (name: string) => within(bricks).getByText(new RegExp(name)).closest('summary')!
+  expect(summary('example')).toHaveTextContent('检查项有误')
   expect(summary('Waiting')).toHaveTextContent('依赖未满足')
   expect(summary('Ready')).toHaveTextContent('已知检查项通过')
   expect(summary('Pending')).toHaveTextContent('未检测')
-  expect(summary('example-omp').closest('details')).not.toHaveAttribute('open')
-  await user.click(summary('example-omp'))
-  const suite = within(summary('example-omp').closest('details')!)
-  expect(suite.getByText('扩展入口不存在')).toBeVisible()
-  expect(suite.getByText(inspect.key).closest('li')).toHaveTextContent('检测失败')
-  expect(suite.getByText('core.bun').closest('li')).toHaveTextContent('声明错误')
-  expect(suite.getByText('core.omp').closest('li')).toHaveTextContent('未声明')
-  expect(suite.queryByRole('button', { name: 'core.omp' })).not.toBeInTheDocument()
-  expect(suite.getByRole('button', { name: inspect.key })).toBeVisible()
-  await user.click(within(suites).getByRole('button', { name: '仅看异常', pressed: false }))
-  expect(summary('example-omp')).toBeVisible()
+  expect(summary('example').closest('details')).not.toHaveAttribute('open')
+  await user.click(summary('example'))
+  const brick = within(summary('example').closest('details')!)
+  expect(brick.getByText('扩展入口不存在')).toBeVisible()
+  expect(brick.getByText(inspect.key).closest('li')).toHaveTextContent('检测失败')
+  expect(brick.getByText('core.bun').closest('li')).toHaveTextContent('声明错误')
+  expect(brick.getByText('core.git').closest('li')).toHaveTextContent('未声明')
+  expect(brick.queryByRole('button', { name: 'core.git' })).not.toBeInTheDocument()
+  expect(brick.getByRole('button', { name: inspect.key })).toBeVisible()
+  await user.click(within(bricks).getByRole('button', { name: '仅看异常', pressed: false }))
+  expect(summary('example')).toBeVisible()
   expect(summary('Waiting')).toBeVisible()
-  expect(within(suites).queryByText(/Ready/)).not.toBeInTheDocument()
-  expect(within(suites).queryByText(/Pending/)).not.toBeInTheDocument()
-  await user.click(within(suites).getByRole('button', { name: '展开全部' }))
+  expect(within(bricks).queryByText(/Ready/)).not.toBeInTheDocument()
+  expect(within(bricks).queryByText(/Pending/)).not.toBeInTheDocument()
+  await user.click(within(bricks).getByRole('button', { name: '展开全部' }))
   expect(summary('Waiting').closest('details')).toHaveAttribute('open')
-  expect(summary('example-omp').closest('details')).toHaveAttribute('open')
-  await user.click(await within(suites).findByRole('button', { name: '收起全部' }))
+  expect(summary('example').closest('details')).toHaveAttribute('open')
+  await user.click(await within(bricks).findByRole('button', { name: '收起全部' }))
   expect(summary('Waiting').closest('details')).not.toHaveAttribute('open')
-  await user.click(within(suites).getByRole('button', { name: '仅看异常', pressed: true }))
-  expect(summary('example-omp').closest('details')).toHaveAttribute('open')
+  await user.click(within(bricks).getByRole('button', { name: '仅看异常', pressed: true }))
+  expect(summary('example').closest('details')).toHaveAttribute('open')
   expect(summary('Waiting').closest('details')).not.toHaveAttribute('open')
   expect(summary('Ready')).toBeVisible()
 })
@@ -213,6 +213,16 @@ it.each([{ required: undefined }, { required: 'false' }, { dependencies: undefin
     render(<EnvironmentPanel />)
     expect(await screen.findByRole('alert')).toHaveTextContent('环境检测响应无效')
     expect(screen.queryByRole('button', { name: '检查依赖' })).not.toBeInTheDocument()
+  },
+)
+
+const brick = { id: 'shared', name: 'Shared', dependencies: [], issues: [], state: 'passed' }
+it.each([{ bricks: undefined }, { bricks: [brick, brick] }, { bricks: [{ ...brick, issues: [1] }] }, { bricks: [{ ...brick, state: 'unknown' }] }])(
+  'rejects a missing or ambiguous Brick report before allowing probes (%j)', async ({ bricks }) => {
+    vi.stubGlobal('fetch', async () => Response.json({ ...first, bricks }))
+    render(<EnvironmentPanel />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('环境检测响应无效')
+    expect(screen.queryByRole('button', { name: '检查依赖' })).toBeNull()
   },
 )
 

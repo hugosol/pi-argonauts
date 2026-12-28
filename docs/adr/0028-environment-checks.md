@@ -2,6 +2,7 @@
 
 - 状态：accepted（[ADR 0030](0030-unified-dependency-declarations.md) 取代下文的声明结构、命名限制、入口覆盖和 `probe` 字段。下文示例保留历史格式，按需检测与执行边界不变。）
 - 日期：2026-12-20
+- 部分取代本文的决定：[ADR 0044](0044-brick-dependency-ownership.md) 将独立检查从 Suite 移到 Brick，宿主依赖改由产品统一检查，不按 Brick 的兼容范围推导。
 - 术语：[环境声明、依赖入口、探测输出](../../GLOSSARY.md#主界面与外部系统)
 - 调整 [ADR 0027](0027-distributed-configuration.md) 的声明格式和仅配置模式，取代 [ADR 0026](0026-distributed-setup-manifests.md) 的环境声明与持续检测方案。保留 [ADR 0024](0024-portable-suite-packages.md) 的 Suite 独立检查，不在装配或检查 Suite 时启动第三方程序。
 

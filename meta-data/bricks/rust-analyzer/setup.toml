@@ -1,0 +1,4 @@
+[features.brick.rust-analyzer.executable]
+type = "command"
+command = "rust-analyzer"
+check_params = ["--version"]

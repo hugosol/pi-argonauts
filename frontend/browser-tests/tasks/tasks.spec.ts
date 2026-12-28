@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
 import { startServer, writeSuite, type TaskView, type E2EServer } from '../support/support'
-import { clickMainTab, expectNoHorizontalOverflow, jsonPost, saveTask, selectAgentOption, switchToTaskList } from '../support/ui'
+import { clickMainTab, reloadSuiteDefinitions, expectNoHorizontalOverflow, jsonPost, saveTask, selectAgentOption, switchToTaskList } from '../support/ui'
 
 /** 只取 Task 字段，忽略后端生成的标识。 */
 function fieldsOf(task: TaskView) {
@@ -39,7 +39,7 @@ test('Task 操作提示在列表和编辑弹窗中均可关闭，切换入口后
   const task = { name: '代码审查', harness: 'omp', taskType: 'normal', model: 'default', thinking: 'default', skill: null, prompt: '' }
   await jsonPost(server.baseURL, '/api/tasks', task)
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await switchToTaskList(page)
   const toast = page.getByTestId('task-feedback')
   const close = toast.getByRole('button', { name: '关闭提示' })
@@ -62,8 +62,8 @@ test('Task 操作提示在列表和编辑弹窗中均可关闭，切换入口后
   await expect(page.getByTestId('task-dialog')).toBeVisible()
   await saveTask(page)
   await expect(toast).toHaveText('已保存 Task：发布巡检')
-  await page.getByTestId('tab-files').click()
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'dock')
+  await clickMainTab(page, 'task')
   await expect(toast).toHaveCount(0)
 
   await page.setViewportSize({ width: 390, height: 844 })
@@ -101,13 +101,14 @@ test('根和两个 Suite 的 Task 先汇总再分组，原位写回并在重号�
   fs.writeFileSync(root, JSON.stringify({ tasks: [lower, shared] }))
   fs.writeFileSync(alpha, alphaBefore)
   fs.writeFileSync(beta, betaBefore)
+  await reloadSuiteDefinitions(server.baseURL)
   const previewDock = path.join(server.cwd, 'preview')
   fs.mkdirSync(previewDock)
   await jsonPost(server.baseURL, '/api/docks', { id: 'test/preview', path: previewDock })
 
   await page.setViewportSize({ width: 1440, height: 1500 })
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await switchToTaskList(page)
   const list = page.getByTestId('task-list')
   const headings = list.getByRole('heading')
@@ -177,6 +178,7 @@ test('根和两个 Suite 的 Task 先汇总再分组，原位写回并在重号�
   const broken = '{"tasks":['
   const unreadable = path.join(writeSuite(server, { id: 'bad-source', name: 'Bad source', harness: 'omp' }), 'tasks.json')
   fs.mkdirSync(unreadable)
+  await reloadSuiteDefinitions(server.baseURL)
   fs.writeFileSync(beta, duplicate)
   fs.writeFileSync(alpha, broken)
   await row('Root').getByTestId('task-launch-agent').click()
@@ -234,7 +236,7 @@ test('根和两个 Suite 的 Task 先汇总再分组，原位写回并在重号�
   fs.writeFileSync(alpha, alphaAfter)
   fs.writeFileSync(beta, betaAfter)
   await page.reload()
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await switchToTaskList(page)
   await expect(headings).toHaveText(remaining)
   await expect(issues).toHaveCount(0)
@@ -263,7 +265,7 @@ test('Task default dock persists and is used only while registered', async ({ pa
     return route.abort()
   })
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await createOpen(page)
   const editor = page.getByTestId('task-dialog')
   const defaultDock = editor.getByRole('combobox', { name: '默认 Dock' })
@@ -327,11 +329,11 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
   await expect(page.getByTestId('tab-tasks')).toHaveText('task')
 
   // 既有 tab 仍可操作。
-  await page.getByTestId('tab-files').click()
+  await clickMainTab(page, 'dock')
   await expect(page.getByTestId('panel-files')).toBeVisible()
   await clickMainTab(page, 'service')
   await expect(page.getByRole('button', { name: '新增服务', exact: true })).toBeEnabled()
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await expect(page.getByTestId('task-empty')).toBeVisible()
 
   await createOpen(page)
@@ -443,7 +445,7 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
 test('真实浏览器按 harness/model 能力限制 thinking 并处理切换', async ({ page }) => {
   server = await startServer()
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await expect(page.getByTestId('task-empty')).toBeVisible()
   await createOpen(page)
 
@@ -575,7 +577,7 @@ test('保存失败不表示已保存；预先写定的 Task 经真实进程重�
   const saved = (await created.json()).tasks[0] as TaskView
 
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await expect(page.getByTestId('task-item')).toContainText('重启保留')
 
   // 真实存储写入失败：页面显示失败，不表示已保存；独立读取仍是此前值。
@@ -596,7 +598,7 @@ test('保存失败不表示已保存；预先写定的 Task 经真实进程重�
   await server.restart()
   // 新进程可能监听新的临时端口：按新的公开入口重新打开页面，而不是重载旧地址。
   await page.goto(server.baseURL)
-  await page.getByTestId('tab-tasks').click()
+  await clickMainTab(page, 'task')
   await expect(page.getByTestId('task-item')).toContainText('重启保留')
   await expect(page.getByTestId('task-item')).not.toContainText('不应保存')
   expect((await server.getTasks()).tasks).toEqual([saved])

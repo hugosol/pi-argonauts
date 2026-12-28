@@ -1,34 +1,40 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { NierButton } from '../app/NierButton'
 import {
-  checkSuite, harnessLabels, readSuite, suiteRequest, SuiteRequestError, type Suite, type SuiteList,
+  harnessLabels, readDefinitionIssues, readSuite, reloadDefinitions, suiteRequest,
+  SuiteRequestError, type BrickList, type Suite, type SuiteList,
 } from '../controllers/suiteController'
+import { BrickReferences } from './Bricks'
+import { BrickLinks } from './BrickLinks'
 import { byHost, SuiteCapabilities, type Capability } from './SuiteCapabilities'
 import { createEditor, editPackage, hasChanges, packageChanges, type Editor } from './suiteDraft'
-import { SuiteGuide } from './SuiteDialog'
 import { RepairFields, SuiteIdentity } from './SuiteFields'
 import { SuiteNavigation } from './SuiteNavigation'
 import { SuiteRemoval } from './SuiteRemoval'
+import { announceSuiteChange } from './useSuiteRefresh'
 import './suites.css'
 
-type Feedback = { kind: 'error' | 'notice'; message: string } | { kind: 'check'; warnings: string[] }
+const suiteDescriptions = {
+  system: 'System Suite · 产品内置，只读。按执行条件自动应用，声明不代表已加载。',
+  common: 'Common Suite · 用户维护，保存在本实例 SQLite。可编辑和清空，不可删除。修改对本宿主后续会话生效。',
+  feature: 'Feature Suite · 用户维护，可编辑、删除和按文件包分享。',
+}
+
+type Feedback = { kind: 'error' | 'notice'; message: string }
 
 function FeedbackMessage({ feedback }: { feedback: Feedback }) {
-  if (feedback.kind === 'check') return <div className="suite-notice" role="status">
-    {feedback.warnings.length ? <><strong>本次检查发现以下问题</strong><ul>{feedback.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></> : '本次检查未发现入口问题。'}
-    <div>仅检查已保存的配置和声明的路径，不检查 skill 目录内容，不代表宿主已加载或依赖可用。</div>
-  </div>
   return feedback.kind === 'error' ? <p className="suites-alert" role="alert">{feedback.message}</p> : <p className="suite-notice" role="status">{feedback.message}</p>
 }
 
-export function SuitesPanel({ active }: { active: boolean }) {
+export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssueCount?: (count: number) => void }) {
   const [data, setData] = useState<SuiteList | null>(null)
+  const [brickIssues, setBrickIssues] = useState<BrickList['errors'] | null>([])
   const [selected, setSelected] = useState<Suite | null>(null)
   const [snapshot, setSnapshot] = useState<Editor | null>(null)
   const [draft, setDraft] = useState<Editor | null>(null)
+  const [showFixed, setShowFixed] = useState(false)
   const [identity, setIdentity] = useState(false)
   const [expanded, setExpanded] = useState<Capability | null>(null)
-  const [guide, setGuide] = useState(false)
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const wasActive = useRef(false)
@@ -38,6 +44,21 @@ export function SuitesPanel({ active }: { active: boolean }) {
   const dirty = draft !== null && hasChanges(draft)
   const editor = draft ?? snapshot
   const workspace = !!(selected || draft)
+
+  useEffect(() => {
+    if (!data && !onIssueCount) return
+    let current = true
+    readDefinitionIssues().then(issues => {
+      if (!current) return
+      if (data) setBrickIssues(issues.bricks)
+      onIssueCount?.(issues.suites.length + issues.bricks.length)
+    }, () => {
+      if (!current || !data) return
+      setBrickIssues(null)
+      onIssueCount?.(data.errors.length)
+    })
+    return () => { current = false }
+  }, [data, onIssueCount])
 
   useEffect(() => {
     if (!dirty) return
@@ -53,7 +74,7 @@ export function SuitesPanel({ active }: { active: boolean }) {
     catch (error) {
       const message = error instanceof Error ? error.message : '无法连接 Suite 服务。'
       const conflict = error instanceof SuiteRequestError && error.code === 'suite-conflict'
-      setFeedback({ kind: 'error', message: conflict ? `${message} 文件已被其他人修改。当前草稿已保留，请复制需要的内容后刷新页面。` : message })
+      setFeedback({ kind: 'error', message: conflict ? `${message} 文件已被其他人修改。当前草稿已保留，请复制需要的内容后点击“重新加载定义”。` : message })
     } finally { setBusy(false) }
   }
 
@@ -62,7 +83,10 @@ export function SuitesPanel({ active }: { active: boolean }) {
     setDraft(null)
     setIdentity(false)
     setFeedback(null)
-    if (next !== selected) setSnapshot(null)
+    if (next !== selected) {
+      setSnapshot(null)
+      setShowFixed(false)
+    }
     setExpanded(next && kind && byHost[next.harness].includes(kind) ? kind : null)
   }
 
@@ -84,8 +108,12 @@ export function SuitesPanel({ active }: { active: boolean }) {
     readSuite(selected.id).then(source => {
       if (!current) return
       const saved = editPackage(source, false)
+      if (saved.fields && !source.composition && !source.brickError) {
+        setFeedback({ kind: 'error', message: 'Suite 组合结果无效，请重新读取。' })
+        return
+      }
       setSnapshot(saved)
-      if (!saved.fields) setFeedback({ kind: 'error', message: 'suite.json 已损坏，请刷新页面后修复。' })
+      if (!saved.fields) setFeedback({ kind: 'error', message: 'suite.json 已损坏，请重新加载定义后修复。' })
     }, error => {
       if (current) setFeedback({ kind: 'error', message: `无法读取 Suite：${error.message}` })
     })
@@ -94,6 +122,24 @@ export function SuitesPanel({ active }: { active: boolean }) {
 
   function canLeave() {
     return !busy && (!dirty || window.confirm('放弃未保存的 Suite 修改？'))
+  }
+
+  function publish(result: SuiteList) {
+    setData(result)
+    announceSuiteChange()
+  }
+
+  function reload() {
+    if (!canLeave()) return
+    void run(async () => {
+      const result = await reloadDefinitions()
+      publish(result)
+      const id = selected?.id ?? draft?.source?.id
+      const next = result.suites.find(suite => suite.id === id)
+      if (workspace && !next) returnToCatalog()
+      else select(next ?? null)
+      setFeedback({ kind: 'notice', message: '已重新加载 Suite 和 Brick 定义。修改 setup.toml 或 config.toml 后需重启服务。' })
+    })
   }
 
   function showDetail() {
@@ -120,8 +166,9 @@ export function SuitesPanel({ active }: { active: boolean }) {
   function repair(id: string) {
     void run(async () => {
       const source = await readSuite(id)
+      if (source.suiteType === 'system') return
       showDetail()
-      setDraft(editPackage(source, true))
+      setDraft(editPackage(source, source.suiteType === 'feature' && !source.brickError && !source.composition))
     })
   }
 
@@ -168,8 +215,8 @@ export function SuitesPanel({ active }: { active: boolean }) {
       }
       const result = draft.source ? await suiteRequest('PUT', changes.id, changes) : await suiteRequest('POST', undefined, changes)
       const saved = result.suites.find(suite => suite.id === changes.id)
-      if (!saved) throw new Error(result.errors.find(error => error.id === changes.id)?.message ?? '未能确认 Suite 已保存，请刷新页面。')
-      setData(result)
+      if (!saved) throw new Error(result.errors.find(error => error.id === changes.id)?.message ?? '未能确认 Suite 已保存，请重新加载定义。')
+      publish(result)
       select(saved)
       setFeedback({ kind: 'notice', message: 'Suite 已保存。' })
       requestAnimationFrame(() => detail.current?.focus())
@@ -177,17 +224,24 @@ export function SuitesPanel({ active }: { active: boolean }) {
   }
 
   function removed(result: SuiteList) {
-    setData(result)
+    publish(result)
     returnToCatalog(true)
     setFeedback({ kind: 'notice', message: 'Suite 已删除。' })
   }
 
   const feedbackNode = feedback && <FeedbackMessage feedback={feedback} />
   const fields = editor?.fields
+  const type = editor?.source?.suiteType ?? 'feature'
+  const combined = type === 'feature' ? editor?.source?.effectiveComposition : undefined
+  const fixed = !!combined && showFixed
+  const composition = fixed ? combined : editor?.source?.composition
   return <section className="workbench suites-panel" aria-label="Suite 管理" ref={panel}>
-    {!data ? feedbackNode || <p role="status">正在读取 Suite…</p> : <>
-      <SuiteNavigation data={data} notice={feedbackNode} current={selected?.id} workspace={workspace} busy={busy}
-        onCreate={create} onSelect={open} onRepair={repair} onBack={() => cancel(true)} />
+    {!data ? <>
+      {feedbackNode || <p role="status">正在读取 Suite…</p>}
+      {feedbackNode && <NierButton disabled={busy} onClick={reload}>重新加载定义</NierButton>}
+    </> : <>
+      <SuiteNavigation data={data} brickIssues={brickIssues} notice={feedbackNode} current={selected?.id} workspace={workspace} busy={busy}
+        onCreate={create} onSelect={open} onRepair={repair} onBack={() => cancel(true)} onReload={reload} />
       {workspace && <div className="suite-workspace" tabIndex={-1} ref={detail}>
         {!editor || (!draft && !fields) ? feedbackNode || <p role="status">正在读取 Suite…</p> :
           <form aria-label={draft ? 'Suite 编辑' : 'Suite 概览'} onSubmit={save}>
@@ -195,47 +249,53 @@ export function SuitesPanel({ active }: { active: boolean }) {
               <header className="suite-heading work-actions">
                 <div className="suite-title">
                   {identity ? <h2>创建 Suite</h2> : !fields ? <h2>修复 {editor.id}</h2> : <>
-                    <div>{draft ? <input aria-label="Suite 名称" className="suite-input" value={fields.name} required pattern=".*\S.*"
+                    <div>{draft && type === 'feature' ? <input aria-label="Suite 名称" className="suite-input" value={fields.name} required pattern=".*\S.*"
                       onChange={event => setDraft({ ...draft, fields: { ...fields, name: event.target.value } })} /> : <h2>{fields.name}</h2>}
                       <span>{harnessLabels[fields.harness]}</span>
                     </div>
                     <code>{editor.id}</code>
                   </>}
                 </div>
-                {selected && fields && <NierButton variant="quiet" aria-haspopup="dialog" onClick={() => setGuide(true)}>配置说明</NierButton>}
                 {draft ? <>
                   {dirty && !identity && <span className="suite-dirty">未保存</span>}
                   <NierButton onClick={() => cancel(false)}>取消编辑</NierButton>
                   <NierButton variant="primary" type="submit" disabled={!identity && !dirty}>{identity ? '下一步' : '保存 Suite'}</NierButton>
                 </> : <>
-                  <SuiteRemoval id={editor.id} disabled={busy} onRemoved={removed} />
-                  <NierButton onClick={() => void run(async () => {
-                    const { warnings } = await checkSuite(editor.id)
-                    setFeedback({ kind: 'check', warnings })
-                  })}>检查配置</NierButton>
-                  <NierButton variant="primary" onClick={() => { setFeedback(null); setDraft(editor) }}>编辑 Suite</NierButton>
+                  {type === 'feature' && <SuiteRemoval id={editor.id} disabled={busy} onRemoved={removed} />}
+                  {type !== 'system' && <NierButton variant="primary" onClick={() => { setFeedback(null); setDraft(editor) }}>编辑 Suite</NierButton>}
                 </>}
               </header>
               {feedbackNode}
-              {!identity && fields?.harness === 'pi' && <label className="suite-mode">
-                <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
-                  <path d="m7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18" />
-                </svg>
-                <span>Codemode only</span>
-                <input type="checkbox" role="switch"
-                  checked={fields.codemode === 'only'} onChange={event => {
-                    if (!draft) setFeedback(null)
-                    setDraft({ ...editor, fields: { ...fields, codemode: event.target.checked ? 'only' : 'on' } })
-                  }} />
-              </label>}
-              {identity ? <SuiteIdentity editor={editor} onChange={setDraft} /> : !fields ? <>
-                <p className="suites-alert">{data.errors.find(error => error.id === editor.id)?.message}</p>
-                <RepairFields editor={editor} onChange={setDraft} />
-              </> : <SuiteCapabilities key={editor.id} editor={editor} onChange={setDraft} editing={!!draft}
-                expanded={expanded} onExpand={setExpanded} />}
+              {!identity && <div className="suite-description">{suiteDescriptions[type]}</div>}
+              {editor.source?.brickError && <p className="suites-alert" role="alert">
+                {editor.source.composition ? '以下配置未参与组合。' : '已保存的 Suite 无法组合。'}{editor.source.brickError}</p>}
+              <BrickLinks key={editor.id} composition={draft ? undefined : composition}>
+                {!identity && fields && <section className="suite-bricks" aria-label="Brick 引用">
+                  <h3 className="brick-rule"><span>Bricks</span></h3>
+                  {draft || fields.bricks.length || fixed ? <BrickReferences editor={editor} editing={!!draft} onChange={setDraft} suites={data} fixed={fixed} /> : <span>未引用 Brick</span>}
+                </section>}
+                {combined && <label className="suite-fixed-toggle">
+                  <input type="checkbox" checked={fixed} onChange={event => setShowFixed(event.target.checked)} />显示固定资源
+                </label>}
+                {!identity && type === 'feature' && fields?.harness === 'pi' && <label className="suite-mode">
+                  <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+                    <path d="m7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18" />
+                  </svg>
+                  <span>Codemode only</span>
+                  <input type="checkbox" role="switch"
+                    checked={fields.codemode === 'only'} onChange={event => {
+                      if (!draft) setFeedback(null)
+                      setDraft({ ...editor, fields: { ...fields, codemode: event.target.checked ? 'only' : 'on' } })
+                    }} />
+                </label>}
+                {identity ? <SuiteIdentity editor={editor} onChange={setDraft} /> : !fields ? <>
+                  <p className="suites-alert">{data.errors.find(error => error.id === editor.id)?.message}</p>
+                  <RepairFields editor={editor} onChange={setDraft} />
+                </> : <SuiteCapabilities editor={editor} onChange={setDraft} editing={!!draft} composition={composition} fixed={fixed}
+                  expanded={expanded} onExpand={setExpanded} />}
+              </BrickLinks>
             </fieldset>
           </form>}
-        {guide && selected && <SuiteGuide id={selected.id} onClose={() => setGuide(false)} />}
       </div>}
     </>}
   </section>

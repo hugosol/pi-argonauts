@@ -1,8 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
-import { fixtureAgentId, startServer } from '../support/support'
-import { jsonPost, switchToTaskList } from '../support/ui'
+import { fixtureAgentId, installShippedSuite, startServer } from '../support/support'
+import { clickMainTab, jsonPost, switchToTaskList } from '../support/ui'
 
 // Exercise the shipped package through the editors, public HTTP and the Herdr CLI.
 // The controlled host records delivery, not OMP's execution of the resources.
@@ -16,8 +16,7 @@ test('Rust Suite is OMP-only and rebinds project skills on Agent launch and resu
     const workspace = path.join(root, 'workspace')
     const member = path.join(workspace, 'member')
     const project = path.join(workspace, '.omp', 'rust-skills')
-    fs.cpSync(new URL('../../../meta-data/suites/rust-omp', import.meta.url),
-      path.join(root, 'meta-data', 'suites', 'rust-omp'), { recursive: true })
+    installShippedSuite(server, 'rust-omp')
     const mattPocock = path.join(root, 'matt-pocock')
     const extraSkills = [
       'engineering/grill-with-docs',
@@ -25,17 +24,18 @@ test('Rust Suite is OMP-only and rebinds project skills on Agent launch and resu
       'productivity/grilling',
       'engineering/domain-modeling',
       'engineering/codebase-design',
+      'productivity/grill-me',
     ]
     const memory = path.join(root, 'codebase-memory')
     const codelldb = path.join(root, 'codelldb')
     fs.appendFileSync(server.localConfigPath, `
 [core.agent]
 toolkit = '${toolkit}'
-[features.suite.skills]
+[features.brick.skills]
 matt_pocock_skills = '${mattPocock}'
-[features.suite.mcp]
+[features.brick.mcp]
 codebase_memory_mcp = '${memory}'
-[features.suite.dap]
+[features.brick.dap]
 codelldb = '${codelldb}'
 `)
     fs.mkdirSync(member, { recursive: true })
@@ -43,18 +43,19 @@ codelldb = '${codelldb}'
     fs.writeFileSync(path.join(member, 'Cargo.toml'), '[package]\nname = "member"\nversion = "0.1.0"\n[dependencies]\nserde = "1"\n')
     await server.restart()
     await page.goto(server.baseURL)
-    await page.getByTestId('tab-suite').click()
+    await clickMainTab(page, 'suite')
     await page.getByRole('button', { name: / · rust-omp$/ }).click()
     await page.getByRole('button', { name: '编辑 Suite', exact: true }).click()
     await page.getByRole('button', { name: 'Skills', exact: true }).click()
-    await expect(page.getByRole('textbox', { name: 'skill 路径', exact: true }))
-      .toHaveValue([
-        '${core.agent.toolkit}/rust-suite/generated/skills',
-        '${cwd}/.omp/rust-skills',
-        ...extraSkills.map(skill => '${features.suite.skills.matt_pocock_skills}/' + skill),
-      ].join('\n'))
+    const skills = page.getByRole('region', { name: 'Skills', exact: true })
+    await expect(skills.getByRole('textbox', { name: 'skill 路径', exact: true })).toHaveValue('')
+    await expect(skills.locator('li code')).toHaveText([
+      '${core.agent.toolkit}/rust-suite/generated/skills',
+      '${cwd}/.omp/rust-skills',
+      ...extraSkills.map(skill => '${features.brick.skills.matt_pocock_skills}/' + skill),
+    ])
     await page.getByRole('button', { name: '取消编辑', exact: true }).click()
-    await page.getByTestId('tab-tasks').click()
+    await clickMainTab(page, 'task')
     await page.getByTestId('task-create-open').click()
     await page.getByTestId('task-name').fill('Rust workspace')
     await page.getByTestId('task-skill').selectOption('code-review')
@@ -111,7 +112,9 @@ codelldb = '${codelldb}'
       const { adapters } = JSON.parse(fs.readFileSync(path.join(plugin, 'dap.json'), 'utf8'))
       expect(path.normalize(adapters.codelldb.command)).toBe(path.join(codelldb, 'extension', 'adapter', 'codelldb.exe'))
       expect(adapters.codelldb).toMatchObject({
-        connectMode: 'stdio', languages: ['rust'], fileTypes: ['.rs'], rootMarkers: ['Cargo.toml'],
+        connectMode: 'stdio', languages: ['c', 'cpp', 'rust', 'zig'],
+        fileTypes: ['.c', '.cc', '.cpp', '.cxx', '.rs', '.zig'],
+        rootMarkers: ['Cargo.toml', 'CMakeLists.txt', 'Makefile', 'compile_commands.json', 'build.zig'],
         launchDefaults: { request: 'launch', sourceLanguages: ['rust'], stopOnEntry: true, terminal: 'console' },
         attachDefaults: { request: 'attach', sourceLanguages: ['rust'] },
       })

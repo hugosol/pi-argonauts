@@ -142,18 +142,13 @@ async function expectTouchTargets(dialog: Locator) {
   }
 }
 
-async function selectTab(page: Page, tab: string, touch: boolean) {
-  if (touch) await page.getByRole('button', { name: '展开导航' }).tap()
-  await activate(page.getByTestId(tab), touch)
-}
-
 async function openTasks(page: Page, touch: boolean) {
-  await selectTab(page, 'tab-tasks', touch)
+  await clickMainTab(page, 'task', touch)
   await expect(page.getByTestId('task-empty')).toBeVisible()
 }
 
 async function openFiles(page: Page, touch: boolean) {
-  await selectTab(page, 'tab-files', touch)
+  await clickMainTab(page, 'dock', touch)
   await expect(page.getByTestId('panel-files')).toBeVisible()
 }
 
@@ -272,13 +267,13 @@ for (const profile of PROFILES) {
 
       await clickMainTab(page, 'console', profile.hasTouch)
       const standard = await checkEntry(page.getByRole('button', { name: 'chief bot', exact: true }), true)
-      await selectTab(page, 'tab-agent', profile.hasTouch)
+      await clickMainTab(page, 'agent', profile.hasTouch)
       await page.getByRole('button', { name: '查看 Agent 历史' }).click()
       const source = page.getByRole('row').filter({ hasText: '历史来源' })
       expect(await checkEntry(source.getByRole('button', { name: 'Rerun' }))).toEqual(standard)
-      await selectTab(page, 'tab-console', profile.hasTouch)
+      await clickMainTab(page, 'console', profile.hasTouch)
       expect(await checkEntry(page.getByRole('button', { name: '发起 Agent', exact: true }), true)).toEqual(standard)
-      await selectTab(page, 'tab-tasks', profile.hasTouch)
+      await clickMainTab(page, 'task', profile.hasTouch)
       const taskLaunch = page.getByTestId('task-launch-agent')
       expect(await checkEntry(taskLaunch)).toEqual(standard)
       await activate(taskLaunch, profile.hasTouch)

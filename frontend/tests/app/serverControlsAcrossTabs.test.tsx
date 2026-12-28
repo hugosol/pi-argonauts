@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { clickMainTab } from '../support/navigation'
 import { emptyTaskCatalog } from '../support/taskCatalog'
 import type {
   ConnectionStatus,
@@ -110,27 +111,26 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
     const user = userEvent.setup()
     render(<App sessionFeed={feed} />)
 
-    await user.click(screen.getByRole('button', { name: '展开更多入口' }))
-    await user.click(screen.getByTestId('tab-console'))
+    await clickMainTab(user, 'console')
     expect(screen.getByTestId('tab-console')).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('shutdown-countdown')).toBeVisible()
     expect(screen.getByTestId('shutdown-takeover')).toBeVisible()
 
-    await user.click(screen.getByTestId('tab-agent'))
+    await clickMainTab(user, 'agent')
     expect(screen.getByText('session-one')).toBeVisible()
     expect(screen.getByTestId('shutdown-countdown')).toBeVisible()
     expect(screen.getByTestId('shutdown-takeover')).toBeVisible()
 
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-empty')
     expect(screen.getByTestId('shutdown-countdown')).toBeVisible()
     expect(screen.getByTestId('shutdown-takeover')).toBeVisible()
 
-    await user.click(screen.getByTestId('tab-service'))
+    await clickMainTab(user, 'service')
     expect(screen.getByTestId('shutdown-countdown')).toBeVisible()
     expect(screen.getByTestId('shutdown-takeover')).toBeVisible()
 
-    await user.click(screen.getByTestId('tab-agent'))
+    await clickMainTab(user, 'agent')
     expect(screen.getByText('session-one')).toBeVisible()
     expect(screen.getByTestId('shutdown-countdown')).toBeVisible()
 
@@ -172,10 +172,9 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
     const user = userEvent.setup()
     render(<App sessionFeed={feed} />)
 
-    await user.click(screen.getByTestId('tab-files'))
+    await clickMainTab(user, 'dock')
     await screen.findByTestId('dock-list')
-    await user.click(screen.getByRole('button', { name: '展开更多入口' }))
-    await user.click(screen.getByTestId('tab-service'))
+    await clickMainTab(user, 'service')
     await user.click(await screen.findByRole('button', { name: '启动' }))
     await waitFor(() => expect(screen.getByText('托管中')).toBeVisible())
     expect(screen.getByRole('button', { name: '启动' })).toBeDisabled()

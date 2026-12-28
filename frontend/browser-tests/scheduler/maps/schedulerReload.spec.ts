@@ -66,7 +66,7 @@ async function holdResponse(page: Page, url: string) {
 }
 
 async function openBot(page: Page, expected: typeof originalBot) {
-  await page.getByTestId('tab-bot').click()
+  await clickMainTab(page, 'bot')
   await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: `${expected.name} · ${expected.id}`, exact: true }).click()
   const preview = page.getByRole('region', { name: 'Bot 预览', exact: true })
   await expect(preview.getByRole('heading', { name: expected.name, exact: true })).toBeVisible()
@@ -93,7 +93,7 @@ test(`P26 @time-contract late ${scenario} responses cannot replace current graph
   await page.getByRole('button', { name: '原计划', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '原核对 B', exact: true }).click()
   await openBot(page, originalBot)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   if (scenario === 'selection') {
     await page.getByRole('button', { name: '新计划', exact: true }).click()
     await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '新核对 B', exact: true }).click()
@@ -103,7 +103,7 @@ test(`P26 @time-contract late ${scenario} responses cannot replace current graph
   // must request both resources, rather than waiting for a cache hit to send HTTP.
   const returning = scenario === 'selection' ? await holdResponse(page, '**/api/scheduler/bots') : null
   if (returning) {
-    await page.getByTestId('tab-scheduler').click()
+    await clickMainTab(page, 'scheduler')
     await returning.captured
   } else {
     await expect(page.getByRole('button', { name: '刷新全部', exact: true })).toBeEnabled()
@@ -119,7 +119,7 @@ test(`P26 @time-contract late ${scenario} responses cannot replace current graph
     await page.getByRole('button', { name: '新计划', exact: true }).click()
     await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '新核对 B', exact: true }).click()
     await openBot(page, updatedBot)
-    await page.getByTestId('tab-scheduler').click()
+    await clickMainTab(page, 'scheduler')
     returning?.release()
     map.release()
     bot.release()
@@ -144,7 +144,7 @@ test(`P26 @time-contract late ${scenario} responses cannot replace current graph
     await expect(details.getByTestId('node-input')).toContainText('new-beta')
     await expect(details.getByTestId('node-input')).toContainText('17')
     await openBot(page, updatedBot)
-    await page.getByTestId('tab-scheduler').click()
+    await clickMainTab(page, 'scheduler')
     for (const stale of ['原计划', '原准备', '原核对', 'old-alpha', 'old-beta', '原能力标题']) await expect(preview).not.toContainText(stale)
   } finally {
     returning?.release()
@@ -168,7 +168,7 @@ test('Scheduler tab refresh @time-contract cannot replace a subsequently selecte
   await openBot(page, originalBot)
   const returning = await holdResponse(page, '**/api/scheduler/maps/current.json')
   try {
-    await page.getByTestId('tab-scheduler').click()
+    await clickMainTab(page, 'scheduler')
     await returning.captured
     await page.getByRole('button', { name: '新计划', exact: true }).click()
     const listing = page.getByRole('region', { name: '节点列表', exact: true })
@@ -219,7 +219,7 @@ test('P25 explicit reload replaces dependencies parameters and every bot field w
   const details = page.getByRole('region', { name: 'node 详情', exact: true })
   await expect(details.getByTestId('node-input')).toContainText('old-beta')
   await openBot(page, originalBot)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
 
   const newMapBytes = `${JSON.stringify(updatedMap)}\n`
   const newBotBytes = `${JSON.stringify(updatedBot)}\n`
@@ -242,7 +242,7 @@ test('P25 explicit reload replaces dependencies parameters and every bot field w
   await page.getByText('更多配置', { exact: true }).click()
   await expect(details.getByRole('region', { name: 'blocked_by' }).getByRole('listitem')).toHaveCount(0)
   await openBot(page, updatedBot)
-  await page.getByTestId('tab-scheduler').click()
+  await clickMainTab(page, 'scheduler')
   await graph.getByRole('button', { name: '新准备 A', exact: true }).click()
   await expect(details.getByTestId('node-input')).toContainText('new-alpha')
   await page.getByText('更多配置', { exact: true }).click()

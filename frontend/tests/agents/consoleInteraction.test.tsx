@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import App from '../../src/app/App'
+import { clickMainTab } from '../support/navigation'
 import type { ScriptOutputObservation } from '../../src/controllers/agentController'
 import { pickLaunchOption, showLaunchOptions } from '../support/agentLaunch'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
@@ -42,9 +43,7 @@ function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promi
     return Response.json({}, { status: 404 })
   }))
   render(<App />)
-  const expand = screen.queryByRole('button', { name: /^展开(更多入口|导航)$/ })
-  if (expand) fireEvent.click(expand)
-  fireEvent.click(screen.getByRole('tab', { name: 'console' }))
+  clickMainTab(fireEvent, 'console')
   return userEvent.setup()
 }
 
@@ -834,7 +833,7 @@ it('console:viewport follows keyboard resize and pan, preserves zoom, and releas
   expect(height()).toBe('')
   await user.click(screen.getByRole('tab', { name: '对话' }))
   expect(height()).toBe('844px')
-  await user.click(screen.getByTestId('tab-service'))
+  await clickMainTab(user, 'service')
   expect(height()).toBe('')
 })
 
@@ -2954,9 +2953,9 @@ it('opens the current chief in console instead of locating or creating an extern
     if (url === base && !init?.method) return Response.json({ agents: [beta, alpha] })
   })
   expect(await screen.findByRole('tab', { name: 'Beta', selected: true })).toBeVisible()
-  await user.click(screen.getByRole('tab', { name: 'agent' }))
+  await clickMainTab(user, 'agent')
   expect(screen.queryByRole('button', { name: 'chief bot' })).not.toBeInTheDocument()
-  await user.click(screen.getByRole('tab', { name: 'console' }))
+  await clickMainTab(user, 'console')
   await user.click(screen.getByRole('button', { name: 'chief bot' }))
   expect(await screen.findByRole('tab', { name: 'Alpha', selected: true })).toBeVisible()
   expect(screen.getByRole('tab', { name: 'console' })).toHaveAttribute('aria-selected', 'true')

@@ -4,6 +4,7 @@ use std::time::Duration;
 
 pub fn config(root: &TempDir, herdr: &HerdrFixture) -> pi_argonauts::Config {
     let mut config = common::config(root.path());
+    config.base_directory = root.path().to_owned();
     config.agent_host = crate::common::tui(herdr.executable());
     config.tasks.storage_file = root.path().join("tasks.json");
     config

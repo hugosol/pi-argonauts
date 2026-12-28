@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "actionbook": {
+      "command": "${environment.features.brick.actionbook-mcp}"
+    }
+  }
+}

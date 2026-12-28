@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fixtureAgentConnection, postAsAgent, registerAgent, retireAgent, startServer, type E2EServer } from '../../support/support'
+import { clickMainTab } from '../../support/ui'
 import { blockHistoryWrites, historySnapshot } from '../../support/history'
 import { launchReporter } from './dockHistoryLaunch'
 
@@ -201,7 +202,7 @@ for (const harness of ['pi', 'omp'] as const) {
 
 async function displayedNames(page: Page, names: string[]) {
   await page.goto(server!.baseURL)
-  await page.getByRole('tab', { name: 'agent', exact: true }).click()
+  await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   const rows = page.locator('.history-table tbody tr td:first-child')
   await expect(rows).toHaveCount(names.length)

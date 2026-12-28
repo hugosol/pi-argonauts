@@ -13,9 +13,7 @@ fn setup(root: &TempDir, herdr: &HerdrFixture, file: Option<&Path>) -> pi_argona
     config.agent_host = crate::common::tui(herdr.executable());
     config.tasks.storage_file = root.path().join("tasks.json");
     config.tasks.metadata_file = root.path().join("options.toml");
-    let integration = root.path().join("required-omp-integration.ts");
-    std::fs::write(&integration,"throw new Error('validation must not execute extensions')").unwrap();
-    std::fs::write(&config.tasks.metadata_file,format!("skills = []\n[[harnesses]]\nid = 'omp'\nlabel = 'OMP'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[models]]\nid = 'task-model'\nlabel = 'Task Model'\nprovider_model = 'task-provider/task-model'\nthinking = {{ omp = ['high'] }}\n[[extensions]]\nid = 'omp-connect-argo'\nlabel = 'Required connection'\nharness = 'omp'\nkind = 'fixed'\nentrypoint = '{}'\n",integration.display())).unwrap();
+    std::fs::write(&config.tasks.metadata_file,"skills = []\n[[harnesses]]\nid = 'omp'\nlabel = 'OMP'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[models]]\nid = 'task-model'\nlabel = 'Task Model'\nprovider_model = 'task-provider/task-model'\nthinking = { omp = ['high'] }\n").unwrap();
     common::seed_history(&config.data_directory, json!({"version":1,
         "agents":[{"agentId":"omp-history-agent","firstRecordedAt":1}],
         "sessions":[{"agentId":"omp-history-agent","sessionId":"omp-old-3b9f-exact","sessionName":"Old OMP","harness":"omp","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1}]
@@ -65,7 +63,7 @@ async fn omp_file_resumes_in_historical_cwd_without_task_overrides_or_input_then
     assert!(calls.iter().all(|c| matches!(c["kind"].as_str(), Some("workspace_list" | "tab_create" | "agent_start" | "agent_get" | "pane_process_info" | "agent_focus"))));
     assert_eq!(herdr.agent_registration("omp-old-3b9f-exact").agent_id, "omp-history-agent");
     let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();
-    assert_eq!(start["args"],json!(["--extension", root.path().join("required-omp-integration.ts"), "--resume", native]));
+    assert_eq!(start["args"],json!(["--extension", root.path().join("lib").join("extensions").join("omp-connect-argo.mjs"), "--resume", native]));
     assert_eq!(start["agent_kind"],"omp");
     let focused: Value = serde_json::from_slice(&std::fs::read(herdr.path().join("focused.json")).unwrap()).unwrap();
     assert_eq!(focused["pane_id"], start["pane"]);
@@ -437,7 +435,7 @@ async fn omp_id_only_history_resumes_only_the_selected_native_id() {
     assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["outcome"], "restored");
     let calls = herdr.calls();
     let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();
-    assert_eq!(start["args"], json!(["--extension", root.path().join("required-omp-integration.ts"), "--resume", "omp-old-3b9f-exact"]));
+    assert_eq!(start["args"], json!(["--extension", root.path().join("lib").join("extensions").join("omp-connect-argo.mjs"), "--resume", "omp-old-3b9f-exact"]));
     assert!(!calls.iter().any(|c| c["kind"] == "agent_prompt"));
 }
 
@@ -539,7 +537,7 @@ async fn session_identity_fork_groups_omp_unmanaged_startup_path_variants_do_not
         let calls = herdr.calls();
         assert!(!calls.iter().any(|c| c["kind"] == "agent_focus" && c["argv"][2] == "p-startup"), "{fault}: {calls:?}");
         let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();
-        assert_eq!(start["args"], json!(["--extension", root.path().join("required-omp-integration.ts"), "--resume", saved_file]), "{fault}");
+        assert_eq!(start["args"], json!(["--extension", root.path().join("lib").join("extensions").join("omp-connect-argo.mjs"), "--resume", saved_file]), "{fault}");
         assert!(!calls.iter().any(|c| c["kind"] == "agent_list"));
         assert_eq!(herdr.agent_registration(STARTUP_UUID).agent_id, "omp-history-agent");
         assert!(!calls.iter().any(|c| c["kind"] == "agent_prompt"), "{fault}");

@@ -3,10 +3,6 @@ use serde_json::{Value, json};
 
 pub(super) const PENDING_METADATA: &str = "map-launch.json";
 
-pub(crate) fn native_map_runtime(state: &AppState) -> bool {
-    state.pi_durable.config.as_ref().is_some_and(|config| RuntimeKind::selected(Some(Purpose::Manager), config) == RuntimeKind::Native)
-}
-
 pub(crate) fn check_map_runtime(state: &AppState) -> Result<(), (&'static str, String)> {
     let runtime = &state.pi_durable;
     let workflow = "durable-workflow-not-configured";
@@ -29,9 +25,8 @@ pub(super) enum MapStart {
 }
 
 pub(crate) async fn start_map(state: &AppState, id: &str, title: String, task: &crate::tasks::Task, dock_id: &str, start: SchedulerMap) -> Option<Value> {
-    if !native_map_runtime(state) { return None; }
     let runtime = Arc::clone(&state.pi_durable);
-    let config = runtime.config.clone()?;
+    let config = launch_config(&runtime, Some(Purpose::Manager)).ok()?.clone();
     let SchedulerMap::Native { manager, map, definition, input, quick_title } = start;
     let start = MapStart::Native { map, definition, request: input.input, parameters: input.parameters, files: input.files };
     let (cwd, model, thinking, instructions) = (manager.cwd, manager.model, Thinking::parse(&manager.thinking)?, Some(manager.prompt));

@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { startServer, writeSuite } from '../support/support'
+import { startServer, writeBrick } from '../support/support'
 import { clickMainTab } from '../support/ui'
 
 async function showFile(page: Page, name: string) {
@@ -12,8 +12,6 @@ async function showFile(page: Page, name: string) {
 }
 
 const agentSetup = `
-[core.toolkit]
-required = true
 [core.toolkit.config]
 core.agent.toolkit = '/*unset*/'
 
@@ -36,7 +34,6 @@ core.agent.harnesses.omp = '/*unset*/'
 
 [core.pi-durable.config]
 core.agent.pi-durable.auth_file = '\${core.agent.harnesses.pi}/auth.json'
-core.agent.pi-durable.native_workflow.module = '/*unset*/'
 `
 
 for (const mode of ['normal', 'config-only']) {
@@ -58,7 +55,6 @@ for (const mode of ['normal', 'config-only']) {
       })
       const local = page.getByRole('region', { name: /config\.toml$/ })
       const startup = page.getByRole('group', { name: configOnly ? '阻止正常启动' : '待填项' })
-      const config = page.getByRole('tab', { name: 'config', exact: true })
       const secret = /PRIVATE-CREDENTIAL|changed-on-disk/
       async function readConfig(open: () => Promise<unknown>, screenshot: string) {
         const before = fs.readFileSync(server.localConfigPath, 'utf8')
@@ -99,8 +95,8 @@ for (const mode of ['normal', 'config-only']) {
       await search.fill('diagnostics.workspace')
       await expect(local.getByText('startup-note')).toBeVisible()
       if (!configOnly) {
-        await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
-        await config.click()
+        await clickMainTab(page, 'scheduler')
+        await clickMainTab(page, 'config')
         await expect(filter).toHaveAttribute('aria-pressed', 'false')
         await expect(search).toHaveValue('')
         await expect(local.getByText('startup-note')).toBeVisible()
@@ -113,8 +109,8 @@ for (const mode of ['normal', 'config-only']) {
         await expect(trigger).toBeInViewport({ ratio: 1 })
         const top = await page.evaluate(() => window.scrollY)
         expect(top).toBeGreaterThan(0)
-        await trigger.click()
-        await config.click()
+        await clickMainTab(page, 'trigger')
+        await clickMainTab(page, 'config')
         await expect(note).toBeInViewport()
         await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(top)
         for (const request of sourceRequests.splice(0)) expect(request).toBe('GET /api/config/source')
@@ -124,7 +120,7 @@ for (const mode of ['normal', 'config-only']) {
       expect(fs.readFileSync(server.localConfigPath, 'utf8')).toContain('changed-on-disk')
       await readConfig(async () => {
         await page.reload()
-        if (!configOnly) await config.click()
+        if (!configOnly) await clickMainTab(page, 'config')
         await expect(browser).toHaveJSProperty('open', false)
       }, 'reloaded')
       await expect(filter).toHaveAttribute('aria-pressed', 'false')
@@ -137,10 +133,10 @@ for (const mode of ['normal', 'config-only']) {
   })
 }
 
-test('Config compares Suite declarations with local and effective startup values', async ({ page }, testInfo) => {
+test('Config compares Brick declarations with local and effective startup values', async ({ page }, testInfo) => {
   const server = await startServer({ separateCwd: true })
   try {
-    const setup = (id: string) => path.join(writeSuite(server, { id, name: id, harness: 'omp' }), 'setup.toml')
+    const setup = (id: string) => path.join(writeBrick(server, id, { harnesses: ['omp'] }), 'setup.toml')
     fs.writeFileSync(setup('alpha'), `[features.shared.config]
 features.label = 'default'
 features.choice = 'first'
@@ -174,8 +170,8 @@ api_token = 'PRIVATE-LOCAL'
     await expect(label.getByText('本机覆盖')).toBeHidden()
     await sources.getByRole('button', { name: '展开全部' }).click()
     await expect(label).toContainText('本机覆盖')
-    await expect(label.getByText(/alpha[\\/]setup\.toml/).locator('..')).toContainText('"default"')
-    await expect(label.getByText(/beta[\\/]setup\.toml/).locator('..')).toContainText('"/*unset*/"')
+    await expect(label.getByText(/bricks[\\/]alpha[\\/]setup\.toml/).locator('..')).toContainText('"default"')
+    await expect(label.getByText(/bricks[\\/]beta[\\/]setup\.toml/).locator('..')).toContainText('"/*unset*/"')
     await expect(label).toContainText('config.toml')
     await expect(label).toContainText('"${features.name}"')
     await expect(sources.getByText('当前生效值', { exact: true })).toBeVisible()
@@ -256,8 +252,7 @@ test('first launch stays in Config until Node is repaired, then starts with unse
     await expect(pending.getByText('features.translate.root', { exact: true })).toBeVisible()
     await expect(blockers).toHaveCount(0)
     for (const [key, required] of [
-      ['core.agent.toolkit', true], ['core.agent.harnesses.pi', true], ['core.agent.harnesses.omp', false],
-      ['core.agent.pi-durable.native_workflow.module', false],
+      ['core.agent.toolkit', false], ['core.agent.harnesses.pi', true], ['core.agent.harnesses.omp', false],
     ] as const) {
       await expect(pending.getByText(key, { exact: true })).toBeVisible()
       const row = sources.getByRole('group', { name: key, exact: true })
@@ -315,7 +310,7 @@ test('a failed mode request leaves navigation and business feeds offline', async
   }
 })
 
-test('Config follows Service and displays original per-file configuration read-only', async ({ page }, testInfo) => {
+test('Config displays original per-file configuration read-only', async ({ page }, testInfo) => {
   const server = await startServer({ separateCwd: true })
   try {
     const longNote = 'configpathsegment'.repeat(18) + 'end'
@@ -325,7 +320,7 @@ test('Config follows Service and displays original per-file configuration read-o
       .replace(/^data = .*$/m, "data = '${core.roots.project}/.data'") +
       `project = '${server.cwd}'\nmeta_data = '\${core.roots.project}/meta-data'\n` +
       `\n[core.values]\nworkspace_note = 'config-browser-workspace'\nbrowser_note = '${longNote}'\n` +
-      `\n[features.suite.mcp]\ncodebase_memory_mcp = '\${core.roots.project}/tools'\n`
+      `\n[features.brick.mcp]\ncodebase_memory_mcp = '\${core.roots.project}/tools'\n`
     fs.writeFileSync(server.configPath, mainSource)
     fs.writeFileSync(server.localConfigPath, localSource)
     await server.restart()
@@ -335,10 +330,9 @@ test('Config follows Service and displays original per-file configuration read-o
     fs.writeFileSync(server.localConfigPath, changedLocal)
 
     await page.goto(server.baseURL)
-    await clickMainTab(page, 'service')
     const configResponse = page.waitForResponse(response =>
       new URL(response.url()).pathname === '/api/config/source' && response.request().method() === 'GET')
-    await page.keyboard.press('ArrowRight')
+    await clickMainTab(page, 'config')
     const config = page.getByRole('tab', { name: 'config', exact: true })
     await expect(config).toBeFocused()
     await expect(config).toHaveAttribute('aria-selected', 'true')
@@ -401,7 +395,7 @@ test('Config follows Service and displays original per-file configuration read-o
     await page.screenshot({ path: testInfo.outputPath('config-desktop.png'), animations: 'disabled' })
 
     await page.reload()
-    await config.click()
+    await clickMainTab(page, 'config')
     await selectFile(server.configPath)
     await expect(value(mainGroup.getByText('suites', { exact: true }).locator('..'), 'directory')).toHaveText('${core.roots.meta_data}/suites')
     await selectFile(server.localConfigPath)
@@ -414,8 +408,7 @@ test('Config follows Service and displays original per-file configuration read-o
     await expect(config).toBeInViewport({ ratio: 1 })
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.reload()
-    await openNavigation.click()
-    await config.click()
+    await clickMainTab(page, 'config')
     await expect(openNavigation).toBeVisible()
     const title = panel.getByRole('heading', { level: 1 })
     expect(await title.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0)
