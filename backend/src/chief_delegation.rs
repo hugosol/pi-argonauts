@@ -70,6 +70,7 @@ pub(crate) struct Facts {
 }
 struct Prepared {
     facts: Facts,
+    suite: Arc<crate::suites::Suite>,
     preset: ResolvedPreset,
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -518,18 +519,6 @@ async fn task_target(state: &AppState, task_id: &str) -> Result<Task, Error> {
     Ok(task)
 }
 
-async fn task_preset(state: &AppState, task_id: &str) -> Result<(Task, ResolvedPreset), Error> {
-    let mut task = task_target(state, task_id).await?;
-    state.tasks.validate_suite(&task).map_err(Error::Task)?;
-    let catalog = state.tasks.catalog().map_err(Error::Task)?;
-    state.cutover.apply(&mut task, &catalog).map_err(Error::Task)?;
-    let mut preset = catalog.resolve_for_scope(&task,
-        ExtensionScope::from(ExecutionRole::Standalone).with_single_delivery()).map_err(Error::Task)?;
-    crate::agent_host::native_status::select_host(&state.agent_host, &mut preset.env);
-    preset.env.check_entrypoints().map_err(|error| rejected("extension-entrypoint-invalid", error))?;
-    Ok((task, preset))
-}
-
 async fn resolve(state: &AppState, mut request: DispatchRequest, id: &str, agent_no: &str) -> Result<Prepared, Error> {
     let target = validate_request(state, &mut request).await?;
     prepare(state, request, target, id, agent_no).await
@@ -547,7 +536,14 @@ async fn prepare(state: &AppState, request: DispatchRequest, target: Target, id:
     if map_file.is_some() {
         return Err(rejected("delegation-native-required", "Map 型委派只支持 pi-durable native 启动。"));
     }
-    let (task, preset) = task_preset(state, &task_id).await?;
+    let mut task = task_target(state, &task_id).await?;
+    let suite = state.tasks.resolve_environment_suite(task.env.suite.as_deref(), task.harness).map_err(Error::Task)?;
+    let catalog = state.tasks.catalog().map_err(Error::Task)?;
+    state.cutover.apply(&mut task, &catalog).map_err(Error::Task)?;
+    let trigger = catalog.resolve_trigger_for_launch(&task, true).map_err(Error::Task)?;
+    let scope = ExtensionScope::from(ExecutionRole::Standalone).with_single_delivery();
+    let env = agents::managed_environment(state, &suite, cwd.as_ref(), scope, false).map_err(Error::Task)?;
+    let preset = ResolvedPreset { trigger, scope, env };
     business_inputs.materials.clone_from(&request.materials);
     let name = agents::render_agent_name(&task.name, &request.dock_id, agent_no, None);
     if name.contains(['\n', '\r']) {
@@ -577,6 +573,7 @@ async fn prepare(state: &AppState, request: DispatchRequest, target: Target, id:
             auto_complete: Some(false),
         },
         preset,
+        suite,
     })
 }
 
@@ -584,7 +581,7 @@ fn digest(prepared: &Prepared) -> Result<String, Error> {
     use sha2::{Digest, Sha256};
     let mut sha = Sha256::new();
     sha.update(serde_json::to_vec(&prepared.facts).map_err(|error| Error::Storage(io::Error::other(error)))?);
-    sha.update(serde_json::to_vec(&agents::agent_launch_args(&prepared.preset.env, Some(&prepared.preset.trigger)))
+    sha.update(serde_json::to_vec(&agents::agent_launch_args(&prepared.preset))
         .map_err(|error| Error::Storage(io::Error::other(error)))?);
     Ok(format!("{:x}", sha.finalize()))
 }
@@ -665,7 +662,7 @@ async fn commit_owned(state: AppState, input: CommitRequest) -> Result<Outcome, 
         ));
     }
     let started_at = state.sessions.clock().now();
-    fresh.preset.env.suite_args = state.tasks.prepare_environment(&fresh.facts.task, fresh.facts.cwd.as_ref()).map_err(Error::Task)?;
+    fresh.preset.env = agents::managed_environment(&state, &fresh.suite, fresh.facts.cwd.as_ref(), fresh.preset.scope, true).map_err(Error::Task)?;
     let view = AgentLaunch::starting(
         input.preview_id.clone(),
         fresh.facts.name.clone(),

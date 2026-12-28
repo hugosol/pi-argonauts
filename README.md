@@ -91,7 +91,7 @@ Review commands, prompts and credentials before sharing. Keep `config.toml`, `co
 
 Extract `pi-argonauts-<version>-windows-x64.zip` into an empty folder. Double-click `pi-argonauts.exe` to generate `config.toml`. Open **Config** and follow [setup.md](./setup.md) for the capabilities you use. An explicit `--config` takes priority. Otherwise, the service looks for `pi-argonauts.toml` beside the EXE first and in the working directory only if that file is absent. The release defaults to Direct and listens on `127.0.0.1:18787`. Follow the [installation guide in Chinese](./docs/GETTING-STARTED.md), also included as `GETTING-STARTED.md` beside the EXE.
 
-Install Node.js with native TypeScript support. The release includes pi-durable and its npm dependencies. For terminal sessions, install Pi or OMP and set up Pi-Babel with Bun. OMP and script Bots also need Bun at runtime. See `toolchain.node.minimum_version` and `toolchain.bun.version` in [pi-argonauts.toml](./pi-argonauts.toml) for the minimum supported versions. At startup, Pi-Argonauts warns and tries to run on older Node.js versions. It does not check the Bun version when launching OMP or running a script Bot. Direct doesn't need Herdr. App needs `herdr-app` and `hc`, TUI needs `herdr`, and Git operations need Git.
+Install Node.js with native TypeScript support. The release includes pi-durable and its npm dependencies. For terminal sessions, install Pi or OMP. OMP and script Bots also need Bun at runtime. See `toolchain.node.minimum_version` and `toolchain.bun.version` in [pi-argonauts.toml](./pi-argonauts.toml) for the minimum supported versions. At startup, Pi-Argonauts warns and tries to run on older Node.js versions. It does not check the Bun version when launching OMP or running a script Bot. Direct doesn't need Herdr. App needs `herdr-app` and `hc`, TUI needs `herdr`, and Git operations need Git.
 
 Stop all writers and back up the installation and runtime data. Use only `pi-argonauts-<version>-windows-x64-update.zip` to replace product files. It preserves `config.toml`, `meta-data/` and `.data/`. See [how to upgrade and preserve your data](./docs/GETTING-STARTED.md#升级并保留数据).
 
@@ -106,6 +106,7 @@ git clone https://github.com/hugosol/pi-argonauts.git
 cd pi-argonauts
 bun install --cwd=frontend --frozen-lockfile
 npm --prefix pi-durable ci --engine-strict
+npm --prefix extensions ci --engine-strict
 ```
 
 To produce both ZIPs, run this command in the checkout:
@@ -126,6 +127,7 @@ To run in the checkout instead, build the web UI in `backend/static/`, the backe
 npm --prefix frontend run build
 cargo build --release --locked --manifest-path backend/Cargo.toml --bin pi-argonauts
 npm --prefix pi-durable run build
+npm --prefix extensions run build
 ```
 
 ### Configure the source checkout
@@ -136,21 +138,21 @@ From the repository root, run:
 .\backend\target\release\pi-argonauts.exe --config .\pi-argonauts.toml
 ```
 
-Open [Config](http://127.0.0.1:18787/). First launch creates `config.toml` from the root and Suite declarations. You can open the main interface without setting the toolkit or harness directories. Before starting a terminal Agent, set `core.agent.toolkit` and the matching `core.agent.harnesses.omp` or `core.agent.harnesses.pi` directory, then restart. See [setup.md](./setup.md). Leave unused features at `/*unset*/`. The service fills gaps on restart without replacing your choices. Override shared defaults from [pi-argonauts.toml](./pi-argonauts.toml) locally.
+Open [Config](http://127.0.0.1:18787/). First launch creates `config.toml` from the root and Suite declarations. You can open the main interface without setting the toolkit or harness directories. Before starting a terminal Agent, set the matching `core.agent.harnesses.omp` or `core.agent.harnesses.pi` directory, then restart. See [setup.md](./setup.md). Leave unused features at `/*unset*/`. The service fills gaps on restart without replacing your choices. Override shared defaults from [pi-argonauts.toml](./pi-argonauts.toml) locally.
 
 [Config](./docs/usage.md#config-只读页面) shows the main and local files as they were read at startup. Run the dependency check from the local machine to see which Suites are affected. In normal mode, open **Task** to find unreadable definitions or duplicate Task IDs.
 
 | To use | Set up |
 | --- | --- |
 | Console in the browser | `auth_file` defaults to `${core.agent.harnesses.pi}/auth.json`. Check that it points to your existing [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证). A plain conversation doesn't require Herdr. |
-| Pi or OMP in a terminal | Install and sign in to Pi or OMP. Point the matching entry in `core.agent.harnesses` at its data directory and `core.agent.toolkit` at a [Pi-Babel](https://github.com/hugosol/pi-babel) checkout with dependencies installed via `bun install --frozen-lockfile`. It provides `connect-argo`. Choose a host below. |
-| Chief or Maps | Configure pi-durable, then run `bun run build:native-workflow -- --outfile C:/deployment/pi-babel/native/durable-workflow.mjs` in Pi-Babel. Set `core.agent.pi-durable.native_workflow.module` to the [built module](./docs/usage.md#console-中的-chief-与-map-编排). Pi and OMP steps need their terminal host. Script Bots need Bun on `PATH`. |
+| Pi or OMP in a terminal | Install and sign in to Pi or OMP. Point the matching entry in `core.agent.harnesses` at its data directory. The release includes `connect-argo`. Only external Pi-Babel tools need `core.agent.toolkit`. Choose a host below. |
+| Chief or Maps | Configure pi-durable. It uses the [bundled workflow module](./docs/usage.md#console-中的-chief-与-map-编排). Pi and OMP steps need their terminal host. Script Bots need Bun on `PATH`. |
 
 Select a [terminal host](./docs/usage.md#选择-herdr-宿主) in `[core.agent_host]`. The source checkout defaults to App.
 
 - **Direct**: set `active = 'direct'` for standalone Pi or OMP terminals without Herdr.
 - **App**: set `active = 'app'`. Install `herdr-app` and its matching core CLI, `hc`. Open a Space named `bot-playground`.
-- **TUI**: set `active = 'tui'`. Install `herdr` and run `herdr integration install pi` or `herdr integration install omp` for your harness. Open a Workspace named `bot-playground`.
+- **TUI**: set `active = 'tui'`. Install `herdr`. The release includes both status extensions. Open a Workspace named `bot-playground`.
 
 If you use another name, set `workspace_name` to match it exactly.
 

@@ -155,11 +155,12 @@ pub struct PiDurableConfig {
     #[serde(skip)]
     pub data_directory: PathBuf,
     #[serde(skip)]
-    pub native_workflow: Option<NativeWorkflowConfig>,
+    pub native_workflow: NativeWorkflowConfig,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+pub(crate) const WORKFLOW_MODULE: &str = "lib/extensions/durable-workflow.mjs";
+
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct NativeWorkflowConfig {
     pub module: PathBuf,
 }
@@ -942,9 +943,7 @@ impl Config {
         }
         if let Some(durable) = &mut config.pi_durable {
             durable.node = config.node.clone().unwrap();
-            durable.native_workflow = roots.0.get(keys::NATIVE_MODULE)
-                .and_then(|setting| setting.value.as_ref().ok()?.as_str())
-                .map(|module| NativeWorkflowConfig { module: module.into() });
+            durable.native_workflow.module = base.join(WORKFLOW_MODULE);
             durable.data_directory = config.data_directory.join("pi-durable-native");
             let key = keys::AUTH_FILE;
             durable.auth_file = roots.resolve(&durable.auth_file, base_for(key))
@@ -1001,29 +1000,20 @@ core.server.listen_addr = "0.0.0.0:8787"
 "#;
 
     #[test]
-    fn native_workflow_resolves_optional_module_without_blocking_other_agents() {
+    fn native_workflow_belongs_to_the_deployment_not_the_configured_project() {
         let source = std::env::current_dir().unwrap().join("owned/bot.toml");
-        let raw = format!("{LEGACY_CONFIG}\n[core.agent.pi-durable]\nauth_file = 'auth.json'\n");
-        let config = Config::from_toml_at(&raw, &source).unwrap().pi_durable.unwrap();
-        assert!(config.native_workflow.is_none());
-
-        let candidate = format!("{raw}\n[core.agent.pi-durable.native_workflow]\nmodule = 'bundle.mjs'\n");
-        let config = Config::from_toml_at(&candidate, &source).unwrap().pi_durable.unwrap();
-        let native = config.native_workflow.unwrap();
         let root = source.parent().unwrap();
-        assert_eq!(native.module, root.join("bundle.mjs"));
-        assert_eq!(config.data_directory, root.join(".data/pi-durable-native"));
-        for value in ["''", "42", "'/*unset*/'", "'${features.missing}'"] {
-            let config = Config::from_toml_at(&candidate.replace("'bundle.mjs'", value), &source).unwrap();
-            assert!(config.feature_error(keys::NATIVE_MODULE).unwrap().contains(keys::NATIVE_MODULE));
-            assert!(config.pi_durable.unwrap().native_workflow.is_none());
+        let raw = format!("{LEGACY_CONFIG}core.roots.project = 'other'\n[core.agent.pi-durable]\nauth_file = 'auth.json'\n");
+        for previous in ["", "native_workflow.module = 'external.mjs'", "native_workflow = { module = '/*unset*/' }"] {
+            let config = Config::from_toml_at(&format!("{raw}{previous}"), &source).unwrap();
+            let durable = config.pi_durable.as_ref().unwrap();
+            assert_eq!(durable.native_workflow.module, root.join("lib/extensions/durable-workflow.mjs"));
+            assert_eq!(durable.data_directory, root.join(".data/pi-durable-native"));
+            let document = config.to_document().unwrap();
+            let settings = &document["core"]["agent"]["pi-durable"];
+            assert!(settings.get("native_workflow").is_none());
+            assert_eq!(settings["auth_file"].as_str(), root.join("auth.json").to_str());
         }
-        let inline = format!("{raw}native_workflow = {{ module = 'bundle.mjs' }}\n");
-        let config = Config::from_toml_at(&inline, &source).unwrap();
-        let document = config.to_document().unwrap();
-        let durable = &document["core"]["agent"]["pi-durable"];
-        assert_eq!(durable["native_workflow"]["module"].as_str(), root.join("bundle.mjs").to_str());
-        assert_eq!(durable["auth_file"].as_str(), root.join("auth.json").to_str());
     }
 
     #[test]

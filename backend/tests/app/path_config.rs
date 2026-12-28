@@ -225,43 +225,6 @@ count = 2"#);
 }
 
 #[test]
-fn missing_feature_entrypoint_only_disables_the_affected_fixed_extension() {
-    use pi_argonauts::tasks::catalog::Catalog;
-
-    let fixture = Fixture::new();
-    let settings = fixture.write("machine/paths.toml", "features.translate.root = '/*unset*/'");
-    let roots = pi_argonauts::paths::Roots::load(&settings).unwrap();
-    let catalog = fixture.write("options.toml", r#"skills = []
-[[harnesses]]
-id = 'omp'
-label = 'OMP'
-[[models]]
-id = 'default'
-label = 'Default'
-[[extensions]]
-id = 'available'
-label = 'Installed'
-harness = 'omp'
-kind = 'fixed'
-entrypoint = 'installed.ts'
-[[extensions]]
-id = 'unavailable'
-label = 'Translate'
-harness = 'omp'
-kind = 'fixed'
-entrypoint = '${features.translate.root}/extension.ts'
-"#);
-    fixture.write("installed.ts", "export default {};");
-    let options = Catalog::load(&catalog, &roots).unwrap();
-    options.extensions[0].check_entrypoint().unwrap();
-    let message = options.extensions[1].check_entrypoint().unwrap_err();
-    assert!(message.contains("features.translate.root") && message.contains("未设置"), "{message}");
-    let options = Catalog::load(&catalog, &pi_argonauts::paths::Roots::default()).unwrap();
-    let message = options.extensions[1].check_entrypoint().unwrap_err();
-    assert!(message.contains("features.translate.root") && message.contains("缺少配置键"), "{message}");
-}
-
-#[test]
 fn custom_host_settings_are_opaque_and_invalid_optional_proxy_stays_unavailable() {
     let fixture = Fixture::new();
     let raw = config(r#"core.roots.checkout = '.'
@@ -331,6 +294,7 @@ fn runtime_root_survives_document_reload_without_individual_path_settings() {
     let durable = reloaded.pi_durable.unwrap();
     assert_eq!(durable.data_directory, data.join("pi-durable-native"));
     assert_eq!(durable.auth_file, fixture.0.join("deployment/auth.json"));
+    assert_eq!(durable.native_workflow.module, fixture.0.join("other/lib/extensions/durable-workflow.mjs"));
 }
 
 #[test]
@@ -567,13 +531,7 @@ id = 'omp'
 label = 'Original agent'
 [[models]]
 id = 'default'
-label = 'Default'
-[[extensions]]
-id = 'fixed'
 label = 'https://user:hide-catalog-secret@example.test/'
-harness = 'omp'
-kind = 'fixed'
-entrypoint = '${core.agent.toolkit}/fixed.ts'
 "#;
     let catalog = fixture.write("machine/catalog.toml", original);
     let loaded = Config::load(&main).unwrap();
@@ -603,7 +561,7 @@ entrypoint = '${core.agent.toolkit}/fixed.ts'
     }
     assert_eq!(value(&files[2], "skills"), &serde_json::json!([]));
     assert_eq!(value(&files[2], "harnesses[0].id"), "omp");
-    assert_eq!(value(&files[2], "extensions[0].label"), "[redacted]");
+    assert_eq!(value(&files[2], "models[0].label"), "[redacted]");
     assert!(files.iter().all(|file| find(file, "core.values.api_url").is_none()));
     assert_eq!(value(&source_files[1], "core.values.api_url"), "[redacted]");
     assert_eq!(value(&files[1], "features.translate.second"), "[redacted]");
@@ -616,7 +574,6 @@ entrypoint = '${core.agent.toolkit}/fixed.ts'
     assert_eq!(Path::new(value(&files[0], "docks.create_parent_directory").as_str().unwrap()), fixture.0.join("source/tools/projects"));
     assert!(find(&files[0], "tasks.metadata_file").is_none());
     assert_eq!(Path::new(value(&files[1], "tasks.metadata_file").as_str().unwrap()), catalog);
-    assert_eq!(Path::new(value(&files[2], "extensions[0].entrypoint").as_str().unwrap()), fixture.0.join("source/tools/fixed.ts"));
 
     assert_eq!(value(&source_files[0], "local_file"), "../machine/local.toml");
     assert_eq!(value(&source_files[0], "docks.create_parent_directory"), "${core.agent.toolkit}/projects");
@@ -633,7 +590,7 @@ entrypoint = '${core.agent.toolkit}/fixed.ts'
     assert_eq!(value(&source_files[1], "tasks.metadata_file"), "catalog.toml");
     assert!(find(&source_files[1], "docks.create_parent_directory").is_none());
 
-    let updated = original.replace("Original agent", "Updated agent").replace("${core.agent.toolkit}/fixed.ts", "changed.ts");
+    let updated = original.replace("Original agent", "Updated agent");
     std::fs::write(&catalog, updated).unwrap();
     std::fs::write(&definitions, r#"{"tasks":[]}"#).unwrap();
     let after = read(&app, EFFECTIVE).await;
@@ -642,11 +599,10 @@ entrypoint = '${core.agent.toolkit}/fixed.ts'
     assert_eq!(after["diagnostics"], effective["diagnostics"]);
     assert_eq!(&after["files"].as_array().unwrap()[..2], &files[..2]);
     assert_eq!(value(&after["files"][2], "harnesses[0].label"), "Updated agent");
-    assert_eq!(Path::new(value(&after["files"][2], "extensions[0].entrypoint").as_str().unwrap()), fixture.0.join("machine/changed.ts"));
 
     for invalid in [
         "api_key = 'hide-invalid-secret'".to_owned(),
-        original.replace("${core.agent.toolkit}/fixed.ts", "prefix/${core.roots.hide-invalid-root}/fixed.ts"),
+        format!("{original}\n[[extensions]]\nid = 'fixed'\nlabel = 'Retired'\nharness = 'omp'\nkind = 'fixed'\nentrypoint = 'hide-retired-extension.ts'\n"),
     ] {
         std::fs::write(&catalog, invalid).unwrap();
         let broken = read(&app, EFFECTIVE).await;

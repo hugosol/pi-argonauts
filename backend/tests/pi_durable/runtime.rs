@@ -25,6 +25,7 @@ use windows_sys::Win32::{Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT}, System::Thre
 use tokio::time::timeout;
 
 const CLI: &str = "pi-durable/dist/cli.mjs";
+const WORKFLOW: &str = "lib/extensions/durable-workflow.mjs";
 const CREATE: &str = "/api/agents/console";
 const LAUNCH_WAIT: Duration = Duration::from_secs(40);
 const WAIT: Duration = Duration::from_secs(8);
@@ -98,7 +99,6 @@ impl Fixture {
             core.agent.pi-durable.auth_file = 'auth.json'
             core.agent.harnesses.omp = 'owned-omp'
             core.agent.harnesses.pi = 'owned-pi'
-            core.agent.toolkit = 'owned-toolkit'
             mdns.enabled = false
         "#, observer.display(), entries.join("herdr-tui/index.mts").display())).unwrap();
         fs::write(self.path("auth.json"), r#"{"fixture":{"type":"api_key","key":"owned-test-key"}}"#).unwrap();
@@ -130,15 +130,14 @@ impl Fixture {
         let cli = self.path(CLI);
         fs::create_dir_all(cli.parent().unwrap()).unwrap();
         fs::write(cli, driver).unwrap();
-        self.append_local(&format!("core.agent.pi-durable.native_workflow.module = '../{CLI}'"));
+        let workflow = self.path(WORKFLOW);
+        fs::create_dir_all(workflow.parent().unwrap()).unwrap();
+        fs::copy(self.path(CLI), workflow).unwrap();
         source
     }
 
     fn remove_native_workflow(&self) {
-        let local = self.path("local/override.toml");
-        let config = fs::read_to_string(&local).unwrap();
-        let without_native = config.lines().filter(|line| !line.starts_with("core.agent.pi-durable.native_workflow.module")).collect::<Vec<_>>().join("\n");
-        fs::write(local, without_native).unwrap();
+        fs::remove_file(self.path(WORKFLOW)).unwrap();
     }
 
     async fn close(self) {
@@ -388,13 +387,13 @@ async fn unset_pi_directory_reports_the_missing_key_only_when_launching() {
 }
 
 #[tokio::test]
-async fn broken_native_workflow_reference_blocks_chief_but_not_direct_agent() {
+async fn missing_packaged_workflow_blocks_chief_but_not_direct_agent() {
     let fixture = Fixture::new();
     let source = fixture.config_source(&node());
     let provider = TestServer::start_app(axum::Router::new()).await;
     fixture.configure_model(&format!("http://{}/v1", provider.addr()));
-    let key = "core.agent.pi-durable.native_workflow.module";
-    fixture.append_local(&format!("{key} = '${{core.roots.workflow}}/module.mjs'\ncore.server.proxy = '/*unset*/'"));
+    fs::write(fixture.path("local/legacy.mjs"), "throw new Error('must not fall back');").unwrap();
+    fixture.append_local("core.agent.pi-durable.native_workflow.module = 'legacy.mjs'\ncore.server.proxy = '/*unset*/'");
     fs::create_dir_all(fixture.path("meta-data")).unwrap();
     fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")).unwrap();
     fs::write(fixture.path("meta-data/tasks.json"), json!({"tasks":[{
@@ -411,7 +410,7 @@ async fn broken_native_workflow_reference_blocks_chief_but_not_direct_agent() {
     let rejected: Value = serde_json::from_str(&response.body).unwrap();
     assert_eq!(rejected["code"], "durable-workflow-not-configured");
     let message = rejected["message"].as_str().unwrap();
-    assert!(message.contains(key) && message.contains("core.roots.workflow"), "{message}");
+    assert!(message.contains(WORKFLOW), "{message}");
     assert_eq!(view(&server, direct["agentId"].as_str().unwrap()).await["status"], "ready");
     drop((server, provider));
     process.assert_exited().await;
@@ -523,6 +522,7 @@ mod launch {
         let source = fixture.config_source(&node());
         fs::create_dir_all(fixture.path("meta-data")).unwrap();
         fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")).unwrap();
+        crate::common::install_product_extensions(fixture.root.path());
         super::super::common::write_suite(&fixture.path("meta-data/suites"), "pi-tools", json!({
             "name":"Fixture","harness":"pi","codemode":"on"
         }));
@@ -595,12 +595,7 @@ mod launch {
             task("durable-manager", "pi-durable", "manager", "gpt-6.2-sol"),
             task("durable-worker", "pi-durable", "normal", "gpt-6.2-sol")
         ]}).to_string()).unwrap();
-        for relative in ["owned-omp/extensions/herdr-omp-agent-state.ts", "owned-toolkit/entrypoints/omp/model-cost.ts",
-            "owned-toolkit/entrypoints/omp-auto/manager-agent.ts", "owned-toolkit/entrypoints/omp-auto/connect-argo.ts"] {
-            let path = fixture.path(relative);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, "export default function() {};").unwrap();
-        }
+        crate::common::install_product_extensions(fixture.root.path());
         fs::create_dir_all(&config.scheduler.bot_directory).unwrap();
         fs::write(config.scheduler.bot_directory.join("worker.json"), json!({"id":"worker", "name":"Worker",
             "when":"", "description":"", "input_rule":"", "output_rule":"", "task_id":"durable-worker"}).to_string()).unwrap();

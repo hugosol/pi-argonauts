@@ -10,7 +10,6 @@ pub(crate) mod host;
 mod identity;
 mod instance;
 pub(crate) mod launch;
-pub(crate) mod native_status;
 
 pub(crate) use client::HostClient;
 pub(crate) use instance::AgentInstance;

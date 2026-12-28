@@ -45,7 +45,7 @@ async fn task_accepts_one_compatible_suite_or_none_and_shares_stable_references(
         assert_eq!(body(&read)["task"]["prompt"], "Keep my trigger");
     }
     let before = body(&get_over_tcp(server.addr(), "/api/tasks").await)["tasks"].clone();
-    for invalid in [json!(["shared-omp", "pi-only-pi"]), json!("pi-only-pi"), json!("missing"), json!("")] {
+    for invalid in [json!(["shared-omp", "pi-only-pi"]), json!("pi-only-pi"), json!("missing"), json!("omp-common"), json!("omp-system"), json!("")] {
         for (method, path) in [("POST", "/api/tasks".to_owned()), ("PUT", format!("/api/tasks/{id1}"))] {
             let rejected = send(&server, method, &path, &task("Invalid", invalid.clone())).await;
             assert_eq!(rejected.status, 400, "{}", rejected.body);

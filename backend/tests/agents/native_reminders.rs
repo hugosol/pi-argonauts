@@ -41,10 +41,11 @@ async fn tui_loads_its_pane_state_extension_once_and_does_not_forward_panel_stat
         let args = start["args"].as_array().unwrap();
         let reporters: Vec<_> = args.windows(2)
             .filter(|pair| pair[0] == "--extension")
-            .filter_map(|pair| Path::new(pair[1].as_str()?).file_name()?.to_str())
+            .filter_map(|pair| pair[1].as_str())
             .filter(|name| name.ends_with("-herdr-agent-state.ts"))
+            .map(Path::new)
             .collect();
-        assert_eq!(reporters, [own_extension]);
+        assert_eq!(reporters, [storage.path().join("lib/extensions").join(own_extension)]);
         let session = format!("fixture-session-{}", tab["pane_id"].as_str().unwrap());
         let registration = host.agent_registration(&session);
         assert_eq!(view["agentId"], registration.agent_id);

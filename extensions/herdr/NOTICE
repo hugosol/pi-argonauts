@@ -1,0 +1,7 @@
+Herdr v0.9.5, by Ogulcan Celik and the Herdr contributors
+https://github.com/herdrdev/herdr/tree/2ecf19a92fc3a7fff75b6ce3655ef04f4625ec01
+Apache License 2.0 (HERDR-LICENSE)
+
+Both integrations are unmodified copies, renamed for the respective host.
+pi-herdr-agent-state.ts   src/integration/assets/pi/herdr-agent-state.ts
+omp-herdr-agent-state.ts  src/integration/assets/omp/herdr-agent-state.ts

@@ -18,8 +18,7 @@ pub(crate) async fn issues(State(state): State<AppState>) -> Response {
 }
 
 pub(crate) async fn reload(State(state): State<AppState>, _: SuiteReload) -> Response {
-    tokio::task::spawn_blocking(move || response(suites::listing(&state, CatalogAction::Reload)))
-        .await.unwrap_or_else(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    change_fixed(state, |suites, db| suites.reload(Some(db))).await
 }
 
 pub(crate) async fn bricks(State(state): State<AppState>) -> Response {
@@ -39,7 +38,17 @@ pub(crate) async fn create(State(state): State<AppState>, SuiteInput(edit): Suit
 }
 
 pub(crate) async fn update(State(state): State<AppState>, Path(id): Path<String>, SuiteInput(edit): SuiteInput) -> Response {
+    if suites::Suites::is_common(&id) {
+        return change_fixed(state, move |suites, db| suites.save_common(db, &id, edit)).await;
+    }
     response(suites::listing(&state, CatalogAction::Save(Some(&id), edit)))
+}
+
+// Publish on the SQLite worker, including when the requester disconnects during the commit.
+async fn change_fixed(state: AppState, change: impl FnOnce(&suites::Suites, &rusqlite::Connection) -> Result<(), SuiteError> + Send + 'static) -> Response {
+    let suites = state.suites.clone();
+    let result = state.database.call(move |db| Ok::<_, rusqlite::Error>(change(&suites, db))).await;
+    response(result.map_err(SuiteError::storage).and_then(|status| status).and_then(|_| suites::listing(&state, CatalogAction::List)))
 }
 
 pub(crate) async fn check(State(state): State<AppState>, Path(id): Path<String>, _: SuiteCheck) -> Response {

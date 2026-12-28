@@ -2,10 +2,19 @@
 #[path = "../common/mod.rs"]
 mod common;
 mod definitions;
+mod fixed;
 
 use common::{TempDir, TestServer, request_json_over_tcp, write_suite};
 use serde_json::{Value, json};
-use std::{fs, path::Path};
+use std::fs;
+
+fn features(list: &Value) -> Value {
+    Value::Array(list["suites"].as_array().unwrap().iter().filter(|s| s["suiteType"] == "feature").cloned().collect())
+}
+
+fn external_bricks(list: &Value) -> Value {
+    Value::Array(list["bricks"].as_array().unwrap().iter().filter(|b| b["brickType"] == "feature").cloned().collect())
+}
 
 fn config(root: &TempDir) -> pi_argonauts::Config {
     let mut config = common::config(root.path());
@@ -58,9 +67,9 @@ async fn brick_catalog_includes_unused_and_damaged_entries_and_reports_actual_re
     }
     let server = TestServer::start(&config).await;
     let list = get(&server, "/api/bricks").await;
-    assert_eq!(list["bricks"], json!([
-        {"id":"free","name":"Unused","harnesses":["pi"],"sources":sources,"description":"Not selected","skills":[],"extensions":[],"prompts":[],"lspServers":{},"dapAdapters":{},"mcpServers":{},"suites":[]},
-        {"id":"tool","name":"Tool","harnesses":["omp"],"sources":[],"skills":[],"extensions":[],"prompts":[],"lspServers":{},"dapAdapters":{},"mcpServers":{"search":{"command":"shared"}},"suites":["user"]}
+    assert_eq!(external_bricks(&list), json!([
+        {"id":"free","brickType":"feature","name":"Unused","harnesses":["pi"],"sources":sources,"description":"Not selected","skills":[],"extensions":[],"prompts":[],"lspServers":{},"dapAdapters":{},"mcpServers":{},"suites":[]},
+        {"id":"tool","brickType":"feature","name":"Tool","harnesses":["omp"],"sources":[],"skills":[],"extensions":[],"prompts":[],"lspServers":{},"dapAdapters":{},"mcpServers":{"search":{"command":"shared"}},"suites":["user"]}
     ]));
     assert_eq!(list["errors"][0]["id"], "broken");
     assert_eq!(list["errors"][0]["suites"], json!([]));
@@ -102,7 +111,8 @@ async fn invalid_brick_sources_only_block_suites_that_reference_them() {
 
     let server = TestServer::start(&config).await;
     let catalog = get(&server, "/api/bricks").await;
-    let bricks = catalog["bricks"].as_array().unwrap();
+    let external = external_bricks(&catalog);
+    let bricks = external.as_array().unwrap();
     assert_eq!(bricks.len(), 1, "{catalog}");
     assert_eq!(bricks[0]["id"], "valid");
     assert_eq!(bricks[0]["sources"], json!([]));
@@ -127,9 +137,9 @@ async fn brick_resources_are_composed_but_not_copied_into_the_editable_suite() {
     let server = TestServer::start(&config).await;
     let editor = get(&server, "/api/suites/work").await;
     assert_eq!(editor["composition"], json!({
-        "skills":[{"path":"./desktop","brickId":"ok-use"}],
+        "skills":[{"path":"./desktop","brickId":"ok-use","suiteId":"work"}],
         "extensions":[], "prompts":[], "lspServers":{}, "dapAdapters":{},
-        "mcpServers":{"ok-use":{"config":{"command":"python","args":["-m","ok_use"]},"brickId":"ok-use"}}
+        "mcpServers":{"ok-use":{"config":{"command":"python","args":["-m","ok_use"]},"brickId":"ok-use","suiteId":"work"}}
     }), "{editor}");
     assert_eq!(serde_json::from_str::<Value>(editor["files"]["suite.json"]["text"].as_str().unwrap()).unwrap(), raw);
     assert!(editor["files"].get("mcp.json").is_none());
@@ -170,20 +180,19 @@ async fn composition_keeps_path_order_and_reports_only_the_winning_native_declar
     assert_eq!(bricks.iter().find(|b| b["id"] == "writer").unwrap()["prompts"], json!(["review.md"]));
     let dev = get(&server, "/api/suites/dev").await;
     assert_eq!(dev["composition"], json!({
-        "skills":[{"path":"team","brickId":"shared"},{"path":"team","brickId":"debug"},{"path":"mine"}],
-        "extensions":[{"path":"one.ts","brickId":"shared"},{"path":"both.ts","brickId":"shared"},
-                      {"path":"both.ts","brickId":"debug"},{"path":"one.ts"}],
+        "skills":[{"path":"team","brickId":"shared","suiteId":"dev"},{"path":"mine","suiteId":"dev"}],
+        "extensions":[{"path":"one.ts","brickId":"shared","suiteId":"dev"},{"path":"both.ts","brickId":"shared","suiteId":"dev"}],
         "prompts":[],
-        "mcpServers":{"tool":{"config":{"command":"replacement"},"brickId":"debug"}},
-        "lspServers":{"lang":{"config":{"command":"service"},"brickId":"debug"}},
-        "dapAdapters":{"native":{"config":{"command":"suite"}}}
+        "mcpServers":{"tool":{"config":{"command":"replacement"},"brickId":"debug","suiteId":"dev"}},
+        "lspServers":{"lang":{"config":{"command":"service"},"brickId":"debug","suiteId":"dev"}},
+        "dapAdapters":{"native":{"config":{"command":"suite"},"suiteId":"dev"}}
     }), "{dev}");
     let write = get(&server, "/api/suites/write").await;
-    assert_eq!(write["composition"]["prompts"], json!([{"path":"review.md","brickId":"writer"},{"path":"review.md"}]));
+    assert_eq!(write["composition"]["prompts"], json!([{"path":"review.md","brickId":"writer","suiteId":"write"}]));
     let list = get(&server, "/api/suites").await;
     assert_eq!(list["nativeNames"]["dev"], json!({"mcp":["tool"], "lsp":["lang"], "dap":["native"]}));
-    assert_eq!(list["suites"][0]["extensions"], json!(["one.ts", "both.ts", "both.ts", "one.ts"]));
-    assert_eq!(list["suites"][1]["prompts"], json!(["review.md", "review.md"]));
+    assert_eq!(list["suites"][0]["extensions"], json!(["one.ts", "both.ts"]));
+    assert_eq!(list["suites"][1]["prompts"], json!(["review.md"]));
 }
 
 #[tokio::test]
@@ -215,7 +224,7 @@ async fn bricks_reject_host_specific_resources_duplicates_and_suite_only_options
     }
     let server = TestServer::start(&config).await;
     let catalog = get(&server, "/api/bricks").await;
-    assert_eq!(catalog["bricks"], json!([]));
+    assert_eq!(external_bricks(&catalog), json!([]));
     let errors = catalog["errors"].as_array().unwrap();
     for (id, _, _, _) in cases {
         assert!(errors.iter().any(|error| error["id"] == id && error["suites"] == json!([])), "{id}: {catalog}");
@@ -246,13 +255,13 @@ async fn saves_use_loaded_bricks_and_leave_external_changes_until_reload() {
     assert_eq!(fs::read_to_string(package.join("mcp.json")).unwrap(), external);
     let create = definition("c", selected, &Value::Null);
     api(&server, "POST", "/api/suites", Some(create), 200).await;
-    assert_eq!(get(&server, "/api/bricks").await["bricks"][0]["suites"], json!(["a","c"]));
+    assert_eq!(external_bricks(&get(&server, "/api/bricks").await)[0]["suites"], json!(["a","c"]));
     let issues = "/api/suite-definitions/issues";
     assert_eq!(get(&server, issues).await, json!({"suites":[], "bricks":[]}));
 
     let reloaded = definitions::reload(&server).await;
     assert_eq!(reloaded, get(&server, "/api/suites").await);
-    assert_eq!(reloaded["suites"], json!([{"id":"b","name":"After","harness":"omp","skills":[],"extensions":[]}]));
+    assert_eq!(features(&reloaded), json!([{"suiteType":"feature","id":"b","name":"After","harness":"omp","skills":[],"extensions":[]}]));
     let errors = get(&server, issues).await;
     assert_eq!(errors["suites"], reloaded["errors"]);
     assert_eq!(errors["suites"][0]["id"], "a");
@@ -271,7 +280,7 @@ async fn saves_use_loaded_bricks_and_leave_external_changes_until_reload() {
     let repaired = definitions::reload(&server).await;
     assert_eq!(repaired["errors"], json!([]));
     assert_eq!(repaired["nativeNames"]["a"]["mcp"], json!(["outside"]));
-    assert_eq!(get(&server, "/api/bricks").await["bricks"][0]["suites"], json!(["a"]));
+    assert_eq!(external_bricks(&get(&server, "/api/bricks").await)[0]["suites"], json!(["a"]));
 }
 
 #[tokio::test]
@@ -297,7 +306,7 @@ async fn broken_brick_references_block_selection_but_keep_the_suite_repairable()
         assert_eq!(list["errors"][0]["id"], "work", "{issue}: {list}");
         assert_eq!(list["suites"][0]["id"], "safe");
         let options = get(&server, "/api/tasks").await;
-        assert_eq!(options["options"]["suites"], list["suites"]);
+        assert_eq!(options["options"]["suites"], features(&list));
         let editor = get(&server, "/api/suites/work").await;
         let error = editor["brickError"].as_str().unwrap();
         assert!(error.contains("work") && error.contains("tools"), "{error}");
@@ -333,8 +342,8 @@ async fn malformed_packages_are_isolated_and_raw_text_can_be_repaired_without_mi
     fs::write(directory.join("suites.json"), "not a catalog").unwrap();
     let server = TestServer::start(&config).await;
     let list = get(&server, "/api/suites").await;
-    let valid = json!([{"id":"Good_1","name":"Tools","harness":"omp","skills":[],"extensions":[]}]);
-    assert_eq!(list["suites"], valid);
+    let valid = json!([{"suiteType":"feature","id":"Good_1","name":"Tools","harness":"omp","skills":[],"extensions":[]}]);
+    assert_eq!(features(&list), valid);
     assert_eq!(list["nativeNames"], json!({"Good_1":{"mcp":["private"]}}));
     let errors = list["errors"].as_array().unwrap();
     assert_eq!(errors.len(), 3, "{list}");
@@ -361,7 +370,7 @@ async fn malformed_packages_are_isolated_and_raw_text_can_be_repaired_without_mi
     let repair = definition("broken", json!({"name":"Tools","harness":"pi","codemode":"only"}), &raw["files"]["suite.json"]["hash"]);
     let repaired = api(&server, "PUT", "/api/suites/broken", Some(repair), 200).await;
     assert!(repaired["suites"].as_array().unwrap().contains(&json!({
-        "id":"broken","name":"Tools","harness":"pi","codemode":"only","skills":[],"extensions":[],"prompts":[]
+        "suiteType":"feature","id":"broken","name":"Tools","harness":"pi","codemode":"only","skills":[],"extensions":[],"prompts":[]
     })));
     let raw = get(&server, "/api/suites/bad-native").await;
     assert_eq!(raw["files"]["dap.json"]["text"], "{not valid JSON");
@@ -418,7 +427,7 @@ async fn package_edits_preserve_raw_native_bytes_and_delete_only_managed_files()
     let list = api(&server, "POST", "/api/suites", Some(payload.clone()), 200).await;
     assert_eq!(list, get(&server, "/api/suites").await);
     assert_eq!(list["nativeNames"], json!({"tools":{"mcp":["tool"],"lsp":["rust"],"dap":["rust"]}}));
-    assert_eq!(list["suites"], json!([{"id":"tools","name":"调试","harness":"omp","skills":[],"extensions":[]}]));
+    assert_eq!(features(&list), json!([{"suiteType":"feature","id":"tools","name":"调试","harness":"omp","skills":[],"extensions":[]}]));
     assert_eq!(list["errors"], json!([]));
     api(&server, "POST", "/api/suites", Some(payload), 409).await;
     let path = "/api/suites/tools";
@@ -462,7 +471,7 @@ async fn package_edits_preserve_raw_native_bytes_and_delete_only_managed_files()
     api(&server, "DELETE", path, Some(json!({})), 400).await;
     assert_eq!(fs::read_to_string(package.join("suite.json")).unwrap(), suite);
     let deleted = api(&server, "DELETE", path, Some(json!({"revision":revision})), 200).await;
-    assert_eq!(deleted["suites"], json!([]));
+    assert_eq!(features(&deleted), json!([]));
     assert_eq!(deleted["errors"], json!([]));
     assert_eq!(deleted["fixedExtensions"], list["fixedExtensions"]);
     assert!(deleted.get("nativeNames").is_none());
@@ -578,7 +587,7 @@ async fn suite_ids_are_harness_independent_but_validated_on_reads_and_writes() {
     let root = TempDir::new("Suite identifier boundaries");
     let config = config(&root);
     let server = TestServer::start(&config).await;
-    assert_eq!(get(&server, "/api/suites").await["suites"], json!([]));
+    assert_eq!(features(&get(&server, "/api/suites").await), json!([]));
     assert!(!config.suites.directory.exists());
     let omp = json!({"name":"Shared","harness":"omp"});
     let pi = json!({"name":"Shared","harness":"pi","codemode":"only"});
@@ -792,87 +801,3 @@ async fn check_reports_native_commands_unresolved_roots_and_malformed_files_with
     assert!(!config.suites.generated_directory.exists());
 }
 
-fn shared_metadata(root: &TempDir, config: &mut pi_argonauts::Config) -> String {
-    let directory = root.path().join("metadata elsewhere");
-    fs::create_dir_all(&directory).unwrap();
-    config.tasks.metadata_file = directory.join("options.toml");
-    let roots_file = root.path().join("isolated-core.roots.toml");
-    fs::write(&roots_file, "[features.suite.extensions]\npi_extensions = 'unavailable dependencies'\n").unwrap();
-    config.roots = pi_argonauts::paths::Roots::load(&roots_file).unwrap();
-    let mut metadata: toml::Value = toml::from_str(&fs::read_to_string(common::test_metadata_file()).unwrap()).unwrap();
-    let extensions = metadata["extensions"].as_array_mut().unwrap();
-    extensions.retain(|extension| extension["kind"].as_str() == Some("fixed"));
-    let connect = extensions.iter_mut().find(|extension| extension["id"].as_str() == Some("pi-connect-argo")).unwrap();
-    connect["entrypoint"] = toml::Value::String("${features.suite.extensions.pi_extensions}/connect-argo.ts".into());
-    let raw = toml::to_string(&metadata).unwrap();
-    fs::write(&config.tasks.metadata_file, &raw).unwrap();
-    raw
-}
-
-#[tokio::test]
-async fn suite_paths_save_without_resources_and_fixed_catalog_preserves_roles() {
-    let root = TempDir::new("Suite shared extension declarations");
-    let mut config = config(&root);
-    let metadata = shared_metadata(&root, &mut config);
-    let server = TestServer::start(&config).await;
-    let listing = get(&server, "/api/suites").await;
-    let fixed = listing["fixedExtensions"].as_array().unwrap();
-    for host in ["omp", "pi"] {
-        for (suffix, roles) in [("connect-argo", json!(["standalone","node","chief-delegated"])), ("node-agent", json!(["node"])), ("chief-report", json!(["chief-delegated"]))] {
-            let id = format!("{host}-{suffix}");
-            let option = fixed.iter().find(|option| option["id"] == id).unwrap();
-            assert_eq!(option["harness"], host);
-            assert_eq!(option["kind"], "fixed");
-            assert_eq!(option["roles"], roles);
-        }
-    }
-    let connect = fixed.iter().find(|option| option["id"] == "pi-connect-argo").unwrap();
-    assert_eq!(Path::new(connect["entrypoint"].as_str().unwrap()), root.path().join("unavailable dependencies/connect-argo.ts"));
-    let pi = json!({"name":"Tools", "harness":"pi","codemode":"on", "extensions":[
-        "${features.suite.extensions.pi_extensions}/pi-web-access/index.ts","packages with spaces/entry.ts"
-    ]});
-    let saved = api(&server, "POST", "/api/suites", Some(definition("tools", pi.clone(), &Value::Null)), 200).await;
-    assert_eq!(saved["fixedExtensions"], listing["fixedExtensions"]);
-    assert_eq!(saved["suites"][0]["extensions"], pi["extensions"]);
-    let raw = get(&server, "/api/suites/tools").await;
-    fs::write(&config.tasks.metadata_file, metadata.replace("connect-argo.ts", "replacement.ts")).unwrap();
-    let current = get(&server, "/api/suites").await;
-    assert_eq!(current["suites"], saved["suites"]);
-    assert_eq!(get(&server, "/api/suites/tools").await, raw);
-    assert!(current["fixedExtensions"].as_array().unwrap().iter().any(|entry| entry["id"] == "pi-connect-argo" && Path::new(entry["entrypoint"].as_str().unwrap()) == root.path().join("unavailable dependencies/replacement.ts")));
-    let tasks = get(&server, "/api/tasks").await;
-    let fixed = tasks["options"]["extensions"].as_array().unwrap();
-    assert!(!fixed.is_empty());
-    assert!(fixed.iter().all(|extension| extension["kind"] == "fixed"));
-    assert!(!root.path().join("unavailable dependencies").exists());
-}
-
-#[tokio::test]
-async fn invalid_response_catalogs_reject_all_suite_writes_before_persistence() {
-    let root = TempDir::new("Suite metadata fails before writes");
-    let mut config = config(&root);
-    let metadata = shared_metadata(&root, &mut config);
-    write_suite(&config.suites.directory, "existing", json!({"name":"Preserved","harness":"omp"}));
-    let server = TestServer::start(&config).await;
-    let path = "/api/suites/existing";
-    let before = get(&server, path).await;
-    let preview = get(&server, "/api/suites/existing/removal").await;
-    let deletion = json!({"revision":preview["revision"].as_str().unwrap()});
-    let new = definition("new", json!({"name":"Never saved","harness":"omp"}), &Value::Null);
-    let edited = definition("existing", json!({"name":"Never updated","harness":"omp"}), &before["files"]["suite.json"]["hash"]);
-    for damage in [
-        "invalid TOML [".to_owned(),
-        metadata.replace("${features.suite.extensions.pi_extensions}", "${}"),
-        metadata.replace("${features.suite.extensions.pi_extensions}/connect-argo.ts", ""),
-    ] {
-        fs::write(&config.tasks.metadata_file, damage).unwrap();
-        for (method, url, body) in [
-            ("GET", "/api/suites", None), ("POST", "/api/suites", Some(new.clone())),
-            ("PUT", path, Some(edited.clone())), ("DELETE", path, Some(deletion.clone())),
-        ] {
-            assert_eq!(api(&server, method, url, body, 500).await["code"], "metadata-invalid");
-            assert_eq!(get(&server, path).await, before);
-            assert!(!config.suites.directory.join("new/suite.json").exists());
-        }
-    }
-}

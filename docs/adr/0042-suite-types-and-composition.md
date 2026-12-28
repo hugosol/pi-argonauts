@@ -1,6 +1,6 @@
 # Suite 分类、固定能力与多层资源组合
 
-- 状态：accepted（设计已确认，尚未实施）
+- 状态：accepted
 - 日期：2026-12-28
 - 术语：[固定 Suite、System Suite、Common Suite、Feature Suite](../../GLOSSARY.md#task-与-agent)
 
@@ -36,12 +36,12 @@ Common 与 Feature 共用资源编辑能力，可引用完整 Brick，也可声�
 
 只有 Pi 的 Feature 可以声明 `codemode`。未选 Feature 时，装配层使用 `on`，不在 Common 或 System 增设默认值。保留现有 `pi-suite` 协议，不依赖 MCP 自动激活 codemode。
 
-## 失败范围与升级
+## 失败范围与初始化
 
 - 本次必需的 System Brick 缺失、损坏或不兼容时，拒绝受影响的发起并报告原因。其他宿主和不适用该能力的角色不受牵连。
 - Common 引用无效时，报告并跳过该 Brick，继续应用其余资源。保留引用以便修复。清空 Common 是有效选择。
 - Feature 引用无效时，整份 Feature 不可用，不使用部分结果。未选择它的发起不受影响。定义有效不代表本机工具已经安装。
 
-新建数据库时一次性写入两份 Common，分别引用本宿主的 `model-cost` Brick。已有库停服备份后单独离线升级，迁移原有用户配置。正常启动不补写初始值，不恢复用户移除的引用。固定扩展不再由 `task-options.toml` 声明，离线切换时移除旧声明，不保留双读路径。
+仅新建数据库时写入两份 Common，分别引用本宿主的 `model-cost` Brick。打开已有库时不补写初始值，不恢复用户移除的引用。`task-options.toml` 不声明固定扩展。
 
 这部分取代 [ADR 0024](0024-portable-suite-packages.md) 的无选择发现规则、[ADR 0025](0025-sqlite-runtime-data.md) 对 Suite 定义一律使用文件的约定，以及 [ADR 0041](0041-brick-as-reusable-suite-capability.md) 的重复路径和错误隔离规则。Feature 保留文件分享能力，Common 作为本机偏好不随包分享。代价是修改 Common 会影响同一宿主的所有后续 Task 会话。

@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { fixtureAgentConnection, fixtureAgentId, postAsAgent, startLoopbackHttpServer, startServer, testWorkflowModule, writeSuite } from '../../support/support'
+import { fixtureAgentConnection, fixtureAgentId, postAsAgent, startLoopbackHttpServer, startServer, writeSuite } from '../../support/support'
 import { clickMainTab, selectAgentOption } from '../../support/ui'
 import { historySnapshot } from '../../support/history'
 
@@ -10,7 +10,6 @@ import { historySnapshot } from '../../support/history'
 const dispatches = [['pi', 'manual'], ['omp', 'manual'], ['pi', 'auto'], ['omp', 'auto']] as const
 for (const [harness, source] of dispatches) test(`native chief delegates ${harness} Task without waiting and reads its later report (${source})`, async ({ page }, info) => {
   const autoComplete = source === 'auto'
-  const module = testWorkflowModule()
   const requests: { messages: { role: string; content: string | { text?: string }[]; tool_calls?: unknown[] }[] }[] = []
   const pageRequests: string[] = []
   let reportId = ''
@@ -43,7 +42,7 @@ for (const [harness, source] of dispatches) test(`native chief delegates ${harne
     response.writeHead(200, { 'content-type': 'text/event-stream' })
     response.end(frame(delta, null) + frame({}, command ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n')
   })
-  const server = await startServer({ herdr: {} })
+  const server = await startServer({ nativeWorkflow: true, herdr: {} })
   try {
     page.on('request', request => pageRequests.push(request.method() + ' ' + request.url()))
     const directory = path.dirname(server.localConfigPath)
@@ -63,7 +62,7 @@ for (const [harness, source] of dispatches) test(`native chief delegates ${harne
     } } }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native tracer"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(fileURLToPath(new URL('../../../../', import.meta.url))) +
-      '\n[core.agent.pi-durable]\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(module) + '\n')
+      '\n[core.agent.pi-durable]\nauth_file = "auth.json"\n')
     const sessionId = 'native-chief-task-' + harness
     const sessionFile = path.join(dock, 'session.jsonl')
     fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd: dock }) + '\n')

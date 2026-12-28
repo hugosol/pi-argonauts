@@ -218,7 +218,7 @@ pub(crate) struct AgentLaunchSnapshot {
 }
 
 pub async fn launch_agent(state: AppState, input: LaunchAgentRequest) -> Result<AcceptedAgentLaunch, AgentPreparationError> {
-    let prepared = prepare_launch(&state, input, LaunchSource::Manual).await?;
+    let prepared = prepare_launch(&state, input, LaunchSource::Manual, true).await?;
     accept_launch(state, prepared).await
 }
 
@@ -241,7 +241,7 @@ pub(crate) struct BotAgent {
 }
 
 impl BotAgent {
-    async fn prepare(self, state: &AppState, snapshot: &AgentLaunchSnapshot, agent_no: String) -> Result<PreparedLaunch, AgentPreparationError> {
+    async fn prepare(self, state: &AppState, snapshot: &AgentLaunchSnapshot, agent_no: String, publish: bool) -> Result<PreparedLaunch, AgentPreparationError> {
         let input = LaunchAgentRequest {
             send_initial_message: snapshot.send_initial_message,
             dock: self.dock, task_id: String::new(), agent_no,
@@ -251,17 +251,15 @@ impl BotAgent {
             skill: Some(snapshot.skill.clone()), skill_args: None,
             prompt: Some(snapshot.prompt.clone()), quick_title: None,
         };
-        prepare_launch(state, input, LaunchSource::Bot { task: self.task, files: self.files }).await
+        prepare_launch(state, input, LaunchSource::Bot { task: self.task, files: self.files }, publish).await
     }
 
     pub(crate) async fn validate(self, state: &AppState, snapshot: &AgentLaunchSnapshot) -> Result<(), AgentPreparationError> {
-        let prepared = self.prepare(state, snapshot, "000000".into()).await?;
-        state.tasks.validate_environment(&prepared.task).map_err(task_preparation_error)?;
-        Ok(())
+        self.prepare(state, snapshot, "000000".into(), false).await.map(drop)
     }
 
     pub(crate) async fn launch(self, state: AppState, snapshot: &AgentLaunchSnapshot) -> Result<AcceptedAgentLaunch, AgentPreparationError> {
-        let prepared = self.prepare(&state, snapshot, new_agent_no()).await?;
+        let prepared = self.prepare(&state, snapshot, new_agent_no(), true).await?;
         accept_launch(state, prepared).await
     }
 }
@@ -278,6 +276,7 @@ pub(crate) struct PreparedLaunch {
     pub(crate) task: Task,
     pub(crate) name: String,
     pub(crate) preset: tasks::catalog::ResolvedPreset,
+    pub(crate) suite: Arc<crate::suites::Suite>,
     pub(crate) selection: AgentLaunchSelection,
 }
 
@@ -310,7 +309,7 @@ impl DelegatedOptions {
             thinking: Some(self.thinking), skill: Some(self.skill), skill_args: Some(self.skill_args),
             prompt: None, quick_title: Some(self.quick_title),
         };
-        prepare_launch(state, input, LaunchSource::Delegation(task)).await.map_err(|error| error.0)
+        prepare_launch(state, input, LaunchSource::Delegation(task), false).await.map_err(|error| error.0)
     }
 }
 
@@ -318,10 +317,17 @@ fn task_preparation_error(error: tasks::TaskError) -> Error {
     Error::Task(error, " 未创建 Herdr Tab、未启动 harness、未提交输入。")
 }
 
+pub(crate) fn managed_environment(
+    state: &AppState, suite: &crate::suites::Suite, cwd: &Path, scope: tasks::catalog::ExtensionScope, publish: bool,
+) -> Result<tasks::catalog::ResolvedEnvConfig, tasks::TaskError> {
+    state.suites.managed_environment(suite, state.tasks.roots(), cwd, scope, state.agent_host.tui_status, publish)
+}
+
 async fn prepare_launch(
     state: &AppState,
     input: LaunchAgentRequest,
     source: LaunchSource,
+    publish: bool,
 ) -> Result<PreparedLaunch, AgentPreparationError> {
     let started_at = state.sessions.clock().now();
     if !is_valid_agent_no(&input.agent_no) {
@@ -363,22 +369,10 @@ async fn prepare_launch(
         }
     }
 
-    let mut preset = state.tasks.catalog().and_then(|catalog| {
+    let trigger = state.tasks.catalog().and_then(|catalog| {
         select_launch_model(state, &mut task, &catalog, input.model, input.thinking)?;
-        if delegated {
-            use tasks::catalog::{ExecutionRole, ExtensionScope};
-            catalog.resolve_for_scope(&task, ExtensionScope::from(ExecutionRole::Standalone).with_single_delivery())
-        } else {
-            catalog.resolve(&task, input.send_initial_message)
-        }
+        catalog.resolve_trigger_for_launch(&task, input.send_initial_message)
     }).map_err(task_preparation_error)?;
-    crate::agent_host::native_status::select_host(&state.agent_host, &mut preset.env);
-    if let Err(message) = preset.env.check_entrypoints() {
-        return Err(Error::Internal(
-            "extension-entrypoint-invalid",
-            format!("{message} 未创建 Herdr Tab、未启动 harness、未提交输入。"),
-        ).into());
-    }
     let retro_input = match &input.retro {
         Some(selector) => resume::retro_input(state, selector, input.send_initial_message.then_some(input.input.as_deref().unwrap_or_default())).await?,
         None if task.id == "task-retro" => return Err(Error::Invalid("retro-record-required", "请选择一个明确的历史原生会话记录。".into()).into()),
@@ -395,12 +389,16 @@ async fn prepare_launch(
         retro_input,
         retro: input.retro,
     };
-    Ok(PreparedLaunch { started_at, dock, task, name, preset, selection })
+    let suite = state.tasks.resolve_environment_suite(task.env.suite.as_deref(), task.harness).map_err(task_preparation_error)?;
+    let scope = tasks::catalog::ExtensionScope::from(tasks::catalog::ExecutionRole::Standalone);
+    let scope = if delegated { scope.with_single_delivery() } else { scope };
+    let env = managed_environment(state, &suite, Path::new(&dock), scope, publish).map_err(task_preparation_error)?;
+    let preset = tasks::catalog::ResolvedPreset { trigger, scope, env };
+    Ok(PreparedLaunch { started_at, dock, task, name, preset, selection, suite })
 }
 
 async fn accept_launch(state: AppState, prepared: PreparedLaunch) -> Result<AcceptedAgentLaunch, AgentPreparationError> {
-    let PreparedLaunch { started_at, dock, task, name, mut preset, selection } = prepared;
-    preset.env.suite_args = state.tasks.prepare_environment(&task, Path::new(&dock)).map_err(task_preparation_error)?;
+    let PreparedLaunch { started_at, dock, task, name, preset, selection, .. } = prepared;
     let launch_id = new_launch_id();
     let chief = (task.task_type == tasks::TaskType::Chief).then(|| Arc::clone(&state.chief));
     if let Some(chief) = &chief {
@@ -708,31 +706,16 @@ pub(crate) fn render_agent_name(task_name: &str, dock_id: &str, agent_no: &str, 
 /// 模型使用本次元数据快照中的完整 provider / model 映射；默认值不传覆盖。
 /// 原生会话位置与自动续接均由 harness 的有效配置决定，不覆盖目录或强制新建。
 /// 两种 Harness 均关闭扩展自动发现，只显式加载本次快照的固定与 Task 所选入口。
-pub fn agent_launch_args(
-    env: &crate::tasks::catalog::ResolvedEnvConfig,
-    trigger: Option<&crate::tasks::catalog::ResolvedTriggerConfig>,
-) -> Vec<String> {
-    agent_args(env, trigger.and_then(|trigger| trigger.provider_model.as_deref()),
-        trigger.and_then(|trigger| trigger.thinking.as_deref()))
+pub(crate) fn agent_launch_args(preset: &tasks::catalog::ResolvedPreset) -> Vec<String> {
+    agent_args(&preset.env, preset.trigger.provider_model.as_deref(), preset.trigger.thinking.as_deref())
 }
 
 fn agent_args(env: &tasks::catalog::ResolvedEnvConfig, model: Option<&str>, thinking: Option<&str>) -> Vec<String> {
-    let mut args = Vec::new();
+    let mut args = Vec::with_capacity(env.suite_args.len() + 1 + 2 * (usize::from(model.is_some()) + usize::from(thinking.is_some())));
     if let Some(model) = model { args.extend(["--model".to_owned(), model.to_owned()]); }
     if let Some(thinking) = thinking { args.extend(["--thinking".to_owned(), thinking.to_owned()]); }
     args.push("--no-extensions".to_string());
     args.extend(env.suite_args.iter().cloned());
-    for extension in &env.extensions {
-        let entry = extension.entrypoint.to_string_lossy();
-        let mut canonical = None;
-        if args.windows(2).any(|pair| pair[0] == "--extension" && (
-            crate::docks::same_path(&pair[1], &entry) || extension.is_connect_argo() && canonical
-                .get_or_insert_with(|| extension.entrypoint.canonicalize().ok()).as_ref()
-                .is_some_and(|path| Path::new(&pair[1]).canonicalize().is_ok_and(|candidate| &candidate == path))
-        )) { continue; }
-        args.push("--extension".to_string());
-        args.push(entry.into_owned());
-    }
     args
 }
 

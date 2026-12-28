@@ -78,11 +78,9 @@ async fn start_tui(config: &pi_argonauts::Config) -> TestServer {
     std::fs::write(crate::common::host_executable(config).with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     server
 }
-fn assert_connect_only(start: &Value, kind: &str, reference: Value) {
-    let catalog: toml::Value = toml::from_str(&std::fs::read_to_string(common::test_metadata_file()).unwrap()).unwrap();
-    let id = format!("{kind}-connect-argo");
-    let connect = catalog["extensions"].as_array().unwrap().iter().find(|entry| entry["id"].as_str() == Some(id.as_str())).unwrap();
-    assert_eq!(start["args"], json!(["--extension", connect["entrypoint"].as_str().unwrap(),
+fn assert_connect_only(base: &Path, start: &Value, kind: &str, reference: Value) {
+    let connect = base.join("lib").join("extensions").join(format!("{kind}-connect-argo.mjs"));
+    assert_eq!(start["args"], json!(["--extension", connect,
         if kind == "pi" { "--session" } else { "--resume" }, reference]));
 }
 // Placement failures must stop before creation. A failed focus may leave one
@@ -207,7 +205,7 @@ async fn session_identity_fork_groups_resume_loads_each_selected_record_and_reje
         let calls = herdr.calls();
         let starts: Vec<_> = calls.iter().filter(|c| c["kind"] == "agent_start").collect();
         assert_eq!(starts.len(), index+1);
-        assert_connect_only(starts[index], kind, json!(file));
+        assert_connect_only(root.path(), starts[index], kind, json!(file));
         let credentials = herdr.agent_registration(id);
         assert_eq!(credentials.agent_id, "history-agent");
         assert_eq!(credentials.event(server.addr(), "unregister", None).await.status, 200);
@@ -448,7 +446,7 @@ async fn ah20_unavailable_cwd_restores_exact_native_identity_in_configured_defau
             assert_eq!(tab["workspace"], "w-default", "{kind}/{scenario}: {body}");
             assert!(tab["argv"].as_array().unwrap().windows(2).any(|pair| pair == [json!("--cwd"), json!(actual)]));
             let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();
-            assert_connect_only(start, kind, json!(native));
+            assert_connect_only(root.path(), start, kind, json!(native));
             assert!(!calls.iter().any(|c| c["kind"] == "agent_prompt"));
             assert_eq!(common::history_snapshot(&config.data_directory), before);
             assert_eq!(std::fs::read(&native).unwrap(), native_bytes.as_bytes());
@@ -720,8 +718,7 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
         assert!(body.get("target").is_none());
         let calls = app.calls();
         let tab = calls.iter().find(|call| call["kind"] == "tab.new").unwrap();
-        let catalog = common::test_metadata_file();
-        let connect = catalog.with_file_name("pi-connect-argo.ts");
+        let connect = root.path().join("lib").join("extensions").join("pi-connect-argo.mjs");
         let argv = tab["request"]["args"].as_array().unwrap();
         assert!(argv[0].as_str().unwrap().contains("@earendil-works"));
         assert_eq!(argv[1..], [json!("--extension"), json!(connect), json!("--session"), json!("resume-native")]);
@@ -816,13 +813,7 @@ async fn app_resume_with_correlated_identity(harness: &str, scenario: &str) {
     config.agent_host = crate::common::official_host("app", "bot-playground", app.executable(), core.executable());
     config.tasks.storage_file = root.path().join("tasks.json");
     let cwd = root.path();
-    let mut metadata: toml::Value = toml::from_str(&std::fs::read_to_string(&config.tasks.metadata_file).unwrap()).unwrap();
-    let tui_extension = format!("{harness}-herdr-agent-state");
-    let state_extension = metadata["extensions"].as_array_mut().unwrap().iter_mut()
-        .find(|entry| entry["id"].as_str() == Some(tui_extension.as_str())).unwrap();
-    state_extension["entrypoint"] = toml::Value::String(cwd.join("not-installed-tui-state.ts").display().to_string());
-    config.tasks.metadata_file = cwd.join("app-options.toml");
-    std::fs::write(&config.tasks.metadata_file, toml::to_string(&metadata).unwrap()).unwrap();
+    std::fs::remove_file(cwd.join(format!("lib/extensions/{harness}-herdr-agent-state.ts"))).unwrap();
     let core_behavior = |address: &str, tab: &str| json!({"app_launches":app.path().join("app-created.json"),"app_transport":{
         "server status":{"core":{"id":"core-selected"}},
         "get":{"address":address,"state":"live","cwd":cwd,"pid":std::process::id(),"fixture_wrong_launch":tab == "tab-decoy",
@@ -914,9 +905,9 @@ async fn app_resume_with_correlated_identity(harness: &str, scenario: &str) {
     let calls = app.calls();
     let argv = calls.iter().find(|c| c["kind"] == "tab.new").unwrap()["request"]["args"].as_array().unwrap();
     let native_args = &argv[1..];
-    let connect_name = format!("{harness}-connect-argo.ts");
+    let connect_name = format!("{harness}-connect-argo.mjs");
     assert_eq!(native_args.iter().filter_map(Value::as_str).filter(|arg| arg.ends_with(&connect_name)).count(), 1);
-    assert!(!native_args.iter().filter_map(Value::as_str).any(|arg| arg.ends_with("not-installed-tui-state.ts")));
+    assert!(!native_args.iter().filter_map(Value::as_str).any(|arg| arg.ends_with("herdr-agent-state.ts")));
     assert!(result["degradations"].as_array().unwrap().iter().all(|item| item["element"] != "extension"), "App must not validate TUI-only entries: {result}");
 
     if let Some(condition) = scenario.strip_prefix("retained-") {

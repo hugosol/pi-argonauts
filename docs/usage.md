@@ -14,7 +14,7 @@
 
 Suite 和 Brick 中的普通相对路径现在从主配置文件所在目录解析，不再从各自的包目录解析。升级前核对路径，优先改用本机配置键或绝对路径。Brick 原生配置只能包含对应的资源映射，其他顶层选项应放在 Suite 中。见[Brick 定义](../meta-data/docs/usage.md#brick-定义)。
 
-服务只支持结构版本 8 的 `pi-argonauts.db`。缺库时新建空库，已有库损坏或版本不兼容时拒绝启动，不会覆盖原库。
+服务只支持结构版本 9 的 `pi-argonauts.db`。仅新建数据库时初始化 Pi Common 和 OMP Common，分别引用本宿主的 `model-cost`。已有库损坏或版本不兼容时，服务拒绝启动，不覆盖原库。
 
 ## Console 平台支持与工具权限
 
@@ -64,21 +64,7 @@ pi-durable 裸连 Agent 目前仅支持 Windows；Linux 尚未适配或验收。
 
 ### Console 中的 chief 与 Map 编排
 
-普通裸连 Agent 不加载业务角色。要使用原生 chief 或 Map，先在配对的 Pi-Babel 仓库构建模块：
-
-```sh
-bun run build:native-workflow -- --outfile C:/owned/native/durable-workflow.mjs
-```
-
-构建产物放在部署目录，不要放仓库的 `dist/` 或 `.data/`。pi-durable 与服务使用同一个 Node.js 入口。要更换程序，按[手动指定程序](../setup.md#手动指定程序)设置本机 `environment.core.node.executable`。在本机配置中填写模块路径，然后重启后端。Map 使用已有的 `scheduler.map_directory`。
-
-```toml
-[core.agent.pi-durable]
-auth_file = 'C:/owned/native/auth.json'
-
-[core.agent.pi-durable.native_workflow]
-module = 'C:/owned/native/durable-workflow.mjs'
-```
+普通裸连 Agent 不加载业务角色。chief 和 Map 使用随包的 `lib/extensions/durable-workflow.mjs`，无需从 Pi-Babel 单独编译或配置模块路径。pi-durable 与服务共用 Node.js。要更换程序，按[手动指定程序](../setup.md#手动指定程序)设置 `environment.core.node.executable`。Map 使用已有的 `scheduler.map_directory`。
 
 - **chief bot**：创建 `harness=pi-durable`、类型为 chief 的 Task，选择模型与思考级别，不选择 Suite 或初始 Skill。在弹窗中选中该 Task，在请求中指定 Map 的 JSON 文件名，例如 `deliver.json`。已有当前 chief 时，按钮直接打开对应会话。重启后端后，可新建 chief 或从 Console 历史明确 Resume 原 chief。
 - **scheduler**：选择 `harness=pi-durable`、类型为 manager 的 Task。点击 **确认发起** 后创建独立根 Map，不经过 chief。manager Task 不从普通 Agent 发起窗口直接启动。
@@ -124,7 +110,7 @@ chief 委派时，按 Bot 的目标打开 **发起 Agent** 或 **发起 Map**。
 
 `core.roots` 保存基础目录，`core.server` 保存监听地址，`core.agent_host` 保存宿主设置，`core.agent` 保存固定接入工具与 Harness 数据目录。Suite 资源按 `features.suite.skills`、`mcp`、`lsp`、`dap`、`extensions`、`repositories` 分类，也可自行命名 `features` 分组。清理参考目录位于 `features.cleanup.temp`。
 
-新建 Dock、代理和 pi-durable 原生编排使用 `core.roots.dock_parent`、`core.server.proxy` 和 `core.agent.pi-durable.native_workflow.module`。按[本机填写说明](../setup.md)设置。Suite 直接引用共享代理，不在包内重复声明。
+新建 Dock 和代理分别使用 `core.roots.dock_parent` 和 `core.server.proxy`。按[本机填写说明](../setup.md)设置。Suite 直接引用共享代理，不在包内重复声明。
 
 ### 随包配置声明
 
@@ -175,7 +161,7 @@ features.suite.dap.codelldb = "/*unset*/"
 
 「依赖清单」只列有 `executable` 的依赖，按 `core` 和 `features` 分组。组内先列「用命令验证」，再列「仅检查入口」，同类按名称升序。名称旁的图标对应底部图例。展开单项可查看入口、参数和探测输出。`features` 额外列出声明来源，`builtin` 表示系统内置声明，其他名称是 Suite ID。
 
-「依赖清单」和配置「声明来源」中的星号表示「启动必需」。只有根声明的 `core` 依赖可以设置 `required`，省略时为 `false`。例如 `[core.pi]` 下的 `required = true` 同时标记 Pi 入口和它的全部关联配置，不传递给 Node.js。默认标记 Pi、Node.js 和 toolkit，不标记 OMP。toolkit 只有配置，只在配置诊断中显示。
+「依赖清单」和配置「声明来源」中的星号表示「启动必需」。只有根声明的 `core` 依赖可以设置 `required`，省略时为 `false`。例如 `[core.pi]` 下的 `required = true` 同时标记 Pi 入口和它的全部关联配置，不传递给 Node.js。默认标记 Pi 和 Node.js。OMP 与外部工具目录 toolkit 不标记。
 
 星号不会随检测结果变化，不会触发命令或阻止启动。实际阻止正常启动的原因单独列出。「依赖清单」和「声明来源」可以分别「展开全部」或「收起全部」明细，收起明细后仍能浏览各项结果。点击分组名可单独收起整个分支。
 
@@ -336,11 +322,15 @@ TUI 的 Task 固定扩展向对应 Pane 报告 agent 状态；App 的 OMP／Pi �
 
 ## Suite 管理与权威定义
 
-打开 **Suite** 后，按 OMP、Pi 分区浏览，可折叠分区、按宿主筛选，或搜索名称、ID、资源路径和 MCP／LSP／DAP 声明的名称。点铭牌进入概览，点铭牌下方的能力图标直达明细。点“收起”返回概览。已配置的能力优先展示，空项集中为可点击的虚线入口。能力预览单列展示短名称，Skills 和 Extensions 最多显示 5 项，MCP 最多 4 项，其余最多 3 项。Skills 的数字是声明的来源数，不是宿主实际发现的技能数。顶部“固定扩展”按宿主展示 Task 固定扩展，不计入 Suite 的扩展。
+打开 **Suite** 后，按 OMP、Pi 分区浏览，可折叠分区、按宿主筛选，或搜索名称、ID、资源路径和 MCP／LSP／DAP 声明的名称。点铭牌进入概览，点铭牌下方的能力图标直达明细。点“收起”返回概览。已配置的能力优先展示，空项集中为可点击的虚线入口。能力预览单列展示短名称，Skills 和 Extensions 最多显示 5 项，MCP 最多 4 项，其余最多 3 项。Skills 的数字是声明的来源数，不是宿主实际发现的技能数。默认只列可选的 Feature。开启 **显示固定 Suite** 可以搜索并打开各宿主的 System 和 Common。
+
+每次用 Task 发起或恢复 Pi、OMP 时，都会应用当前宿主的固定 Suite。System 只读，按终端和实际执行角色提供接入、状态和交付工具。Common 保存在本机 SQLite，可像 Feature 一样编辑，也可清空。新库预置对应宿主的 model-cost，移除后不会自动补回。多个页面保存 Common 时，最后成功提交的整份内容生效。
+
+在 Feature 详情开启 **显示固定资源**，可查看合并后的资源和来源。固定资源在此只读。两个开关都不改变发起、保存或分享内容。
 
 在工作区用侧栏（手机点“切换 Suite”）浏览同一批筛选结果。切换 Suite 时保留展开项，目标宿主不支持该能力时返回概览。保存后即使当前 Suite 不再匹配，也会停留在详情。可在侧栏清除筛选，或返回列表修改搜索条件。
 
-Pi 的 **Codemode only** 开关位于能力区顶部。关闭时为 `on`，开启时为 `only`，两种模式都启用 Codemode。切换会进入编辑状态，点“保存 Suite”才写入包，取消编辑可放弃修改。
+Pi Feature 的 **Codemode only** 开关位于能力区顶部。关闭时为 `on`，开启时为 `only`，两种模式都启用 Codemode。切换会进入编辑状态，点“保存 Suite”才写入包，取消编辑可放弃修改。
 
 “配置说明”只读展示包内已有的 `setup.toml` 和 `setup.md`，优先显示 TOML。检查配置只检查已保存的资源入口，不启动服务；本机依赖检测见 **Config**。
 
@@ -348,17 +338,17 @@ Pi 的 **Codemode only** 开关位于能力区顶部。关闭时为 `on`，开�
 
 ### 用 Brick 组合 Suite
 
-在 **Suite** 列表切换到 **Brick**，可按名称、ID 或任一来源地址搜索，按宿主筛选并查看引用它的 Suite。详情按声明顺序展示「原始仓库」和「二次开发」链接。清单也包含尚未被引用的组件。Brick 只能[通过文件维护](../meta-data/docs/usage.md#brick-定义)。
+在 **Suite** 列表切换到 **Brick**，可按名称、ID 或任一来源地址搜索，按宿主筛选并查看引用它的 Suite。详情按声明顺序展示「原始仓库」和「二次开发」链接。清单也包含尚未被引用的组件。Builtin Brick 随产品更新，Feature Brick 由用户[通过文件维护](../meta-data/docs/usage.md#brick-定义)。外部定义重号时保留原文件，引用仍指向内置定义。
 
-编辑 Suite 时，在 **Brick 引用** 中添加、移除或调整顺序。保存后，各资源区域显示组合结果和来源。只能编辑 Suite 自有的条目。先按引用顺序加入 Brick，再加入 Suite 自有资源。技能、扩展和提示模板按顺序追加，跨来源保留重复声明。启动时，解析后路径相同的扩展入口只传第一次。MCP、LSP、DAP 各自按 ID 组合，同名时后一项整体替换前一项，不逐字段合并。
+编辑 Suite 时，在 **Brick 引用** 中添加、移除或调整顺序。保存后，各资源区域显示组合结果和来源。只能编辑 Suite 自有的条目。按 System、Common、Feature 排列，每层先加入 Brick，再加入自有资源。同一 Brick 只在最后一次引用的位置展开。技能、扩展和提示模板分别保留相同路径声明的第一次出现。启动时，解析后路径相同的扩展入口只传第一次。MCP、LSP、DAP 各自按 ID 组合，同名时后一项整体替换前一项，不逐字段合并。
 
-在外部修改 Suite 或 Brick 定义后，点 **重新加载定义**。服务启动时也会加载全部定义。切换页面或刷新浏览器不会采用外部修改。页面保存只更新当前 Suite，不重读其他定义。发起和新进程 Resume 使用已加载的组合结果，已运行的进程不受影响。**检查配置** 只检查本机资源入口，不重新加载定义。
+在外部修改 Suite 或 Brick 定义后，点 **重新加载定义**。服务启动时也会加载全部定义。切换页面或刷新浏览器不会采用外部修改。保存 Feature 只更新该场景。保存 Common 会更新同一宿主的所有组合，不重读外部定义。发起和新进程 Resume 使用已加载的组合结果，已运行的进程不受影响。**检查配置** 只检查本机资源入口，不重新加载定义。
 
-Suite 导航入口的数字提示定义错误。进入页面查看原因和受影响的引用。Brick 缺失、损坏或不支持目标宿主时，修复文件后重新加载，或在受影响的 Suite 中移除或替换引用。无关 Suite 仍可用。Task 保留原选择，手动发起时可以改选其他兼容的 Suite 或明确不选 Suite。
+Suite 导航入口的数字提示定义错误。进入页面查看原因和受影响的引用。Brick 缺失、损坏或不支持目标宿主时，修复文件后重新加载，或在受影响的 Suite 中移除或替换引用。Common 会跳过无效的 Brick，不能借用 Feature 声明的非核心程序。Common 整体损坏时跳过该层。引用错误的 Feature 不可用，无关 Suite 仍可用。Task 保留原选择，手动发起时可以改选其他兼容的 Suite 或明确不选 Suite。
 
 ### 复制一个 Suite 到另一台机器
 
-先审查扩展、脚本、服务命令及 `env`、`headers`、URL 中的敏感值。将选定的 `<id>/` 复制到目标的 `[suites].directory` 下。若 `suite.json` 列出 `bricks`，还需将对应目录复制到目标 Suite 根目录旁的 `bricks/`。不要覆盖同名目录，替换共享 Brick 会影响其他 Suite。保留目录名才能沿用已有引用。若要独立副本，复制时换用未占用的 ID。
+先审查扩展、脚本、服务命令及 `env`、`headers`、URL 中的敏感值。将选定的 `<id>/` 复制到目标的 `[suites].directory` 下。Feature 包只包含本场景的原始声明和随包文件。接收方使用自己的 System 和 Common。若 `suite.json` 引用外部 Brick，另行准备对应目录，放在目标 Suite 根目录旁的 `bricks/`。不要覆盖同名目录，替换共享 Brick 会影响其他 Suite。保留目录名才能沿用已有引用。若要独立副本，复制时换用未占用的 ID。
 
 在目标机准备外部依赖，按[包格式与路径规则](../meta-data/docs/usage.md#suite-管理与权威定义)核对相对路径和本机配置键。点 **重新加载定义** 加载新包。读取新增依赖声明并补齐本机键仍须重启。新建 Task 进入根文件，改动已有 Task 只写回原来源。删除 Suite 前核对预览中的包内 Task 和包外引用。确认会删除包内受管文件，保留外部引用、本机值和历史。不要复制认证、缓存或备份。配置检查不验证技能成员、依赖或服务连接，实际结果以宿主为准。
 

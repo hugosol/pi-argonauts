@@ -14,6 +14,12 @@ import { SuiteRemoval } from './SuiteRemoval'
 import { announceSuiteChange } from './useSuiteRefresh'
 import './suites.css'
 
+const suiteDescriptions = {
+  system: 'System Suite · 产品内置，只读。按执行条件自动应用，声明不代表已加载。',
+  common: 'Common Suite · 用户维护，保存在本实例 SQLite。可编辑和清空，不可删除。修改对本宿主后续会话生效。',
+  feature: 'Feature Suite · 用户维护，可编辑、删除和按文件包分享。',
+}
+
 type Feedback = { kind: 'error' | 'notice'; message: string } | { kind: 'check'; warnings: string[] }
 
 function FeedbackMessage({ feedback }: { feedback: Feedback }) {
@@ -103,7 +109,7 @@ export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssue
     readSuite(selected.id).then(source => {
       if (!current) return
       const saved = editPackage(source, false)
-      if (saved.fields && !!saved.fields.bricks.length !== !!(source.composition || source.brickError)) {
+      if (saved.fields && !source.composition && !source.brickError) {
         setFeedback({ kind: 'error', message: 'Suite 组合结果无效，请重新读取。' })
         return
       }
@@ -161,8 +167,9 @@ export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssue
   function repair(id: string) {
     void run(async () => {
       const source = await readSuite(id)
+      if (source.suiteType === 'system') return
       showDetail()
-      setDraft(editPackage(source, !source.brickError && !source.composition))
+      setDraft(editPackage(source, source.suiteType === 'feature' && !source.brickError && !source.composition))
     })
   }
 
@@ -225,6 +232,7 @@ export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssue
 
   const feedbackNode = feedback && <FeedbackMessage feedback={feedback} />
   const fields = editor?.fields
+  const type = editor?.source?.suiteType ?? 'feature'
   return <section className="workbench suites-panel" aria-label="Suite 管理" ref={panel}>
     {!data ? <>
       {feedbackNode || <p role="status">正在读取 Suite…</p>}
@@ -239,34 +247,36 @@ export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssue
               <header className="suite-heading work-actions">
                 <div className="suite-title">
                   {identity ? <h2>创建 Suite</h2> : !fields ? <h2>修复 {editor.id}</h2> : <>
-                    <div>{draft ? <input aria-label="Suite 名称" className="suite-input" value={fields.name} required pattern=".*\S.*"
+                    <div>{draft && type === 'feature' ? <input aria-label="Suite 名称" className="suite-input" value={fields.name} required pattern=".*\S.*"
                       onChange={event => setDraft({ ...draft, fields: { ...fields, name: event.target.value } })} /> : <h2>{fields.name}</h2>}
                       <span>{harnessLabels[fields.harness]}</span>
                     </div>
                     <code>{editor.id}</code>
                   </>}
                 </div>
-                {selected && fields && <NierButton variant="quiet" aria-haspopup="dialog" onClick={() => setGuide(true)}>配置说明</NierButton>}
+                {selected && fields && type === 'feature' && <NierButton variant="quiet" aria-haspopup="dialog" onClick={() => setGuide(true)}>配置说明</NierButton>}
                 {draft ? <>
                   {dirty && !identity && <span className="suite-dirty">未保存</span>}
                   <NierButton onClick={() => cancel(false)}>取消编辑</NierButton>
                   <NierButton variant="primary" type="submit" disabled={!identity && !dirty}>{identity ? '下一步' : '保存 Suite'}</NierButton>
                 </> : <>
-                  <SuiteRemoval id={editor.id} disabled={busy} onRemoved={removed} />
+                  {type === 'feature' && <SuiteRemoval id={editor.id} disabled={busy} onRemoved={removed} />}
                   <NierButton onClick={() => void run(async () => {
                     const { warnings } = await checkSuite(editor.id)
                     setFeedback({ kind: 'check', warnings })
                   })}>检查配置</NierButton>
-                  <NierButton variant="primary" onClick={() => { setFeedback(null); setDraft(editor) }}>编辑 Suite</NierButton>
+                  {type !== 'system' && <NierButton variant="primary" onClick={() => { setFeedback(null); setDraft(editor) }}>编辑 Suite</NierButton>}
                 </>}
               </header>
               {feedbackNode}
-              {editor.source?.brickError && <p className="suites-alert" role="alert">已保存的 Suite 无法组合。{editor.source.brickError}</p>}
+              {!identity && <div className="suite-description">{suiteDescriptions[type]}</div>}
+              {editor.source?.brickError && <p className="suites-alert" role="alert">
+                {editor.source.composition ? '以下配置未参与组合。' : '已保存的 Suite 无法组合。'}{editor.source.brickError}</p>}
               {!identity && fields && <section className="suite-bricks" aria-label="Brick 引用">
                 <h3>Brick 引用</h3>
                 {draft ? <EditableBricks key={editor.id} editor={draft} onChange={setDraft} suites={data} /> : fields.bricks.length ? <ol>{fields.bricks.map((id, index) => <li key={index}><code>{id}</code></li>)}</ol> : <span>未引用 Brick</span>}
               </section>}
-              {!identity && fields?.harness === 'pi' && <label className="suite-mode">
+              {!identity && type === 'feature' && fields?.harness === 'pi' && <label className="suite-mode">
                 <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
                   <path d="m7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18" />
                 </svg>

@@ -1,0 +1,16 @@
+{
+  "name": "pi-argonauts-extensions",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "preinstall": "node ../scripts/check-toolchain.mjs",
+    "build": "node build.mjs",
+    "test": "node --test distribution.test.mjs"
+  },
+  "devDependencies": {
+    "@earendil-works/chord": "1.7.0",
+    "esbuild": "0.28.2",
+    "pi-babel": "git+https://github.com/hugosol/pi-babel.git#0fef930a45b2fd2ceb68521648795bc7bbd5293b"
+  }
+}

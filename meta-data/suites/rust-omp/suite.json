@@ -6,10 +6,9 @@
     "grill-me",
     "codebase-memory-mcp",
     "rust-analyzer",
-    "codelldb"
+    "codelldb",
+    "codebase-tools-omp"
   ],
   "skills": [],
-  "extensions": [
-    "${core.agent.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
-  ]
+  "extensions": []
 }

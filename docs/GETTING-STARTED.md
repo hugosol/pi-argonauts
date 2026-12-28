@@ -9,15 +9,15 @@
 
 低于支持下限时，Pi-Argonauts 会警告并继续尝试运行，不保证兼容。若 Node.js 缺少原生 TypeScript 类型擦除等能力，按报错升级。
 
-安装包已含网页 `static/`、宿主 SDK 和 `lib/pi-durable.mjs`。无需安装 Rust，也无需在安装目录执行 `npm install`。Node.js、Bun、Git、Pi、OMP、Herdr 和 Pi-Babel 均需自行准备。除 Node.js 外，按下文选择需要的工具。
+安装包已含网页 `static/`、宿主 SDK、`lib/pi-durable.mjs` 和 `lib/extensions/`。后者包含产品使用的 Pi-Babel 扩展和 Herdr 状态脚本。无需另行下载 Pi-Babel、安装 Rust 或在安装目录执行 `npm install`。除 Node.js 外，按下文准备需要的工具。
 
 ## 2. 首次启动并填写 `config.toml`
 
 1. 双击 `pi-argonauts.exe`。服务在 EXE 旁生成 `config.toml`。打开 <http://127.0.0.1:18787/>。不填写对话目录也能打开主界面。若只能访问 **Config**，查看「阻止正常启动」中的原因，检查本机文件格式和 Node.js 入口。页面打不开时，在安装目录的 PowerShell 运行 `.\pi-argonauts.exe` 查看端口或静态文件错误。
-2. 按 `setup.md` 填写要用的目录。终端对话需要 `core.agent.toolkit` 和对应的 `core.agent.harnesses.omp` 或 `core.agent.harnesses.pi`。替换原有的 `/*unset*/`，不要重复添加同名表或键。`auth_file` 默认由 Pi 目录派生。未启用的功能可保留占位符。
+2. 按 `setup.md` 填写要用的目录。终端对话需要对应的 `core.agent.harnesses.omp` 或 `core.agent.harnesses.pi`。替换原有的 `/*unset*/`，不要重复添加同名表或键。`auth_file` 默认由 Pi 目录派生。未启用的功能可保留占位符。
 3. 保存，关闭服务再启动。**Config** 显示这次启动的配置诊断。展开底部的「配置浏览」，选择主配置或本机配置，可按完整键名的一部分查找原值。坏声明或冲突要修正对应的 `setup.toml`，填写本机值不能消除声明冲突。本机文件损坏时先从备份恢复，不要用安装包覆盖。
 
-**Config** 中的星号标记依赖声明中的「启动必需」。默认标记 Node.js、Pi 和 toolkit，不标记 OMP。星号不会触发检测，也不决定能否启动。后端仍会单独运行 Node.js 并检查所需能力。
+**Config** 中的星号标记依赖声明中的「启动必需」。默认标记 Node.js 和 Pi，不标记 OMP。星号不会触发检测，也不决定能否启动。后端仍会单独运行 Node.js 并检查所需能力。
 
 `pi-argonauts.toml` 是升级会替换的系统配置。以下默认值不复制到本机文件。要覆盖某项，在 `config.toml` 添加对应的完整键，例如在文件开头写 `core.server.listen_addr = '127.0.0.1:19000'`，保存并重启。
 
@@ -34,25 +34,17 @@
 
 ### 在终端中使用 Pi 或 OMP
 
-1. 安装 [Bun](https://bun.sh/)，版本不低于 `pi-argonauts.toml` 中的 `toolchain.bun.version`。运行 OMP 和脚本型 Bot、安装 Pi-Babel 依赖都需要 Bun。服务不会在发起 OMP 或执行脚本时检查 Bun 版本。
+1. 安装 [Bun](https://bun.sh/)，版本不低于 `pi-argonauts.toml` 中的 `toolchain.bun.version`。运行 OMP 和脚本型 Bot 需要 Bun。服务不会在发起 OMP 或执行脚本时检查 Bun 版本。
 2. 在 PowerShell 中按需执行 `npm install -g @earendil-works/pi-coding-agent` 或 `npm install -g @oh-my-pi/pi-coding-agent`。确保 `npm prefix -g` 输出的目录在服务的 `PATH` 中。先单独启动 `pi` 或 `omp`，完成登录并确认模型可用。
-3. 在安装目录之外准备 [Pi-Babel](https://github.com/hugosol/pi-babel)。例如在 `D:\Projects` 下执行以下命令，安装 `connect-argo` 等固定扩展所需的依赖：
+3. 在 `config.toml` 的 `[core.agent.harnesses]` 中把 `pi` 和 `omp` 分别指向各自的原生数据目录，例如 `'C:/Users/Alice/.pi/agent'` 或 `'C:/Users/Alice/.omp/agent'`，不要填写命令路径。
 
-   ```powershell
-   git clone https://github.com/hugosol/pi-babel.git
-   cd Pi-Babel
-   bun install --frozen-lockfile
-   ```
-
-4. 在 `config.toml` 的 `[core.agent]` 中把 `toolkit` 改为该仓库根目录，例如 `'D:/Projects/pi-babel'`。在 `[core.agent.harnesses]` 中把 `pi` 和 `omp` 分别指向各自的原生数据目录，例如 `'C:/Users/Alice/.pi/agent'` 或 `'C:/Users/Alice/.omp/agent'`，不要填写命令路径。
-
-在 `[core.agent_host]` 中选择终端宿主。App 和 TUI 也需要上面的 Harness 与 Pi-Babel。发起 Agent 前先打开对应宿主。
+在 `[core.agent_host]` 中选择终端宿主。使用 App 或 TUI 时，发起 Agent 前先打开对应宿主。
 
 | `active` | 入口 | 额外准备 |
 | --- | --- | --- |
 | `'direct'` | `agent-host/direct/index.mts` | 无。自行管理终端，不能从网页定位或自动关闭窗口。 |
 | `'app'` | `agent-host/herdr-app/index.mts` | 安装 Herdr App 的 `herdr-app` 和配套的 core CLI `hc`，打开名为 `bot-playground` 的 Space。 |
-| `'tui'` | `agent-host/herdr-tui/index.mts` | 安装 Herdr TUI 的 `herdr`，执行 `herdr integration install pi` 或 `herdr integration install omp`，打开名为 `bot-playground` 的 Workspace。 |
+| `'tui'` | `agent-host/herdr-tui/index.mts` | 安装 Herdr TUI 的 `herdr`，打开名为 `bot-playground` 的 Workspace。受管会话自动加载随包状态脚本，无需另装。 |
 
 如果默认容器名称不同，把对应的 `implementations.app.config` 或 `implementations.tui.config` 中的 `workspace_name` 改为实际名称。可执行文件不在 `PATH` 时，把相应的命令名改为绝对路径。
 
@@ -67,26 +59,22 @@ auth_file = '${core.agent.harnesses.pi}/auth.json'
 
 也可将 `auth_file` 改为已有认证文件的绝对路径。使用 OAuth 时，服务账户需要能更新认证文件。使用自定义模型时，将 Pi 的 `models.json` 放在同一目录。若配置 `[core.server]` 的 `proxy`，pi-durable 需要 HTTP 代理，不支持 SOCKS。
 
-要使用 chief 或 Map，按上节准备 Pi-Babel，在其根目录执行以下命令：
-
-```powershell
-bun run build:native-workflow -- --outfile D:/Tools/pi-babel/native/durable-workflow.mjs
-```
-
-在 `[core.agent.pi-durable.native_workflow]` 中设置 `module = 'D:/Tools/pi-babel/native/durable-workflow.mjs'`，路径与输出文件一致。含 Pi 或 OMP 节点的流程仍需相应的终端配置。脚本型 Bot 要能从 `PATH` 找到 `bun.exe`。
+chief 和 Map 直接使用随包的 `lib/extensions/durable-workflow.mjs`。不用另行构建或指定模块路径。含 Pi 或 OMP 节点的流程仍需相应的终端配置。脚本型 Bot 要能从 `PATH` 找到 `bun.exe`。
 
 ## 4. 启动并发起第一次对话
 
 1. 双击 `pi-argonauts.exe`。如需查看报错，在安装目录的 PowerShell 中运行 `.\pi-argonauts.exe`。默认先读取 EXE 旁的 `pi-argonauts.toml`，仅在文件不存在时查找当前工作目录下的同名文件。显式指定 `--config` 时优先读取指定的**系统配置**，例如 `D:\Apps\pi-argonauts\pi-argonauts.exe --config D:\Apps\pi-argonauts\pi-argonauts.toml`。
 2. 打开 <http://127.0.0.1:18787/>。在 **config** 中核对两份 TOML。修改配置或宿主代码后重启服务。
 3. 在 **dock** 中点 **登记已有目录**，登记一个本机项目目录。在 **task** 中新建普通 Task，选择已配置的 Harness 和可用的模型。第一次先不选 Suite 或初始 Skill。
-4. 点击 **发起 Agent**，选中 Dock，输入要求并点 **发起**。Pi 和 OMP 的会话在 **agent** 中查看，pi-durable 对话在 **Console** 中查看。终端已打开但会话未接入时，先检查 `toolkit` 和 `connect-argo`，不要重复发起。
+4. 点击 **发起 Agent**，选中 Dock，输入要求并点 **发起**。Pi 和 OMP 的会话在 **agent** 中查看，pi-durable 对话在 **Console** 中查看。终端已打开但会话未接入时，先检查终端报错和 `lib/extensions/` 下对应宿主的 `connect-argo` 入口，不要重复发起。
 
 使用自带 Task、Trigger、Bot、Map 或 Suite 前，先检查 **Task prompt** 中的示例绝对路径、模型、Dock ID、脚本命令和外部依赖。按本机情况修改 `meta-data/` 中的定义与 `config.toml` 中的 `[features.suite.*]` 路径。安装包不提供第三方技能、MCP 服务或语言服务器。使用 **Service** 前，请核实命令和工作目录。
 
 ## 管理 Suite 和 Task
 
-将可信的 Suite 放在 `meta-data/suites/<id>/`。如果 Suite 引用了 Brick，还要把对应的定义放在 `meta-data/bricks/<Brick ID>/`。在 **Suite** 页切换到 **Brick**，可查看全部组件和使用它们的 Suite。创建 Suite 不会生成声明。作者可手建 `setup.toml`，按 `features` 依赖声明程序和关联配置，在 `setup.md` 说明安装和填写方法。重启后只补缺，不覆盖已填值。工具需要单独安装。
+用 Task 发起 Pi 或 OMP 时，即使不选 Feature Suite，也会自动应用对应宿主的 System 和 Common。要管理通用工具，在 **Suite** 页开启「显示固定 Suite」。System 只读。Common 可编辑或清空，保存在本机数据库，不随 Feature 分享。新库的 Pi Common 和 OMP Common 各引用本宿主的 `model-cost`。移除引用后重启不会补回。要保留宿主原生发现行为，请自行启动宿主后再接入。
+
+将可信的 Feature Suite 放在 `meta-data/suites/<id>/`。如果 Suite 引用了外部 Feature Brick，还要把对应的定义放在 `meta-data/bricks/<Brick ID>/`。Builtin Brick 无需另装。`codebase-tools` 等外部资源仍要按所选 Feature 的说明准备，有些需要指定 `core.agent.toolkit`。在 **Suite** 页切换到 **Brick**，可查看全部组件和使用它们的 Suite。创建 Suite 不会生成声明。作者可手建 `setup.toml`，按 `features` 依赖声明程序和关联配置，在 `setup.md` 说明安装和填写方法。重启后只补缺，不覆盖已填值。工具需要单独安装。
 
 例如，下列 Suite 额外需要 Git，并使用一个 Python 解释器：
 
@@ -161,14 +149,6 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 
 1. 停止服务和其他写入进程。备份安装目录及另行配置的定义目录和运行数据目录。按[自定义终端宿主](#自定义终端宿主)将对内置宿主的修改另存到独立文件。
 2. 将升级包解压到安装目录，覆盖同名产品文件。升级包不含 `config.toml`、`meta-data/` 和 `.data/`。保留本机设置，不要用备份覆盖新版 `pi-argonauts.toml`。
-3. 核对 `core.roots.data` 指向原来的运行数据目录。已有 `pi-argonauts.db` 必须是结构版本 8。若目录内没有该文件，服务会新建空库。使用 chief 或 Map 时，同步更新配套的 Pi-Babel 和 `durable-workflow.mjs`。
-4. 升级到 `connect-argo` 时，同步更新 Pi-Babel。升级包不改写本机的 `meta-data/task-options.toml`。核对 Pi 和 OMP 的固定扩展，保留其他自定义选项：
-
-   | 宿主 | 固定扩展 ID | 标签 | 入口 |
-   | --- | --- | --- | --- |
-   | Pi | `pi-connect-argo` | `connect-argo` | `${core.agent.toolkit}/entrypoints/pi-auto/connect-argo.ts` |
-   | OMP | `omp-connect-argo` | `connect-argo` | `${core.agent.toolkit}/entrypoints/omp-auto/connect-argo.ts` |
-
-   若单独配置了 `tasks.metadata_file`，请更新它指向的文件。新版面板和扩展使用同一套输入认证标识，不能与旧版混用。重启已加载扩展的 Pi 和 OMP 进程。
-5. 升级前若使用旧版 Trigger，请把旧 `meta-data/triggers.json` 另存到备份目录，原处改用空数组 `[]`。新版只接受[当前规则格式](../meta-data/docs/usage.md#后端启动-trigger)，没有迁移工具，不自动转换旧动作，也不会把旧消息转给当前 chief。启动后从 [Trigger 页面](../meta-data/docs/usage.md#新增和编辑规则)逐条重建并核对目标和输入，再按需启用。启动规则只能调用 Bot；保存后到下次正常启动才执行。
-6. 启动 `pi-argonauts.exe`，核对 **Config**、Task、Dock 和 Agent 历史。需要回退时先停服，另存升级后新增的数据，再从备份恢复程序、配置、定义和运行数据。
+3. 核对 `core.roots.data` 和 `tasks.metadata_file` 指向原来的数据库目录和 Task 选项目录文件。服务只打开结构版本 9 的 `pi-argonauts.db`。已有库不自动升级。**找不到原库时不要启动**，否则服务会新建空库。
+4. 升级前若使用旧版 Trigger，请把旧 `meta-data/triggers.json` 另存到备份目录，原处改用空数组 `[]`。新版只接受[当前规则格式](../meta-data/docs/usage.md#后端启动-trigger)，没有迁移工具，不自动转换旧动作，也不会把旧消息转给当前 chief。启动后从 [Trigger 页面](../meta-data/docs/usage.md#新增和编辑规则)逐条重建并核对目标和输入，再按需启用。启动规则只能调用 Bot；保存后到下次正常启动才执行。
+5. 启动 `pi-argonauts.exe`，核对 **Config**、Task、Dock 和 Agent 历史。在 **Suite** 中显示固定 Suite，核对两份 Common 中的引用和扩展。重启需要使用新版扩展的 Pi 和 OMP 进程。需要回退时先停服，另存升级后新增的数据，再从备份恢复程序、配置、定义和运行数据。

@@ -207,35 +207,10 @@ test('P3 creates, edits and deletes only managed files in one Suite package', as
   await clickMainTab(page, 'suite')
   const list = page.getByRole('region', { name: 'Suite 列表', exact: true })
   await expect(list).toContainText('尚未定义 Suite')
-  const fixed = page.getByRole('region', { name: 'Task 固定扩展', exact: true })
-  await button(page, '固定扩展').press('Enter')
-  await expect(fixed).toBeVisible()
-  await expect(fixed.getByRole('checkbox')).toHaveCount(0)
-  await expect(button(page, '编辑 Suite')).toHaveCount(0)
   const catalog = await (await page.request.get(endpoint)).json()
-  expect(catalog).toEqual({ suites: [], errors: [], fixedExtensions: expect.arrayContaining([
-    expect.objectContaining({ id: 'omp-connect-argo', kind: 'fixed', roles: ['standalone', 'node', 'chief-delegated'] }),
-    expect.objectContaining({ id: 'pi-connect-argo', kind: 'fixed', roles: ['standalone', 'node', 'chief-delegated'] }),
-  ]) })
-  const roles = { standalone: '普通独立Agent', manager: '管理者', node: 'workflow节点', chief: '需求分流者', 'chief-delegated': 'chief 直接委派的 Agent' }
-  const entries = catalog.fixedExtensions as { id: string; label: string; harness: string; entrypoint: string; roles: (keyof typeof roles)[] }[]
-  for (const host of ['OMP', 'Pi']) {
-    await fixed.getByRole('button', { name: host, exact: true }).click()
-    const visible = entries.filter(extension => extension.harness === host.toLowerCase())
-    await expect(fixed.getByRole('listitem')).toHaveCount(visible.length)
-    for (const extension of visible) {
-      const row = fixed.getByRole('listitem').filter({ hasText: extension.id })
-      await expect(row).toContainText(extension.label)
-      await expect(row).toContainText(extension.entrypoint)
-      await expect(row).toContainText(`适用：${extension.roles.map(role => roles[role]).join('、')}`)
-    }
-  }
-  await page.setViewportSize({ width: 390, height: 844 })
-  expect(await fixed.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
-  await expectNoHorizontalOverflow(page)
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
-  await expect(fixed).toBeHidden()
+  expect(catalog.suites).toHaveLength(4)
+  expect(catalog.errors).toEqual([])
+  expect(catalog).not.toHaveProperty('fixedExtensions')
   await page.getByRole('button', { name: '创建 Suite', exact: true }).click()
   const id = page.getByLabel('Suite ID', { exact: true })
   const name = page.getByLabel('Suite 名称', { exact: true })
@@ -315,7 +290,7 @@ test('P3 creates, edits and deletes only managed files in one Suite package', as
   await expect(sidebar.getByRole('button', { name: '新的评审工具 · review-tools', exact: true })).toBeVisible()
   expect(JSON.parse(fs.readFileSync(manifest, 'utf8'))).toEqual(updated)
   expect(await (await page.request.get(endpoint)).json()).toEqual({
-    ...catalog, suites: [{ id: 'review-tools', ...updated }], nativeNames: { 'review-tools': { mcp: ['search'] } },
+    ...catalog, suites: expect.arrayContaining([...catalog.suites, { id: 'review-tools', suiteType: 'feature', ...updated }]), nativeNames: { 'review-tools': { mcp: ['search'] } },
   })
   fs.writeFileSync(path.join(directory, 'entry.ts'), 'user-owned extension')
   const remove = page.getByRole('button', { name: '删除 Suite', exact: true })
@@ -360,8 +335,8 @@ test('P3 creates, edits and deletes only managed files in one Suite package', as
   await page.screenshot({ animations: 'disabled', path: testInfo.outputPath('suite-removal-no-tasks.png') })
   await confirm.click()
   await expect(list).toContainText('尚未定义 Suite')
-  await button(page, '固定扩展').click()
-  await expect(fixed).toBeVisible()
+  await page.getByLabel('显示固定 Suite').check()
+  await expect(button(page, 'Pi System · pi-system')).toBeVisible()
   expect(fs.readdirSync(directory)).toEqual(['entry.ts'])
   expect(fs.readFileSync(path.join(directory, 'entry.ts'), 'utf8')).toBe('user-owned extension')
   expect(await (await page.request.get(endpoint)).json()).toEqual(catalog)
@@ -380,7 +355,7 @@ for (const harness of ['pi', 'omp']) {
 
     async function expectSaved(skills: string[]) {
       const catalog = await (await page.request.get(endpoint)).json()
-      expect(catalog.suites).toEqual([expect.objectContaining({ id, harness, skills })])
+      expect(catalog.suites.filter((s: { suiteType: string }) => s.suiteType === 'feature')).toEqual([expect.objectContaining({ id, harness, skills })])
       const text = fs.readFileSync(manifest, 'utf8')
       expect(JSON.parse(text).skills).toEqual(skills)
       return text
@@ -451,7 +426,7 @@ test('desktop filters by name, ID and host and retains only compatible open capa
   await list.getByRole('button', { name: 'OMP', exact: true }).click()
   await expect(beta).toBeHidden()
   await expect(alpha).toBeHidden()
-  await expect(button(page, '固定扩展')).toBeInViewport()
+  await expect(page.getByLabel('显示固定 Suite')).toBeInViewport()
   await list.getByRole('button', { name: '全部', exact: true }).click()
   await search.fill('beta')
   await expect(beta).toBeVisible()

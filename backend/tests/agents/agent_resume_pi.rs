@@ -12,9 +12,7 @@ fn setup(root: &TempDir, herdr: &HerdrFixture, file: Option<&Path>) -> pi_argona
     config.agent_host = crate::common::tui(herdr.executable());
     config.tasks.storage_file = root.path().join("tasks.json");
     config.tasks.metadata_file = root.path().join("options.toml");
-    let integration = root.path().join("required-pi-integration.ts");
-    std::fs::write(&integration,"throw new Error('must not execute during validation')").unwrap();
-    std::fs::write(&config.tasks.metadata_file,format!("skills = []\n[[harnesses]]\nid = 'pi'\nlabel = 'Pi'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[models]]\nid = 'task-model'\nlabel = 'Task Model'\nprovider_model = 'task-provider/task-model'\nthinking = {{ pi = ['high'] }}\n[[extensions]]\nid = 'pi-connect-argo'\nlabel = 'Required connection'\nharness = 'pi'\nkind = 'fixed'\nentrypoint = '{}'\n",integration.display())).unwrap();
+    std::fs::write(&config.tasks.metadata_file,"skills = []\n[[harnesses]]\nid = 'pi'\nlabel = 'Pi'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[models]]\nid = 'task-model'\nlabel = 'Task Model'\nprovider_model = 'task-provider/task-model'\nthinking = { pi = ['high'] }\n").unwrap();
     common::seed_history(&config.data_directory, json!({"version":1,
         "agents":[{"agentId":"pi-history-agent","firstRecordedAt":1}],
         "sessions":[{"agentId":"pi-history-agent","sessionId":"pi-old-exact","sessionName":"Old Pi","harness":"pi","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1}]
@@ -59,7 +57,7 @@ async fn pi_history_loads_file_in_recorded_cwd_then_focuses_without_input_or_tas
     assert!(!args.iter().any(|a| ["--model","--thinking","--continue","--resume"].contains(&a.as_str().unwrap_or(""))));
     let focused: Value = serde_json::from_slice(&std::fs::read(herdr.path().join("focused.json")).unwrap()).unwrap();
     assert_eq!(focused["pane_id"], start["pane"]);
-    assert_eq!(start["args"], json!(["--extension", root.path().join("required-pi-integration.ts"), "--session", native]));
+    assert_eq!(start["args"], json!(["--extension", root.path().join("lib").join("extensions").join("pi-connect-argo.mjs"), "--session", native]));
     let actual = common::read_json_lines(&herdr.path().join("started.jsonl"));
     assert!(common::same_path(Path::new(actual[0]["actual_cwd"].as_str().unwrap()),root.path()));
 }
@@ -228,7 +226,7 @@ async fn session_identity_fork_groups_pi_distinguishes_missing_file_from_id_only
     assert_eq!(body["degradations"][0]["element"], "session-file");
     let calls = herdr.calls();
     let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();
-    assert_eq!(start["args"], json!(["--extension", root.path().join("required-pi-integration.ts"), "--session", "pi-old-exact"]));
+    assert_eq!(start["args"], json!(["--extension", root.path().join("lib").join("extensions").join("pi-connect-argo.mjs"), "--session", "pi-old-exact"]));
     assert_eq!(herdr.agent_registration("pi-old-exact").agent_id, "pi-history-agent");
     assert!(!calls.iter().any(|c| c["kind"] == "agent_prompt"));
 }

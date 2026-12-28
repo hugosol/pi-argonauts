@@ -30,7 +30,7 @@ async fn missing_and_locked_extensions_pass_through_even_with_a_blocked_cache() 
     let call = launch(&server, &herdr, body).await;
     let args = call["argv"].as_array().unwrap();
     let extensions = args.windows(2).filter(|pair| pair[0] == "--extension")
-        .map(|pair| Path::new(pair[1].as_str().unwrap())).filter(|path| path.starts_with(root.path())).collect::<Vec<_>>();
+        .map(|pair| Path::new(pair[1].as_str().unwrap())).filter(|path| !path.starts_with(root.path().join("lib/extensions"))).collect::<Vec<_>>();
     assert_eq!(extensions, [entry, root.path().join("absent package/index.ts")]);
     assert_eq!(fs::read_to_string(&config.suites.generated_directory).unwrap(), "not a directory");
 }

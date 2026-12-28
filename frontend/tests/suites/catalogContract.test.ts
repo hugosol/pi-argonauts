@@ -2,17 +2,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { checkSuite, readBricks, readDefinitionIssues, readSuite, readSuiteRemoval, readSuiteSetup, suiteRequest, type Suite } from '../../src/controllers/suiteController'
 
 const omp = {
-  id: 'tools-pi', name: '源入口工具', harness: 'omp',
+  suiteType: 'feature', id: 'tools-pi', name: '源入口工具', harness: 'omp',
   skills: ['../skill collections', './skills/review'], extensions: ['../omp native package', './entry.ts'],
 } satisfies Suite
 const pi = {
-  id: 'plain_tools', name: '源入口工具', harness: 'pi', skills: ['../skills/review'],
+  suiteType: 'feature', id: 'plain_tools', name: '源入口工具', harness: 'pi', skills: ['../skills/review'],
   extensions: ['../pi/entry.ts', '${core.agent.toolkit}/pi/extra.ts'], prompts: ['../prompts/review.md'], codemode: 'only',
 } satisfies Suite
 const list = {
-  suites: [omp, pi],
+  suites: [omp, pi, { id: 'pi-system', suiteType: 'system', name: 'Pi System', harness: 'pi', skills: [], prompts: [], extensions: [] }],
   errors: [{ id: 'broken', message: 'mcp.json 无效' }],
-  fixedExtensions: [{ id: 'pi-connect-argo', label: '连接 Bot', harness: 'pi', kind: 'fixed', entrypoint: '/fixed/connect.ts', roles: ['standalone', 'manager', 'node', 'chief', 'chief-delegated'] }],
 }
 
 function respond(body: unknown, status = 200) {
@@ -29,12 +28,11 @@ describe('Suite package HTTP responses', () => {
 
   it.each([
     { ...list, errors: undefined }, { ...list, errors: [{ id: 'bad' }] },
-    { ...list, fixedExtensions: undefined }, { ...list, mcp: [] },
+    { ...list, fixedExtensions: [] }, { ...list, mcp: [] },
     { ...list, nativeNames: { 'tools-pi': { mcp: { search: {} } } } },
     { ...list, nativeNames: { 'tools-pi': { lsp: [null] } } },
-    { ...list, fixedExtensions: [{ ...list.fixedExtensions[0], kind: 'optional' }] },
-    { ...list, fixedExtensions: [{ ...list.fixedExtensions[0], roles: ['unknown'] }] },
     ...[
+      { ...pi, suiteType: undefined }, { ...pi, suiteType: 'fixed' }, { ...pi, suiteType: 'common' }, { ...pi, suiteType: 'system' },
       { ...omp, skills: [{ kind: 'skill', path: '../legacy' }] }, { ...omp, skills: undefined },
       { ...pi, skills: [false] }, { ...omp, extensions: { omp: [] } }, { ...omp, harnesses: ['omp'] },
       { ...omp, prompts: [] }, { ...omp, codemode: 'on' }, { ...omp, lsp: [] },
@@ -48,7 +46,7 @@ describe('Suite package HTTP responses', () => {
   })
 
   it.each([
-    { extensions: null }, { prompts: [false] }, { lspServers: [] }, { dapAdapters: { cpp: 'invalid' } },
+    { brickType: undefined }, { brickType: 'system' }, { condition: [] }, { extensions: null }, { prompts: [false] }, { lspServers: [] }, { dapAdapters: { cpp: 'invalid' } },
     { sources: undefined, source: 'https://example.org/project' }, { sources: null },
     { sources: [{ role: 'mirror', url: 'https://example.org/project' }] },
     { sources: [{ role: 'upstream', url: 'javascript:alert(1)' }] },
@@ -56,7 +54,7 @@ describe('Suite package HTTP responses', () => {
     { sources: [{ role: 'upstream', url: 'https://invalid host' }] },
   ])(
     'rejects malformed Brick data instead of presenting partial capabilities: %j', async invalid => {
-      respond({ bricks: [{ id: 'test', name: 'Test', harnesses: ['omp'], suites: [], sources: [], skills: [], extensions: [],
+      respond({ bricks: [{ brickType: 'feature', id: 'test', name: 'Test', harnesses: ['omp'], suites: [], sources: [], skills: [], extensions: [],
         prompts: [], mcpServers: {}, lspServers: {}, dapAdapters: {}, ...invalid }], errors: [] })
       await expect(readBricks()).rejects.toThrow()
     },
@@ -93,12 +91,12 @@ describe('Suite package HTTP responses', () => {
 
   it('distinguishes a stale edit from an invalid draft and retains the server explanation', async () => {
     respond({ code: 'suite-conflict', message: 'mcp.json 已由其他用户修改' }, 409)
-    const changes = { id: 'broken', files: { 'mcp.json': { text: '', hash: 'a'.repeat(64) } } }
+    const changes = { id: 'broken', suiteType: 'feature', files: { 'mcp.json': { text: '', hash: 'a'.repeat(64) } } }
     await expect(suiteRequest('PUT', 'broken', changes)).rejects.toMatchObject({ code: 'suite-conflict', message: 'mcp.json 已由其他用户修改' })
   })
 
   it('keeps malformed raw files available for repair without parsing their contents', async () => {
-    const detail = { id: 'broken', files: {
+    const detail = { id: 'broken', suiteType: 'feature', files: {
       'suite.json': { text: '{"name": "unfinished"', hash: 'a'.repeat(64) },
       'mcp.json': { text: '{\r\n', hash: 'b'.repeat(64) },
     } }
@@ -112,7 +110,7 @@ describe('Suite package HTTP responses', () => {
     { 'suite.json': { text: {}, hash: 'a'.repeat(64) } },
     { 'suite.json': { text: '{}', hash: 'a'.repeat(64) }, 'extra.json': { text: '{}', hash: 'b'.repeat(64) } },
   ])('refuses an unsafe edit snapshot: %j', async files => {
-    respond({ id: 'broken', files })
+    respond({ id: 'broken', suiteType: 'feature', files })
     await expect(readSuite('broken')).rejects.toThrow()
   })
 

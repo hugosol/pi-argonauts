@@ -127,7 +127,8 @@ async fn stage(panel: &Panel, path: &str, expected: &str) -> Value {
     loop {
         let view = body(get_over_tcp(panel.addr, path).await);
         if view["stage"] == expected { return view; }
-        assert!(view["stage"] == "starting" && Instant::now() < deadline, "{view}");
+        let pending = view["stage"] == "starting" || (expected == "succeeded" && view["stage"] == "initializing");
+        assert!(pending && Instant::now() < deadline, "{view}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
@@ -434,6 +435,29 @@ async fn p51_launch_only_terminal_binds_the_actual_process_without_a_target() {
 async fn direct_accepts_the_supervised_omp_process_but_not_its_tool() {
     let dir = TempDir::new("owned Direct install");
     let root = dir.path();
+    let pi = root.join("node_modules/@earendil-works/pi-coding-agent");
+    fs::create_dir_all(&pi).unwrap();
+    fs::write(pi.join("package.json"), r#"{"bin":{"pi":"cli.mjs"}}"#).unwrap();
+    fs::write(pi.join("cli.mjs"), r#"
+        import {readFileSync, writeFileSync, renameSync} from 'node:fs';
+        const sessionId = 'owned-pi';
+        const response = await fetch(`http://${readFileSync('../endpoint','utf8')}/api/sessions/events`, {
+            method:'POST', headers:{'content-type':'application/json'},
+            body:JSON.stringify({sessionId, kind:'report', data:{
+                harness:'pi', cwd:process.cwd(), pid:process.pid, launch:{launchId:process.env.PI_ARGONAUTS_LAUNCH_ID},
+                forkSources:[{kind:'root',sessionId}], ready:true, value:'idle', roundSequence:0, timestamp:performance.now(),
+            }}),
+        });
+        const {agentId, token} = await response.json();
+        const confirmed = await fetch(response.url, {
+            method:'POST', headers:{'content-type':'application/json','x-argo-agent-id':agentId,authorization:'Bearer '+token},
+            body:JSON.stringify({agentId, kind:'report', data:{
+                ready:true, value:'idle', roundSequence:0, timestamp:performance.now(),
+            }}),
+        });
+        writeFileSync('pi.tmp', JSON.stringify({status:confirmed.status, args:process.argv.slice(2), connect:process.env.PI_ARGONAUTS_CONNECT_ARGO_ENTRYPOINT}));
+        renameSync('pi.tmp', 'pi.json');
+    "#).unwrap();
     let package = root.join("node_modules/@oh-my-pi/pi-coding-agent");
     fs::create_dir_all(&package).unwrap();
     fs::write(package.join("package.json"), r#"{"bin":{"omp":"cli.mjs"}}"#).unwrap();
@@ -464,6 +488,7 @@ async fn direct_accepts_the_supervised_omp_process_but_not_its_tool() {
             await run('tool');
             writeFileSync('owner', String(await report()));
         } else {
+            writeFileSync('launch-args.json', JSON.stringify({args:process.argv.slice(2), connect:process.env.PI_ARGONAUTS_CONNECT_ARGO_ENTRYPOINT}));
             await run('interactive');
             renameSync('owner', 'done');
         }
@@ -476,17 +501,52 @@ async fn direct_accepts_the_supervised_omp_process_but_not_its_tool() {
     "#, project.display())).unwrap();
     let path = std::env::var_os("PATH").unwrap();
     let paths = std::env::join_paths(std::iter::once(root.to_owned()).chain(std::env::split_paths(&path))).unwrap();
-    let panel = Panel::spawn(command(root).env("PATH", paths).env("PI_CODING_AGENT_DIR", root.join("agent")));
+    let panel = Panel::spawn(command(root).env("PATH", paths).env("PI_CODING_AGENT_DIR", root.join("agent"))
+        .env("OMP_CODING_AGENT_DIR", root.join("omp-agent")));
+    fs::remove_file(root.join("lib/extensions/omp-herdr-agent-state.ts")).unwrap();
     fs::write(root.join("endpoint"), panel.addr.to_string()).unwrap();
     let task = prepare(&panel, root).await;
     let launch_path = start_agent(&panel, &task).await;
     let done = root.join("dock/done");
     assert!(common::wait_until(Duration::from_secs(8), || done.exists()).await, "Direct did not launch the owned OMP CLI");
-    let view = body(get_over_tcp(panel.addr, &launch_path).await);
+    let view = stage(&panel, &launch_path, "succeeded").await;
+    fs::remove_file(root.join("lib/extensions/pi-herdr-agent-state.ts")).unwrap();
+    common::save_common(panel.addr, "pi", json!({"bricks":["pi-herdr-agent-state","pi-model-cost"]})).await;
+    let saved = body(post_json_over_tcp(panel.addr, "/api/tasks", &json!({
+        "name":"Direct Pi","harness":"pi","model":"default","thinking":"default","prompt":""
+    }).to_string()).await);
+    let task = saved["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "Direct Pi").unwrap();
+    let pi_launch = start_agent(&panel, task).await;
+    let receipt = root.join("dock/pi.json");
+    assert!(common::wait_until(Duration::from_secs(8), || receipt.exists()).await, "Direct did not launch the owned Pi CLI");
+    let pi_view = stage(&panel, &pi_launch, "succeeded").await;
     panel.finish();
+    assert_eq!(pi_view["stage"], "succeeded", "{pi_view}");
+    let pi: Value = serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();
+    assert_eq!(pi["status"], 200);
+    let args = pi["args"].as_array().unwrap();
+    assert_eq!(args[..2], ["--no-extensions", "--no-skills"]);
+    assert!(args.contains(&json!("--no-prompt-templates")));
+    let entries = args.windows(2).filter(|pair| pair[0] == "--extension")
+        .map(|pair| Path::new(pair[1].as_str().unwrap())).collect::<Vec<_>>();
+    let product = root.join("lib/extensions");
+    assert_eq!(entries, [product.join("pi-connect-argo.mjs"), product.join("pi-suite.mjs"), product.join("pi-model-cost.mjs"),
+        PathBuf::from("builtin:mcp"), PathBuf::from("builtin:tool-search")]);
+    assert_eq!(Path::new(pi["connect"].as_str().unwrap()), entries[0]);
+    let config = args.windows(2).find(|pair| pair[0] == "--pi-suite-config").unwrap()[1].as_str().unwrap();
+    let config: Value = serde_json::from_slice(&fs::read(config).unwrap()).unwrap();
+    assert_eq!(config, json!({"version":1,"codemode":"on","mcpServers":{}}));
     assert_eq!(view["stage"], "succeeded", "{view}");
     assert_eq!(view["inputSubmitted"], false);
     assert_eq!(view["harnessStartOutcome"], "started");
+    let recorded: Value = serde_json::from_slice(&fs::read(root.join("dock/launch-args.json")).unwrap()).unwrap();
+    let args = recorded["args"].as_array().unwrap();
+    assert_eq!(args[..2], ["--no-extensions", "--no-skills"]);
+    let product = root.join("lib/extensions");
+    let extensions = args.windows(2).filter(|pair| pair[0] == "--extension")
+        .map(|pair| Path::new(pair[1].as_str().unwrap())).collect::<Vec<_>>();
+    assert_eq!(extensions, [product.join("omp-connect-argo.mjs"), product.join("omp-model-cost.mjs")]);
+    assert_eq!(Path::new(recorded["connect"].as_str().unwrap()), extensions[0]);
     assert_eq!(fs::read_to_string(root.join("dock/tool")).unwrap(), "409");
     assert_eq!(fs::read_to_string(done).unwrap(), "200");
 }

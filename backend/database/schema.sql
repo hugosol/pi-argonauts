@@ -68,4 +68,13 @@ CREATE TABLE services (
     use_proxy INTEGER NOT NULL DEFAULT 0 CHECK(use_proxy IN (0, 1))
 ) STRICT;
 
-PRAGMA user_version = 8;
+CREATE TABLE common_suites (
+    harness TEXT PRIMARY KEY CHECK(harness IN ('pi', 'omp')),
+    files TEXT NOT NULL
+) STRICT;
+
+INSERT INTO common_suites (harness, files) VALUES
+    ('pi', json_object('suite.json', '{"name":"Pi Common","harness":"pi","bricks":["pi-model-cost"],"skills":[],"extensions":[],"prompts":[]}')),
+    ('omp', json_object('suite.json', '{"name":"OMP Common","harness":"omp","bricks":["omp-model-cost"],"skills":[],"extensions":[]}'));
+
+PRAGMA user_version = 9;

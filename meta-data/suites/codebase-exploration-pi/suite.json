@@ -8,12 +8,11 @@
     "expert-translate",
     "pdf-book-translate",
     "codebase-memory-mcp",
-    "pi-web-access"
+    "pi-web-access",
+    "codebase-tools-pi"
   ],
   "skills": [],
-  "extensions": [
-    "${core.agent.toolkit}/entrypoints/pi-auto/codebase-tools.ts"
-  ],
+  "extensions": [],
   "prompts": [],
   "codemode": "on"
 }

@@ -349,7 +349,7 @@ context 提供 runId、executionId、Dock（节点工作目录）、input（节�
 
 ## Chief 报告保存与通知
 
-chief 直接委派的 Task 使用 **approve_and_report** 一次性交付，普通节点仍用 **approve** 和 **report** 分步交接。更新时须同步部署 Pi-Babel 的 Pi、OMP 扩展和原生工作流模块。固定扩展入口仍为 `omp-chief-report` 和 `pi-chief-report`。后端按实际委派关系装配，Resume 沿用同一次执行的策略和批准事实。
+chief 直接委派的 Task 使用 **approve_and_report** 一次性交付，普通节点仍用 **approve** 和 **report** 分步交接。升级包同时替换 Pi、OMP 扩展和原生工作流模块。固定扩展入口仍为 `omp-chief-report` 和 `pi-chief-report`。后端按实际委派关系装配，Resume 沿用同一次执行的策略和批准事实。
 
 执行者在工作成功、约定文件齐备时才交付。普通模式通过宿主原生界面批准成果，没有倒计时，不再为发送同一报告另行确认。「派发并自动完成」在交付时自动批准，不在启动时批准。用户拒绝、取消、切换会话或接入失效不会产生批准。工作失败或受阻时，执行者留在原会话等待用户介入，不提交报告。
 
@@ -491,15 +491,15 @@ pi-durable manager 使用原生模块；pi/omp 只保留 node-agent。没有实�
 
 ## Suite 管理与权威定义
 
-Suite 页面统一展示全局只读的 **Task 固定扩展**，各 Suite 的扩展则按宿主逐行配置入口路径，不提供可选扩展勾选目录。固定区按 OMP／Pi 分组，展示名称、当前解析后的入口路径和适用执行角色；无需先选择某个 Suite 即可查看。Task 编辑页不再重复展示固定列表，仍保留 Suite 选择器。这只是展示位置迁移：未选择 Suite 的 Task 仍按既有宿主／角色规则加载固定扩展，固定区不是某个 Suite 的专属配置，也不表示扩展已运行或连接成功。
+在 Suite 页面开启 **显示固定 Suite**。Pi 和 OMP 各有一份只读的 System 和一份可清空的 Common。两者自动应用，不能改名、改宿主或删除。只有 Feature 保存在可分享的文件包中。组合顺序和错误处理见[用 Brick 组合 Suite](../../docs/usage.md#用-brick-组合-suite)。
 
-`connect-argo` 已加入两宿主的固定扩展，分别使用 `${core.agent.toolkit}/entrypoints/omp-auto/connect-argo.ts` 和 `${core.agent.toolkit}/entrypoints/pi-auto/connect-argo.ts`；不再是 Suite 可选项。它与其他无角色限定的固定扩展一样适用于普通独立 Agent、manager 与 workflow node，不新增角色例外。Pi-Argonauts 发起和 Resume 必须加载并启用此集成，收到有效登记回执才是已接入；来源 Task 或 Suite 降级也不能省略。原生回退、fork、`/new` 或切换历史会话保持 Agent 身份和本次接入，追加主会话记录，不收录 subagent。可用 `/connect-argo off` 退出管理；随后手动接入新建 Agent，不继承旧 chief 或 Run 权限。历史 Resume 沿用选中 Agent，获取新接入凭据。失败不会自动重试，不要同时加载 manual 和 auto 两个入口。
+System 引用产品内置的 Brick。受管会话使用随包的 `connect-argo`，收到有效登记回执才算接入。只有 Herdr TUI 加载对应宿主的状态扩展。节点与 chief 直接委派使用各自的交付扩展，额外引用不能改变条件或授权。原生回退、fork、`/new` 或切换历史会话保持 Agent 身份和本次接入，追加主会话记录，不收录 subagent。可用 `/connect-argo off` 退出管理；随后手动接入新建 Agent，不继承旧 chief 或 Run 权限。历史 Resume 沿用选中 Agent，获取新接入凭据。失败不会自动重试，不要同时加载 manual 和 auto 两个入口。
 
-在 **suite** 创建或打开一个 Suite。ID 和宿主保存后不能更改。显示名称可以修改，也可以重名，页面单独标出宿主。重命名只改 `name`，不要移动原目录。分享前见[复制一个 Suite 到另一台机器](../../docs/usage.md#复制一个-suite-到另一台机器)。
+在 **Suite** 创建或打开一个 Feature。ID 和宿主保存后不能更改。显示名称可以修改，也可以重名，页面单独标出宿主。重命名只改 `name`，不要移动原目录。分享前见[复制一个 Suite 到另一台机器](../../docs/usage.md#复制一个-suite-到另一台机器)。
 
 ### Brick 定义
 
-在 Suite 根目录旁的 `bricks/<id>/` 维护 Brick，默认位置为 `meta-data/bricks/<id>/`。目录名是稳定 ID，遵守 Suite ID 的命名规则。参见 [ok-use 的组件声明](../bricks/ok-use/brick.json)和 [MCP 声明](../bricks/ok-use/mcp.json)。
+在 Suite 根目录旁的 `bricks/<id>/` 维护 Feature Brick，默认位置为 `meta-data/bricks/<id>/`。目录名是稳定 ID，遵守 Suite ID 的命名规则。参见 [ok-use 的组件声明](../bricks/ok-use/brick.json)和 [MCP 声明](../bricks/ok-use/mcp.json)。
 
 - `brick.json` 中填写显示名称 `name` 和适用宿主数组 `harnesses`，至少选择 `pi`、`omp` 之一。可用 `description` 说明用途。Brick 不可嵌套。
 - 可选数组 `sources` 按展示顺序列出来源。每项填写 `role` 和 HTTP 或 HTTPS 地址 `url`。`upstream` 表示原始仓库，`adaptation` 表示二次开发。只编译或安装原仓库时只填原始仓库。参见 [pstack 的两条来源](../bricks/pstack/brick.json)。来源不参与安装或路径解析。
@@ -568,13 +568,13 @@ Pi Suite 示例：
 
 优先用本机配置键，例如 `${core.agent.toolkit}`。Suite 和 Brick 声明的技能、扩展和提示模板支持绝对路径。普通相对路径统一以主配置文件 `pi-argonauts.toml` 所在目录为基准，不相对包目录、Agent 的 cwd 或缓存。MCP、LSP 的 `cwd` 和路径式 `command`、DAP 的路径式 `command` 也遵守此规则。裸命令交给 `PATH`。不要把 `args`、`env`、URL、调试器启动参数或原生 `${port}` 当作会自动转换的路径。
 
-Herdr TUI 和 App 在发起或新进程 Resume 时按所选 ID 使用已加载的 Suite。外部修改定义后，在 Suite 页点 **重新加载定义** 或重启服务。包损坏、宿主不匹配、路径变量无法解析或必要文件发布失败会阻止装配。固定来源即使不存在也照常传给宿主。启动不运行 **检查配置**，只对下述 `${cwd}` 技能来源判断入口是否存在。宿主报告实际加载和运行结果。保存定义不热更新已有进程。
+Direct、Herdr TUI 和 App 在发起或新进程 Resume 时使用已加载的固定 Suite 和本次选择的 Feature。外部修改定义后，在 Suite 页点 **重新加载定义** 或重启服务。包损坏、宿主不匹配、路径变量无法解析或必要文件发布失败会阻止装配。本次必需的 System 入口不可读时拒绝启动。普通工具入口不预先探测。启动不运行 **检查配置**，只对下述 `${cwd}` 技能来源判断入口是否存在。宿主报告实际加载和运行结果。保存定义不热更新已有进程。
 
-扩展通过 `--extension` 直接使用源路径。Pi 填具体入口文件，OMP 可填宿主支持的文件或目录。依赖、脚本和相对资产留在原位置。Pi-Argonauts 不安装依赖，不展开扩展包清单，也不创建源码副本或链接。Task 固定扩展独立加载。
+扩展通过 `--extension` 直接使用源路径。Pi 填具体入口文件，OMP 可填宿主支持的文件或目录。依赖、脚本和相对资产留在原位置。Pi-Argonauts 不安装依赖，不展开扩展包清单，也不创建源码副本或链接。System 扩展也遵循相同的入口判重规则。
 
 ### 按宿主选择技能源路径
 
-两种宿主的 `skills` 都是路径字符串数组，可混用集合目录、单技能目录和 `SKILL.md` 文件。选用 Suite 时传 `--no-skills`，再按顺序为每项传 `--skill <路径>`。空数组不添加显式技能。不选 Suite 时不传这些覆盖参数，保留原生技能发现。
+两种宿主的 `skills` 都是路径字符串数组，可混用集合目录、单技能目录和 `SKILL.md` 文件。通过 Task 发起时传 `--no-skills`，再按顺序为每项传 `--skill <路径>`。空数组不添加显式技能。不选 Feature 也不会恢复默认发现。如需原生发现，请自行启动宿主后手动接入。
 
 仅 `skills` 可用 `${cwd}` 表示本次发起或新进程 Resume 选定的工作目录。例如 `${cwd}/.omp/rust-skills` 只指向当前目录下的集合，不向上查找项目根。可显式用 `${cwd}/../shared` 指向上级目录。保存时保留原文，**检查配置** 不展开这些来源。启动时静默跳过不存在的入口，不创建目录。其他错误仍会阻止装配。即使全部跳过，也不恢复默认技能发现。
 
@@ -585,9 +585,9 @@ Herdr TUI 和 App 在发起或新进程 Resume 时按所选 ID 使用已加载�
 
 ### Pi 原生启动资源
 
-选用 Pi Suite 时传 `--no-prompt-templates`，`prompts` 中的模板通过 `--prompt-template` 逐项传入，初始化不展开。`codemode: "on"` 不是关闭模式，`"only"` 表示只开放 codemode。Pi 不接受 `lsp.json` 或 `dap.json`。pi-durable 不使用 Pi Suite。
+受管 Pi 会话传 `--no-prompt-templates`，`prompts` 中的模板通过 `--prompt-template` 逐项传入，初始化不展开。`codemode: "on"` 不是关闭模式，`"only"` 表示只开放 codemode。Pi 不接受 `lsp.json` 或 `dap.json`。pi-durable 不使用 Pi Suite。
 
-`pi-suite` 是固定扩展，不要在包中重复声明。`--no-extensions` 关闭自动发现时，启动参数显式保留 `builtin:mcp` 与 `builtin:tool-search`。无 Suite 时还保留 `builtin:codemode`。有 Suite 时由 `pi-suite` 读取模式和 `mcpServers`，通过 `--pi-suite-config <绝对路径>` 接收生成的 `pi-suite.json`。Toolkit 须支持该工厂期参数。原生 MCP 仍参与合并。
+`pi-suite` 是固定扩展，不要在包中重复声明。`--no-extensions` 关闭自动发现时，启动参数显式保留 `builtin:mcp` 与 `builtin:tool-search`。只有 Pi Feature 可以声明模式，未选时采用 `on`。由随包的 `pi-suite` 读取模式和 `mcpServers`，通过 `--pi-suite-config <绝对路径>` 接收生成的 `pi-suite.json`。原生 MCP 仍参与合并。
 
 ### OMP 原生增量 MCP
 
@@ -650,7 +650,7 @@ Task 编辑第一步的 **默认 Dock** 可选择当前已登记的 Dock，也�
 
 ### Task 单 Suite 选择与删除影响
 
-Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 Harness 兼容的 Suite 和“不选 Suite”。多个 Task 可以引用同一个 Suite；引用保存为 Task 的可选 `suite` 字符串（稳定 Suite ID），不复制 Suite 内容。`null` 或省略表示明确不选，数组、多选、不存在的 ID、空字符串或不兼容的选择会被直接 HTTP 拒绝。
+Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 Harness 兼容的 Feature 和“不选 Suite”。多个 Task 可以引用同一个 Suite；引用保存为 Task 的可选 `suite` 字符串（稳定 Suite ID），不复制 Suite 内容。`null` 或省略表示明确不选，数组、多选、不存在的 ID、空字符串或不兼容的选择会被直接 HTTP 拒绝。
 
 - Task 列表与编辑器使用已加载的 Suite 目录；失效引用仍显示原 ID 及原因。切换 Harness 不会偷偷清空或改选 Suite，不兼容的原选择保留为不可用项，必须显式修正。
 - 保存 Task 和发起 Agent 时检查所选包及宿主是否匹配，不以本机依赖是否齐备为条件。新进程 Resume 优先使用 Agent 发起选项里的 ID 选择已加载的 Suite，不跟随 Task 改选。只有未记录发起选项的旧 Agent 才按[历史恢复规则](#历史-agent-resume)查找来源 Task。
@@ -659,24 +659,24 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 - 确认后即使有 Task 或 Bot 引用也会删除 `suite.json`、`mcp.json`、`lsp.json`、`dap.json`、`tasks.json`、`setup.toml` 和 `setup.md`。目录为空才移除。其他文件、本机配置、工具、缓存和历史记录不变。需要时恢复原包或手动修正引用。
 - 确认时重新检查包文件和关联清单。若已变化，返回 `409 suite-conflict`，须重新预览。多个文件不保证事务或失败回滚。
 
-`GET /api/tasks` 的 `options.suites` 只列有效包。每项为 `suite.json` 的字段加上 `id`，适用的路径数组始终存在。没有 `options.mcp`。Task 的 `suite` 字段仍是单个 ID。引用无效时保存返回 `400 task-suite-invalid`。读取已有 Task 仍保留失效引用，便于修正。
+`GET /api/tasks` 的 `options.suites` 只列有效包。每项包含 `id`、`suiteType: "feature"` 和本层组合结果，适用的路径数组始终存在。没有 `options.mcp`。Task 的 `suite` 字段仍是单个 ID。引用无效时保存返回 `400 task-suite-invalid`。读取已有 Task 仍保留失效引用，便于修正。
 
 ### Suite HTTP 接口
 
 | 请求 | 内容 |
 | --- | --- |
-| `GET /api/bricks` | 返回 `{bricks,errors}`。每项包含组件定义、`id`、按声明顺序排列的 `sources`（未填写时为 `[]`）、`mcpServers`、`lspServers`、`dapAdapters` 和引用它的 Suite ID 数组 `suites`。错误项也列出引用它的 `suites`。 |
+| `GET /api/bricks` | 返回 `{bricks,errors}`。每项包含组件定义、`brickType`（`builtin` 或 `feature`）、`id`、按声明顺序排列的 `sources`（未填写时为 `[]`）、`mcpServers`、`lspServers`、`dapAdapters` 和引用它的 Suite ID 数组 `suites`。错误项也列出引用它的 `suites`。 |
 | `GET /api/suite-definitions/issues` | 返回 `{suites,bricks}` 两组定义错误，含 `id` 和 `message`。Brick 错误另含受影响的 `suites`。 |
 | `POST /api/suite-definitions/reload` | 请求体 `{}`。重新加载全部 Suite 与 Brick 定义，逐项报告错误，不回退到旧定义。返回 Suite 列表。 |
-| `GET /api/suites` | 返回 `{suites,errors,fixedExtensions}`，另有可选的 `nativeNames`。路径和服务、适配器名称来自组合结果。`suites` 与 Task 选项格式相同。`errors` 逐包提供 `{id,message}`。只读固定扩展包含 `id`、`label`、`harness`、`kind`、`entrypoint` 和 `roles`。 |
-| `GET /api/suites/{id}` | 返回 `id` 和 `files`。引用 Brick 时另有带来源的 `composition`（`skills`、`extensions`、`prompts`、`mcpServers`、`lspServers`、`dapAdapters`），组合失败则提供 `brickError` 供修复。`files` 以加载时存在的 `suite.json` 和原生配置文件名为键，每项含 UTF-8 原文 `text` 和内容摘要 `hash`，包括格式损坏的 JSON。 |
+| `GET /api/suites` | 返回 `{suites,errors}`，另有可选的 `nativeNames`。`suiteType` 为 `system`、`common` 或 `feature`。`errors` 逐项提供 `{id,message}`，包括 Common 跳过的引用。 |
+| `GET /api/suites/{id}` | 返回 `id`、`suiteType` 和 `files`。`files` 以文件名为键，含 UTF-8 原文 `text` 和摘要 `hash`。`composition` 是本层声明，Feature 的 `effectiveComposition` 包含固定层。每项含 `suiteId`，按需给出 `brickId` 和 `condition`。`brickError` 说明组合问题。 |
 | `GET /api/suites/{id}/setup` | 只读，返回 `{files}`。`files` 仅以包内的 `setup.toml` 和 `setup.md` 为键，值为 UTF-8 原文字符串。缺失的文件省略，空文件保留为 `""`。 |
-| `POST /api/suites`、`PUT /api/suites/{id}` | 创建或更新。请求体为 `{id,files}`，只传改动的文件。创建须含 `suite.json`，更新的 ID 必须与路径一致。浏览器请求的 `Origin` 必须与服务主机和端口匹配。 |
+| `POST /api/suites`、`PUT /api/suites/{id}` | 创建或更新。请求体为 `{id,files}`。Feature 只传改动的文件。Common 仅允许 PUT，每次提交完整文件集，`hash` 可为 `null`。System 不接受写入。创建须含 `suite.json`，更新的 ID 必须与路径一致。浏览器请求的 `Origin` 必须与服务主机和端口匹配。 |
 | `GET /api/suites/{id}/removal` | 预览删除影响。`removed` 为包内定义，`retained` 为包外引用，每项含 `name`、`id`、`path` 和从 0 开始的 `index`。`unreadable` 列出无法读取的来源。`revision` 用于确认。 |
 | `DELETE /api/suites/{id}` | 提交预览返回的 `{revision}`，删除指定包的受管文件。 |
 | `POST /api/suites/{id}/check` | 无请求体，只检查已保存的包，返回 `{warnings: string[]}`，不写入文件。 |
 
-创建、更新和删除成功均返回最新列表。错误返回 `{code,message}`。每个改动文件都要同时提交 `text` 和读取时的 `hash`。新文件必须传 `hash: null`，表示预期文件不存在。删除可选文件时传空字符串和原摘要。未提交的文件不重写。例如向已有 OMP 包新增 `mcp.json`：
+创建、更新和删除成功均返回最新列表。错误返回 `{code,message}`。Feature 每个改动文件都要同时提交 `text` 和读取时的 `hash`。新文件必须传 `hash: null`，表示预期文件不存在。删除可选文件时传空字符串和原摘要。未提交的文件不重写。例如向已有 OMP 包新增 `mcp.json`：
 
 ```json
 {
@@ -854,17 +854,17 @@ pi-durable chief Task 经 `POST /api/agents/console`（`purpose=chief`）发起�
 
 随仓 `meta-data/tasks.json` 提供默认预设：稳定 ID 与初始名称均为 `durable-chief-bot`，`taskType: "chief"`、`harness: "pi-durable"`，默认 GPT-6.1-Sol / medium，不选择 Suite 或初始 Skill，固定 prompt 为空。通过既有 `GET /api/tasks`、`GET /api/tasks/{id}`、`POST /api/tasks` 和 `PUT /api/tasks/{id}` 管理，沿用当前模型、思考级别、Suite 与持久化校验。编辑名称不改变其 ID 或用途。该预设是可编辑的定义数据，不是在发起 Agent 时生成的新 Task；自定义或空的存储文件也不会被运行时隐式补入默认预设。定义保存成功不表示 chief 原生扩展、唯一会话权威或模型职责已验收。
 
-角色扩展的适用规则由代码固定：pi/omp 只保留 node-agent 与 chief-report；pi-durable chief/manager 由原生模块装配。workflow 派发普通工作节点时强制加载对应宿主的 node-agent；显式结束节点例外，启动和恢复均使用普通 Agent 环境，不加载 node-agent。角色扩展不能勾选、取消或混装；Task 编辑器不展示节点角色固定项。其他固定项仍沿用 Task 选项目录；场景资源只由 `suite` 引用提供。Task 不再接受、保存或运行旧 `extensions` 选择，空数组同样被拒绝。
+角色扩展的适用规则由代码固定：pi/omp 只保留 node-agent 与 chief-report；pi-durable chief/manager 由原生模块装配。workflow 派发普通工作节点时强制加载对应宿主的 node-agent；显式结束节点例外，启动和恢复均使用普通 Agent 环境，不加载 node-agent。角色扩展不能勾选、取消或混装；Task 编辑器不展示节点角色固定项。其余固定项由 System 和 Common 提供。Task 不再接受、保存或运行旧 `extensions` 选择，空数组同样被拒绝。
 
-扩展入口位置仍位于 `meta-data/task-options.toml`；代码按稳定 ID `omp-node-agent`、`pi-node-agent`、`omp-chief-report`、`pi-chief-report` 识别固定角色；`manager-chat`、`chief-chat` 已退役。实际工具、Prompt 和原生扩展运行能力须由 Pi-Babel 及宿主环境提供；配置保存或页面展示成功不代表原生加载已验证。缺失或不可用入口在发起时明确报错；Resume 沿既有规则报告扩展降级，不伪称已加载。
+产品扩展位于 `lib/extensions/`；代码按稳定 ID `omp-node-agent`、`pi-node-agent`、`omp-chief-report`、`pi-chief-report` 识别固定角色；`manager-chat`、`chief-chat` 已退役。实际工具、Prompt 和原生扩展运行能力须由 Pi-Babel 及宿主环境提供；配置保存或页面展示成功不代表原生加载已验证。缺失或不可用入口在发起时明确报错；有 Task 环境依据的新进程 Resume 同样拒绝缺少必需入口的配置。
 
-需要新进程的 Resume 使用 Agent 已记录的发起选项；缺少记录的旧 Agent 才读取来源 Task 的最新环境。执行归属沿用原 Agent 的持久 Run 和节点关联，包括 retry 前保留的旧执行。报告能力单独按保存的 chief 委派关联装配。子 Run 管理者保留管理者与父节点双角色；结束节点保留执行关联，但与独立普通 Agent 一样不加载节点角色。不能装配会话环境而改用原生默认发现时，反馈会列出未显式装配的原角色扩展；默认发现不代表这些扩展已加载，也不改变原执行归属。Resume 不新建 Run、执行或委派，不重放初始消息、Skill 或 input，也不接管或跨宿主迁移 Run。有发起选项记录时重新应用已保存的 model、thinking；不冻结 Suite 资源内容，也不热更新现有进程。
+需要新进程的 Resume 使用 Agent 已记录的发起选项；缺少记录的旧 Agent 才读取来源 Task 的最新环境。执行归属沿用原 Agent 的持久 Run 和节点关联，包括 retry 前保留的旧执行。报告能力单独按保存的 chief 委派关联装配。子 Run 管理者保留管理者与父节点双角色；结束节点保留执行关联，但与独立普通 Agent 一样不加载节点角色。只有没有 Task 环境依据的原生会话才保留默认发现。Resume 不新建 Run、执行或委派，不重放初始消息、Skill 或 input，也不接管或跨宿主迁移 Run。有发起选项记录时重新应用已保存的 model、thinking；不冻结 Suite 资源内容，也不热更新现有进程。
 
 ### 数据格式要求
 
 Task 必须显式包含 `taskType: "normal"`、`"manager"` 或 `"chief"`；不接受旧 `node` 类型，也不在运行时自动转换或补类型，缺少类型的 Task 文件会报 `tasks-corrupt`。
 
-使用自定义 `tasks.metadata_file` 时，扩展条目不应包含 `taskType` 适用配置；固定角色保留上述稳定角色 ID、对应 `harness`、`kind = 'fixed'` 及真实入口路径。节点执行身份与既有 Agent 的恢复语义不因 Task 分类而改变。
+`tasks.metadata_file` 不接受旧的 `[[extensions]]` 声明。节点执行身份与既有 Agent 的恢复语义不因 Task 分类而改变。
 
 ## Task 配置与原生存储
 
@@ -941,7 +941,7 @@ connect-argo 在登记时读取原生名称，之后每 10 秒随心跳检查变
 
 有发起选项记录时，新进程使用记录中的 harness、Suite、model、thinking 及适用角色配置，不因来源 Task 修改或删除而改选。Suite 按已记录的 ID 加载当前定义；选项记录不冻结扩展、技能或工具文件。即使原生对话中切换过模型，恢复仍重新应用发起时的 model、thinking；`default` 不生成显式覆盖参数。记录中的初始消息、Skill 和输入框原文不会重放。所选 Suite 不可用时明确失败，不改用 Task 的 Suite 或静默回退。
 
-没有发起选项记录的旧 Agent 沿用原恢复逻辑，读取来源 Task 的最新环境；来源缺失或环境降级时仍必须加载 connect-argo，其余资源可使用 Harness 原生默认发现。不会用当前 Task 补造历史发起选项。无法加载必需集成时启动前报错；已启动但接入未确认则显示部分结果，不自动再次启动。修改 Task 不会重新配置已经运行的 Agent。
+没有发起选项记录的旧 Agent 沿用原恢复逻辑，读取来源 Task 的最新环境；无 Task 环境依据时仍必须加载 connect-argo，其余资源可使用 Harness 原生默认发现。不会用当前 Task 补造历史发起选项。无法加载必需集成时启动前报错；已启动但接入未确认则显示部分结果，不自动再次启动。修改 Task 不会重新配置已经运行的 Agent。
 
 历史记录支持多行纯文本备注，电脑与手机共享；备注不会发送给 agent 或修改原生聊天记录。
 

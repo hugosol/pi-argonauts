@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize, de::IntoDeserializer};
 use serde_json::{Map, Value, json};
 
 use super::{Definition, FileAccess, Native, Part, Suite, SuiteError, native, read_text, valid_id};
-use crate::{suites::validate_entries, tasks::Harness};
+use crate::{suites::{fixed, validate_entries}, tasks::Harness};
 
 pub(super) type Bricks = BTreeMap<String, Result<Arc<Brick>, String>>;
 
@@ -100,6 +100,14 @@ pub(super) fn read_bricks(access: &FileAccess, directory: &Path) -> Result<Brick
 }
 
 impl Brick {
+    pub(super) fn builtin(entry: &fixed::Builtin) -> Self {
+        Self {
+            name: entry.id.to_owned(), description: None, sources: Vec::new(), harnesses: vec![entry.harness],
+            skills: Vec::new(), extensions: vec![entry.path.to_owned()], prompts: Some(Vec::new()),
+            mcp_servers: Map::new(), lsp_servers: Map::new(), dap_adapters: Map::new(),
+        }
+    }
+
     fn read(access: &FileAccess, root: &Path, id: &str) -> Result<Self, SuiteError> {
         valid_id(id).map_err(|_| SuiteError::invalid("Brick ID 无效。"))?;
         let dir = root.join(id);
@@ -139,15 +147,62 @@ impl Brick {
     }
 }
 
-// Indices refer to suite.json's bricks array. Suite-owned entries have no index.
+fn unsupported<'a>(configs: impl Iterator<Item = &'a Value>) -> Option<&'a str> {
+    configs.filter_map(|config| config.get("command")?.as_str())
+        .filter_map(crate::suites::mcp_paths::environment_key)
+        .find(|key| !crate::environment::core_reference(key))
+}
+
+impl Suite {
+    pub(super) fn validate_references(&mut self, bricks: &Bricks) -> Result<Vec<String>, SuiteError> {
+        let common = self.suite_type == super::SuiteType::Common;
+        if common {
+            for document in self.documents() {
+                if let Some(key) = document.fields().filter_map(|field| field.environment).find(|key| !crate::environment::core_reference(key)) {
+                    return Err(SuiteError::invalid(format!("Common 不能借用 Feature 的依赖 environment.{key}。")));
+                }
+            }
+        }
+        let harness = self.harness();
+        let mut errors = Vec::new();
+        let (Definition::Pi { bricks: ids, .. } | Definition::Omp { bricks: ids, .. }) = &mut self.definition;
+        ids.retain(|id| {
+            let reason = match bricks.get(id) {
+                None => Some("缺少 brick.json。".to_owned()),
+                Some(Err(message)) => Some(message.clone()),
+                Some(Ok(brick)) if !brick.harnesses.contains(&harness) => Some(format!("不适用于 {}。", harness.label())),
+                Some(Ok(brick)) if common => unsupported(brick.mcp_servers.values().chain(brick.lsp_servers.values()).chain(brick.dap_adapters.values()))
+                    .map(|key| format!("Common 不能借用 Feature 的依赖 environment.{key}。")),
+                _ => None,
+            };
+            if let Some(reason) = reason {
+                errors.push(format!("Suite「{}」引用的 Brick「{id}」：{reason}", self.id));
+                false
+            } else { true }
+        });
+        if !common && !errors.is_empty() { return Err(SuiteError::invalid(errors.join("\n"))); }
+        Ok(errors)
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Origin {
+    suite_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    brick_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    condition: Option<&'static str>,
+}
+
 #[derive(Debug, Default, Clone)]
 pub(in crate::suites) struct Origins {
-    skills: Vec<usize>,
-    extensions: Vec<usize>,
-    prompts: Vec<usize>,
-    mcp: BTreeMap<String, usize>,
-    lsp: BTreeMap<String, usize>,
-    dap: BTreeMap<String, usize>,
+    skills: Vec<Arc<Origin>>,
+    extensions: Vec<Arc<Origin>>,
+    prompts: Vec<Arc<Origin>>,
+    mcp: BTreeMap<String, Arc<Origin>>,
+    lsp: BTreeMap<String, Arc<Origin>>,
+    dap: BTreeMap<String, Arc<Origin>>,
 }
 
 #[derive(Serialize)]
@@ -164,86 +219,118 @@ pub(super) struct Composition {
 #[derive(Serialize)]
 struct PathEntry {
     path: String,
-    #[serde(rename = "brickId", skip_serializing_if = "Option::is_none")]
-    brick_id: Option<String>,
+    #[serde(flatten)]
+    origin: Arc<Origin>,
 }
 
 #[derive(Serialize)]
 struct NativeEntry {
     config: Value,
-    #[serde(rename = "brickId", skip_serializing_if = "Option::is_none")]
-    brick_id: Option<String>,
+    #[serde(flatten)]
+    origin: Arc<Origin>,
 }
 
-fn prepend(own: &mut Vec<String>, bricks: &[&Brick], paths: fn(&Brick) -> &[String]) -> Vec<usize> {
-    let count: usize = bricks.iter().map(|brick| paths(brick).len()).sum();
-    if count == 0 { return Vec::new(); }
-    let mut origins = Vec::with_capacity(count);
-    let mut combined = Vec::with_capacity(count + own.len());
-    for (index, brick) in bricks.iter().enumerate() {
-        combined.extend_from_slice(paths(brick));
-        origins.resize(combined.len(), index);
-    }
-    combined.append(own);
-    *own = combined;
-    origins
+struct Resources<'a> {
+    origin: Arc<Origin>,
+    skills: &'a [String],
+    extensions: &'a [String],
+    prompts: &'a [String],
+    mcp: Option<&'a Map<String, Value>>,
+    lsp: Option<&'a Map<String, Value>>,
+    dap: Option<&'a Map<String, Value>>,
 }
 
-fn merge_native(doc: &mut Option<Value>, group: &str, bricks: &[&Brick], entries: fn(&Brick) -> &Map<String, Value>) -> BTreeMap<String, usize> {
-    let mut origins = BTreeMap::new();
-    // The Suite wins, then the last Brick. Copy only the winning configuration.
-    for (index, brick) in bricks.iter().enumerate().rev() {
-        let additions = entries(brick);
-        if additions.is_empty() { continue; }
-        let doc = doc.get_or_insert_with(|| json!({(group): {}}));
-        let target = doc[group].as_object_mut().unwrap();
-        for (name, config) in additions {
-            if target.contains_key(name) { continue; }
-            target.insert(name.clone(), config.clone());
-            origins.insert(name.clone(), index);
+fn paths<'a>(sources: &[Resources<'a>], select: fn(&Resources<'a>) -> &'a [String], origins: &mut Vec<Arc<Origin>>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut result = Vec::new();
+    for source in sources {
+        for path in select(source) {
+            if seen.insert(path) {
+                result.push(path.clone());
+                origins.push(source.origin.clone());
+            }
         }
     }
-    origins
+    result
+}
+
+fn merge<'a>(sources: &[Resources<'a>], group: &str, select: fn(&Resources<'a>) -> Option<&'a Map<String, Value>>,
+    origins: &mut BTreeMap<String, Arc<Origin>>) -> Option<Value> {
+    let mut result = None;
+    for source in sources.iter().rev() {
+        let Some(entries) = select(source) else { continue };
+        let additions = if source.origin.brick_id.is_some() {
+            if entries.is_empty() { continue; }
+            entries
+        } else {
+            let doc = result.get_or_insert_with(|| json!({(group):{}}));
+            for (key, value) in entries {
+                if key != group && doc.get(key).is_none() { doc[key] = value.clone(); }
+            }
+            entries[group].as_object().unwrap()
+        };
+        let doc = result.get_or_insert_with(|| json!({(group):{}}));
+        let target = doc[group].as_object_mut().unwrap();
+        for (name, value) in additions {
+            if target.contains_key(name) { continue; }
+            target.insert(name.clone(), value.clone());
+            origins.insert(name.clone(), source.origin.clone());
+        }
+    }
+    result
 }
 
 impl Suite {
-    pub(super) fn compose(mut self, bricks: &Bricks) -> Result<Self, SuiteError> {
-        let ids = self.definition.bricks();
-        if ids.is_empty() { return Ok(self); }
-        let mut selected = Vec::with_capacity(ids.len());
-        for id in ids {
-            let invalid = |message: &str| SuiteError::invalid(format!("Suite「{}」引用的 Brick「{id}」：{message}", self.id));
-            let brick = bricks.get(id).ok_or_else(|| invalid("缺少 brick.json。"))?.as_deref().map_err(|e| invalid(e))?;
-            if !brick.harnesses.contains(&self.harness()) {
-                return Err(SuiteError::invalid(format!("Suite「{}」引用的 Brick「{id}」不适用于 {}。", self.id, self.harness().label())));
+    pub(super) fn compose(&self, earlier: &[&Suite], bricks: &Bricks) -> Arc<Suite> {
+        let layers = earlier.iter().copied().chain(std::iter::once(self));
+        let mut seen = std::collections::HashSet::new();
+        let mut sources = Vec::new();
+        for layer in layers.rev() {
+            let origin = |brick: Option<&String>| Arc::new(Origin {
+                suite_id: layer.id.clone(), brick_id: brick.cloned(),
+                condition: brick.and_then(|id| fixed::BUILTINS.iter().find(|b| b.id == id).and_then(|b| b.condition)),
+            });
+            sources.push(Resources {
+                origin: origin(None), skills: layer.skills(), extensions: layer.extensions(),
+                prompts: match &layer.definition { Definition::Pi { prompts, .. } => prompts, _ => &[] },
+                mcp: layer.native.mcp.as_ref().and_then(Value::as_object),
+                lsp: layer.native.lsp.as_ref().and_then(Value::as_object),
+                dap: layer.native.dap.as_ref().and_then(Value::as_object),
+            });
+            for id in layer.definition.bricks().iter().rev() {
+                if !seen.insert(id) { continue; }
+                let brick = bricks[id].as_ref().expect("validated Brick reference");
+                sources.push(Resources {
+                    origin: origin(Some(id)), skills: &brick.skills, extensions: &brick.extensions,
+                    prompts: brick.prompts.as_deref().unwrap_or_default(),
+                    mcp: Some(&brick.mcp_servers), lsp: Some(&brick.lsp_servers), dap: Some(&brick.dap_adapters),
+                });
             }
-            selected.push(brick);
         }
-        let (Definition::Pi { skills, extensions, .. } | Definition::Omp { skills, extensions, .. }) = &mut self.definition;
-        self.origins.skills = prepend(skills, &selected, |b| &b.skills);
-        self.origins.extensions = prepend(extensions, &selected, |b| &b.extensions);
-        if let Definition::Pi { prompts, .. } = &mut self.definition {
-            self.origins.prompts = prepend(prompts, &selected, |b| b.prompts.as_deref().unwrap_or_default());
+        sources.reverse();
+        let mut origins = Origins::default();
+        let mut definition = self.definition.clone();
+        let (Definition::Pi { skills, extensions, .. } | Definition::Omp { skills, extensions, .. }) = &mut definition;
+        *skills = paths(&sources, |r| r.skills, &mut origins.skills);
+        *extensions = paths(&sources, |r| r.extensions, &mut origins.extensions);
+        if let Definition::Pi { prompts, .. } = &mut definition {
+            *prompts = paths(&sources, |r| r.prompts, &mut origins.prompts);
         }
-        self.origins.mcp = merge_native(&mut self.native.mcp, Native::MCP_GROUP, &selected, |b| &b.mcp_servers);
-        self.origins.lsp = merge_native(&mut self.native.lsp, Native::LSP_GROUP, &selected, |b| &b.lsp_servers);
-        self.origins.dap = merge_native(&mut self.native.dap, Native::DAP_GROUP, &selected, |b| &b.dap_adapters);
-        Ok(self)
+        let native = Native {
+            mcp: merge(&sources, Native::MCP_GROUP, |r| r.mcp, &mut origins.mcp),
+            lsp: merge(&sources, Native::LSP_GROUP, |r| r.lsp, &mut origins.lsp),
+            dap: merge(&sources, Native::DAP_GROUP, |r| r.dap, &mut origins.dap),
+        };
+        Arc::new(Suite { id: self.id.clone(), suite_type: self.suite_type, definition, native, origins })
     }
 
     pub(super) fn composition(&self) -> Composition {
-        let ids = self.definition.bricks();
-        let paths = |entries: &[String], origins: &[usize]| {
-            entries.iter().enumerate().map(|(index, path)| PathEntry {
-                path: path.clone(), brick_id: origins.get(index).map(|&i| ids[i].clone()),
-            }).collect()
-        };
-        let native = |doc: &Option<Value>, group: &str, origins: &BTreeMap<String, usize>| {
-            let Some(doc) = doc else { return BTreeMap::new() };
-            doc[group].as_object().unwrap().iter().map(|(name, config)| {
-                let brick_id = origins.get(name).map(|&i| ids[i].clone());
-                (name.clone(), NativeEntry { config: config.clone(), brick_id })
-            }).collect()
+        let paths = |entries: &[String], origins: &[Arc<Origin>]| entries.iter().zip(origins)
+            .map(|(path, origin)| PathEntry { path: path.clone(), origin: origin.clone() }).collect();
+        let native = |doc: &Option<Value>, group: &str, origins: &BTreeMap<String, Arc<Origin>>| {
+            origins.iter().map(|(id, origin)| (id.clone(), NativeEntry {
+                config: doc.as_ref().unwrap()[group][id].clone(), origin: origin.clone(),
+            })).collect()
         };
         Composition {
             skills: paths(self.skills(), &self.origins.skills),

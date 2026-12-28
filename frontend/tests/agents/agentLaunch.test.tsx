@@ -386,8 +386,8 @@ describe('chief 委派 Task 型 Bot', () => {
     const options: TaskOptions = {
       ...baseOptions, harnesses: ['omp', 'pi', 'pi-durable'],
       suites: [
-        { id: 'audit', name: '检查', harness: 'omp', skills: [], extensions: [] },
-        { id: 'report', name: '报告', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' },
+        { suiteType: 'feature', id: 'audit', name: '检查', harness: 'omp', skills: [], extensions: [] },
+        { suiteType: 'feature', id: 'report', name: '报告', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' },
       ],
     }
     const catalog = { tasks: [task, { ...TASK, id: 'other' }], options }
@@ -968,7 +968,7 @@ it.each(['code-review', ''])('本次 Skill %s 可替换或取消，切换 Task �
       options: {
         harnesses: ['omp', 'pi'], models: ['default', 'pi-model'],
         thinking: { omp: { default: [] }, pi: { default: [], 'pi-model': ['minimal'] } }, skills: ['teach', 'code-review'],
-        suites: [{ id: 'pi-tools', name: '工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' }],
+        suites: [{ suiteType: 'feature', id: 'pi-tools', name: '工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' }],
       },
     })
     if (url === '/api/agents/preview') {
@@ -1036,7 +1036,7 @@ it.each(['working', ''])('默认 Suite 无法组合时保留 Task，只按手选
     if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
     if (url === '/api/tasks') return jsonResponse(200, { tasks: [task], options: {
       harnesses: ['omp'], models: ['default'], thinking: { omp: { default: [] } }, skills: [],
-      suites: [{ id: 'working', name: '可用', harness: 'omp', skills: [], extensions: [], bricks: ['tools'] }],
+      suites: [{ suiteType: 'feature', id: 'working', name: '可用', harness: 'omp', skills: [], extensions: [], bricks: ['tools'] }],
     } })
     if (url === '/api/agents/preview') return jsonResponse(200, PREVIEW)
     if (url === '/api/agents' && method === 'POST') return jsonResponse(202, launch('succeeded'))
@@ -1068,8 +1068,9 @@ it.each(['pi-tools', ''])('切换 harness 保留不兼容的 Suite，显式选�
     thinking: { omp: { default: [], 'omp-model': ['high'] }, pi: { default: [], 'pi-model': ['minimal'] } },
     skills: ['teach'],
     suites: [
-      { id: 'omp-tools', name: '工具', harness: 'omp', skills: [], extensions: [] },
-      { id: 'pi-tools', name: '工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' },
+      { suiteType: 'system', id: 'omp-system', name: 'OMP System', harness: 'omp', skills: [], extensions: [] },
+      { suiteType: 'feature', id: 'omp-tools', name: '工具', harness: 'omp', skills: [], extensions: [] },
+      { suiteType: 'feature', id: 'pi-tools', name: '工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' },
     ],
   }
   const { calls } = mockFetch((url, method, body) => {

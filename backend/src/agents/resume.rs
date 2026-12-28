@@ -60,36 +60,37 @@ impl EnvironmentSelection<'_> {
     }
 }
 
-// Admission needs the fixed extensions before recovery has selected a directory.
-struct SelectedEnvironment {
-    harness: crate::tasks::Harness,
-    suite: Option<std::sync::Arc<crate::suites::Suite>>,
-    env: crate::tasks::catalog::ResolvedEnvConfig,
+// Admission uses the execution relationship before recovery has selected a directory.
+enum EnvironmentSource {
+    Task { suite: Arc<crate::suites::Suite>, scope: crate::tasks::catalog::ExtensionScope },
+    Native(crate::tasks::Harness),
 }
 
 struct PlannedEnvironment {
-    selected: Option<SelectedEnvironment>,
-    connect_argo_entrypoint: String,
+    source: EnvironmentSource,
     chief: bool,
 }
 
 impl PlannedEnvironment {
     fn business(&self) -> bool {
-        self.selected.as_ref().is_some_and(|selection| selection.env.has_business_tools())
+        matches!(&self.source, EnvironmentSource::Task { scope, .. } if scope.has_business_tools())
     }
 
     fn assemble(self, state: &AppState, options: Option<&LaunchOptions>, cwd: &Path) -> Result<RestoreEnvironment, TaskError> {
         let business = self.business();
-        let args = match self.selected {
-            Some(SelectedEnvironment { harness, suite, mut env }) => {
-                env.suite_args = state.tasks.prepare_selected_environment(suite.as_deref(), harness, cwd)?;
+        let (args, connect_argo_entrypoint) = match self.source {
+            EnvironmentSource::Task { suite, scope } => {
+                let env = super::managed_environment(state, &suite, cwd, scope, true)?;
                 let model = options.and_then(|options| options.provider_model.as_deref());
                 let thinking = options.map(|options| options.trigger.thinking.as_str()).filter(|value| *value != "default");
-                super::agent_args(&env, model, thinking)
+                (super::agent_args(&env, model, thinking), env.connect_argo_entrypoint)
             }
-            None => vec!["--extension".into(), self.connect_argo_entrypoint.clone()],
+            EnvironmentSource::Native(harness) => {
+                let entry = state.suites.native_connect(harness)?;
+                (vec!["--extension".into(), entry.clone()], entry)
+            }
         };
-        Ok(RestoreEnvironment { business, chief: self.chief, args, connect_argo_entrypoint: self.connect_argo_entrypoint })
+        Ok(RestoreEnvironment { business, chief: self.chief, args, connect_argo_entrypoint })
     }
 }
 
@@ -292,6 +293,10 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
 
     let mut environment = match environment.assemble(state, selected.launch_options.as_ref(), Path::new(cwd)) {
         Ok(environment) => environment,
+        Err(TaskError::InvalidExtension { id, reason }) => {
+            let code = if matches!(id, "pi-connect-argo" | "omp-connect-argo") { "connect-argo-unavailable" } else { "task-suite-invalid" };
+            return feedback.failed("settings", code, &reason);
+        }
         Err(error) => return feedback.failed("settings", error.code(), &error.message()),
     };
     if kind == "omp" && header.as_deref().is_some_and(|path| !crate::docks::same_path(path, cwd) && usable(path)) {
@@ -351,7 +356,6 @@ mod degradation {
 
     pub(super) enum Notice {
         DefaultEnvironment(&'static str),
-        SkippedExtension(String),
         Delegation,
     }
 
@@ -377,14 +381,11 @@ mod degradation {
 
         pub(super) fn add_settings(&mut self, settings: Self) { self.items.extend(settings.items); }
 
-        fn fallback_environment(&mut self, notice: &'static str, reason: String, harness: Harness, associated_scope: Option<ExtensionScope>, entrypoint: &str) -> PlannedEnvironment {
+        fn fallback_environment(&mut self, notice: &'static str, reason: String, harness: Harness) -> PlannedEnvironment {
             self.record("extensions", reason,
                 "保持 harness 原生默认扩展发现，并显式加载必需的 connect-argo；不装配来源 Task 的其他扩展或 Suite 资源。".into(),
                 Some(Notice::DefaultEnvironment(notice)));
-            for id in associated_scope.into_iter().flat_map(|scope| scope.required_ids(harness)) {
-                self.record("extension", format!("当前恢复未装配角色扩展「{id}」。"), "使用默认环境，不装配此角色扩展。".into(), None);
-            }
-            PlannedEnvironment { selected: None, chief: false, connect_argo_entrypoint: entrypoint.to_owned() }
+            PlannedEnvironment { source: EnvironmentSource::Native(harness), chief: false }
         }
 
         pub(super) async fn environment_args(&mut self, state: &AppState, selected: EnvironmentSelection<'_>, kind: &str, source: &SourceTask) -> EnvironmentPlan {
@@ -392,10 +393,6 @@ mod degradation {
             if selected.launch_options.as_ref().is_some_and(|options| options.harness != harness) {
                 return Err(("launch-harness-mismatch", "发起时的 harness 类型与所选历史不一致；尚未恢复。".into()));
             }
-            let catalog = state.tasks.catalog().map_err(|error| ("connect-argo-unavailable", error.message()))?;
-            let connect = catalog.connect_argo(harness).map_err(|error| ("connect-argo-unavailable", error.message()))?;
-            connect.check_entrypoint().map_err(|error| ("connect-argo-unavailable", error))?;
-            let entrypoint = connect.entrypoint.to_str().ok_or(("connect-argo-unavailable", "connect-argo 入口不是 UTF-8 路径。".to_owned()))?;
             if matches!(source, Some(Ok(task)) if task.harness != harness) {
                 return Err(("task-harness-mismatch", "来源 Task 的 harness 类型与所选历史不一致；尚未恢复。".into()));
             }
@@ -448,17 +445,8 @@ mod degradation {
                 return Err(("execution-association-invalid", "所选原生会话的发起角色与持久 Run 执行关联不一致。".into()));
             }
             let role = recorded_role.or_else(|| association.as_ref().map(|run| run.role));
-            let report = match origin.as_ref() {
-                Some(LaunchOrigin::Delegation { .. }) =>
-                    delegation.as_ref().is_some_and(|record| record.run_id.is_none())
-                        && matches!(role, None | Some(ExecutionRole::Standalone)) && association.is_none(),
-                Some(LaunchOrigin::Task) => false,
-                None => delegation.as_ref().is_some_and(|record| match (role, &association) {
-                    (None | Some(ExecutionRole::Standalone), None) => record.run_id.is_none(),
-                    (Some(ExecutionRole::Manager), Some(run)) => run.role == ExecutionRole::Manager && record.run_id.as_deref() == Some(run.run_id.as_str()),
-                    _ => false,
-                }),
-            };
+            let report = delegation.as_ref().is_some_and(|record| record.run_id.is_none())
+                && matches!(role, None | Some(ExecutionRole::Standalone)) && association.is_none();
             let associated_scope = if report { Some(ExtensionScope::from(role.unwrap_or(ExecutionRole::Standalone)).with_single_delivery()) }
                 else { role.map(ExtensionScope::from) };
             let (suite, role) = if let Some(options) = selected.launch_options {
@@ -469,54 +457,18 @@ mod degradation {
                 let task = match (source_id, source) {
                     (_, Some(Ok(task))) => task,
                     (Some(id), Some(Err(TaskError::NotFound))) => return Ok(self.fallback_environment(
-                        "来源 Task 已删除", format!("来源 Task 已删除（ID {id}，成功读取存储确认不存在）。"), harness, associated_scope, entrypoint)),
+                        "来源 Task 已删除", format!("来源 Task 已删除（ID {id}，成功读取存储确认不存在）。"), harness)),
                     (Some(id), Some(Err(error))) => return Ok(self.fallback_environment(
-                        "无法读取来源 Task", format!("无法读取来源 Task（ID {id}）的会话环境（env config）：{}", error.message()), harness, associated_scope, entrypoint)),
+                        "无法读取来源 Task", format!("无法读取来源 Task（ID {id}）的会话环境（env config）：{}", error.message()), harness)),
                     _ => return Ok(self.fallback_environment(
-                        "未记录会话环境配置", "历史记录缺少来源 Task 关联；不按名称、cwd 或当前 Task 推测来源。".into(), harness, associated_scope, entrypoint)),
+                        "未记录会话环境配置", "历史记录缺少来源 Task 关联；不按名称、cwd 或当前 Task 推测来源。".into(), harness)),
                 };
-                let suite = match state.tasks.resolve_environment_suite(task.env.suite.as_deref(), harness) {
-                    Ok(suite) => suite,
-                    Err(error) => return Ok(self.fallback_environment(
-                        "原 Suite 不可用", format!("来源 Task（ID {}）的 Suite 配置不可用：{}", task.id, error.message()), harness, associated_scope, entrypoint)),
-                };
+                let suite = state.tasks.resolve_environment_suite(task.env.suite.as_deref(), harness)
+                    .map_err(|error| (error.code(), error.message()))?;
                 (suite, ExecutionRole::from(task.task_type))
             };
             let scope = associated_scope.unwrap_or_else(|| role.into());
-            let env = self.environment(&catalog, harness, scope, &state.agent_host);
-            Ok(PlannedEnvironment {
-                selected: Some(SelectedEnvironment { harness, suite, env }),
-                chief: false, connect_argo_entrypoint: entrypoint.to_owned(),
-            })
-        }
-
-        fn environment(&mut self, catalog: &crate::tasks::catalog::Catalog, harness: Harness, scope: ExtensionScope, host: &crate::agent_host::HostClient) -> crate::tasks::catalog::ResolvedEnvConfig {
-            use crate::tasks::catalog::{ExtensionKind, ResolvedEnvConfig};
-            for id in scope.required_ids(harness) {
-                if !catalog.extensions.iter().any(|extension| extension.id == id) {
-                    self.skip_extension(id, format!("角色扩展「{id}」的当前固定映射缺失。"));
-                }
-            }
-            let mut env = ResolvedEnvConfig {
-                suite_args: Vec::new(),
-                extensions: catalog.extensions.iter()
-                    .filter(|extension| extension.applies_to(harness, scope) && extension.kind == ExtensionKind::Fixed)
-                    .cloned().collect(),
-            };
-            crate::agent_host::native_status::select_host(host, &mut env);
-            env.extensions.retain_mut(|extension| extension.is_connect_argo() || match extension.check_entrypoint() {
-                Ok(()) => true,
-                Err(reason) => {
-                    self.skip_extension(std::mem::take(&mut extension.label), reason);
-                    false
-                }
-            });
-            env
-        }
-
-        fn skip_extension(&mut self, label: impl Into<String>, reason: String) {
-            self.record("extension", reason, "跳过此扩展；保留其余可用项，仍关闭扩展自动发现。".into(),
-                Some(Notice::SkippedExtension(label.into())));
+            Ok(PlannedEnvironment { source: EnvironmentSource::Task { suite, scope }, chief: false })
         }
 
         fn has_element(&self, element: &str) -> bool {
@@ -531,10 +483,6 @@ mod degradation {
                 let _ = write!(message, "原工作目录不可用，已在{source} `{actual_cwd}` 恢复。");
             }
 
-            let mut skipped = self.items.iter().filter_map(|item| match &item.notice {
-                Some(Notice::SkippedExtension(label)) => Some(label.as_str()),
-                _ => None,
-            });
             for item in &self.items {
                 match &item.notice {
                     Some(Notice::DefaultEnvironment(reason)) => {
@@ -547,16 +495,6 @@ mod degradation {
                     }
                     _ => {}
                 }
-            }
-            if let Some(first) = skipped.next() {
-                if message.is_empty() { message.push_str("已恢复，"); }
-                message.push_str("以下扩展未加载：");
-                message.push_str(first);
-                for label in skipped {
-                    message.push('、');
-                    message.push_str(label);
-                }
-                message.push('。');
             }
             if message.is_empty() { message.push_str("已恢复会话。"); }
             message

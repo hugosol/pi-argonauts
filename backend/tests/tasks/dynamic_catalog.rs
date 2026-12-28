@@ -49,8 +49,7 @@ metadata_file = '{}'
     for (name, content, reason) in [
         ("missing", None, "读取失败"),
         ("syntax", Some("[[models".to_owned()), "TOML"),
-        ("invalid-reference", Some(CATALOG.replace("C:/catalog/omp-cost.ts", "${}/fixed.ts")), "名称"),
-        ("embedded-root", Some(CATALOG.replace("C:/catalog/omp-cost.ts", "prefix/${core.roots.absent}/fixed.ts")), "路径"),
+        ("legacy-extensions", Some(format!("{CATALOG}\n[[extensions]]\nid = 'omp-cost'\nlabel = 'Cost'\nharness = 'omp'\nkind = 'fixed'\nentrypoint = 'old.ts'\n")), "extensions"),
         (
             "duplicate",
             Some(format!(
@@ -187,23 +186,6 @@ async fn configuration_reads_its_metadata_directory_from_an_unrelated_process_cw
     }
 }
 
-#[tokio::test]
-async fn metadata_paths_use_the_metadata_directory_and_startup_roots_snapshot() {
-    let root = TempDir::new("catalog rooted paths");
-    let config = common::load_local_config(configuration(root.path()), root.path(), "[core.roots]\nextensions = 'original extensions'\n");
-    fs::write(config.local_file.as_ref().unwrap(), "[core.roots]\nextensions = 'changed extensions'\n").unwrap();
-    fs::write(root.path().join("options.toml"), CATALOG.replace("C:/catalog/omp-cost.ts", "${core.roots.extensions}/fixed.ts")).unwrap();
-    let server = TestServer::start_app(pi_argonauts::app(&config)).await;
-    let response = get_over_tcp(server.addr(), "/api/tasks").await;
-    assert_eq!(response.status, 200, "{}", response.body);
-    let value: Value = serde_json::from_str(&response.body).unwrap();
-    assert_eq!(Path::new(value["options"]["extensions"][0]["entrypoint"].as_str().unwrap()), root.path().join("original extensions/fixed.ts"));
-    fs::write(root.path().join("options.toml"), CATALOG.replace("C:/catalog/omp-cost.ts", "local/fixed.ts")).unwrap();
-    let response = get_over_tcp(server.addr(), "/api/tasks").await;
-    let value: Value = serde_json::from_str(&response.body).unwrap();
-    assert_eq!(Path::new(value["options"]["extensions"][0]["entrypoint"].as_str().unwrap()), root.path().join("local/fixed.ts"));
-}
-
 const CATALOG: &str = r#"
 [[harnesses]]
 id = 'omp'
@@ -223,18 +205,6 @@ thinking = { omp = ['low', 'high'], pi = ['off', 'high'] }
 id = 'lab-skill'
 label = '实验 Skill'
 native_name = 'lab-native'
-[[extensions]]
-id = 'omp-cost'
-label = 'model-cost'
-harness = 'omp'
-kind = 'fixed'
-entrypoint = 'C:/catalog/omp-cost.ts'
-[[extensions]]
-id = 'pi-cost'
-label = 'model-cost'
-harness = 'pi'
-kind = 'fixed'
-entrypoint = 'C:/catalog/pi-cost.ts'
 "#;
 
 #[tokio::test]
@@ -291,9 +261,10 @@ async fn current_metadata_drives_public_options_save_validation_and_stable_stora
     assert_eq!(response.status, 200, "{}", response.body);
     let body: Value = serde_json::from_str(&response.body).unwrap();
     assert_eq!(body["options"]["suites"], json!([{
-        "id":"lab","name":"Lab","harness":"omp","skills":["./local skills"],"extensions":[]
+        "id":"lab","name":"Lab","harness":"omp","suiteType":"feature","skills":["./local skills"],"extensions":[]
     }]));
     assert!(body["options"].get("mcp").is_none());
+    assert!(body["options"].get("extensions").is_none());
     assert_eq!(body["options"]["models"], json!(["default", "lab-model"]));
     assert_eq!(
         body["options"]["thinking"]["omp"]["lab-model"],
@@ -332,9 +303,10 @@ async fn current_metadata_drives_public_options_save_validation_and_stable_stora
     assert_eq!(accepted.status, 200, "{}", accepted.body);
     let body: Value = serde_json::from_str(&accepted.body).unwrap();
     assert!(body["options"]["suites"].as_array().unwrap().contains(&json!({
-        "id":"broken","name":"Lab","harness":"pi","skills":[],"extensions":[],"prompts":[],"codemode":"only"
+        "id":"broken","name":"Lab","harness":"pi","suiteType":"feature","skills":[],"extensions":[],"prompts":[],"codemode":"only"
     })));
     assert!(body["options"].get("mcp").is_none());
+    assert!(body["options"].get("extensions").is_none());
     assert_eq!(
         body["options"]["thinking"]["omp"]["lab-model"],
         json!(["low"])

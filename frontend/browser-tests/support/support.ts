@@ -27,9 +27,9 @@ const herdrFixtureBinary = path.join(targetDirectory, 'debug', 'herdr-fixture.ex
 const localConfigName = 'config.toml'
 
 export function testWorkflowModule(): string {
-  const file = path.join(repoRoot, '.test-artifacts/pi-babel/durable-workflow.mjs')
+  const file = path.join(repoRoot, 'lib/extensions/durable-workflow.mjs')
   if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
-    throw new Error(`缺少测试工作流模块 ${file}，请在项目根目录运行 bun scripts/build-test-workflow.mjs`)
+    throw new Error(`缺少测试工作流模块 ${file}，请在项目根目录运行 npm --prefix extensions run build`)
   }
   return file
 }
@@ -56,6 +56,7 @@ export type HerdrFixtureSetup = {
 export type StartServerOptions = {
   /** Existing record-only PowerOff shell; required for tests sending shutdown commands. */
   safeShutdown?: boolean
+  nativeWorkflow?: boolean
   /** Keep the real process cwd separate from its configuration file. */
   separateCwd?: boolean
   /** Start without a local file. Append these declarations to the isolated fixture roots. */
@@ -423,11 +424,21 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
     fs.mkdirSync(cwd, { recursive: true })
     for (const key of ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'OMP_CODING_AGENT_DIR', 'PI_CODING_AGENT_DIR']) fs.mkdirSync(path.join(directory, 'environment', key), { recursive: true })
     // Real isolated entry files: browser acceptance must not depend on a developer toolkit installation.
-    const extensionDirectory = path.join(directory, 'extensions')
-    fs.mkdirSync(extensionDirectory)
+    const extensionDirectory = path.join(directory, 'lib', 'extensions')
+    fs.mkdirSync(extensionDirectory, { recursive: true })
+    const entries = ['pi-suite.mjs']
+    for (const host of ['pi', 'omp']) {
+      entries.push(`${host}-herdr-agent-state.ts`)
+      for (const name of ['connect-argo', 'model-cost', 'node-agent', 'chief-report']) entries.push(`${host}-${name}.mjs`)
+    }
+    for (const relative of entries) {
+      fs.writeFileSync(path.join(extensionDirectory, relative),
+        `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(path.join(directory, 'extension-executed'))}, ${JSON.stringify(relative)}); throw new Error('FILE CHECK MUST NOT EXECUTE')\n`)
+    }
+    if (options.nativeWorkflow) fs.copyFileSync(testWorkflowModule(), path.join(extensionDirectory, 'durable-workflow.mjs'))
     const localConfigPath = path.join(directory, localConfigName)
     const dataDirectory = path.join(cwd, '.data')
-    const roots = `data = '${dataDirectory}'\nbrowser_extensions = '${extensionDirectory}'\n`
+    const roots = `data = '${dataDirectory}'\n`
     const node = `[core.node]
 required = true
 [core.node.executable]
@@ -448,14 +459,7 @@ check_params = ["--version"]
       const { createHistory } = await import('./history')
       createHistory(dataDirectory, options.history)
     }
-    const metadata = fs.readFileSync(path.join(repoRoot, 'meta-data', 'task-options.toml'), 'utf8')
-    fs.writeFileSync(metadataFile, metadata.replace(/(\[\[extensions\]\][\s\S]*?entrypoint = )'[^']+'/g, (_line, prefix: string) => {
-      const id = prefix.match(/^id = '([^']+)'/m)![1]
-      const relative = `${id}.ts`
-      const entrypoint = path.join(extensionDirectory, relative)
-      fs.writeFileSync(entrypoint, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(path.join(directory, 'extension-executed'))}, ${JSON.stringify(relative)}); throw new Error('FILE CHECK MUST NOT EXECUTE')\n`)
-      return `${prefix}'\${core.roots.browser_extensions}/${relative}'`
-    }))
+    fs.copyFileSync(path.join(repoRoot, 'meta-data', 'task-options.toml'), metadataFile)
     if (options.herdr !== undefined) {
       if (!fs.existsSync(herdrFixtureBinary)) {
         throw new Error(

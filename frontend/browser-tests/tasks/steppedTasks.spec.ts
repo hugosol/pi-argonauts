@@ -35,7 +35,7 @@ test('三步新增和编辑保留完整草稿，摘要与公开持久结果一�
   await page.getByTestId('task-prompt').fill(PRESET.prompt)
   await expectDraftAfterDoubleEscape(page.getByTestId('task-prompt'), PRESET.prompt)
   await page.getByTestId('task-next').click()
-  await expect(page.getByTestId('task-step')).toHaveText('2 / 3 · 扩展配置')
+  await expect(page.getByTestId('task-step')).toHaveText('2 / 3 · Suite 选择')
   await expect(page.getByTestId('task-fixed-extensions')).toHaveCount(0)
   await expect(page.getByTestId('task-suite')).toHaveValue('')
   await expect(page.getByRole('checkbox')).toHaveCount(0)
@@ -52,7 +52,7 @@ test('三步新增和编辑保留完整草稿，摘要与公开持久结果一�
   const summary = page.getByTestId('task-summary')
   for (const [id, value] of Object.entries({
     name: '发布巡检', harness: 'oh-my-pi', model: 'GPT-6.1-Sol', thinking: 'high',
-    skill: '/code-review', prompt: PRESET.prompt, discovery: '关闭',
+    skill: '/code-review', prompt: PRESET.prompt, fixed: 'System 和 Common 自动应用',
   })) await expect(summary.getByTestId(`summary-${id}`)).toHaveText(value)
   expect((await server.getTasks()).tasks).toEqual([])
   await page.getByTestId('save-task').click()

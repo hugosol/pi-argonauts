@@ -26,15 +26,16 @@ export function FileEditor({ editor, onChange, name }: EditProps & { name: Suite
   const original = editor.source?.files[name]
   const value = editor.edits[name] ?? original?.text ?? ''
   const optional = name !== 'suite.json'
+  const common = editor.source?.suiteType === 'common'
   const deleting = original && optional && editor.edits[name] !== undefined && !value.trim()
   return <div className="suite-file">
     {(name === 'lsp.json' || name === 'dap.json') && <p>LSP、DAP 仅适用于 OMP，配置不表示服务已安装或可用。</p>}
     {optional && <p>路径形式的 command{name !== 'dap.json' && ' 和 cwd'} 使用相对路径时，基于部署根目录。裸命令通过 PATH 查找。</p>}
     {optional && <div className="suite-file-actions">
-      {deleting ? <strong>保存时删除</strong> : <span>{original ? '清空后保存会删除此文件。' : '可选，留空不创建文件。'}</span>}
+      {common ? <span>留空不保留此项配置。</span> : deleting ? <strong>保存时删除</strong> : <span>{original ? '清空后保存会删除此文件。' : '可选，留空不创建文件。'}</span>}
       {original && <NierButton variant={deleting ? 'secondary' : 'danger'}
         onClick={() => onChange(updateFile(editor, name, deleting ? original.text : ''))}>
-        {deleting ? '恢复' : '删除'} {name}</NierButton>}
+        {deleting ? '恢复' : common ? '清空' : '删除'} {name}</NierButton>}
     </div>}
     <Suspense fallback={<p role="status">正在加载编辑器…</p>}>
       <JsonEditor name={name} value={value} onChange={text => onChange(updateFile(editor, name, text))} />

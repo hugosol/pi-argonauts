@@ -70,14 +70,8 @@ pub(crate) async fn start_task<F: Future<Output = ()> + Send>(
     host: Arc<dyn AgentHost>, launches: &Arc<Launches>, destination: Destination<'_>, preset: &ResolvedPreset,
     task: &Task, selection: LaunchSelection<'_>, progress: impl FnOnce(HarnessStartOutcome) -> F + Send,
 ) -> Result<StartedTask, TaskStartError> {
-    let connect_argo = preset.env.extensions.iter().find(|extension| extension.is_connect_argo())
-        .and_then(|extension| extension.entrypoint.to_str())
-        .ok_or_else(|| TaskStartError {
-            kind: TaskStartFailure::Start(StartError::Tab(HostError::NotStarted("缺少可用的 connect-argo 固定入口".into()))),
-            admitted: None,
-            effect: HarnessStartOutcome::NotStarted,
-        })?;
-    let args = super::agent_launch_args(&preset.env, Some(&preset.trigger));
+    let connect_argo = &preset.env.connect_argo_entrypoint;
+    let args = super::agent_launch_args(preset);
     let launch = launches.begin_task(destination.kind, destination.cwd, TaskLaunch {
         title: destination.title.to_owned(),
         task_id: task.id.clone(),
@@ -85,7 +79,7 @@ pub(crate) async fn start_task<F: Future<Output = ()> + Send>(
             send_initial_message: selection.send_initial_message,
             harness: task.harness,
             task_type: task.task_type,
-            role: preset.role,
+            role: preset.scope.role,
             trigger: task.trigger.clone(),
             provider_model: preset.trigger.provider_model.clone(),
             suite: task.env.suite.clone(),
@@ -96,7 +90,7 @@ pub(crate) async fn start_task<F: Future<Output = ()> + Send>(
             retro: selection.retro,
             origin: selection.origin,
         },
-    }, selection.role, preset.env.has_business_tools(), selection.events).map_err(|error| TaskStartError {
+    }, selection.role, preset.scope.has_business_tools(), selection.events).map_err(|error| TaskStartError {
         kind: TaskStartFailure::Start(StartError::Tab(error)), admitted: None, effect: HarnessStartOutcome::NotStarted,
     })?;
     let failed = |kind, effect| {

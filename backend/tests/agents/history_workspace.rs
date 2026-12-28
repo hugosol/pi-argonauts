@@ -13,10 +13,6 @@ fn config(root: &TempDir, herdr: &HerdrFixture) -> pi_argonauts::Config {
     config.agent_host = crate::common::tui(herdr.executable());
     config.tasks.storage_file = root.path().join("tasks.json");
     config.docks.registry_file = root.path().join("docks.json");
-    config.tasks.metadata_file = root.path().join("catalog.toml");
-    let integration = root.path().join("required-pi.ts");
-    std::fs::write(&integration, "// Controlled mandatory integration entrypoint").unwrap();
-    std::fs::write(&config.tasks.metadata_file, format!("skills = []\n[[harnesses]]\nid = 'pi'\nlabel = 'Pi'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[extensions]]\nid = 'pi-connect-argo'\nlabel = 'Required connection'\nharness = 'pi'\nkind = 'fixed'\nentrypoint = '{}'\n", integration.display())).unwrap();
     config
 }
 async fn start(config: &pi_argonauts::Config) -> TestServer {

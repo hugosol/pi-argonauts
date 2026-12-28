@@ -421,13 +421,13 @@ fn agent_start(args: &[String]) {
         }
         _ => {}
     }
+    let role_entries: &[&str] = match kind.as_str() {
+        "pi" => &["lib/extensions/pi-chief-report.mjs", "lib/extensions/pi-node-agent.mjs"],
+        "omp" => &["lib/extensions/omp-chief-report.mjs", "lib/extensions/omp-node-agent.mjs"],
+        _ => &[],
+    };
     let business = extra.windows(2).any(|pair| pair[0] == "--extension" &&
-        std::path::Path::new(&pair[1]).components().any(|component| {
-            let name = component.as_os_str().to_string_lossy();
-            let id = name.trim_end_matches(".ts");
-            ["chief-agent", "chief-report", "manager-agent", "node-agent"].iter()
-                .any(|role| id == *role || id.strip_prefix(kind.as_str()).and_then(|id| id.strip_prefix('-')) == Some(*role))
-        }));
+        role_entries.iter().any(|entry| std::path::Path::new(&pair[1]).ends_with(entry)));
     report_launch(&behavior, &started, business, extra.iter().any(|arg| matches!(arg.as_str(), "--session" | "--resume")));
     if flag(&behavior, "disconnect_control_after_ready") {
         fs::write(data_dir().join("control-disconnected"), "").unwrap();

@@ -1,6 +1,9 @@
 //! Suite identity comes from the directory. Native documents are launch inputs,
 //! not part of the Task catalog or the editable suite.json document.
 mod assembly;
+mod fixed;
+pub use fixed::SuiteType;
+pub(crate) use fixed::builtins;
 mod pi;
 mod mcp_paths;
 mod package;
@@ -36,11 +39,16 @@ pub enum Definition {
         #[serde(default, skip_serializing_if = "Vec::is_empty")] bricks: Vec<String>,
         #[serde(default)] extensions: Vec<String>,
         #[serde(default)] prompts: Vec<String>,
-        codemode: Codemode,
+        #[serde(default, deserialize_with = "present_mode", skip_serializing_if = "Option::is_none")]
+        codemode: Option<Codemode>,
     },
 }
 
-#[derive(Debug, Clone)]
+fn present_mode<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Codemode>, D::Error> {
+    Codemode::deserialize(input).map(Some)
+}
+
+#[derive(Debug, Clone, Default)]
 struct Native {
     mcp: Option<Value>,
     lsp: Option<Value>,
@@ -50,6 +58,8 @@ struct Native {
 #[derive(Debug, Clone, Serialize)]
 pub struct Suite {
     pub id: String,
+    #[serde(rename = "suiteType")]
+    pub suite_type: SuiteType,
     #[serde(flatten)]
     pub definition: Definition,
     #[serde(skip)]
@@ -80,8 +90,8 @@ impl SuiteError {
     pub(crate) fn invalid(message: impl Into<String>) -> Self {
         Self { kind: SuiteErrorKind::Invalid, code: "invalid-suite", message: message.into() }
     }
-    fn storage(error: impl std::fmt::Display) -> Self {
-        Self { kind: SuiteErrorKind::Storage, code: "suite-storage-failed", message: format!("Suite 文件操作失败：{error}") }
+    pub(crate) fn storage(error: impl std::fmt::Display) -> Self {
+        Self { kind: SuiteErrorKind::Storage, code: "suite-storage-failed", message: format!("Suite 存储操作失败：{error}") }
     }
     fn not_found() -> Self {
         Self { kind: SuiteErrorKind::NotFound, code: "suite-not-found", message: "目标 Suite 不存在，可能已被删除。".into() }
@@ -118,7 +128,10 @@ impl Suite {
     fn validate(&self) -> Result<(), SuiteError> {
         let name = match &self.definition {
             Definition::Omp { name, .. } => name,
-            Definition::Pi { name, prompts, .. } => {
+            Definition::Pi { name, prompts, codemode, .. } => {
+                if codemode.is_some() != (self.suite_type == SuiteType::Feature) {
+                    return Err(SuiteError::invalid("仅 Pi Feature Suite 必须声明 codemode。"));
+                }
                 if self.native.lsp.is_some() || self.native.dap.is_some() {
                     return Err(SuiteError::invalid("Pi Suite 不支持 lsp.json 或 dap.json。"));
                 }
@@ -126,6 +139,12 @@ impl Suite {
                 name
             }
         };
+        if self.suite_type == SuiteType::Common {
+            let fixed = fixed::host(self.harness());
+            if self.id != fixed.common || name != fixed.common_name {
+                return Err(SuiteError::invalid("不能更改 Common Suite 的名称或宿主。"));
+            }
+        }
         if name.trim().is_empty() { return Err(SuiteError::invalid("suite.json 的名称不能为空。")); }
         if name.contains("${environment.") { return Err(SuiteError::invalid("suite.json 的名称不支持环境依赖引用。")); }
         validate_entries("suite.json", "skills", self.skills())?;
@@ -146,15 +165,26 @@ fn validate_entries(file: &str, name: &str, entries: &[String]) -> Result<(), Su
 
 impl Suites {
     pub fn new(directory: PathBuf, generated_directory: PathBuf, root: PathBuf) -> Self {
+        Self::from_sources(directory, generated_directory, root, None)
+    }
+
+    pub(crate) fn from_sources(directory: PathBuf, generated_directory: PathBuf, root: PathBuf, db: Option<&rusqlite::Connection>) -> Self {
         let files = FileStore::default();
         let catalog = files.with(&[directory.clone(), directory.with_file_name("bricks")], |access| {
-            Catalog::read(access, &directory)
+            Catalog::read(access, &directory, db)
         }).map_err(SuiteError::storage).and_then(|catalog| catalog);
         Self { directory, generated_directory, root, files, catalog: RwLock::new(catalog) }
     }
 
+    pub(crate) fn is_common(id: &str) -> bool { SuiteType::of(id) == SuiteType::Common }
+
     pub(crate) fn resolve_selection(&self, id: Option<&str>, harness: Harness) -> Result<Option<Arc<Suite>>, TaskError> {
-        let Some(id) = id else { return Ok(None) };
+        let id = match id {
+            None if harness == Harness::PiDurable => return Ok(None),
+            None => fixed::host(harness).common,
+            Some(id) if SuiteType::of(id) == SuiteType::Feature => id,
+            Some(_) => return Err(TaskError::InvalidSuite("只能选择 Feature Suite。".into())),
+        };
         let suite = self.load(id).map_err(|error| TaskError::InvalidSuite(format!("Suite「{id}」：{}", error.message)))?;
         suite.require_harness(harness)?;
         Ok(Some(suite))
@@ -193,7 +223,7 @@ pub(crate) fn environment_suites(catalog: &Suites, roots: &crate::paths::Roots, 
     statuses
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct BrokenSuite { id: String, message: String }
 
 #[derive(Serialize)]
@@ -226,25 +256,19 @@ impl Native {
 pub(crate) struct SuiteList {
     suites: Vec<Arc<Suite>>,
     errors: Vec<BrokenSuite>,
-    fixed_extensions: Vec<crate::tasks::catalog::FixedExtensionOption>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     native_names: BTreeMap<String, NativeNames>,
 }
 
 pub(crate) enum CatalogAction<'a> {
     List,
-    Reload,
     Save(Option<&'a str>, Edit),
     Delete { id: &'a str, revision: &'a str },
 }
 
 pub(crate) fn listing(state: &AppState, action: CatalogAction<'_>) -> Result<SuiteList, SuiteError> {
-    let fixed_extensions = state.tasks.suite_extensions().map_err(|error| SuiteError {
-        kind: SuiteErrorKind::Storage, code: error.code(), message: error.message(),
-    })?;
     match action {
         CatalogAction::List => {},
-        CatalogAction::Reload => state.suites.reload()?,
         CatalogAction::Save(target, edit) => state.suites.save(target, edit)?,
         CatalogAction::Delete { id, revision } => state.suites.delete(id, revision, &state.tasks)?,
     }
@@ -253,5 +277,5 @@ pub(crate) fn listing(state: &AppState, action: CatalogAction<'_>) -> Result<Sui
         let names = suite.native.names()?;
         Some((suite.id.clone(), names))
     }).collect();
-    Ok(SuiteList { suites, errors, fixed_extensions, native_names })
+    Ok(SuiteList { suites, errors, native_names })
 }

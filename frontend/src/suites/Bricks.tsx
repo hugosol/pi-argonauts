@@ -26,6 +26,8 @@ function matches(brick: Brick, needle: string) {
     || Object.keys(brick.dapAdapters).some(contains) || brick.suites.some(contains)
 }
 
+const brickTypes = { builtin: 'Builtin', feature: 'Feature' }
+
 function hosts(brick: Brick) {
   return brick.harnesses.map(host => harnessLabels[host]).join('、')
 }
@@ -36,7 +38,7 @@ export function EditableBricks({ editor, onChange, suites }: EditProps & { suite
   const fields = editor.fields!
   const { harness, bricks } = fields
   const needle = query.trim().toLowerCase()
-  const candidates = list?.bricks.filter(brick => brick.harnesses.includes(harness) && !bricks.includes(brick.id) && matches(brick, needle))
+  const candidates = list?.bricks.filter(brick => brick.harnesses.includes(harness) && matches(brick, needle))
 
   function problem(id: string) {
     if (!list) return
@@ -57,8 +59,8 @@ export function EditableBricks({ editor, onChange, suites }: EditProps & { suite
   }
 
   return <>
-    <span>保存后更新资源。同类同名的 MCP、LSP 服务和 DAP 调试器采用最后一项声明，Suite 自有声明优先。</span>
-    {bricks.length > 0 && <ol className="brick-order">{bricks.map((id, index) => <li key={id}>
+    <span>保存后更新资源。同一个 Brick 按最后一次引用的位置展开一次。同类同名的 MCP、LSP 服务和 DAP 调试器采用最后一项声明，Suite 自有声明优先。</span>
+    {bricks.length > 0 && <ol className="brick-order">{bricks.map((id, index) => <li key={index}>
       <code>{id}</code><span className="brick-problem">{problem(id)}</span>
       <NierButton variant="quiet" aria-label={`上移 Brick ${id}`} disabled={!index} onClick={() => move(index, -1)}>上移</NierButton>
       <NierButton variant="quiet" aria-label={`下移 Brick ${id}`} disabled={index === bricks.length - 1} onClick={() => move(index, 1)}>下移</NierButton>
@@ -70,7 +72,7 @@ export function EditableBricks({ editor, onChange, suites }: EditProps & { suite
           onKeyDown={event => { if (event.key === 'Enter') event.preventDefault() }} onChange={event => setQuery(event.target.value)} />
         <div>{candidates.length ? candidates.map(brick => <NierButton key={brick.id} aria-label={`添加 Brick ${brick.id}`}
           title={brick.description} onClick={() => { replace([...bricks, brick.id]); setQuery('') }}>
-          ＋ {brick.name} · {brick.id}
+          ＋ {brick.name} · {brick.id} · {brickTypes[brick.brickType]}
         </NierButton>) : <span>{needle ? '没有匹配的 Brick。' : '没有可添加的 Brick。'}</span>}</div>
       </div>}
   </>
@@ -81,6 +83,8 @@ function BrickDetail({ brick }: { brick: Brick }) {
     <h2>{brick.name}</h2>
     <dl>
       <dt>Brick ID</dt><dd><code>{brick.id}</code></dd>
+      <dt>类型</dt><dd>{brickTypes[brick.brickType]} Brick · {brick.brickType === 'builtin' ? '产品内置' : '用户维护的文件'}</dd>
+      {brick.condition && <><dt>适用条件</dt><dd>{brick.condition}</dd></>}
       <dt>描述</dt><dd>{brick.description || '未填写'}</dd>
       <dt>来源</dt><dd>{brick.sources.length ? brick.sources.map(({ role, url }, index) =>
         <a key={index} href={url} target="_blank" rel="noopener noreferrer"><span>{brickSourceLabels[role]}</span> {url}</a>
@@ -135,7 +139,7 @@ export function BrickCatalog({ suites }: { suites: SuiteList }) {
         </div>)}
         {visible.map(brick => <button className="work-option" type="button" key={brick.id} aria-label={`${brick.name} · ${brick.id}`}
           aria-pressed={selected === brick} onClick={() => setId(brick.id)}>
-          <strong>{brick.name}</strong><small>{hosts(brick)}</small><code>{brick.id}</code>
+          <strong>{brick.name}</strong><small>{brickTypes[brick.brickType]} · {hosts(brick)}</small><code>{brick.id}</code>
         </button>)}
       </div>
       {selected && <BrickDetail brick={selected} />}

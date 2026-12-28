@@ -7,8 +7,8 @@ import { clickMainTab, reloadSuiteDefinitions, expectDialogInsideViewport, jsonP
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
-const ompSuite = { id: 'shared-omp', name: '共享工具', harness: 'omp', skills: [], extensions: [] } as const
-const piSuite = { id: 'shared-pi', name: '共享工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' } as const
+const ompSuite = { suiteType: 'feature', id: 'shared-omp', name: '共享工具', harness: 'omp', skills: [], extensions: [] } as const
+const piSuite = { suiteType: 'feature', id: 'shared-pi', name: '共享工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' } as const
 function definitions(server: E2EServer) {
   const directory = writeSuite(server, { id: ompSuite.id, name: ompSuite.name, harness: 'omp' })
   writeSuite(server, { id: piSuite.id, name: piSuite.name, harness: 'pi' })

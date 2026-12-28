@@ -1,6 +1,10 @@
 //! Only cwd-relative skill entries are optional at launch.
 mod cache;
 mod check;
+mod system;
+
+use crate::tasks::catalog::{ExtensionScope, ResolvedEnvConfig};
+use system::System;
 
 use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
@@ -38,6 +42,7 @@ impl Suite {
 }
 
 impl Suites {
+    #[cfg(test)]
     pub(crate) fn validate_environment(&self, suite: Option<&Suite>, harness: Harness, roots: &Roots) -> Result<(), TaskError> {
         let Some(suite) = suite else { return Ok(()); };
         suite.require_harness(harness)?;
@@ -54,25 +59,28 @@ impl Suites {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn prepare_environment(&self, suite: Option<&Suite>, harness: Harness, roots: &Roots, cwd: &Path) -> Result<Vec<String>, TaskError> {
-        let Some(suite) = suite else {
-            return Ok(if harness == Harness::Pi { pi::default_args() } else { Vec::new() });
-        };
+        let Some(suite) = suite else { return Ok(Vec::new()); };
         suite.require_harness(harness)?;
-        self.assemble(suite, roots, cwd, true).map_err(|error| suite.assembly_error(error))
+        self.assemble(suite, roots, cwd, true, None).map_err(|error| suite.assembly_error(error))
     }
 
-    /// Resolve the same resources without publishing files or assigning a private launch directory.
-    pub(crate) fn review_environment(&self, suite: &Suite, roots: &Roots, cwd: &Path) -> Result<Vec<String>, TaskError> {
-        self.assemble(suite, roots, cwd, false).map_err(|error| suite.assembly_error(error))
+    pub(crate) fn managed_environment(
+        &self, suite: &Suite, roots: &Roots, cwd: &Path, scope: ExtensionScope, tui: bool, publish: bool,
+    ) -> Result<ResolvedEnvConfig, TaskError> {
+        let system = System::new(&self.root, suite, scope, tui)?;
+        let suite_args = self.assemble(suite, roots, cwd, publish, Some(&system))
+            .map_err(|error| suite.assembly_error(error))?;
+        Ok(ResolvedEnvConfig { suite_args, connect_argo_entrypoint: system.connect_argo_entrypoint })
     }
 
-    fn assemble(&self, suite: &Suite, roots: &Roots, cwd: &Path, publish: bool) -> Result<Vec<String>> {
+    fn assemble(&self, suite: &Suite, roots: &Roots, cwd: &Path, publish: bool, system: Option<&System>) -> Result<Vec<String>> {
         let mut files = Vec::new();
         match &suite.definition {
             Definition::Pi { codemode, .. } => {
                 let mcp = suite.documents().next().map(|doc| doc.resolve(roots, &self.root)).transpose()?;
-                files.push(("pi-suite.json", pi::config(codemode, mcp.as_deref())?));
+                files.push(("pi-suite.json", pi::config(&codemode.unwrap_or(super::Codemode::On), mcp.as_deref())?));
             }
             Definition::Omp { .. } => {
                 for document in suite.documents() {
@@ -106,9 +114,13 @@ impl Suites {
             for entry in entries {
                 let Some(path) = source.resolve(entry, roots, &self.root, Some(cwd))
                     .with_context(|| format!("{flag} {entry}"))? else { continue; };
-                let path = path.to_string_lossy();
-                if matches!(source, Source::Extension) && args[start..].chunks_exact(2).any(|pair| pair[1] == path) {
-                    continue;
+                let mut path = path.to_string_lossy();
+                if matches!(source, Source::Extension) {
+                    if let Some(entry) = system.and_then(|system| system.builtin(&path)) {
+                        if !entry.enabled { continue; }
+                        path = std::borrow::Cow::Borrowed(&entry.path);
+                    }
+                    if args[start..].chunks_exact(2).any(|pair| pair[1] == path) { continue; }
                 }
                 args.extend([flag.into(), path.into_owned()]);
             }

@@ -12,8 +12,6 @@ async function showFile(page: Page, name: string) {
 }
 
 const agentSetup = `
-[core.toolkit]
-required = true
 [core.toolkit.config]
 core.agent.toolkit = '/*unset*/'
 
@@ -36,7 +34,6 @@ core.agent.harnesses.omp = '/*unset*/'
 
 [core.pi-durable.config]
 core.agent.pi-durable.auth_file = '\${core.agent.harnesses.pi}/auth.json'
-core.agent.pi-durable.native_workflow.module = '/*unset*/'
 `
 
 for (const mode of ['normal', 'config-only']) {
@@ -255,8 +252,7 @@ test('first launch stays in Config until Node is repaired, then starts with unse
     await expect(pending.getByText('features.translate.root', { exact: true })).toBeVisible()
     await expect(blockers).toHaveCount(0)
     for (const [key, required] of [
-      ['core.agent.toolkit', true], ['core.agent.harnesses.pi', true], ['core.agent.harnesses.omp', false],
-      ['core.agent.pi-durable.native_workflow.module', false],
+      ['core.agent.toolkit', false], ['core.agent.harnesses.pi', true], ['core.agent.harnesses.omp', false],
     ] as const) {
       await expect(pending.getByText(key, { exact: true })).toBeVisible()
       const row = sources.getByRole('group', { name: key, exact: true })

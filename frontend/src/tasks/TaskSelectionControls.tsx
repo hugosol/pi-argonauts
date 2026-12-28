@@ -10,7 +10,7 @@ function changeTaskHarness(harness: TaskSelection['harness'], options: TaskOptio
 }
 
 export function suiteCompatibility(value: Pick<TaskSelection, 'suite' | 'harness'>, options: TaskOptions) {
-  const suite = options.suites?.find(suite => suite.id === value.suite)
+  const suite = options.suites?.find(suite => suite.suiteType === 'feature' && suite.id === value.suite)
   const harnessMismatch = suite !== undefined && suite.harness !== value.harness
   let issue: string | null = null
   if (value.suite != null) {
@@ -90,10 +90,11 @@ export function TaskSuiteControl({ value, options, disabled, prefix, prefilled, 
       onChange={event => onChange(event.target.value || null)}>
       <option value="">不选 Suite</option>
       {value.suite != null && (!suite || harnessMismatch || durable) && <option value={value.suite} disabled>{suite ? suiteOption(suite) : value.suite}（不可用，保留引用）</option>}
-      {!durable && options.suites?.filter(suite => suite.harness === value.harness).map(suite => (
+      {!durable && options.suites?.filter(suite => suite.suiteType === 'feature' && suite.harness === value.harness).map(suite => (
         <option key={suite.id} value={suite.id}>{suiteOption(suite)}</option>
       ))}
     </select>
+    {!durable && <p className="dock-dialog__hint">只选择 Feature Suite。System 和 Common 自动应用，未选择时也不会自动发现技能、扩展或提示模板。</p>}
     {durable && value.suite != null && prefix === 'task' && <button type="button" className="dock-dialog__cancel"
       disabled={disabled} onClick={() => onChange(null)}>移除已选 Suite</button>}
     {issue && <p className="dock-error" id={issueId} data-testid={issueId} role="alert">{issue}</p>}

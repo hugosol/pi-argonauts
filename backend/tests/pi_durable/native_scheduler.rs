@@ -42,7 +42,8 @@ if (process.argv.includes('--map-launch')) {
   await send({ type:'historyEnd', conversationId:record.receipt.conversationId });
 } else {
   assert.equal(Object.hasOwn(init, 'workflow'), false);
-  assert.ok(init.nativeWorkflow.module);
+  assert.equal(realpathSync(init.nativeWorkflow.module), realpathSync(new URL('../../lib/extensions/durable-workflow.mjs', import.meta.url)));
+  for (const key of ["suite", "extensions", "codemode"]) assert.equal(Object.hasOwn(init, key), false);
   assert.equal(nativeMap.launchId, agentId);
   let record;
   if (init.conversationId === undefined) {
@@ -139,6 +140,7 @@ impl SchedulerFixture {
     }
 
     fn configured(fixture: Fixture, source: PathBuf) -> Self {
+        crate::common::install_product_extensions(fixture.root.path());
         let config = Config::load(&source).unwrap();
         fs::create_dir_all(fixture.path("meta-data")).unwrap();
         fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")
@@ -524,14 +526,13 @@ async fn native_scheduler_rechecks_current_definitions_and_shared_dock_after_pre
 async fn native_scheduler_reports_missing_workflow_file_before_launch() {
     let fixture = Fixture::new();
     let source = fixture.config_source(&node());
-    fixture.append_local("core.agent.pi-durable.native_workflow.module = 'missing.mjs'");
     let setup = SchedulerFixture::configured(fixture, source);
     fs::write(&setup.map, setup.definition("No launch").to_string()).unwrap();
     let server = setup.start().await;
     let rejected = body(post_json_over_tcp(server.addr(), PREVIEW, &options(REQUEST).to_string()).await, 400);
     let issue = &rejected["issues"][0];
     assert_eq!(issue["code"], "durable-workflow-not-configured");
-    assert!(issue["message"].as_str().unwrap().contains("core.agent.pi-durable.native_workflow.module"));
+    assert!(issue["message"].as_str().unwrap().contains(WORKFLOW));
     drop(server);
     setup.fixture.close().await;
 }
@@ -952,7 +953,7 @@ async fn trigger_validation_accepts_durable_map_parameters() {
     let server = Backend::start(&setup.fixture, &setup.source).await;
     let rejected = body(save_trigger(server.addr(), &rule, Some(0)).await, 400);
     assert_eq!(rejected["code"], "durable-workflow-not-configured");
-    assert!(rejected["message"].as_str().unwrap().contains("core.agent.pi-durable.native_workflow.module"));
+    assert!(rejected["message"].as_str().unwrap().contains(WORKFLOW));
     assert_eq!(body(get_over_tcp(server.addr(), CREATE).await, 200)["agents"], json!([]));
     drop(server);
     setup.fixture.close().await;

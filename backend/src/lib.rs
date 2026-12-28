@@ -99,6 +99,7 @@ pub struct AppState {
     pub tasks: Arc<tasks::Tasks>,
     pub(crate) cutover: Arc<tasks::cutover::Cutover>,
     pub suites: Arc<suites::Suites>,
+    pub(crate) database: tokio_rusqlite::Connection,
     /// Service-owned Map root, never derived from dock or request data.
     pub map_directory: PathBuf,
     /// Service-owned shared capability definitions, independent of Map storage.
@@ -285,11 +286,6 @@ pub fn try_prepared_app(
         config.shutdown.countdown_seconds.duration(),
     );
     let sync_state = Arc::new(sync::SyncState::configured(config));
-    let suites = Arc::new(suites::Suites::new(
-        config.suites.directory.clone(),
-        config.suites.generated_directory.clone(),
-        config.base_directory.clone(),
-    ));
     let chief = Arc::new(chief::Authority::new(config.data_directory.join("session-history.chief.json")));
     sessions.attach_chief(Arc::clone(&chief));
     let (config_view, prompt_values) = config::StartupView::capture(config);
@@ -298,6 +294,10 @@ pub fn try_prepared_app(
     let topology = Arc::new(chief_topology::Topology::new(config, sessions.clock()));
     let database = database::open(&config.data_directory)?;
     let selection = tasks::cutover::Cutover::load(&database)?;
+    let suites = Arc::new(suites::Suites::from_sources(
+        config.suites.directory.clone(), config.suites.generated_directory.clone(),
+        config.base_directory.clone(), Some(&database),
+    ));
     let database: tokio_rusqlite::Connection = database.into();
     let state = AppState {
         #[cfg(windows)]
@@ -325,6 +325,7 @@ pub fn try_prepared_app(
             Arc::clone(&suites),
         )),
         suites,
+        database: database.clone(),
         map_directory: std::path::absolute(&config.scheduler.map_directory).expect("resolve Map root"),
         bot_directory: std::path::absolute(&config.scheduler.bot_directory).expect("resolve Bot root"),
         triggers: Arc::new(trigger::Runtime::new(&config.base_directory)),

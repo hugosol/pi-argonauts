@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { startLoopbackHttpServer, startServer, testWorkflowModule } from '../../support/support'
+import { startLoopbackHttpServer, startServer } from '../../support/support'
 import { registerMapWorker } from './nativeMapWorker'
 import { clickMainTab, selectAgentOption } from '../../support/ui'
 
@@ -10,7 +10,6 @@ const agentsPath = '/api/agents/console'
 
 // Only model decisions are controlled. The page, transport, SDK and SQLite are real.
 test('native candidate approval survives page and execution reopen without a second delegation', async ({ page }, info) => {
-  const module = testWorkflowModule()
   let managerTaskId = ''
   const captured: unknown[] = []
   const provider = await startLoopbackHttpServer(async (request, response) => {
@@ -33,7 +32,7 @@ test('native candidate approval survives page and execution reopen without a sec
     response.writeHead(200, { 'content-type': 'text/event-stream' })
     response.end(frame(delta, null) + frame({}, delegate ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n')
   })
-  const server = await startServer()
+  const server = await startServer({ nativeWorkflow: true })
   const streams = new Set<() => void>()
   const relay = await startLoopbackHttpServer(async (request, response) => {
     const controller = new AbortController()
@@ -75,8 +74,7 @@ test('native candidate approval survives page and execution reopen without a sec
     }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native tracer"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     const project = fileURLToPath(new URL('../../../../', import.meta.url))
-    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.agent.pi-durable]\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' +
-      JSON.stringify(module) + '\n')
+    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.agent.pi-durable]\nauth_file = "auth.json"\n')
     await server.restart()
     const dockReply = await page.request.post(relay.baseURL + '/api/docks', { data: { id: 'native-dock', path: dock } })
     expect(dockReply.ok(), await dockReply.text()).toBe(true)

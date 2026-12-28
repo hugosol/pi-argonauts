@@ -86,13 +86,13 @@ fn only_whole_native_commands_accept_environment_references() {
         json!({"env":{"TOOL":"${environment.core.git}"}}),
     ] {
         d.write("suites/tools/mcp.json", &json!({"mcpServers":{"tool":config}}).to_string());
-        suites.reload().unwrap();
+        suites.reload(None).unwrap();
         let warnings = suites.check("tools", &Roots::default()).unwrap();
         assert!(warnings.iter().any(|message| message.contains("mcp.json") && message.contains("command")), "{config}: {warnings:?}");
     }
     d.write("suites/tools/suite.json", r#"{"name":"Tools","harness":"omp","extensions":["${environment.core.git}"]}"#);
     d.write("suites/tools/mcp.json", r#"{"mcpServers":{}}"#);
-    suites.reload().unwrap();
+    suites.reload(None).unwrap();
     let warnings = suites.check("tools", &Roots::default()).unwrap();
     assert!(warnings.iter().any(|message| message.contains("extensions")));
 }

@@ -18,10 +18,11 @@
   border: var(--nier-control-edge); background: var(--nier-surface); border-radius: 0; color: inherit; font: inherit;
 }
 .suite-input::placeholder { color: var(--nier-muted); opacity: 1; }
-.suites-fixed .suites-filters { max-width: 240px; }
-.suites-fixed ul, .suite-paths { list-style: none; margin: 0; padding: 0; }
-.suites-fixed li { padding: 18px 0; line-height: 1.8; border-bottom: 1px solid var(--nier-line); }
-.suites-fixed li span, .suites-fixed p, .suite-title code { color: var(--nier-muted); }
+.suite-description { font-size: 14px; line-height: 1.6; margin-bottom: 12px; color: var(--nier-muted); }
+.suite-fixed-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; cursor: pointer; }
+.suite-fixed-toggle input { width: 18px; height: 18px; accent-color: var(--suite-tone); }
+.suite-paths { list-style: none; margin: 0; padding: 0; }
+.suite-title code { color: var(--nier-muted); }
 .suite-workspace { min-width: 0; outline: none; }
 .suite-workspace fieldset { border: none; padding: 0; margin: 0; min-width: 0; }
 .suite-heading { padding-bottom: 16px; margin-bottom: 18px; border-bottom: 1px solid var(--nier-line); }

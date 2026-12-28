@@ -45,14 +45,11 @@ const ABORT_TIMEOUT: Duration = Duration::from_secs(3);
 type PendingReplies<T> = Mutex<HashMap<u64, oneshot::Sender<T>>>;
 type FocusReplies = Mutex<HashMap<u64, (u64, oneshot::Sender<bool>)>>;
 
-use crate::config::keys::NATIVE_MODULE as NATIVE_WORKFLOW_MODULE;
-
 pub(crate) struct Runtime {
     db: tokio_rusqlite::Connection,
     config: Option<PiDurableConfig>,
     cli: PathBuf,
     auth_error: Option<String>,
-    workflow_error: Option<String>,
     proxy: Result<Option<String>, FailureCode>,
     agents: Mutex<HashMap<String, Arc<Agent>>>,
     host: std::sync::OnceLock<std::sync::Weak<AppState>>,
@@ -71,14 +68,8 @@ impl Runtime {
         };
         Self { db, config: config.pi_durable.clone(), cli, proxy, agents: Mutex::default(),
             auth_error: config.feature_error(crate::config::keys::AUTH_FILE).map(str::to_owned),
-            workflow_error: config.feature_error(NATIVE_WORKFLOW_MODULE).map(str::to_owned),
             host: std::sync::OnceLock::new(),
-            native_launches: config.pi_durable.as_ref()
-                .filter(|config| config.native_workflow.is_some()).map(native::Launches::new) }
-    }
-
-    fn missing_workflow(&self) -> String {
-        self.workflow_error.clone().unwrap_or_else(|| format!("请配置 {NATIVE_WORKFLOW_MODULE}。"))
+            native_launches: config.pi_durable.as_ref().map(native::Launches::new) }
     }
 
     fn check_proxy(&self) -> Result<(), (&'static str, String)> {
@@ -105,10 +96,6 @@ enum Purpose { Chief, Manager }
 enum RuntimeKind { #[default] Legacy, Native }
 
 impl RuntimeKind {
-    fn selected(purpose: Option<Purpose>, config: &PiDurableConfig) -> Self {
-        if purpose.is_some() && config.native_workflow.is_some() { Self::Native } else { Self::Legacy }
-    }
-
     fn is_legacy(&self) -> bool { *self == Self::Legacy }
 }
 
@@ -538,7 +525,7 @@ impl FailureCode {
             Self::StorageMissing => "找不到原 pi-durable 数据库。",
             Self::StorageCorrupt => "原 pi-durable 对话存储损坏或无法读取。",
             Self::StorageIncomplete => "原 pi-durable 对话存储未完整初始化。",
-            Self::WorkflowIncompatible => "无法加载 core.agent.pi-durable.native_workflow.module 指定的模块，或该模块与原 pi-durable workflow 不兼容；未修改历史存储。",
+            Self::WorkflowIncompatible => "无法加载随包提供的 durable-workflow.mjs，或该模块与原 pi-durable workflow 不兼容；未修改历史存储。",
             Self::StorageOccupied => "此 Agent 的运行存储已被占用，尚不能恢复。",
             Self::CwdUnavailable => "原工作目录不可用；未在其他目录恢复此 Agent。",
             Self::InitializationTimeout => "未在时限内确认 pi-durable 对话就绪。",
@@ -725,7 +712,7 @@ async fn start_prepared(state: &AppState, prepared: PreparedLaunch) -> Result<wa
     let PreparedLaunch { launch, cwd, source_task_id, launch_options, initial_input, purpose } = prepared;
     let config = launch_config(&runtime, purpose).map_err(StartError::Configuration)?.clone();
     let id = crate::agent_host::secure_id().map_err(|_| StartError::Identity)?;
-    let runtime_kind = RuntimeKind::selected(purpose, &config);
+    let runtime_kind = if purpose.is_some() { RuntimeKind::Native } else { RuntimeKind::Legacy };
     let metadata = Metadata { agent_id: id, conversation_id: 0, anchor_conversation_id: None, launch_run_id: None,
         runtime_kind, cwd, launch, source_task_id, launch_options, purpose, instructions: None };
     let agent = Agent::new(metadata, None, Arc::clone(&state.chief)).map_err(|_| StartError::Identity)?;
@@ -786,9 +773,6 @@ async fn resume(State(state): State<AppState>, AgentPath(id): AgentPath<String>)
         Ok(None) => return not_found(),
         Err(_) => return (StatusCode::BAD_GATEWAY, Json(FailureCode::StorageCorrupt.failure())).into_response(),
     };
-    if metadata.runtime_kind != RuntimeKind::selected(metadata.purpose, &config) {
-        return rejected_owned(StatusCode::CONFLICT, "workflow-incompatible", runtime.missing_workflow());
-    }
     let original = metadata.anchor_conversation_id.unwrap_or(metadata.conversation_id);
     if let Err(error) = launch_config(&runtime, metadata.purpose) { return error.response(); }
     let Ok(agent) = Agent::new(metadata, Some(original), state.chief) else { return identity_failed(); };
@@ -854,12 +838,10 @@ fn launch_config(runtime: &Runtime, purpose: Option<Purpose>) -> Result<&PiDurab
     let config = runtime.config.as_ref().ok_or_else(|| LaunchConfigError::NotConfigured(
         runtime.auth_error.clone().unwrap_or_else(|| format!("请配置 {}。", crate::config::keys::AUTH_FILE)),
     ))?;
-    if purpose.is_some() {
-        let native = config.native_workflow.as_ref()
-            .ok_or_else(|| LaunchConfigError::WorkflowNotConfigured(runtime.missing_workflow()))?;
-        if !native.module.is_file() {
-            return Err(LaunchConfigError::WorkflowNotConfigured(format!("{NATIVE_WORKFLOW_MODULE} 指定的模块文件不存在或不可访问。")));
-        }
+    if purpose.is_some() && !config.native_workflow.module.is_file() {
+        return Err(LaunchConfigError::WorkflowNotConfigured(format!(
+            "找不到或无法访问随包提供的 {}，请恢复对应版本的产品文件。", crate::config::WORKFLOW_MODULE,
+        )));
     }
     Ok(config)
 }
@@ -1479,7 +1461,7 @@ impl Agent {
             history_conversation_id: None,
             manager_conversation_id: if self.purpose == Some(Purpose::Manager) { self.status.borrow().conversation_id } else { None },
             model: &self.launch.model, thinking: self.launch.thinking,
-            native_workflow: config.native_workflow.as_ref().filter(|_| self.runtime_kind == RuntimeKind::Native),
+            native_workflow: (self.runtime_kind == RuntimeKind::Native).then_some(&config.native_workflow),
             native_map: match &map_start {
                 Some(map::MapStart::Native { map, definition, request, parameters, files }) => Some(NativeMapInit::Start {
                     launch_id: &self.id, map, definition, request, parameters, files,

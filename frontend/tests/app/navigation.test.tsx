@@ -55,10 +55,10 @@ describe('App navigation', () => {
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
       calls.push(url)
       if (url === '/api/suite-definitions/issues') return Response.json(reloaded ? { suites: [], bricks: [] } : issues)
-      if (url === '/api/suites') return Response.json({ suites: [], fixedExtensions: [], errors: issues.suites })
+      if (url === '/api/suites') return Response.json({ suites: [], errors: issues.suites })
       if (url === '/api/suite-definitions/reload' && init?.method === 'POST') {
         reloaded = true
-        return Response.json({ suites: [], fixedExtensions: [], errors: [] })
+        return Response.json({ suites: [], errors: [] })
       }
       return emptyTaskCatalog(url, init) ?? Response.json({}, { status: 404 })
     })

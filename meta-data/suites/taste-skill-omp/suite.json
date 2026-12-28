@@ -10,10 +10,9 @@
     "jdtls",
     "pyright",
     "rust-analyzer",
-    "typescript-language-server"
+    "typescript-language-server",
+    "codebase-tools-omp"
   ],
   "skills": [],
-  "extensions": [
-    "${core.agent.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
-  ]
+  "extensions": []
 }

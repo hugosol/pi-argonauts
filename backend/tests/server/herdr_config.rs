@@ -53,14 +53,13 @@ fn shipped_setup_needs_only_machine_inputs_and_respects_overrides_across_restart
     assert!(initial.pi_durable.is_none());
     let reason = initial.feature_error("core.agent.pi-durable.auth_file").unwrap();
     assert!(reason.contains("core.agent.harnesses.pi"), "{reason}");
-    let options = Path::new(env!("CARGO_MANIFEST_DIR")).join("../meta-data/task-options.toml");
-    let catalog = pi_argonauts::tasks::catalog::Catalog::load(&options, &initial.roots).unwrap();
-    assert!(catalog.extensions.iter().any(|ext| ext.check_entrypoint().is_err_and(|error| error.contains("core.agent.toolkit"))));
+    assert!(initial.feature_error("core.agent.toolkit").is_some());
     assert!(!root.join(".data").exists());
     let mut settings: toml::Table = toml::from_str(&fs::read_to_string(&local).unwrap()).unwrap();
     let core = settings["core"].as_table_mut().unwrap();
     assert_eq!(core["roots"]["dock_parent"].as_str(), Some("/*unset*/"));
     assert_eq!(core["agent"]["toolkit"].as_str(), Some("/*unset*/"));
+    assert!(core["agent"]["pi-durable"].get("native_workflow").is_none());
     assert_eq!(core["server"]["proxy"].as_str(), Some("/*unset*/"));
     for (toolkit, omp, pi) in [("/*unset*/", "omp", "pi"), ("tools", "/*unset*/", "pi"), ("tools", "omp", "/*unset*/")] {
         fs::write(&local, format!("[core.agent]\ntoolkit = '{toolkit}'\n[core.agent.harnesses]\nomp = '{omp}'\npi = '{pi}'")).unwrap();
@@ -79,12 +78,13 @@ fn shipped_setup_needs_only_machine_inputs_and_respects_overrides_across_restart
     assert_eq!(fs::read_to_string(&local).unwrap(), filled);
 
     settings["core"]["server"].as_table_mut().unwrap().insert("listen_addr".into(), "127.0.0.1:0".into());
-    let custom = format!("{}\n[core.agent_host]\nactive = 'direct'\n", toml::to_string(&settings).unwrap());
+    let custom = format!("{}\n[core.agent_host]\nactive = 'direct'\n[core.agent.pi-durable.native_workflow]\nmodule = 'old-install.mjs'\n", toml::to_string(&settings).unwrap());
     fs::write(&local, &custom).unwrap();
     let Startup::Normal(config) = Config::load_for_startup(&main).unwrap() else { panic!("local overrides rejected") };
     assert_eq!(config.listen_addr, "127.0.0.1:0");
     assert_eq!(config.agent_host.active, "direct");
     assert_eq!(config.agent_host.implementations["direct"].entry, root.join("agent-host/direct/index.mts"));
+    assert_eq!(config.pi_durable.unwrap().native_workflow.module, root.join("lib/extensions/durable-workflow.mjs"));
     assert_eq!(fs::read_to_string(&local).unwrap(), custom);
 }
 

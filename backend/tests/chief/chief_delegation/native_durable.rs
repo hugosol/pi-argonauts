@@ -33,6 +33,10 @@ for await (const line of lines) {
     send({ type: 'inputCompleted', requestId });
   } else if (type === 'operationResult') {
     writeFileSync(`${frame.operationId}.json`, JSON.stringify(frame));
+  } else if (type === 'nativeNode' && frame.action === 'approve') {
+    appendFileSync('node-approvals.jsonl', JSON.stringify({agentId:frame.agentId, executionId:frame.executionId, source:frame.source}) + '\n');
+    send({ type:'nativeNodeResult', commandId, ok:true, value:{runId:'dispatch:42', nodeId:'work', executionId:frame.executionId,
+      approved:true, approvalSource:frame.source, autoApproved:false, changed:true} });
   } else if (type === 'nativeNode' && frame.action === 'report') {
     appendFileSync('node-reports.jsonl', JSON.stringify(frame.report) + '\n');
     if (frame.report.body === 'manager-only-492') {
@@ -75,8 +79,8 @@ impl Chief {
             core.roots.project = {}
             environment.core.node.executable = {{ type = 'file', entry = {} }}
             core.agent.pi-durable.auth_file = {}
-            core.agent.pi-durable.native_workflow.module = {}
-        "#, quote(root.to_owned()), quote(node), quote(root.join("auth.json")), quote(cli))).unwrap();
+        "#, quote(root.to_owned()), quote(node), quote(root.join("auth.json")))).unwrap();
+        fs::copy(cli, root.join("lib/extensions/durable-workflow.mjs")).unwrap();
         fixture.config.local_file = Some(local);
         drop(fixture.server);
         fixture.server = TestServer::start(&fixture.config).await;
@@ -187,12 +191,67 @@ fn delivery(execution: &str, summary: &str) -> Value {
 
 fn read_report(id: &str) -> Value { json!({"type":"nativeReadChiefReport","id":id}) }
 
+#[tokio::test]
+async fn required_role_entries_block_only_their_own_execution() {
+    let chief = Chief::start().await;
+    let f = &chief.fixture;
+    let product = f.root.path().join("lib/extensions");
+    common::save_common(chief.addr(), "pi", json!({"bricks":["pi-node-agent","pi-chief-report","pi-model-cost"]})).await;
+    let plan = chief.op("blocked-plan", json!({"type":"nativePrepareDelegation","args":args()})).await;
+    let original = &plan["value"]["delegation"];
+    let selected = task_selection(&f.worker, original);
+    let reviewed = chief.op("blocked-review", review_request(args(), original, &selected)).await;
+    let approved = approved_launch("blocked-role", original, &selected, &reviewed);
+    let report = product.join("pi-chief-report.mjs");
+    let bytes = fs::read(&report).unwrap();
+    fs::remove_file(&report).unwrap();
+    let denied = chief.op("blocked-role", approved).await;
+    assert_eq!(denied["error"]["code"], "extension-entrypoint-invalid", "{denied}");
+    assert!(denied["error"]["message"].as_str().unwrap().contains("pi-chief-report"));
+    fs::write(&report, bytes).unwrap();
+
+    fs::create_dir_all(&f.config.scheduler.map_directory).unwrap();
+    fs::write(f.config.scheduler.map_directory.join("missing-node.json"), json!({
+        "title":"Blocked","description":"","variables":[],"nodes":{"work":{"title":"Work","bot_id":"brief-bot",
+        "input_message":"Analyze","dock":"work-dock","blocked_by":[]}}
+    }).to_string()).unwrap();
+    let map = chief.op("load", json!({"type":"nativeLoadMap","map":"missing-node.json"})).await;
+    assert_eq!(map["ok"], true, "{map}");
+    fs::remove_file(product.join("pi-node-agent.mjs")).unwrap();
+    let denied = chief.op("blocked-node", json!({"type":"nativeResolveNode","map":"missing-node.json",
+        "parent":{"callId":"dispatch:42","nodeId":"work","attemptId":"attempt:1"},
+        "target":map["value"]["nodes"]["work"]["target"],"request":"Analyze","files":[]})).await;
+    assert_eq!(denied["error"]["code"], "console-operation-invalid", "{denied}");
+    assert!(denied["error"]["message"].as_str().unwrap().contains("pi-node-agent"));
+    assert!(f.herdr.calls().is_empty());
+
+    let (sender, execution) = launch_worker(&chief, "allowed-role", false).await;
+    let calls = f.herdr.calls();
+    let starts = calls.iter().filter(|call| call["kind"] == "agent_start").collect::<Vec<_>>();
+    assert_eq!(starts.len(), 1);
+    common::assert_tui_environment(f.root.path(), "pi", starts[0]["args"].as_array().unwrap(),
+        &["lib/extensions/pi-chief-report.mjs", "lib/extensions/pi-model-cost.mjs"]);
+    assert_eq!(context(&chief, &sender).await["executionId"], execution);
+    chief.close().await;
+}
+
 // S2: an accepted report belongs to its Map call, never to the visible chief.
 #[tokio::test]
 async fn saved_node_report_requires_its_own_manager_conversation() {
     let chief = Chief::start().await;
     let f = &chief.fixture;
     fs::create_dir_all(&f.config.scheduler.map_directory).unwrap();
+    common::save_common(chief.addr(), "pi", json!({"bricks":["pi-node-agent","pi-model-cost","pi-chief-report"]})).await;
+    common::write_suite(&f.config.suites.directory, "map-pi", json!({
+        "name":"Node tools","harness":"pi","codemode":"on","bricks":["pi-chief-report","pi-node-agent"],
+        "extensions":["map-tool.ts"]
+    }));
+    fs::write(f.root.path().join("map-tool.ts"), "// controlled Feature").unwrap();
+    post(&f.server, "/api/suite-definitions/reload", json!({})).await;
+    let mut task = f.worker.clone();
+    let id = task.as_object_mut().unwrap().remove("id").unwrap();
+    task["suite"] = json!("map-pi");
+    body(common::request_json_over_tcp(chief.addr(), "PUT", &format!("/api/tasks/{}", id.as_str().unwrap()), Some(&task.to_string())).await, 200);
     fs::write(f.config.scheduler.map_directory.join("report.json"), json!({
         "title":"Report","description":"","variables":[],"nodes":{"work":{"title":"Work","bot_id":"brief-bot",
         "input_message":"Analyze","dock":"work-dock","blocked_by":[]}}
@@ -207,16 +266,33 @@ async fn saved_node_report_requires_its_own_manager_conversation() {
     assert_eq!(started["ok"], true, "{started}");
     let node = f.agent("worker-a");
     assert_eq!(started["value"]["agentId"], node.agent_id);
-    for (marker, status) in [("no-manager-731", "not-attempted"), ("manager-only-492", "submitted")] {
+    let calls = f.herdr.calls();
+    let start = calls.iter().find(|call| call["kind"] == "agent_start").unwrap();
+    common::assert_tui_environment(f.root.path(), "pi", start["args"].as_array().unwrap(),
+        &["lib/extensions/pi-model-cost.mjs", "lib/extensions/pi-node-agent.mjs", "map-tool.ts"]);
+    assert_eq!(agent_post(chief.addr(), &node, CONTEXT, json!({})).await.status, 403);
+    let approval = json!({"executionId":"attempt:1","source":"manual"});
+    let outsider = f.admit("not-a-node").await;
+    assert_eq!(agent_post(chief.addr(), &outsider, "/api/workflow/node/approve", approval.clone()).await.status, 403);
+    for (marker, status, complete) in [("no-manager-731", "not-attempted", false), ("manager-only-492", "submitted", true)] {
+        if complete {
+            let receipt = body(agent_post(chief.addr(), &node, "/api/workflow/node/approve", approval.clone()).await, 200);
+            assert_eq!(receipt["approved"], true);
+            let approvals = common::read_json_lines(&f.root.path().join("work/node-approvals.jsonl"));
+            assert_eq!(approvals, [json!({"agentId":node.agent_id,"executionId":"attempt:1","source":"manual"})]);
+        }
         let sent = body(agent_post(chief.addr(), &node, "/api/workflow/node/report",
-            json!({"body":marker,"canComplete":false,"outputs":[]})).await, 200);
+            json!({"body":marker,"canComplete":complete,"outputs":[]})).await, 200);
+        assert_eq!(sent["report"]["executionId"], "attempt:1");
+        assert_eq!(sent["report"]["from"]["agentId"], node.agent_id);
+        assert_eq!(sent["report"]["canComplete"], complete);
         assert_eq!(sent["saved"], true);
         assert_eq!(sent["report"]["body"], marker);
         assert_eq!(sent["notification"]["status"], status);
     }
     // A replay of the same native report receipt must not enqueue another input.
     let replay = body(agent_post(chief.addr(), &node, "/api/workflow/node/report",
-        json!({"body":"manager-only-492","canComplete":false,"outputs":[]})).await, 200);
+        json!({"body":"manager-only-492","canComplete":true,"outputs":[]})).await, 200);
     assert_eq!(replay["saved"], true);
     let reports = common::read_json_lines(&f.root.path().join("work/node-reports.jsonl"));
     assert_eq!(reports[1]["reportId"], replay["report"]["id"]);
@@ -232,6 +308,7 @@ async fn cutover_reaches_each_node_attempt_and_end_node_without_changing_the_chi
     let chief = Chief::start().await;
     let f = &chief.fixture;
     fs::create_dir_all(&f.config.scheduler.map_directory).unwrap();
+    common::save_common(chief.addr(), "pi", json!({"bricks":["pi-node-agent","pi-chief-report","pi-model-cost"]})).await;
     fs::write(f.config.scheduler.map_directory.join("dispatch.json"), json!({
         "title":"Dispatch","description":"","variables":[],"nodes":{
             "work":{"title":"Work","bot_id":"brief-bot","input_message":"Analyze","dock":"work-dock","blocked_by":[]},
@@ -257,7 +334,14 @@ async fn cutover_reaches_each_node_attempt_and_end_node_without_changing_the_chi
         assert_eq!(started["ok"], true, "{started}");
         let calls = f.herdr.calls();
         let start = calls.iter().rev().find(|call| call["kind"] == "agent_start").unwrap();
-        assert!(start["args"].as_array().unwrap().windows(4).any(|args| args == ["--model", provider_model, "--thinking", thinking]), "{start}");
+        let args = start["args"].as_array().unwrap();
+        assert_eq!(args[..4], ["--model", provider_model, "--thinking", thinking], "{start}");
+        let entries: &[&str] = if node == "end" {
+            &["lib/extensions/pi-model-cost.mjs"]
+        } else {
+            &["lib/extensions/pi-node-agent.mjs", "lib/extensions/pi-model-cost.mjs"]
+        };
+        common::assert_tui_environment(f.root.path(), "pi", &args[4..], entries);
     }
     let root = body(get_over_tcp(chief.addr(), &chief.url()).await, 200);
     assert_eq!(root["model"], "openai-codex/gpt-6.2-sol");
@@ -792,7 +876,9 @@ async fn native_chief_task_submits_only_reviewed_inputs_and_enforces_the_new_out
     let original = &proposal["value"]["delegation"];
     let extra = f.root.path().join("outside-docks.txt");
     fs::write(&extra, "operator document").unwrap();
-    let suite = common::write_suite(&f.config.suites.directory, "review-pi", json!({"name":"Review","harness":"pi","codemode":"on"}));
+    let suite = common::write_suite(&f.config.suites.directory, "review-pi", json!({
+        "name":"Review","harness":"pi","codemode":"on","bricks":["pi-chief-report","pi-node-agent"]
+    }));
     post(&f.server, "/api/suite-definitions/reload", json!({})).await;
     let mut selected = task_selection(&f.worker, original);
     selected["quickTitle"] = "  Operator review  ".into();
@@ -847,7 +933,7 @@ async fn native_chief_task_submits_only_reviewed_inputs_and_enforces_the_new_out
     fs::write(bot, published).unwrap();
     let definition = suite.join("suite.json");
     let previous = fs::read(&definition).unwrap();
-    fs::write(&definition, r#"{"name":"Review","harness":"pi","codemode":"only"}"#).unwrap();
+    fs::write(&definition, r#"{"name":"Review","harness":"pi","codemode":"only","bricks":["pi-chief-report","pi-node-agent"]}"#).unwrap();
     post(&f.server, "/api/suite-definitions/reload", json!({})).await;
     assert_eq!(chief.op("suite-changed", approved.clone()).await["error"]["code"], "launch-preview-stale");
     fs::write(definition, previous).unwrap();
@@ -856,6 +942,10 @@ async fn native_chief_task_submits_only_reviewed_inputs_and_enforces_the_new_out
     assert_eq!(started["value"]["name"], "[worker] work-dock · Operator review", "{started}");
     let finished = terminal(&f.server, started["value"]["launchId"].as_str().unwrap()).await;
     assert_eq!(finished["inputSubmitted"], true, "{finished}");
+    let launches = f.herdr.calls();
+    let start = launches.iter().find(|call| call["kind"] == "agent_start").unwrap();
+    common::assert_tui_environment(f.root.path(), "pi", &start["args"].as_array().unwrap()[4..],
+        &["lib/extensions/pi-model-cost.mjs", "lib/extensions/pi-chief-report.mjs"]);
     let calls = common::read_json_lines(&f.herdr.path().join("submitted.jsonl"));
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0]["text"]["name"], "teach");

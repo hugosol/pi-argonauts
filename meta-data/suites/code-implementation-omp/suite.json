@@ -11,10 +11,9 @@
     "pyright",
     "rust-analyzer",
     "typescript-language-server",
-    "codelldb"
+    "codelldb",
+    "codebase-tools-omp"
   ],
   "skills": [],
-  "extensions": [
-    "${core.agent.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
-  ]
+  "extensions": []
 }

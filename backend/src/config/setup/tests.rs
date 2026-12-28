@@ -63,7 +63,7 @@ fn setup_never_creates_or_fills_the_listener_url() {
 }
 
 #[test]
-fn shipped_setup_marks_pi_and_toolkit_config_and_keeps_local_choices() {
+fn shipped_setup_keeps_toolkit_optional_and_preserves_local_choices() {
     let d = Deployment::new();
     d.write("setup.toml", include_str!("../../../../setup.toml"));
     d.write("local.toml", "core.agent.toolkit = 'tools'\ncore.agent.harnesses.pi = 'pi'\n");
@@ -76,13 +76,14 @@ fn shipped_setup_marks_pi_and_toolkit_config_and_keeps_local_choices() {
     assert_eq!(agent["pi-durable"]["auth_file"].as_str(), Some("${core.agent.harnesses.pi}/auth.json"));
     let sources = keys(&report, "source");
     assert!(local["core"].get("operations").is_none());
-    for key in ["core.agent.pi-durable.native_workflow.module", "core.roots.dock_parent", "core.server.proxy"] {
+    assert!(agent["pi-durable"].get("native_workflow").is_none());
+    for key in ["core.agent.toolkit", "core.roots.dock_parent", "core.server.proxy"] {
         assert!(sources.contains(&key), "{key}");
     }
     let marked: Vec<_> = report.iter().filter(|item| item.kind == "source")
         .filter(|item| serde_json::to_value(item).unwrap()["comparison"]["required"].as_bool().unwrap())
         .map(|item| item.key.as_str()).collect();
-    assert_eq!(marked, ["core.agent.harnesses.pi", "core.agent.toolkit"]);
+    assert_eq!(marked, ["core.agent.harnesses.pi"]);
     assert!(!raw.contains("required") && !raw.contains("dependencies") && !raw.contains("environment"));
 }
 
@@ -186,7 +187,7 @@ fn shipped_suites_resolve_from_their_own_declarations_and_share_local_choices() 
         let roots = Roots::load_with_suites(&single.0.join("filled.toml"), &directory).unwrap();
         let suites = Suites::new(directory, single.0.join("generated"), single.0.clone());
         let list = suites.list().unwrap();
-        let [suite] = list.as_slice() else { panic!("无法加载 {id}") };
+        let Some(suite) = list.iter().find(|suite| suite.id == id) else { panic!("无法加载 {id}") };
         let harness = match suite.definition {
             Definition::Omp { .. } => Harness::Omp,
             Definition::Pi { .. } => Harness::Pi,

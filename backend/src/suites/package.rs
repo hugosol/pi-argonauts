@@ -10,9 +10,8 @@ mod catalog;
 
 pub(super) use brick::Origins;
 pub(super) use catalog::Catalog;
-use catalog::Loaded;
 
-use super::{Definition, Native, Suite, SuiteError, SuiteErrorKind, Suites};
+use super::{Definition, Native, Suite, SuiteError, SuiteErrorKind, SuiteType, Suites, fixed};
 use crate::{files::{FileAccess, PublishMode}, docks::browse::is_link_like};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -90,7 +89,7 @@ fn references_environment(value: &Value) -> bool {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Package(BTreeMap<Part, String>);
 
 impl Package {
@@ -109,6 +108,7 @@ impl Package {
     fn parse(&self, id: &str, definition: Definition) -> Result<Suite, SuiteError> {
         let suite = Suite {
             id: id.to_owned(),
+            suite_type: SuiteType::of(id),
             definition,
             origins: Default::default(),
             native: Native {
@@ -125,6 +125,10 @@ impl Package {
 #[derive(Serialize)]
 pub(crate) struct Editor {
     id: String,
+    #[serde(rename = "suiteType")]
+    suite_type: SuiteType,
+    #[serde(rename = "effectiveComposition", skip_serializing_if = "Option::is_none")]
+    effective_composition: Option<brick::Composition>,
     files: BTreeMap<Part, Source>,
     #[serde(skip_serializing_if = "Option::is_none")]
     composition: Option<brick::Composition>,
@@ -171,6 +175,7 @@ fn check_revision(part: Part, current: Option<&String>, expected: Option<&str>) 
 impl Suites {
     fn package_directory(&self, access: &FileAccess, id: &str) -> Result<PathBuf, SuiteError> {
         valid_id(id)?;
+        if SuiteType::of(id) != SuiteType::Feature { return Err(SuiteError::invalid("固定 Suite 没有可操作的文件包。")); }
         let dir = self.directory.join(id);
         access.check_directory_path(&dir).map_err(SuiteError::storage)?;
         #[cfg(windows)]
@@ -203,18 +208,17 @@ impl Suites {
         self.with_catalog(|catalog| {
             let entry = catalog.entry(&id)?;
             let files = entry.source.0.iter().map(|(&part, text)| (part, Source { hash: hash(text), text: text.clone() })).collect();
-            let (composition, brick_error) = match &entry.suite {
-                Ok(suite) if !suite.definition.bricks().is_empty() => (Some(suite.composition()), None),
-                Err(error) if entry.reference_error => (None, Some(error.message.clone())),
-                _ => (None, None),
-            };
-            Ok(Editor { id, files, composition, brick_error })
+            let suite_type = SuiteType::of(&id);
+            let composition = entry.suite.as_ref().ok().map(|suite| suite.composition());
+            let effective_composition = entry.effective.as_ref().filter(|_| suite_type == SuiteType::Feature).map(|suite| suite.composition());
+            Ok(Editor { id, suite_type, files, composition, effective_composition, brick_error: entry.warning.clone() })
         })
     }
 
     pub(crate) fn save(&self, target: Option<&str>, edit: Edit) -> Result<(), SuiteError> {
         let Edit { id, files } = edit;
         valid_id(&id)?;
+        if SuiteType::of(&id) != SuiteType::Feature { return Err(SuiteError::invalid("不能创建或覆盖固定 Suite。")); }
         if target.is_some_and(|value| value != id) { return Err(SuiteError::invalid("编辑不能更改 Suite ID。")); }
         let dir = self.directory.join(&id);
         self.files.with(std::slice::from_ref(&self.directory), |access| {
@@ -247,7 +251,7 @@ impl Suites {
                 }
                 changes.push((part, change.hash));
             }
-            let loaded = self.with_catalog(|catalog| Ok(Loaded::load(&id, package, &catalog.bricks)))?;
+            let loaded = self.with_catalog(|catalog| Ok(catalog.feature(&id, package)))?;
             let suite = loaded.suite.as_ref().map_err(Clone::clone)?;
             let package = &loaded.source;
             if previous.is_some_and(|harness| harness != suite.harness()) {
@@ -293,8 +297,17 @@ impl Suites {
     }
 
     pub(crate) fn check(&self, id: &str, roots: &crate::paths::Roots) -> Result<Vec<String>, SuiteError> {
-        match self.load(id) {
-            Ok(suite) => Ok(suite.warnings(&self.root, roots, super::Inspection::Standalone)),
+        let snapshot = self.with_catalog(|catalog| {
+            let entry = catalog.entry(id)?;
+            let suite = entry.effective.as_ref().map_or_else(|| entry.suite.clone(), |suite| Ok(suite.clone()))?;
+            Ok((suite, entry.warning.clone()))
+        });
+        match snapshot {
+            Ok((suite, warning)) => {
+                let mut warnings = suite.warnings(&self.root, roots, super::Inspection::Standalone);
+                warnings.extend(warning);
+                Ok(warnings)
+            }
             Err(error) if matches!(error.kind, SuiteErrorKind::Invalid) => Ok(vec![error.message]),
             Err(error) => Err(error),
         }

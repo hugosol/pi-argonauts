@@ -47,6 +47,9 @@ __pycache__/
 # 前端构建产物：由同一个 Axum 服务提供的打包页面（frontend 执行 npm run build 生成）
 /backend/static
 
+# Pi-Babel 和 Herdr 的随包扩展
+/lib/extensions/
+
 # 测试专用构建与浏览器验收产物
 /.test-artifacts/
 /frontend/test-results/

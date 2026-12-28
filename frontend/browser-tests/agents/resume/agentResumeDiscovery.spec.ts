@@ -1,3 +1,4 @@
+import { managedArgs } from '../../support/fixedSuites'
 import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -65,21 +66,17 @@ for (const harness of ['pi', 'omp'] as const) {
       const result = await response.json()
       expect(result.outcome).toBe('restored')
       const status = row.getByRole('status')
-      const connect = path.join(root, 'extensions', `${harness}-connect-argo.ts`)
-      const args: string[] = []
+      const connect = path.join(root, 'lib', 'extensions', `${harness}-connect-argo.mjs`)
+      const args = scenario === 'deleted' ? managedArgs(root, harness) : ['--extension', connect]
       if (scenario === 'deleted') {
-        args.push('--no-extensions')
         expect(result.degradations ?? []).toEqual([])
         await expect(status).toHaveText('已恢复会话。')
-        if (harness === 'pi') args.push('--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode')
-        const fixed = [`${harness}-herdr-agent-state`, `${harness}-model-cost`, ...(harness === 'pi' ? ['pi-suite'] : [])]
-        for (const id of fixed) args.push('--extension', path.join(root, 'extensions', `${id}.ts`))
       } else {
         expect(result.degradations).toEqual([expect.objectContaining({ element: 'extensions', reason: expect.stringContaining('缺少来源 Task') })])
         await expect(status).toHaveText('未记录会话环境配置，已使用默认环境恢复。')
       }
       const calls = server.herdrCalls().slice(offset)
-      expect(calls.find(call => call.kind === 'agent_start')!.args).toEqual([...args, '--extension', connect, harness === 'pi' ? '--session' : '--resume', file])
+      expect(calls.find(call => call.kind === 'agent_start')!.args).toEqual([...args, harness === 'pi' ? '--session' : '--resume', file])
       expect(calls.some(call => ['agent_prompt', 'agent_input'].includes(String(call.kind)))).toBe(false)
       expect(historySnapshot(server)).toEqual(before)
       expect(fs.readFileSync(file)).toEqual(nativeBefore)
@@ -91,7 +88,7 @@ for (const harness of ['pi', 'omp'] as const) {
   // must keep the same policy and exact reason after either success or failure.
   for (const mechanism of ['tasks-corrupt', 'tasks-unreadable', 'catalog-parse', 'catalog-unreadable', 'suite-invalid', 'suite-resource']) {
     const missingExtension = mechanism === 'suite-resource'
-    const outcome = missingExtension ? 'passes the missing extension to the host' : 'displays native discovery'
+    const outcome = mechanism === 'suite-invalid' ? 'rejects the damaged Feature' : mechanism.startsWith('tasks') ? 'displays native discovery' : 'keeps explicit Suite settings'
     test(`${harness} ${mechanism} ${outcome} and preserves the source`, async ({ page }) => {
       server = await startServer({ herdr: {} })
       const root = path.dirname(server.configPath)
@@ -123,13 +120,12 @@ for (const harness of ['pi', 'omp'] as const) {
         fs.writeFileSync(path.join(affected, 'preserve.txt'), 'Do not repair')
       } else fs.writeFileSync(affected, damaged)
       if (invalidSuite) await reloadSuiteDefinitions(server.baseURL)
-      const requiredCatalogMissing = mechanism.startsWith('catalog')
       server.setHerdrBehavior({ native_session: { agent: harness, source: `herdr:${harness}`, kind: 'path', value: native } })
       const { row, response } = await resumeOnPage(page, 'Source read error')
-      if (requiredCatalogMissing) {
+      if (invalidSuite) {
         expect(response.status()).toBe(502)
-        expect(await response.json()).toMatchObject({ outcome: 'failed', stage: 'settings', code: 'connect-argo-unavailable' })
-        await expect(row.getByRole('alert')).toContainText('恢复失败，connect-argo 不可用。')
+        expect(await response.json()).toMatchObject({ outcome: 'failed', stage: 'settings', code: 'task-suite-invalid' })
+        await expect(row.getByRole('alert')).toContainText(`original-suite-${harness}`)
         expect(server.herdrTabs()).toHaveLength(0)
         expect(server.herdrCalls().some(call => ['tab_create', 'agent_start', 'agent_prompt'].includes(String(call.kind)))).toBe(false)
         expect(historySnapshot(server)).toEqual(before)
@@ -157,11 +153,11 @@ for (const harness of ['pi', 'omp'] as const) {
       }
       expect(response.status()).toBe(200)
       expect((await response.json()).outcome).toBe('restored')
-      await expect(row.getByRole('status')).toHaveText(invalidSuite
-        ? '原 Suite 不可用，已使用默认环境恢复。'
-        : '无法读取来源 Task，已使用默认环境恢复。')
+      const managed = mechanism.startsWith('catalog')
+      await expect(row.getByRole('status')).toHaveText(managed ? '已恢复会话。' : '无法读取来源 Task，已使用默认环境恢复。')
       expect(server.herdrTabs()).toHaveLength(1)
-      expect(server.herdrCalls().filter(call => call.kind === 'agent_start').map(call => call.args)).toEqual([['--extension', path.join(root, 'extensions', `${harness}-connect-argo.ts`), harness === 'pi' ? '--session' : '--resume', native]])
+      const args = managed ? managedArgs(root, harness) : ['--extension', path.join(root, 'lib', 'extensions', `${harness}-connect-argo.mjs`)]
+      expect(server.herdrCalls().filter(call => call.kind === 'agent_start').map(call => call.args)).toEqual([[...args, harness === 'pi' ? '--session' : '--resume', native]])
       expect(server.herdrCalls().some(call => ['agent_prompt', 'agent_input'].includes(String(call.kind)))).toBe(false)
       expect(historySnapshot(server)).toEqual(before)
       expect(fs.readFileSync(mechanism.endsWith('unreadable') ? path.join(affected, 'preserve.txt') : affected, 'utf8')).toBe(mechanism.endsWith('unreadable') ? 'Do not repair' : damaged)
@@ -189,8 +185,10 @@ test('history reads and page ignore Workspace changes without persistent enrichm
     }
     await page.goto(server.baseURL)
     await clickMainTab(page, 'agent')
-    await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-    const entry = page.getByRole('row').filter({ hasText: 'Read only legacy' })
+    const history = page.getByRole('region', { name: 'Agent 历史' })
+    if (!await history.isVisible()) await page.getByRole('button', { name: '查看 Agent 历史' }).click()
+    const entry = history.getByRole('row').filter({ hasText: 'Read only legacy' })
+    await expect(entry).toBeVisible()
     await expect(entry.locator('[data-label="Workspace"]')).toHaveCount(0)
     await expect(entry).not.toContainText('w-stable')
     expect(historySnapshot(server)).toEqual(before)

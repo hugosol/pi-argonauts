@@ -217,14 +217,14 @@ it('只有未关联的普通 Task 能创建 Bot，关联冲突和管理角色不
 it('重新加载定义在返回 Task 后才完成时，更新可选 Suite 并保留默认引用', async () => {
   const user = userEvent.setup()
   const task = { ...TASK, suite: 'shared' }
-  const suite = { id: 'shared', name: '共享工具', harness: 'omp', skills: [], extensions: ['tools/shared.ts'], bricks: ['tools'] }
+  const suite = { suiteType: 'feature', id: 'shared', name: '共享工具', harness: 'omp', skills: [], extensions: ['tools/shared.ts'], bricks: ['tools'] }
   const errors = [{ id: 'shared', message: '缺少 tools' }]
   const reload = Promise.withResolvers<Response>()
   let repaired = false
   const { calls } = mockTaskFetch((url, method) => {
     if (url === '/api/tasks') return jsonResponse(200, { tasks: [task], options: { ...OPTIONS, suites: repaired ? [suite] : [] } })
     if (url === '/api/suite-definitions/issues') return jsonResponse(200, { suites: repaired ? [] : errors, bricks: [] })
-    if (url === '/api/suites') return jsonResponse(200, { suites: [], errors, fixedExtensions: [] })
+    if (url === '/api/suites') return jsonResponse(200, { suites: [], errors })
     if (url === '/api/suite-definitions/reload' && method === 'POST') return reload.promise
     return jsonResponse(404, {})
   })
@@ -238,7 +238,7 @@ it('重新加载定义在返回 Task 后才完成时，更新可选 Suite 并保
   expect(await screen.findByText(/Suite「shared」不存在或配置有误/)).toBeVisible()
   await act(async () => {
     repaired = true
-    reload.resolve(jsonResponse(200, { suites: [suite], errors: [], fixedExtensions: [] }))
+    reload.resolve(jsonResponse(200, { suites: [suite], errors: [] }))
   })
   expect((await screen.findAllByText('共享工具 · OMP · shared'))[0]).toBeVisible()
   expect(screen.queryByText(/Suite「shared」不存在或配置有误/)).toBeNull()
@@ -839,8 +839,8 @@ describe('Task tab：读取与展示', () => {
   it.each(['omp', 'pi'] as const)('%s 的 chief 与 manager 类型已退役且不可选', async (harness) => {
     const user = userEvent.setup()
     const suite = harness === 'omp'
-      ? { id: 'role-omp', name: '角色工具', harness: 'omp', skills: [], extensions: [] }
-      : { id: 'role-pi', name: '角色工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' }
+      ? { suiteType: 'feature', id: 'role-omp', name: '角色工具', harness: 'omp', skills: [], extensions: [] }
+      : { suiteType: 'feature', id: 'role-pi', name: '角色工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' }
     const original = { id: 'role-task', name: '角色编辑', harness,
       taskType: 'normal', model: 'deepseek-flash', thinking: 'high', skill: null, prompt: '', suite: suite.id }
     const options = { ...OPTIONS, suites: [suite] }
@@ -859,6 +859,7 @@ describe('Task tab：读取与展示', () => {
     expect(within(type).getByRole('option', { name: '普通（normal）' })).toBeEnabled()
     await user.click(within(dialog).getByTestId('task-next'))
     expect(within(dialog).getByTestId('task-suite')).toHaveValue(suite.id)
+    expect(within(dialog).queryByRole('option', { name: /OMP Common/ })).toBeNull()
     await user.click(within(dialog).getByTestId('task-back'))
     await saveTask(user, dialog)
     expect(JSON.parse(calls.find(call => call.method === 'PUT')!.body!)).toMatchObject({ taskType: 'normal', harness })
@@ -867,7 +868,7 @@ describe('Task tab：读取与展示', () => {
   it('console:launch disables Suite, extensions and Skill without silently dropping prior selections', async () => {
     // S1 / P8: changing the harness while editing a valid Pi Task must not erase its choices to make the save pass.
     const user = userEvent.setup()
-    const suite = { id: 'pi-tools', name: '场景工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' }
+    const suite = { suiteType: 'feature', id: 'pi-tools', name: '场景工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' }
     const options = { ...OPTIONS, harnesses: ['omp', 'pi', 'pi-durable'], suites: [suite],
       thinking: { ...OPTIONS.thinking, 'pi-durable': { 'gpt-6.1-sol': ['high'] } } }
     const { calls } = mockTaskFetch(() => jsonResponse(200, {
@@ -883,7 +884,7 @@ describe('Task tab：读取与展示', () => {
     await user.click(within(dialog).getByTestId('task-next'))
     expect(within(dialog).getByTestId('task-suite')).toBeDisabled()
     expect(within(dialog).getByTestId('task-suite')).toHaveValue('pi-tools')
-    expect(within(dialog).getByText('pi-durable 不支持扩展选择。')).toBeVisible()
+    expect(within(dialog).getByText('pi-durable 不支持 Suite。')).toBeVisible()
     expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument()
     await user.click(within(dialog).getByTestId('task-next'))
     expect(within(dialog).getByTestId('save-task')).toBeDisabled()

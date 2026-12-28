@@ -101,7 +101,9 @@ async fn cwd_skills_skip_only_absent_entries_and_never_enable_default_discovery(
     assert_eq!(herdr.calls().len(), offset);
     body["suite"] = Value::Null;
     let call = launch(&server, &herdr, body).await;
-    assert!(!call["args"].as_array().unwrap().iter().any(|arg| arg == "--no-skills" || arg == "--skill"));
+    let args = call["argv"].as_array().unwrap();
+    assert!(args.iter().any(|arg| arg == "--no-skills"));
+    assert!(!args.iter().any(|arg| arg == "--skill"));
 }
 
 #[cfg(windows)]
@@ -137,6 +139,31 @@ fn native_argument(call: &Value, flag: &str) -> std::path::PathBuf {
     let args = call["argv"].as_array().unwrap();
     let index = args.iter().position(|arg| arg == flag).unwrap();
     args[index + 1].as_str().unwrap().into()
+}
+
+#[tokio::test]
+async fn launch_during_common_replacement_observes_a_complete_pair_and_never_hot_updates() {
+    let root = TempDir::new("atomic Common");
+    let herdr = HerdrFixture::new("atomic Common calls");
+    let config = config(&root, &herdr);
+    write_suite(&config.suites.directory, "work", json!({"name":"Work", "harness":"omp", "skills":["feature"]}));
+    let server = start(&config, &root).await;
+    let task = save_task(&server, "work", "Observed").await;
+    let update = |marker: &str| {
+        let common = json!({"skills":[format!("{marker}1"),format!("{marker}2")]});
+        common::save_common(server.addr(), "omp", common)
+    };
+    update("A").await;
+    let old = launch(&server, &herdr, launch_body(&server, &task).await).await;
+    let body = launch_body(&server, &task).await;
+    let (racing, ()) = tokio::join!(launch(&server, &herdr, body), update("B"));
+    let new = launch(&server, &herdr, launch_body(&server, &task).await).await;
+    let skills = |call: &Value| call["argv"].as_array().unwrap().windows(2).filter(|pair| pair[0] == "--skill")
+        .map(|pair| PathBuf::from(pair[1].as_str().unwrap())).collect::<Vec<_>>();
+    let expected = |marker: &str| [root.path().join(format!("{marker}1")), root.path().join(format!("{marker}2")), root.path().join("feature")];
+    assert_eq!(skills(&old), expected("A"));
+    assert!(skills(&racing) == expected("A") || skills(&racing) == expected("B"));
+    assert_eq!(skills(&new), expected("B"));
 }
 
 #[tokio::test]
@@ -184,7 +211,8 @@ async fn omp_launch_uses_loaded_brick_tools_and_allows_overrides_after_a_bad_rel
         let args = call["argv"].as_array().unwrap();
         assert!(!args.iter().any(|arg| arg == "--plugin-dir"));
         if selection.is_null() {
-            assert!(!args.iter().any(|arg| arg == "--skill" || arg == "--no-skills"));
+            assert!(args.iter().any(|arg| arg == "--no-skills"));
+            assert!(!args.iter().any(|arg| arg == "--skill"));
         } else {
             assert_eq!(native_argument(&call, "--skill"), root.path().join("other"));
         }
@@ -585,6 +613,7 @@ fn concurrent_cold_launches_publish_one_complete_cache_and_warm_launches_do_not_
     use std::{sync::{Arc, Barrier}, thread, time::SystemTime};
 
     let root = TempDir::new("concurrent immutable cache");
+    common::install_product_extensions(root.path());
     let directory = root.path().join("packages");
     let output = root.path().join("generated");
     let package = write_suite(&directory, "tools", json!({"name":"Tools", "harness":"omp"}));

@@ -198,6 +198,42 @@ fn protected_setup(root: &TempDir, herdr: &HerdrFixture) -> pi_argonauts::Config
     config
 }
 
+#[tokio::test]
+async fn delegated_resume_refuses_missing_report_entry_even_if_common_references_it() {
+    let root = TempDir::new("delegated Resume required entry");
+    let herdr = HerdrFixture::new("delegated Resume required entry host");
+    let config = protected_setup(&root, &herdr);
+    let server = start(&config, &herdr).await;
+    let addr = server.addr();
+    common::save_common(addr, "pi", json!({"bricks":["pi-node-agent","pi-chief-report","pi-model-cost"]})).await;
+    let report = root.path().join("lib/extensions/pi-chief-report.mjs");
+    let bytes = std::fs::read(&report).unwrap();
+    std::fs::remove_file(&report).unwrap();
+    let before = common::history_snapshot(&config.data_directory);
+    let denied = resume(addr, "agent-one", "left").await;
+    assert_eq!(denied.status, 502, "{}", denied.body);
+    let result: Value = serde_json::from_str(&denied.body).unwrap();
+    assert_eq!(result["stage"], "settings");
+    assert_eq!(result["code"], "task-suite-invalid");
+    assert!(result["message"].as_str().unwrap().contains("pi-chief-report"), "{result}");
+    assert!(herdr.calls().is_empty());
+    assert_eq!(common::history_snapshot(&config.data_directory), before);
+
+    std::fs::write(report, bytes).unwrap();
+    herdr.set_behavior(json!({"native_session":{"source":"herdr:pi","agent":"pi","kind":"id","value":"left"},"native_cwd":root.path()}));
+    let restored = resume(addr, "agent-one", "left").await;
+    assert_eq!(restored.status, 200, "{}", restored.body);
+    assert_eq!(herdr.agent_registration("left").agent_id, "agent-one");
+    let calls = herdr.calls();
+    let start = calls.iter().find(|call| call["kind"] == "agent_start").unwrap();
+    let args = start["args"].as_array().unwrap();
+    let (environment, identity) = args.split_at(args.len() - 2);
+    assert_eq!(identity, ["--session", "left"]);
+    common::assert_tui_environment(root.path(), "pi", environment,
+        &["lib/extensions/pi-chief-report.mjs", "lib/extensions/pi-model-cost.mjs"]);
+    assert!(!calls.iter().any(|call| call["kind"] == "connect_input"));
+}
+
 // P19 (S2/S3): configured report tools alone cannot turn an ordinary
 // registration into a business admission when the extension did not load.
 #[tokio::test]

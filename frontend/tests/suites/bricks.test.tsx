@@ -2,10 +2,10 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { SuitesPanel } from '../../src/suites/SuitesPanel'
 
-const empty = { suites: [], errors: [], fixedExtensions: [] }
+const empty = { suites: [], errors: [] }
 const extraResources = { extensions: [], prompts: [], lspServers: {}, dapAdapters: {} }
 const desktop = {
-  ...extraResources, id: 'desktop', name: '桌面', harnesses: ['pi', 'omp'], description: '操作窗口',
+  ...extraResources, brickType: 'feature', id: 'desktop', name: '桌面', harnesses: ['pi', 'omp'], description: '操作窗口',
   sources: [
     { role: 'upstream', url: 'https://example.org/project' },
     { role: 'adaptation', url: 'https://example.org/window-fork' },
@@ -15,7 +15,7 @@ const desktop = {
 }
 const catalog = {
   bricks: [desktop, {
-    id: 'debug', name: '调试', description: '原生调试', sources: [], harnesses: ['omp'], skills: [], mcpServers: {}, suites: ['dev-omp'],
+    brickType: 'feature', id: 'debug', name: '调试', description: '原生调试', sources: [], harnesses: ['omp'], skills: [], mcpServers: {}, suites: ['dev-omp'],
     extensions: ['tools/debugger.ts'], prompts: [], lspServers: { rustAnalyzer: { command: 'rust-analyzer' } },
     dapAdapters: { codeLLDB: { command: 'codelldb' } },
   }],
@@ -35,7 +35,7 @@ function openPanel(routes: Record<string, () => unknown> = {}, save?: (body: Cha
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
     let result: unknown
-    if (method === 'PUT' && url === '/api/suites/dev' && save) result = save(JSON.parse(String(init?.body)))
+    if (method === 'PUT' && url.startsWith('/api/suites/') && save) result = save(JSON.parse(String(init?.body)))
     else if (method === 'GET' || (url === '/api/suite-definitions/reload' && method === 'POST')) result = reads[url]?.()
     if (result === undefined) throw new Error(`Unexpected request: ${method} ${url}`)
     return result instanceof Response ? result : Response.json(result)
@@ -51,16 +51,103 @@ afterEach(() => {
 const button = (name: string) => screen.getByRole('button', { name })
 const region = (name: string) => within(screen.getByRole('region', { name }))
 
-const owned = { name: '开发', harness: 'omp', bricks: ['desktop', 'debug'], skills: ['./skills'], extensions: [] }
-const suite = { id: 'dev', ...owned, skills: ['./skills', './skills', './skills'] }
+const owned = { name: '开发', harness: 'omp', bricks: ['desktop', 'debug'], skills: ['./mine'], extensions: [] }
+const suite = { id: 'dev', suiteType: 'feature', ...owned, skills: ['./skills', './debug', './mine'] }
 const list = { ...empty, suites: [suite], nativeNames: { dev: { mcp: ['click'] } } }
 const files = { 'suite.json': { text: JSON.stringify(owned), hash: 'v1' } }
 const composition = {
   ...extraResources,
-  skills: [{ path: './skills', brickId: 'desktop' }, { path: './skills', brickId: 'debug' }, { path: './skills' }],
-  mcpServers: { click: { config: { command: 'debug-click' }, brickId: 'debug' } },
+  skills: [{ suiteId: 'dev', path: './skills', brickId: 'desktop' }, { suiteId: 'dev', path: './debug', brickId: 'debug' }, { suiteId: 'dev', path: './mine' }],
+  mcpServers: { click: { suiteId: 'dev', config: { command: 'debug-click' }, brickId: 'debug' } },
 }
-const routes = { '/api/suites': () => list, '/api/suites/dev': () => ({ id: 'dev', files, composition }) }
+const routes = { '/api/suites': () => list, '/api/suites/dev': () => ({ id: 'dev', suiteType: 'feature', files, composition }) }
+
+const common = { name: 'Pi Common', harness: 'pi', bricks: ['pi-model-cost', 'missing'], skills: [], extensions: [], prompts: ['team.md'] }
+const system = { name: 'Pi System', harness: 'pi', bricks: ['pi-connect-argo'], skills: [], extensions: [], prompts: [] }
+const fixed = [
+  { id: 'pi-common', suiteType: 'common', ...common },
+  { id: 'pi-system', suiteType: 'system', ...system },
+]
+const mixed = { ...list, suites: [...fixed, suite] }
+const resources = { ...extraResources, skills: [], mcpServers: {} }
+
+it('keeps fixed Suites out of the default list and shows System conditions without offering file operations', async () => {
+  openPanel({ ...routes, '/api/suites': () => mixed, '/api/suites/pi-system': () => ({
+    id: 'pi-system', suiteType: 'system', files: { 'suite.json': { text: JSON.stringify(system), hash: 'v1' } },
+    composition: { ...resources, extensions: [{ suiteId: 'pi-system', brickId: 'pi-connect-argo', path: 'connect.mjs', condition: '受管接入' }] },
+  }) })
+  await screen.findByRole('button', { name: '开发 · dev' })
+  expect(screen.queryByRole('button', { name: /Pi System|Pi Common/ })).toBeNull()
+  fireEvent.click(screen.getByLabelText('显示固定 Suite'))
+  fireEvent.click(button('Pi'))
+  expect(screen.queryByRole('button', { name: '开发 · dev' })).toBeNull()
+  expect(button('Pi Common · pi-common')).toBeVisible()
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'system' } })
+  expect(screen.queryByRole('button', { name: 'Pi Common · pi-common' })).toBeNull()
+  fireEvent.click(button('Pi System · pi-system'))
+  const form = await screen.findByRole('form', { name: 'Suite 概览' })
+  expect(form).toHaveTextContent(/System.*产品.*只读/)
+  expect(within(form).queryByRole('button', { name: /编辑 Suite|删除 Suite|配置说明/ })).toBeNull()
+  expect(within(form).queryByRole('switch')).toBeNull()
+  fireEvent.click(button('Extensions'))
+  expect(region('Extensions').getByRole('listitem')).toHaveTextContent(/pi-system.*pi-connect-argo.*受管接入.*connect.mjs/)
+})
+
+it('edits all Common files together without persisting a codemode or losing a valid peer of a failed Brick', async () => {
+  const mcp = '{"mcpServers":{"keep":{"command":"team"}}}'
+  const save = vi.fn((_body: Changes) => mixed)
+  openPanel({ ...routes, '/api/suites': () => mixed, '/api/suites/pi-common': () => ({
+    id: 'pi-common', suiteType: 'common', files: {
+      'suite.json': { text: JSON.stringify(common), hash: 'v1' }, 'mcp.json': { text: mcp, hash: 'v2' },
+    }, brickError: 'missing 依赖未声明', composition: { ...resources,
+      extensions: [{ suiteId: 'pi-common', brickId: 'pi-model-cost', path: 'cost.mjs' }],
+      mcpServers: { keep: { suiteId: 'pi-common', config: { command: 'team' } } },
+    },
+  }) }, save)
+  fireEvent.click(await screen.findByLabelText('显示固定 Suite'))
+  fireEvent.click(button('Pi Common · pi-common'))
+  expect(await screen.findByRole('alert')).toHaveTextContent('missing 依赖未声明')
+  expect(button('Extensions')).toHaveTextContent('cost.mjs')
+  expect(screen.queryByRole('button', { name: /删除 Suite|配置说明/ })).toBeNull()
+  fireEvent.click(button('编辑 Suite'))
+  expect(screen.queryByLabelText('Suite 名称')).toBeNull()
+  expect(screen.queryByRole('switch')).toBeNull()
+  fireEvent.click(button('移除 Brick missing'))
+  fireEvent.click(button('Prompt Templates'))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Prompt templates' }), { target: { value: '' } })
+  fireEvent.click(button('保存 Suite'))
+  await screen.findByText('Suite 已保存。')
+  const change = save.mock.calls[0][0]
+  expect(change.files).toEqual({ 'suite.json': { text: expect.any(String), hash: null }, 'mcp.json': { text: mcp, hash: null } })
+  expect(JSON.parse(change.files['suite.json'].text)).toEqual({ ...common, bricks: ['pi-model-cost'], prompts: [] })
+})
+
+it('shows the saved effective composition separately from the editable Feature and keeps Common-owned entries read-only', async () => {
+  const effectiveComposition = { ...composition,
+    skills: [{ suiteId: 'omp-common', path: './mine' }, ...composition.skills.slice(0, 2)],
+    mcpServers: { ...composition.mcpServers, team: { suiteId: 'omp-common', config: { command: 'shared-tool' } } },
+  }
+  const save = vi.fn((_body: Changes) => list)
+  openPanel({ ...routes, '/api/suites/dev': () => ({ ...routes['/api/suites/dev'](), effectiveComposition }) }, save)
+  fireEvent.click(await screen.findByRole('button', { name: '开发 · dev' }))
+  const toggle = await screen.findByLabelText('显示固定资源')
+  expect(toggle).not.toBeChecked()
+  fireEvent.click(button('Skills'))
+  expect(region('Skills').getAllByRole('listitem')[2]).toHaveTextContent(/dev.*Suite 自有.*mine/)
+  fireEvent.click(toggle)
+  expect(region('Skills').getAllByRole('listitem')[0]).toHaveTextContent(/omp-common.*Suite 自有.*mine/)
+  fireEvent.click(button('编辑 Suite'))
+  expect(region('Skills').getByRole('textbox')).toHaveValue('./mine')
+  expect(region('Skills').getAllByRole('listitem')[0]).toHaveTextContent('omp-common')
+  fireEvent.click(button('收起'))
+  fireEvent.click(button('MCP'))
+  expect(region('MCP').getByText(/shared-tool/)).toBeVisible()
+  expect(await region('MCP').findByRole('textbox')).toHaveValue('')
+  fireEvent.change(screen.getByLabelText('Suite 名称'), { target: { value: '新版' } })
+  fireEvent.click(button('保存 Suite'))
+  await screen.findByText('Suite 已保存。')
+  expect(JSON.parse(save.mock.calls[0][0].files['suite.json'].text)).toEqual({ ...owned, name: '新版' })
+})
 
 it('keeps every saved Skill source in order and edits only the Suite paths', async () => {
   openPanel(routes)
@@ -76,10 +163,10 @@ it('keeps every saved Skill source in order and edits only the Suite paths', asy
   expect(entries).toHaveLength(3)
   for (const [i, source] of ['Brick · desktop', 'Brick · debug', 'Suite 自有'].entries()) {
     expect(entries[i]).toHaveTextContent(source)
-    expect(entries[i]).toHaveTextContent('./skills')
+    expect(entries[i]).toHaveTextContent(['./skills', './debug', './mine'][i])
   }
   fireEvent.click(button('编辑 Suite'))
-  expect(region('Skills').getByRole('textbox')).toHaveValue('./skills')
+  expect(region('Skills').getByRole('textbox')).toHaveValue('./mine')
   expect(region('Skills').getByText('Brick · desktop')).toBeVisible()
   expect(region('Skills').getByText('Brick · debug')).toBeVisible()
 })
@@ -89,13 +176,13 @@ it.each([
   ['prompts', 'Prompt Templates', 'Prompt templates', 'templates/shared.md', 'templates/mine.md'],
 ])('keeps inherited %s in order and out of the saved Suite document', async (key, title, label, shared, mine) => {
   const raw = { name: '窗口', harness: 'pi', codemode: 'on', skills: [], extensions: [], prompts: [], bricks: ['desktop', 'play'], [key]: [mine] }
-  const summary = { ...empty, suites: [{ ...raw, id: 'dev', [key]: [shared, shared, mine] }] }
+  const summary = { ...empty, suites: [{ ...raw, id: 'dev', suiteType: 'feature', [key]: [shared, 'play/' + shared, mine] }] }
   const save = vi.fn((_body: Changes) => summary)
   openPanel({
     '/api/suites': () => summary,
-    '/api/suites/dev': () => ({ id: 'dev', files: { 'suite.json': { hash: 'v1', text: JSON.stringify(raw) } },
+    '/api/suites/dev': () => ({ id: 'dev', suiteType: 'feature', files: { 'suite.json': { hash: 'v1', text: JSON.stringify(raw) } },
       composition: { ...extraResources, skills: [], mcpServers: {}, [key]: [
-        { path: shared, brickId: 'desktop' }, { path: shared, brickId: 'play' }, { path: mine },
+        { suiteId: 'dev', path: shared, brickId: 'desktop' }, { suiteId: 'dev', path: 'play/' + shared, brickId: 'play' }, { suiteId: 'dev', path: mine },
       ] } }),
   }, save)
   fireEvent.change(await screen.findByRole('searchbox', { name: '搜索 Suite' }), { target: { value: shared } })
@@ -107,7 +194,7 @@ it.each([
   const items = region(title).getAllByRole('listitem')
   expect(items).toHaveLength(3)
   expect(items[0]).toHaveTextContent('Brick · desktop' + shared)
-  expect(items[1]).toHaveTextContent('Brick · play' + shared)
+  expect(items[1]).toHaveTextContent('Brick · play' + 'play/' + shared)
   expect(items[2]).toHaveTextContent('Suite 自有' + mine)
   fireEvent.click(button('编辑 Suite'))
   const input = region(title).getByRole('textbox', { name: label })
@@ -126,9 +213,9 @@ it.each([
   const text = JSON.stringify({ [map]: { local: { command: 'mine' } } }) + '\n'
   openPanel({
     '/api/suites': () => ({ ...list, nativeNames: { dev: { [title.toLowerCase()]: ['shared', 'local'] } } }),
-    '/api/suites/dev': () => ({ id: 'dev', files: { ...files, [filename]: { text, hash: 'v2' } },
+    '/api/suites/dev': () => ({ id: 'dev', suiteType: 'feature', files: { ...files, [filename]: { text, hash: 'v2' } },
       composition: { ...composition, [key]: {
-        shared: { config: { command: 'inherited' }, brickId: 'debug' }, local: { config: { command: 'mine' } },
+        shared: { suiteId: 'dev', config: { command: 'inherited' }, brickId: 'debug' }, local: { suiteId: 'dev', config: { command: 'mine' } },
       } } }),
   })
   fireEvent.change(await screen.findByRole('searchbox', { name: '搜索 Suite' }), { target: { value: 'shared' } })
@@ -153,9 +240,9 @@ it('shows only the winning MCP declarations and keeps raw viewing, copying and e
   const writeText = vi.fn()
   vi.stubGlobal('navigator', { clipboard: { writeText } })
   const text = '{"mcpServers":{"click":{"command":"suite-click"}}}\n'
-  openPanel({ ...routes, '/api/suites/dev': () => ({ id: 'dev', files: { ...files, 'mcp.json': { text, hash: 'v2' } },
+  openPanel({ ...routes, '/api/suites/dev': () => ({ id: 'dev', suiteType: 'feature', files: { ...files, 'mcp.json': { text, hash: 'v2' } },
     composition: { ...composition, mcpServers: {
-      click: { config: { command: 'suite-click' } }, lookup: { config: { command: 'debug-lookup' }, brickId: 'debug' },
+      click: { suiteId: 'dev', config: { command: 'suite-click' } }, lookup: { suiteId: 'dev', config: { command: 'debug-lookup' }, brickId: 'debug' },
     } } }) })
   fireEvent.click(await screen.findByRole('button', { name: '开发 · dev' }))
   const mcp = await screen.findByRole('button', { name: 'MCP' })
@@ -181,24 +268,24 @@ it('shows only the winning MCP declarations and keeps raw viewing, copying and e
 
 it('offers only compatible new Bricks, saves ordered IDs and refreshes inherited MCP only after save', async () => {
   const pi = { name: '窗口', harness: 'pi', codemode: 'only', prompts: [], skills: [], extensions: [], bricks: ['desktop'] }
-  const before = { id: 'dev', files: { 'suite.json': { hash: 'v1', text: JSON.stringify(pi) } },
-    composition: { ...extraResources, skills: [{ path: './skills', brickId: 'desktop' }], mcpServers: { click: { config: { command: 'old' }, brickId: 'desktop' } } } }
+  const before = { id: 'dev', suiteType: 'feature', files: { 'suite.json': { hash: 'v1', text: JSON.stringify(pi) } },
+    composition: { ...extraResources, skills: [{ suiteId: 'dev', path: './skills', brickId: 'desktop' }], mcpServers: { click: { suiteId: 'dev', config: { command: 'old' }, brickId: 'desktop' } } } }
   const after = { ...pi, bricks: ['play', 'desktop'] }
-  const save = vi.fn((_body: Changes) => ({ ...empty, suites: [{ ...after, id: 'dev', skills: ['./skills'] }] }))
+  const save = vi.fn((_body: Changes) => ({ ...empty, suites: [{ ...after, id: 'dev', suiteType: 'feature', skills: ['./skills'] }] }))
   openPanel({
-    '/api/suites': () => ({ ...empty, suites: [{ ...pi, id: 'dev', skills: ['./skills'] }] }),
+    '/api/suites': () => ({ ...empty, suites: [{ ...pi, id: 'dev', suiteType: 'feature', skills: ['./skills'] }] }),
     '/api/bricks': () => ({ ...catalog, bricks: [...catalog.bricks,
       { ...desktop, name: '播放', id: 'play', harnesses: ['pi'] }, { ...desktop, name: '画图', id: 'draw' }] }),
-    '/api/suites/dev': () => !save.mock.calls.length ? before : { id: 'dev',
+    '/api/suites/dev': () => !save.mock.calls.length ? before : { id: 'dev', suiteType: 'feature',
       files: { 'suite.json': { hash: 'v2', text: JSON.stringify(after) } }, composition: { ...extraResources, skills: before.composition.skills,
-        mcpServers: { click: { config: { command: 'new' }, brickId: 'desktop' }, extra: { config: {}, brickId: 'play' } } } },
+        mcpServers: { click: { suiteId: 'dev', config: { command: 'new' }, brickId: 'desktop' }, extra: { suiteId: 'dev', config: {}, brickId: 'play' } } } },
   }, save)
   fireEvent.click(await screen.findByRole('button', { name: '窗口 · dev' }))
   fireEvent.click(await screen.findByRole('button', { name: '编辑 Suite' }))
   fireEvent.click(button('MCP'))
   const refs = region('Brick 引用')
   expect(await refs.findByRole('button', { name: '添加 Brick play' })).toBeVisible()
-  expect(refs.queryByRole('button', { name: '添加 Brick desktop' })).toBeNull()
+  expect(button('添加 Brick desktop')).toBeEnabled()
   expect(refs.queryByRole('button', { name: '添加 Brick debug' })).toBeNull()
   expect(button('添加 Brick draw')).toBeVisible()
   fireEvent.change(refs.getByRole('searchbox'), { target: { value: '播放' } })
@@ -226,8 +313,8 @@ it('repairs missing, damaged and incompatible references without claiming a part
   openPanel({
     '/api/suites': () => ({ ...empty, errors: [{ id: 'dev', message: brickError }] }),
     '/api/bricks': () => ({ ...catalog, bricks: [...catalog.bricks, { ...desktop, id: 'pi-only', harnesses: ['pi'] }] }),
-    '/api/suites/dev': () => !save.mock.calls.length ? { id: 'dev', brickError,
-      files: { 'suite.json': { hash: 'v0', text: JSON.stringify(bad) } } } : { id: 'dev',
+    '/api/suites/dev': () => !save.mock.calls.length ? { id: 'dev', suiteType: 'feature', brickError,
+      files: { 'suite.json': { hash: 'v0', text: JSON.stringify(bad) } } } : { id: 'dev', suiteType: 'feature',
       files: { 'suite.json': { hash: 'v1', text: JSON.stringify({ ...owned, bricks: ['desktop'] }) } },
       composition: { ...extraResources, skills: [composition.skills[0], composition.skills[2]], mcpServers: {} } },
   }, save)
@@ -256,15 +343,16 @@ it('repairs missing, damaged and incompatible references without claiming a part
 
 it.each([
   {},
-  { composition: { ...composition, skills: [{ path: './skills', brickId: 7 }] } },
-  { composition: { ...composition, mcpServers: { click: { config: [] } } } },
+  { composition: { ...composition, skills: [{ suiteId: 'dev', path: './skills', brickId: 7 }] } },
+  { composition: { ...composition, mcpServers: { click: { suiteId: 'dev', config: [] } } } },
   { composition: { ...composition, extensions: ['incomplete'] } },
   { composition: { ...composition, prompts: undefined } },
-  { composition: { ...composition, lspServers: { rust: { config: {}, brickId: '' } } } },
+  { composition: { ...composition, lspServers: { rust: { suiteId: 'dev', config: {}, brickId: '' } } } },
   { composition: { ...composition, dapAdapters: { debug: { command: 'missing-wrapper' } } } },
-  { composition, brickError: 'missing' },
+  { composition: { ...composition, skills: [{ path: './skills' }] } },
+  { effectiveComposition: { ...composition, extensions: [{ suiteId: 'omp-system', path: './bad', condition: 1 }] }, composition },
 ])('does not present a missing or malformed composition as the saved Suite: %j', async response => {
-  openPanel({ ...routes, '/api/suites/dev': () => ({ id: 'dev', files, ...response }) })
+  openPanel({ ...routes, '/api/suites/dev': () => ({ id: 'dev', suiteType: 'feature', files, ...response }) })
   fireEvent.click(await screen.findByRole('button', { name: '开发 · dev' }))
   expect(await screen.findByRole('alert')).toHaveTextContent(/组合结果无效/)
   expect(screen.queryByRole('button', { name: 'Skills' })).toBeNull()
@@ -276,7 +364,7 @@ it('treats reordering alone as a change and keeps the saved order after cancel a
   const renamed = { ...owned, name: '新名称' }
   vi.stubGlobal('confirm', () => true)
   openPanel({ ...routes, '/api/suites/dev': () => save.mock.calls.length ? {
-    id: 'dev', files: { 'suite.json': { text: JSON.stringify(renamed), hash: 'v2' } }, composition,
+    id: 'dev', suiteType: 'feature', files: { 'suite.json': { text: JSON.stringify(renamed), hash: 'v2' } }, composition,
   } : routes['/api/suites/dev']() }, save)
   fireEvent.click(await screen.findByRole('button', { name: '开发 · dev' }))
   fireEvent.click(await screen.findByRole('button', { name: '编辑 Suite' }))
@@ -298,8 +386,8 @@ it('deletes only the Suite MCP file and shows the newly exposed Brick service af
   const save = vi.fn((_body: Changes) => list)
   const raw = { text: '{"mcpServers":{"click":{"command":"override"}}}', hash: 'v4' }
   openPanel({ ...routes, '/api/suites/dev': () => save.mock.calls.length ? routes['/api/suites/dev']() : {
-    id: 'dev', files: { ...files, 'mcp.json': raw },
-    composition: { ...composition, mcpServers: { click: { config: { command: 'override' } } } },
+    id: 'dev', suiteType: 'feature', files: { ...files, 'mcp.json': raw },
+    composition: { ...composition, mcpServers: { click: { suiteId: 'dev', config: { command: 'override' } } } },
   } }, save)
   fireEvent.click(await screen.findByRole('button', { name: '开发 · dev · MCP' }))
   fireEvent.click(await screen.findByRole('button', { name: '编辑 Suite' }))
@@ -359,7 +447,7 @@ it('preserves a conflicted draft on cancel and reload failure, then replaces it 
   openPanel({ ...routes,
     '/api/suite-definitions/reload': reload,
     '/api/suites/dev': () => reload.mock.calls.length ? {
-      id: 'dev', files: { 'suite.json': { hash: 'v2', text: JSON.stringify({ ...owned, name: '外部版本' }) } }, composition,
+      id: 'dev', suiteType: 'feature', files: { 'suite.json': { hash: 'v2', text: JSON.stringify({ ...owned, name: '外部版本' }) } }, composition,
     } : routes['/api/suites/dev'](),
   }, () => Response.json({ code: 'suite-conflict', message: '版本冲突' }, { status: 409 }))
   fireEvent.click(await screen.findByRole('button', { name: '开发 · dev' }))
@@ -387,6 +475,7 @@ it('browses unreferenced and broken Bricks independently of the Suite list and s
   expect(screen.getByText('无法解析 brick.json')).toBeVisible()
   fireEvent.click(button('调试 · debug'))
   expect(region('Brick 详情').getByText('dev-omp')).toBeVisible()
+  expect(region('Brick 详情').getByText(/Feature Brick/)).toBeVisible()
   expect(region('Brick 详情').getByText('未填写')).toBeVisible()
   expect(region('Brick 详情').queryByRole('link')).toBeNull()
   fireEvent.click(button('Pi'))

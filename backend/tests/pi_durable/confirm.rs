@@ -260,10 +260,10 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
     drop(server);
 
     fixture.remove_native_workflow();
-    let legacy = Backend::start(&fixture, &source).await;
-    let rejected = body(post_json_over_tcp(legacy.addr(), &format!("{CREATE}/{id}/resume"), "{}").await, 409);
-    assert_eq!(rejected["code"], "workflow-incompatible");
-    assert!(rejected["message"].as_str().unwrap().contains("core.agent.pi-durable.native_workflow.module"));
-    drop(legacy);
+    let restarted = Backend::start(&fixture, &source).await;
+    let rejected = body(post_json_over_tcp(restarted.addr(), &format!("{CREATE}/{id}/resume"), "{}").await, 503);
+    assert_eq!(rejected["code"], "durable-workflow-not-configured");
+    assert!(rejected["message"].as_str().unwrap().contains(WORKFLOW));
+    drop(restarted);
     fixture.close().await;
 }

@@ -149,6 +149,7 @@ export function createNativeWorkflow(sdk, context, options) {
 }
 `)
     }
+    fs.copyFileSync(selectedModule, path.join(directory, 'lib', 'extensions', 'durable-workflow.mjs'))
     const dock = path.join(directory, 'native-handoff')
     fs.mkdirSync(dock)
     artifact = path.join(dock, 'result.txt')
@@ -173,8 +174,7 @@ export function createNativeWorkflow(sdk, context, options) {
     }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native tracer"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     const project = fileURLToPath(new URL('../../../../', import.meta.url))
-    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.agent.pi-durable]\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' +
-      JSON.stringify(selectedModule) + '\n')
+    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.agent.pi-durable]\nauth_file = "auth.json"\n')
     await server.restart()
     const registered = await page.request.post(server.baseURL + '/api/docks', { data: { id: 'native-handoff', path: dock } })
     expect(registered.ok(), await registered.text()).toBe(true)

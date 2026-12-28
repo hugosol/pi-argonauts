@@ -18,6 +18,7 @@ impl IntoResponse for TaskErrorContext<'_> {
             TaskError::Conflict(_) => StatusCode::CONFLICT,
             TaskError::Unreadable(_)
             | TaskError::Metadata(_)
+            | TaskError::InvalidExtension { .. }
             | TaskError::Corrupt(_)
             | TaskError::CutoverWriteFailed(_)
             | TaskError::WriteFailed(_) => StatusCode::INTERNAL_SERVER_ERROR,

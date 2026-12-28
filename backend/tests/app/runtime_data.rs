@@ -29,6 +29,7 @@ fn command(root: &Path) -> Command {
 }
 
 fn backend_command(root: &Path, executable: &Path) -> Command {
+    common::install_product_extensions(root);
     let metadata_dir = root.join("meta-data");
     fs::create_dir_all(&metadata_dir).unwrap();
     fs::write(
@@ -316,14 +317,10 @@ async fn default_and_delivered_launches_leave_old_native_tree_unchanged() {
             .filter(|call| call["kind"] == "agent_start")
             .collect();
         assert_eq!(starts.len(), 2);
-        let connect_entry = common::test_metadata_file().with_file_name("omp-connect-argo.ts");
         for start in starts {
-            let args = start["args"].as_array().unwrap();
-            assert_eq!(args[0], "--no-extensions");
-            let connect_count = args.windows(2).filter(|pair| {
-                pair[0] == "--extension" && pair[1].as_str().map(Path::new) == Some(connect_entry.as_path())
-            }).count();
-            assert_eq!(connect_count, 1, "managed OMP startup must load connect-argo exactly once");
+            common::assert_tui_environment(
+                root.path(), "omp", start["args"].as_array().unwrap(), &["lib/extensions/omp-model-cost.mjs"],
+            );
         }
         assert!(!root.path().join("bot-sessions").exists());
         assert_eq!(native_snapshot(&native), before, "P25: old main and sidecars unchanged");
@@ -451,7 +448,7 @@ async fn missing_database_starts_empty_without_importing_or_restoring_history() 
         assert_eq!(common::history_snapshot(&data), json!({"version":1,"agents":[],"sessions":[]}));
         let db = rusqlite::Connection::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-        assert_eq!(version, 8);
+        assert_eq!(version, 9);
         assert_eq!(body(get_over_tcp(panel.addr, "/api/services").await), json!({"services":[]}));
         let settings: i64 = db.query_row("SELECT count(*) FROM settings", [], |row| row.get(0)).unwrap();
         assert_eq!(settings, 0);
@@ -462,6 +459,35 @@ async fn missing_database_starts_empty_without_importing_or_restoring_history() 
         assert_eq!(stored["sessions"][0]["sessionId"], "new-native");
         assert_eq!(fs::read(path).unwrap(), legacy);
         assert_eq!(source.exists(), path == &source, "startup must not write legacy history");
+    }
+}
+
+#[tokio::test]
+async fn common_suites_keep_the_users_choice_across_restarts() {
+    let root = TempDir::new("fixed Suite startup");
+    let herdr = HerdrFixture::new("fixed Suite calls");
+    configure(root.path(), &herdr, None);
+    let database = root.path().join(".data/pi-argonauts.db");
+    let read = |db: &rusqlite::Connection, harness: &str| -> Value {
+        let files: String = db.query_row("SELECT files FROM common_suites WHERE harness = ?1", [harness], |row| row.get(0)).unwrap();
+        let files: Value = serde_json::from_str(&files).unwrap();
+        serde_json::from_str(files["suite.json"].as_str().unwrap()).unwrap()
+    };
+    let panel = Panel::start(root.path(), &herdr);
+    let db = rusqlite::Connection::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let mut pi = json!({"name":"Pi Common", "harness":"pi", "bricks":["pi-model-cost"], "skills":[], "extensions":[], "prompts":[]});
+    let omp = json!({"name":"OMP Common", "harness":"omp", "bricks":["omp-model-cost"], "skills":[], "extensions":[]});
+    assert_eq!(read(&db, "pi"), pi);
+    assert_eq!(read(&db, "omp"), omp);
+    drop(db);
+    pi["bricks"] = json!([]);
+    common::save_common(panel.addr, "pi", pi.clone()).await;
+    panel.finish();
+    for _ in 0..2 {
+        Panel::start(root.path(), &herdr).finish();
+        let db = rusqlite::Connection::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        assert_eq!(read(&db, "pi"), pi);
+        assert_eq!(read(&db, "omp"), omp);
     }
 }
 
@@ -510,7 +536,13 @@ fn startup_rejects_damaged_or_incompatible_database_without_replacing_it() {
     rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", 1).unwrap();
     let diagnostic = rejected();
     assert!(diagnostic.contains("数据库结构版本 1"), "{diagnostic}");
-    for damage in ["DROP TABLE settings", "DROP TABLE services", "ALTER TABLE services DROP COLUMN use_proxy"] {
+    for damage in [
+        "DROP TABLE settings",
+        "DROP TABLE services",
+        "ALTER TABLE services DROP COLUMN use_proxy",
+        "DROP TABLE common_suites",
+        "ALTER TABLE common_suites DROP COLUMN files",
+    ] {
         fs::remove_file(&database).unwrap();
         common::seed_history(&data, json!({
             "agents":[{"agentId":"preserve","firstRecordedAt":123}], "sessions":[]
@@ -518,7 +550,7 @@ fn startup_rejects_damaged_or_incompatible_database_without_replacing_it() {
         rusqlite::Connection::open(&database).unwrap().execute_batch(damage).unwrap();
         rejected();
     }
-    for version in [2, 3, 4, 5, 6, 7, 9] {
+    for version in [2, 3, 4, 5, 6, 7, 8, 10] {
         rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", version).unwrap();
         let diagnostic = rejected();
         assert!(diagnostic.contains(&format!("数据库结构版本 {version}")), "{diagnostic}");

@@ -17,7 +17,7 @@ const PATH_GROUPS: [&str; 2] = ["core.roots", "core.agent.harnesses"];
 const TOOLKIT: &str = "core.agent.toolkit";
 const DOCK_PARENT: &str = "docks.create_parent_directory";
 pub(crate) const AUTH_FILE: &str = "core.agent.pi-durable.auth_file";
-pub(crate) const NATIVE_MODULE: &str = "core.agent.pi-durable.native_workflow.module";
+const RETIRED_WORKFLOW_MODULE: &str = "core.agent.pi-durable.native_workflow.module";
 const PROXY: &str = "core.server.proxy";
 pub(crate) const UNSET: &str = "/*unset*/";
 pub(crate) const API_URL: &str = "core.values.api_url";
@@ -27,7 +27,7 @@ pub(super) fn runtime_key(key: &str) -> bool {
 }
 
 pub(crate) fn core_path(key: &str) -> bool {
-    matches!(key, TOOLKIT | NATIVE_MODULE) || PATH_GROUPS.iter().any(|group| {
+    key == TOOLKIT || PATH_GROUPS.iter().any(|group| {
         key.strip_prefix(group).is_some_and(|rest| rest.starts_with(['.', '[']))
     })
 }
@@ -43,7 +43,7 @@ pub(crate) fn parse(raw: &str) -> Result<Table> {
             bail!("配置键 {key} 已移除，指定 Node.js 时请使用 environment.core.node.executable");
         }
     }
-    for key in ["roots.dock_parent", "agent.pi-durable.native_workflow.module", "server.proxy"] {
+    for key in ["roots.dock_parent", "server.proxy"] {
         if table.get("features").and_then(|v| key.split('.').try_fold(v, |v, part| v.get(part))).is_some() {
             bail!("配置键 features.{key} 已迁移到 core.{key}，请先离线迁移配置和引用");
         }
@@ -149,7 +149,7 @@ impl<'a> Inputs<'a> {
     }
 
     fn add(&mut self, key: String, value: &'a Value, sensitive: bool) {
-        if key == API_URL || view::private_host_settings(&key) { return; }
+        if key == API_URL || key == RETIRED_WORKFLOW_MODULE || view::private_host_settings(&key) { return; }
         let sensitive = sensitive || value.as_str().is_some_and(view::credential_url);
         match value {
             Value::Table(table) => for (name, child) in table {
@@ -185,7 +185,7 @@ impl<'a> Inputs<'a> {
         base: &mut &'b Path, sensitive: &mut bool, chain: &mut Vec<&'s str>) -> Result<Value>
     {
         let mut suffixes = Vec::new();
-        let mut needs_path = matches!(key, DOCK_PARENT | NATIVE_MODULE);
+        let mut needs_path = key == DOCK_PARENT;
         let mut core = chain.iter().any(|ancestor| ancestor.starts_with("core."));
         let first = key;
         loop {
@@ -301,9 +301,9 @@ pub(super) fn snapshot<'a>(table: &mut Table, base_for: impl Fn(&str) -> &'a Pat
     let mut settings = BTreeMap::new();
     let mut diagnostics = Vec::new();
     for (key, input) in &inputs.0 {
-        if input.value.is_table() && !core_path(key) && !matches!(key.as_str(), PROXY | NATIVE_MODULE | "core.server.listen_addr") { continue; }
+        if input.value.is_table() && !core_path(key) && !matches!(key.as_str(), PROXY | "core.server.listen_addr") { continue; }
         let mut setting = inputs.resolve(key, &base_for);
-        if matches!(key.as_str(), DOCK_PARENT | NATIVE_MODULE) && setting.sensitive {
+        if key == DOCK_PARENT && setting.sensitive {
             let chain = setting.chain.as_deref().unwrap_or(key);
             setting.value = Err(format!("{chain}：不能将敏感值用作公开路径"));
         }
@@ -407,7 +407,9 @@ pub(super) fn deserialize(table: Table) -> Result<Config, Diagnostic> {
 fn take_extra(table: &mut Table) -> Result<Table> {
     let mut extra = Table::new();
     if let Some(value) = table.remove("environment") { extra.insert("environment".into(), value); }
-    for key in PATH_GROUPS.into_iter().chain([TOOLKIT, NATIVE_MODULE]) {
+    // Existing local files can still contain the old setup placeholder. Never resolve or republish it.
+    take(table, RETIRED_WORKFLOW_MODULE)?;
+    for key in PATH_GROUPS.into_iter().chain([TOOLKIT]) {
         if let Some(value) = take(table, key)? {
             if PATH_GROUPS.contains(&key) {
                 let entries = value.as_table().with_context(|| format!("配置 {key} 必须是表"))?;

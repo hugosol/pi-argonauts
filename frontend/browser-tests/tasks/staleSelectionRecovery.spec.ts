@@ -22,10 +22,7 @@ provider_model = 'archive/original'
 thinking = { omp = ['low', 'high'], pi = ['low'] }
 `
 const PRESET = { taskType: 'normal', name: '待修正 Bot', harness: 'omp', model: 'archive-model', thinking: 'high', skill: null, prompt: '保留第一行\n保留第二行' }
-function catalog(model = MODEL, recovered = false) {
-  const root = path.dirname(server.metadataFile)
-  const fixed = path.join(root, recovered ? 'repaired-cost.ts' : 'cost.ts')
-  fs.writeFileSync(fixed, '// file check only; no execution\n')
+function catalog(model = MODEL) {
   return `skills = []
 [[harnesses]]
 id = 'omp'
@@ -37,24 +34,6 @@ label = 'Pi'
 id = 'default'
 label = '沿用 Harness 默认值'
 ${model}
-[[extensions]]
-id = 'cost'
-label = '固定费用'
-harness = 'omp'
-kind = 'fixed'
-entrypoint = '${fixed}'
-[[extensions]]
-id = 'omp-connect-argo'
-label = 'connect-argo'
-harness = 'omp'
-kind = 'fixed'
-entrypoint = '${path.join(root, 'extensions', 'omp-connect-argo.ts')}'
-[[extensions]]
-id = 'pi-cost'
-label = 'Pi 固定费用'
-harness = 'pi'
-kind = 'fixed'
-entrypoint = '${fixed}'
 `
 }
 async function request(endpoint: string, body?: unknown, method = 'POST') {
@@ -293,7 +272,7 @@ for (const fault of ['损坏', '移走']) {
     await expect(page.getByTestId('task-feedback')).toContainText(reason)
 
     // No restart, reload or restored original file: this independent replacement has new IDs and mappings.
-    fs.writeFileSync(server.metadataFile, catalog(REPAIRED_MODEL, true))
+    fs.writeFileSync(server.metadataFile, catalog(REPAIRED_MODEL))
     const recovered = await request('/api/tasks')
     expect(recovered.status).toBe(200)
     expect(recovered.body.options.models).toEqual(['default', 'fresh-model'])
@@ -320,9 +299,9 @@ for (const fault of ['损坏', '移走']) {
     for (const start of starts) {
       const args = start.args as string[]
       expect(args.slice(0, 4)).toEqual(['--model', 'repaired-provider/second-model', '--thinking', 'medium'])
-      const root = path.dirname(server.metadataFile)
-      expect(args.slice(4)).toEqual(['--no-extensions', '--extension', path.join(root, 'repaired-cost.ts'),
-        '--extension', path.join(root, 'extensions', 'omp-connect-argo.ts')])
+      const ext = path.join(path.dirname(server.configPath), 'lib', 'extensions')
+      expect(args.slice(4)).toEqual(['--no-extensions', '--no-skills', '--extension', path.join(ext, 'omp-connect-argo.mjs'),
+        '--extension', path.join(ext, 'omp-herdr-agent-state.ts'), '--extension', path.join(ext, 'omp-model-cost.mjs')])
     }
     expect(server.baseURL).toBe(originalURL)
     await screenshot(creator, info, 'metadata-repaired-launch-success')

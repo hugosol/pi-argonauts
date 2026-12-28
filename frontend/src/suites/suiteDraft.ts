@@ -9,7 +9,7 @@ type Fields = {
   skills: string
   extensions: string
   prompts: string
-  codemode: 'on' | 'only'
+  codemode: 'on' | 'only' | undefined
 }
 export type Editor = {
   id: string
@@ -24,7 +24,7 @@ function fieldsOf(suite: SuiteDefinition): Fields {
     name: suite.name, harness: suite.harness, bricks: suite.bricks ?? [],
     skills: suite.skills.join('\n'), extensions: suite.extensions.join('\n'),
     prompts: suite.harness === 'pi' ? suite.prompts.join('\n') : '',
-    codemode: suite.harness === 'pi' ? suite.codemode : 'on',
+    codemode: suite.harness === 'pi' ? suite.codemode : undefined,
   }
 }
 
@@ -34,7 +34,7 @@ export function createEditor(harness: Suite['harness']): Editor {
 }
 
 export function editPackage(source: SuitePackage, repair: boolean): Editor {
-  const definition = parseDefinition(source.files['suite.json'].text)
+  const definition = parseDefinition(source.files['suite.json'].text, source.suiteType)
   const original = definition && fieldsOf(definition)
   return { id: source.id, source, original, fields: repair ? null : original, edits: {} }
 }
@@ -84,20 +84,23 @@ function serialize(fields: Fields, original: Fields | null) {
 export function packageChanges(editor: Editor): SuiteChanges {
   const { id, source, fields, edits } = editor
   const files: SuiteChanges['files'] = {}
+  const common = source?.suiteType === 'common'
   const definition = fields && fieldsChanged(editor) ? serialize(fields, editor.original) : edits['suite.json']
-  if (definition !== undefined && definition !== source?.files['suite.json'].text) {
+  if (common) {
+    files['suite.json'] = { text: definition ?? source.files['suite.json'].text, hash: null }
+  } else if (definition !== undefined && definition !== source?.files['suite.json'].text) {
     if (!fields) {
-      const parsed = parseDefinition(definition)
+      const parsed = parseDefinition(definition, 'feature')
       if (!parsed) throw new Error('suite.json 格式无效，请检查名称、宿主和路径列表。')
       if (editor.original && parsed.harness !== editor.original.harness) throw new Error('保存后不可更改 Suite 宿主。')
     }
     files['suite.json'] = { text: definition, hash: source?.files['suite.json']?.hash ?? null }
   }
   for (const name of visibleNativeFiles(editor)) {
-    const raw = edits[name]
+    const raw = edits[name] ?? (common ? source.files[name]?.text : undefined)
     if (raw === undefined) continue
     const text = raw.trim() ? raw : ''
-    const hash = source?.files[name]?.hash ?? null
+    const hash = common ? null : source?.files[name]?.hash ?? null
     if (text) {
       try { JSON.parse(text) } catch { throw new Error(`${name} 的 JSON 格式无效，请修正后保存。`) }
     }

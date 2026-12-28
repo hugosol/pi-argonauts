@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameS
 import { basename, join, resolve } from 'node:path';
 import './check-toolchain.mjs';
 import buildAgentHost from '../agent-host/build.mjs';
+import buildExtensions from '../extensions/build.mjs';
 
 if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('需要 Windows x64 构建环境');
 
@@ -52,6 +53,7 @@ try {
     const dir = join(stage, 'pi-argonauts');
     mkdirSync(dir);
     await buildAgentHost(dir);
+    await buildExtensions(dir);
     copyFileSync(join(metadata.target_directory, target, 'release', 'pi-argonauts.exe'), join(dir, 'pi-argonauts.exe'));
     copyFileSync(join(root, 'pi-durable/dist/cli.mjs'), join(dir, 'lib/pi-durable.mjs'));
     run('cmd.exe', ['/d', '/c', `npm --prefix frontend run build -- --outDir ../dist/${basename(stage)}/pi-argonauts/static`]);

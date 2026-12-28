@@ -342,6 +342,16 @@ async fn task_types_are_enforced_through_direct_http() {
             assert!(rejected.body.contains("invalid-request"));
         }
         input.as_object_mut().unwrap().remove("extensions");
+        for suite in [json!("pi-common"), json!("omp-common"), json!("pi-system"), json!("omp-system"), json!(["one", "two"])] {
+            let mut changed_suite = input.clone();
+            changed_suite["suite"] = suite;
+            for response in [
+                post_json_over_tcp(server.addr(), "/api/tasks", &changed_suite.to_string()).await,
+                common::request_json_over_tcp(server.addr(), "PUT", &format!("/api/tasks/{id}"), Some(&changed_suite.to_string())).await,
+            ] {
+                assert_rejected(&response, 400, if changed_suite["suite"].is_array() { "invalid-request" } else { "task-suite-invalid" });
+            }
+        }
         let mut cancellation = input.clone();
         cancellation["fixedExtensions"] = json!([]);
         let rejected = common::request_json_over_tcp(server.addr(), "PUT", &format!("/api/tasks/{id}"), Some(&cancellation.to_string())).await;
