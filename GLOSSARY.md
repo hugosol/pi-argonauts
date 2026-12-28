@@ -31,12 +31,36 @@ _Avoid_: 分组主题, Agent 主题, Task 类型
 _Avoid_: 固定工作目录, 全局默认 Dock, 动态 Dock
 
 **Suite（场景工具集）**:
-围绕一个工作目标挑选的可复用工具配置，可由自有资源、引用的 [Brick](docs/adr/0041-brick-as-reusable-suite-capability.md) 或两者组成。每个 Suite 只适用于 Pi 或 OMP 其中一种宿主；多个 Task 可共用一个 Suite，每个 Task 至多选择一个与其 Harness 匹配的 Suite。
+适用于 Pi 或 OMP 单一宿主的可复用工具配置。[System、Common 和 Feature 三类 Suite](docs/adr/0042-suite-types-and-composition.md) 都可声明自有资源、引用 [Brick](docs/adr/0041-brick-as-reusable-suite-capability.md) 或同时采用两者。
 _Avoid_: 跨宿主工具集, Task, 初始指示, 运行时 profile
+
+**固定 Suite**:
+System Suite 和 Common Suite 的统称，名称、ID 和宿主均固定，不随 Feature Suite 分享。Pi 和 OMP 各有一份 System 和一份 Common，即使 Task 未选择 Feature 也自动应用。
+_Avoid_: 默认选中的 Suite, Task 固定扩展, 不可编辑的 Suite
+
+**System Suite（系统固定 Suite）**:
+由产品维护的只读固定 Suite，只能引用 Builtin Brick。它提供宿主接入和履行执行角色所需的能力。
+_Avoid_: 不可变的会话环境
+
+**Common Suite（用户固定 Suite）**:
+由用户维护、适用于本实例同一宿主的固定 Suite。用户可编辑或清空其中的资源和 Brick 引用，但不能删除这份 Suite。
+_Avoid_: 跨宿主 Suite, 可选 Suite
+
+**Feature Suite（普通 Suite）**:
+由用户围绕工作目标选择、可按包分享的 Suite。多个 Task 可共用一个 Feature Suite，每个 Task 至多选择一个与其 Harness 匹配的 Feature Suite。
+_Avoid_: 子 Suite, 固定 Suite 的副本
 
 **Brick（能力组件）**:
 围绕一项能力组织的可复用资源组合，作者声明它整体适用于 Pi、OMP 或两者；双宿主 Brick 的每项声明都须适用于两个宿主，不按宿主挑选资源或切换入口。Suite 可整体引用多个 Brick 的当前定义并保留自有资源，Brick 之间不嵌套；整体引用不保证每项资源最终生效，组合的可用性由 Suite 作者负责。
 _Avoid_: 跨宿主 Suite, 依赖, Task 预设
+
+**Builtin Brick（内置能力组件）**:
+[随产品交付和更新](docs/adr/0043-builtin-bricks-and-extension-delivery.md)的只读 Brick。System、Common 和 Feature Suite 都可引用，随产品提供不表示自动应用。
+_Avoid_: 系统专属 Brick, 固定 Brick
+
+**Feature Brick（功能组件）**:
+由用户维护和分享的 Brick，可供 Common Suite 和 Feature Suite 引用。产品升级不改写 Feature Brick。
+_Avoid_: User Brick, Feature Suite 专属组件
 
 **Brick 描述**:
 面向 Suite 组装者的能力说明，概括整个 Brick 的用途，不是其中某个 Skill 或 MCP 服务的说明。
@@ -47,7 +71,7 @@ _Avoid_: MCP 服务描述, 初始指示
 _Avoid_: Suite 技能来源, 依赖声明来源, 安装地址
 
 **Brick ID**:
-Suite 引用同一个 Brick 的稳定标识，与 Brick 的显示名称和上游出处无关。
+Suite 引用同一个 Brick 的稳定标识，与 Brick 的显示名称和上游出处无关。Builtin Brick 和 Feature Brick 共用同一套 ID，无需类型前缀；与 Builtin Brick 重号的 Feature Brick 无效，不影响内置定义。
 _Avoid_: Brick 来源, Suite ID, 依赖键
 
 **Suite 自有资源**:
@@ -67,7 +91,7 @@ _Avoid_: Suite 包目录, Task 选项目录
 _Avoid_: Suite 原文, 已加载资源, 会话环境快照
 
 **Suite 包**:
-一个 Suite 的定义，包含自有资源声明、适用的宿主配置及可选的 Brick 引用，不含被引用的 Brick 定义、宿主认证或会话历史。分享包不代表接收方已有所需的 Brick 或工具，也不代表系统已替发布者验证工具组合的兼容性。
+一份 Feature Suite 的定义，包含自有资源声明、适用的宿主配置及可选的 Brick 引用，不含被引用的 Brick 定义、宿主认证或会话历史。分享包不代表接收方已有所需的 Brick 或工具，也不代表系统已替发布者验证工具组合的兼容性。
 _Avoid_: 工具安装包, 资源目录, 会话环境快照
 
 **随包 Task**:
@@ -75,7 +99,7 @@ _Avoid_: 工具安装包, 资源目录, 会话环境快照
 _Avoid_: 所有选择该 Suite 的 Task, Suite 自身的发起配置
 
 **Suite ID**:
-Task 和 Agent 发起选项引用同一个 Suite 的稳定标识。ID 和宿主在创建后不变，显示名称可修改、可重复。
+与显示名称无关的稳定标识，Task 和 Agent 发起选项用它引用 Feature Suite。ID 和宿主在创建后不变，只有 Feature Suite 的显示名称可修改，显示名称不要求唯一。
 _Avoid_: Suite 名称, 宿主标签
 
 **Task 类型**:
@@ -219,15 +243,15 @@ Suite 交给宿主发现技能的文件或目录。同一目录在 Pi 与 OMP �
 _Avoid_: 初始技能, 全局技能目录, 技能副本
 
 **Suite 扩展**:
-Suite 直接声明或通过 Brick 引入的可选宿主能力。同一能力可以供多个 Suite 使用，不属于 Task 固定扩展。
-_Avoid_: Task 可选扩展, Suite 固定扩展, 专属扩展
+Suite 直接声明或通过 Brick 引入的宿主扩展。同一扩展可供多个 Suite 使用，是否随 Task 自动应用取决于引用它的 Suite 及本次执行条件。
+_Avoid_: Task 可选扩展, 专属扩展
 
 **Suite 调试器**:
 OMP Suite 为后续会话提供的调试适配器配置。它不表示依赖已安装、调试验证通过或禁止使用其他调试器。
 _Avoid_: 调试器安装包, 已就绪调试器, 调试权限白名单
 
 **Task 固定扩展**:
-Task 会话环境中按宿主及执行角色适用、不由 Suite 选择决定的宿主扩展；未选择 Suite 时也适用，与可选的 Suite 声明共同构成有来源 Task 时的环境。固定加载不等于功能始终开启，也不等于无来源 Task 时的原生默认发现集合。
+固定 Suite 中无需选择 Feature Suite 即可适用的宿主扩展。实际加载仍受终端类型、执行角色和委派关系等条件约束，不等于功能始终开启或宿主默认发现的扩展。
 _Avoid_: 默认勾选扩展, 可选扩展, 默认发现扩展
 
 **Session（原生会话）**:
@@ -567,7 +591,7 @@ _Avoid_: 管理中, 未管理, 服务运行状态, 服务健康状态, 在线状
 ## scheduler 与工作定义
 
 **定义数据（meta-data）**:
-可重复用于发起对话或组织流程的定义，包括 Task 预设、Task 选项目录、Suite 包、Brick、Bot 能力定义和 Map 工作定义；不同定义可由用户手工维护或通过主界面编辑，不包含 Run 运行事实、Agent 历史或 Dock 登记。
+可重复用于发起对话或组织流程的定义，包括 Task 预设、Task 选项目录、Suite 包、Brick、Bot 能力定义和 Map 工作定义；定义可由产品提供或由用户维护，不包含 Run 运行事实、Agent 历史或 Dock 登记。
 _Avoid_: 运行数据, 仅手工维护的数据
 
 **运行数据**:

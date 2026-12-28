@@ -4,6 +4,8 @@ status: accepted
 
 # Suite 按包分享，由宿主发现资源，按内容复用运行配置
 
+> [ADR 0042](0042-suite-types-and-composition.md) 将按包分享限定为 Feature Suite。Task 未选择 Feature 时仍显式应用固定 Suite，不再恢复默认的技能、扩展和提示模板发现。
+
 > [ADR 0041](0041-brick-as-reusable-suite-capability.md) 允许 Suite 引用独立的 Brick。仅复制 Suite 包不包含被引用的 Brick 定义；宿主发现资源和运行配置复用规则不变。
 
 共享清单要求接收方合并多份资源目录才能使用一个 Suite，修改一项还会影响其他 Suite。改为一个 Suite 一个配置包，目录名是稳定 ID。包内保存单一宿主的声明和原生工具配置，允许不同包重复声明同一服务。工具和源码可通过本机配置键共用，复制包不负责安装依赖。

@@ -5,6 +5,8 @@
 - 后续决策：[ADR 0031](0031-orchestrate-history-sqlite.md) 将 Orchestrate 历史目录纳入共享数据库，并选用独立维护脚本升级到版本 2。
 - 部分替代：[ADR 0016](0016-unified-file-persistence.md) 关于系统持久数据统一采用文件的决定。仍以文件保存的数据继续通过 `files` 访问。
 
+> [ADR 0042](0042-suite-types-and-composition.md) 为不随包分享的 Common Suite 增加例外。它属于定义数据，但作为实例偏好保存在 SQLite。Feature Suite 仍以文件分享。
+
 ## 存储边界
 
 Task、Suite、Map、Bot 等定义数据需要让用户和 agent 直接读写、分享，继续以文件保存。由本实例维护、不需要作为配置分享、读写频繁且需要协调多条记录的运行数据，逐步迁入同一个本地 SQLite 数据库 `.data/herdr-bot.db`。这样修改一份 Chat 备忘不必重写整个历史文件，关联记录的更新可以在一个事务内完成。
