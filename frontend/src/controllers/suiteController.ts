@@ -78,7 +78,11 @@ function isBrick(value: unknown): value is Brick {
     && Array.isArray(value.sources) && value.sources.every(isBrickSource)
     && Array.isArray(value.harnesses) && value.harnesses.length > 0
     && value.harnesses.every(host => host === 'pi' || host === 'omp')
-    && isStringArray(value.suites) && pathResources.every(key => isStringArray(value[key]))
+    && isStringArray(value.suites) && isBrickResources(value)
+}
+
+function isBrickResources(value: Record<string, unknown>): value is Resources<string, NativeConfig> {
+  return pathResources.every(key => isStringArray(value[key]))
     && nativeMaps.every(key => isObject(value[key]) && Object.values(value[key]).every(isObject))
 }
 
@@ -240,6 +244,31 @@ export async function readBrickSetup(id: string): Promise<BrickSetup> {
     throw new Error('Brick 配置说明响应无效。')
   }
   return files
+}
+
+type ResolutionIssue = {
+  resource: keyof Resources<string, NativeConfig>
+  message: string
+  index?: number
+  deferred?: boolean
+}
+export type ResolvedBrick = Resources<string, NativeConfig> & { issues: ResolutionIssue[] }
+
+function isResolutionIssue(issue: unknown): issue is ResolutionIssue {
+  if (!isObject(issue) || typeof issue.message !== 'string') return false
+  if (nativeMaps.some(key => issue.resource === key)) return true
+  return pathResources.some(key => issue.resource === key) && Number.isInteger(issue.index)
+    && (issue.deferred === undefined || typeof issue.deferred === 'boolean')
+}
+
+function isResolvedBrick(value: Record<string, unknown>): value is ResolvedBrick {
+  return Array.isArray(value.issues) && value.issues.every(isResolutionIssue) && isBrickResources(value)
+}
+
+export async function readResolvedBrick(id: string): Promise<ResolvedBrick> {
+  const result = await request('GET', `/api/bricks/${encodeURIComponent(id)}/resolved`)
+  if (!isResolvedBrick(result)) throw new Error('Brick 解析响应无效。')
+  return result
 }
 
 export async function checkBrick(id: string): Promise<{ warnings: string[] }> {

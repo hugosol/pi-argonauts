@@ -62,6 +62,10 @@ _Avoid_: 系统专属 Brick, 固定 Brick
 由用户维护和分享的 Brick，可供 Common Suite 和 Feature Suite 引用。产品升级不改写 Feature Brick。
 _Avoid_: User Brick, Feature Suite 专属组件
 
+**Brick 解析后配置**:
+按当前服务已加载的本机配置和依赖入口解析单个 Brick 的资源声明所得的结果。无法解析或需在发起 Agent 时才能确定的值保留原文，解析成功不代表资源可用或宿主已加载。
+_Avoid_: Brick 检查结果, Suite 组合结果, 会话环境快照
+
 **Brick 检查**:
 对[单个 Brick](docs/adr/0044-brick-dependency-ownership.md) 所需的配置、环境依赖和资源入口的检查，不以 Suite 引用为前提。结果不涵盖 Suite 自有资源，也不保证宿主实际加载成功。
 _Avoid_: Suite 可用性检查, 宿主验收
@@ -289,6 +293,10 @@ _Avoid_: Agent, 会话历史, 连接
 **Agent 历史（agent-history）**:
 通过 connect-argo 收录的原生会话及其 Agent 分组目录，尚未分组的会话单独列出。它独立于当前会话登记和 Console 历史目录，不包含原生对话正文。
 _Avoid_: 离线会话列表, 已结束对话列表, 原生对话文件
+
+**原生会话阅读器**:
+主界面中[阅读单个 Pi 或 OMP 原生会话并向该会话回复](docs/adr/0046-native-session-reader.md)的视图。它展示当前分支从起点至今的用户输入与助手回答，包括接入前的消息，不合并同一 Agent 下的其他会话。
+_Avoid_: Agent 历史, Console, 终端镜像
 
 **Agent 会话记录**:
 归属于一个 Agent 的原生会话记录集合，每项均可单独选择恢复；切换进程或重新连接不产生另一份会话身份。集合不指定哪项代表最新对话，也不承诺完整还原原生分支关系。
