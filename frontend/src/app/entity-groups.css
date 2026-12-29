@@ -1,15 +1,15 @@
 .entity-group { min-width: 0; margin-block: 12px; }
 .entity-group > summary { cursor: pointer; padding: 10px 4px; font-weight: 600; overflow-wrap: anywhere; }
 .entity-group > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-:is(.tasks, .scheduler) button.entity-group-button[aria-haspopup="dialog"] {
+:is(.tasks, .scheduler, .docks) button.entity-group-button[aria-haspopup="dialog"] {
   display: inline-flex; align-items: center; justify-content: center; flex: 0 0 44px;
   box-sizing: border-box; width: 44px; min-width: 44px; max-width: 44px; height: 44px; min-height: 44px;
   padding: 0; border: 1px solid var(--nier-line); border-radius: 0;
   background: transparent; color: var(--nier-muted); cursor: pointer;
 }
-:is(.tasks, .scheduler) button.entity-group-button[aria-haspopup="dialog"]:hover:not(:disabled) { background: var(--nier-ink); color: var(--nier-ground); }
-:is(.tasks, .scheduler) button.entity-group-button[aria-haspopup="dialog"]:focus-visible { outline: 2px solid var(--nier-info); outline-offset: 2px; }
-:is(.tasks, .scheduler) button.entity-group-button[aria-haspopup="dialog"]:disabled { opacity: .6; cursor: not-allowed; }
+:is(.tasks, .scheduler, .docks) button.entity-group-button[aria-haspopup="dialog"]:hover:not(:disabled) { background: var(--nier-ink); color: var(--nier-ground); }
+:is(.tasks, .scheduler, .docks) button.entity-group-button[aria-haspopup="dialog"]:focus-visible { outline: 2px solid var(--nier-info); outline-offset: 2px; }
+:is(.tasks, .scheduler, .docks) button.entity-group-button[aria-haspopup="dialog"]:disabled { opacity: .6; cursor: not-allowed; }
 .entity-group-button svg { flex: none; }
 .entity-group-dialog { color: inherit; font: inherit; width: min(440px, calc(100% - 32px)); max-height: calc(100dvh - 32px); overflow: auto; }
 .entity-group-dialog label { display: block; margin-block: 14px 6px; }

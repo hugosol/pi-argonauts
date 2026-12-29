@@ -58,6 +58,31 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('分组保存失败保留原组和编辑框，移走最后一个成员后恢复平铺', async () => {
+  const user = userEvent.setup()
+  const dock = { id: 'alpha', path: 'C:/alpha' }
+  mockDockFetch((url, method, body) => {
+    if (url === '/api/docks' && method === 'GET') return jsonResponse(200, { docks: [{ ...dock, group: '原组' }] })
+    if (url === '/api/docks/group' && method === 'PUT') {
+      if (JSON.parse(body!).group === null) return jsonResponse(200, { docks: [dock] })
+      return jsonResponse(409, { code: 'write-failed', message: '无法保存登记列表' })
+    }
+    return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
+  })
+  render(<App />)
+  await clickMainTab(user, 'dock')
+  await user.click(await screen.findByRole('button', { name: 'group：alpha（原组）' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'alpha · group' }))
+  await user.type(dialog.getByLabelText('新组名'), '新组')
+  await user.click(dialog.getByRole('button', { name: '保存新组名' }))
+  expect(await dialog.findByRole('alert')).toHaveTextContent('无法保存登记列表')
+  expect(dialog.getByLabelText('选择分组')).toHaveValue('原组')
+  await user.selectOptions(dialog.getByLabelText('选择分组'), '')
+  expect(await screen.findByRole('button', { name: 'group：alpha（未分组）' })).toBeEnabled()
+  expect(within(screen.getByTestId('dock-list')).queryByRole('button', { expanded: true })).toBeNull()
+  expect(screen.getByRole('button', { name: `浏览 ${dock.path}` })).toBeVisible()
+})
+
 describe('Dock 列表：关联工作树的来源与合入状态', () => {
   const target = { id: 'team/child', path: 'C:\\work\\child' }
   const sources = [
@@ -65,6 +90,30 @@ describe('Dock 列表：关联工作树的来源与合入状态', () => {
     { id: 'other/base', branch: 'release/next' },
     { id: 'team/detached' },
   ]
+
+  it('选择来源保留登记的分组顺序，只列出同仓库的候选项', async () => {
+    const user = userEvent.setup()
+    const docks = [
+      { id: 'other/base', path: 'D:/other', group: 'Z' },
+      { id: 'elsewhere', path: 'D:/elsewhere', group: '隐藏' },
+      { id: 'team/base', path: 'D:/base', group: 'A' },
+      { id: 'team/detached', path: 'D:/detached' },
+      target,
+    ]
+    mockDockFetch(() => jsonResponse(200, { docks }), ({ path }) => path === target.path ? {
+      path, repository: true, linkedWorktree: true, branch: 'feature', conflict: false,
+      sourceCandidates: sources, merge: { kind: 'unset' },
+    } : { path, repository: false, conflict: false })
+    render(<App />)
+    await clickMainTab(user, 'dock')
+    await user.click(await screen.findByRole('button', { name: '设置来源 Dock' }))
+    const dialog = within(screen.getByRole('dialog', { name: '选择来源 Dock' }))
+    expect(dialog.getAllByRole('radio').map(input => input.getAttribute('value'))).toEqual(['other/base', 'team/base', 'team/detached'])
+    expect(dialog.getByText('组：Z').parentElement).toHaveTextContent('other/base')
+    expect(dialog.getByText('组：A').parentElement).toHaveTextContent('team/base')
+    expect(dialog.getByText('未分组').parentElement).toHaveTextContent('team/detached')
+    expect(dialog.queryByText('组：隐藏')).toBeNull()
+  })
 
   it('键盘打开来源选择，按完整 ID 区分同名 Dock，改选与清除后刷新合入状态', async () => {
     const user = userEvent.setup()

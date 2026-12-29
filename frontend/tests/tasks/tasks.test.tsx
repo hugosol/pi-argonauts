@@ -666,6 +666,7 @@ describe('Task tab：读取与展示', () => {
     const dialog = screen.getByTestId('task-dialog')
     const select = within(dialog).getByRole('combobox', { name: '默认 Dock' })
     await within(select).findByRole('option', { name: /test\/alpha/ })
+    expect(within(select).queryByRole('group')).not.toBeInTheDocument()
     expect(select).toHaveValue('test/retired')
     await user.type(within(dialog).getByTestId('task-name'), '（修订）')
     await saveTask(user, dialog)

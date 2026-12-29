@@ -434,6 +434,7 @@ pub fn try_prepared_app(
         // 新 Dock 只使用配置的父目录与一个直接子目录名，客户端不能提交路径。
         .route("/api/docks/create", post(controllers::docks_controller::create_dock))
         .route("/api/docks/order", axum::routing::put(controllers::docks_controller::reorder_docks))
+        .route("/api/docks/group", axum::routing::put(controllers::docks_controller::set_dock_group))
         .route("/api/docks/worktree", post(controllers::docks_controller::create_worktree).delete(controllers::docks_controller::delete_worktree))
         .route("/api/docks/worktree/source", axum::routing::put(controllers::docks_controller::set_worktree_source))
         // Task：同一条路径读取列表与新增；单个 Task 按标识读取、编辑与删除。

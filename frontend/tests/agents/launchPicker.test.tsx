@@ -53,6 +53,28 @@ it('发起记录按 Task 和 Dock 分别去重、限三项并过滤不可选项�
   expect(change).toHaveBeenCalledWith('team/two')
 })
 
+it('Dock 按登记顺序分组，最近使用不移走原项，方向键跳过组名', async () => {
+  const user = userEvent.setup()
+  const change = vi.fn()
+  const grouped = [
+    { ...docks[1], group: 'Zulu' }, { ...docks[0], group: 'Zulu' },
+    { ...docks[2], group: 'Alpha' }, docks[3],
+  ]
+  rememberLaunch('review', 'three')
+  render(<LaunchPicker {...enabled} kind="dock" items={grouped} value="team/one" onChange={change} />)
+  const trigger = screen.getByRole('combobox', { name: 'Dock' })
+  await user.click(trigger)
+  expect(screen.getAllByRole('group').map(group => group.getAttribute('aria-label'))).toEqual(['最近使用', '组：Zulu', '组：Alpha', '未分组'])
+  expect(choices('最近使用')[0]).toHaveTextContent('three')
+  expect(choices('组：Zulu').map(option => option.textContent)).toEqual(['team/two', 'team/one'])
+  expect(choices('组：Zulu')[1]).toHaveAttribute('aria-selected', 'true')
+  await user.keyboard('{ArrowDown}')
+  expect(trigger).toHaveAttribute('aria-activedescendant', choices('组：Alpha')[0].id)
+  expect(choices('组：Alpha')[0]).toHaveTextContent('three')
+  await user.keyboard('{ArrowDown}{Enter}')
+  expect(change).toHaveBeenCalledExactlyOnceWith('four')
+})
+
 it('键盘浏览不改选项；Escape 取消，Enter 确认，不误提交发起表单', async () => {
   const user = userEvent.setup()
   const change = vi.fn()
