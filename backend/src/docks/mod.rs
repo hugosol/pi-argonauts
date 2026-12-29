@@ -30,12 +30,14 @@ use serde::{Deserialize, Serialize};
 /// 登记文件在配置缺省时的相对路径（由配置加载按服务配置文件所在目录解析）。
 pub const DEFAULT_REGISTRY_FILE: &str = ".data/docks.json";
 
-/// 稳定 Dock ID 与该 ID 在本服务器上的唯一目录绑定；不同 ID 可以绑定同一目录。
+/// 本机 Dock 绑定。来源只按 ID 引用，取消来源登记不删除这条引用。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RegisteredDock {
     pub id: String,
     pub path: String,
+    #[serde(rename = "sourceDockId", skip_serializing_if = "Option::is_none")]
+    pub source_dock_id: Option<String>,
 }
 
 /// 登记文件的完整内容。
@@ -62,6 +64,7 @@ pub enum DockError {
     AlreadyRegistered(String),
     DirectoryRegistered(String),
     InvalidOrder,
+    SourceCycle,
     /// 要取消的目录不在登记列表中。
     NotRegistered,
     /// 登记文件存在但无法读取。
@@ -85,6 +88,7 @@ impl DockError {
             Self::AlreadyRegistered(_) => "already-registered",
             Self::DirectoryRegistered(_) => "directory-already-registered",
             Self::InvalidOrder => "invalid-dock-order",
+            Self::SourceCycle => "worktree-source-cycle",
             Self::NotRegistered => "not-registered",
             Self::Unreadable(_) => "registry-unreadable",
             Self::Corrupt(_) => "registry-corrupt",
@@ -104,6 +108,7 @@ impl DockError {
             Self::AlreadyRegistered(id) => format!("该 Dock ID 已登记：{id}。如需更换本机目录请使用重新绑定。"),
             Self::DirectoryRegistered(id) => format!("该目录已登记为 Dock：{id}。"),
             Self::InvalidOrder => "排序必须包含当前全部 Dock，且每个 Dock 只能出现一次。请刷新列表后重试。".to_string(),
+            Self::SourceCycle => "来源 Dock 不能直接或间接指向自身。".to_string(),
             Self::NotRegistered => "该 Dock ID 未在本机登记绑定。".to_string(),
             Self::Unreadable(error) => {
                 format!("读取 Dock 登记列表失败：{error}。原登记文件未被修改。")
@@ -152,15 +157,15 @@ impl Docks {
         self.insert(checked_id(id)?, input, None)
     }
 
-    fn insert(&self, id: String, input: &str, after: Option<&RegisteredDock>) -> Result<Vec<RegisteredDock>, DockError> {
+    fn insert(&self, id: String, input: &str, source: Option<RegisteredDock>) -> Result<Vec<RegisteredDock>, DockError> {
         let path = canonical_candidate(input)?;
         self.change(|docks| {
             check_available(docks, &id, &path)?;
-            let index = match after {
-                Some(source) => docks.iter().position(|dock| dock == source).ok_or(DockError::NotRegistered)? + 1,
-                None => docks.len(),
+            let (index, source_dock_id) = match source {
+                Some(source) => (checked_source_index(docks, &id, &source)? + 1, Some(source.id)),
+                None => (docks.len(), None),
             };
-            docks.insert(index, RegisteredDock { id, path });
+            docks.insert(index, RegisteredDock { id, path, source_dock_id });
             Ok(())
         })
     }
@@ -264,6 +269,25 @@ fn check_available(docks: &[RegisteredDock], id: &str, path: &str) -> Result<(),
     check_directory(docks, id, path)
 }
 
+pub(crate) fn would_cycle(docks: &[RegisteredDock], id: &str, source_id: &str) -> bool {
+    let mut current = source_id;
+    // 先比较 ID，再查登记。新工作树可能复用已取消登记的来源 ID。
+    for _ in 0..=docks.len() {
+        if current == id { return true; }
+        let Some(next) = docks.iter().find(|dock| dock.id == current).and_then(|dock| dock.source_dock_id.as_deref()) else {
+            return false;
+        };
+        current = next;
+    }
+    true
+}
+
+fn checked_source_index(docks: &[RegisteredDock], id: &str, source: &RegisteredDock) -> Result<usize, DockError> {
+    let index = docks.iter().position(|dock| dock == source).ok_or(DockError::NotRegistered)?;
+    if would_cycle(docks, id, &source.id) { return Err(DockError::SourceCycle); }
+    Ok(index)
+}
+
 fn validate(docks: &[RegisteredDock]) -> Result<(), DockError> {
     let mut seen = HashSet::with_capacity(docks.len());
     let mut paths = HashSet::with_capacity(docks.len());
@@ -273,6 +297,9 @@ fn validate(docks: &[RegisteredDock]) -> Result<(), DockError> {
         }
         if entry.id.trim().is_empty() || entry.id != entry.id.trim() {
             return Err(DockError::Corrupt("登记项需要非空 Dock ID；旧登记格式不受支持，请显式提供路径和 Dock ID".to_string()));
+        }
+        if entry.source_dock_id.as_deref().is_some_and(|id| id.is_empty() || id != id.trim()) {
+            return Err(DockError::Corrupt("来源 Dock ID 无效".to_string()));
         }
         if !seen.insert(&entry.id) {
             return Err(DockError::Corrupt("登记项包含重复 Dock ID".to_string()));

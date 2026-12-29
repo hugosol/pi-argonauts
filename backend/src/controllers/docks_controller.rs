@@ -54,6 +54,18 @@ impl super::extractors::CommandAction for NewWorktree {
     const ACTION: &'static str = "创建 Worktree";
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct WorktreeSource {
+    id: String,
+    #[serde(deserialize_with = "Option::<String>::deserialize")]
+    source_dock_id: Option<String>,
+}
+
+impl super::extractors::CommandAction for WorktreeSource {
+    const ACTION: &'static str = "设置来源 Dock";
+}
+
 pub(crate) async fn reorder_docks(State(state): State<AppState>, input: CommandJson<DockOrder, DockOrder>) -> Response {
     dock_list_response(&state, state.docks.reorder(input.value.ids))
 }
@@ -61,6 +73,11 @@ pub(crate) async fn reorder_docks(State(state): State<AppState>, input: CommandJ
 pub(crate) async fn create_worktree(State(state): State<AppState>, input: CommandJson<NewWorktree, NewWorktree>) -> Response {
     let NewWorktree { id, branch } = input.value;
     worktree_response(state, id, docks::worktree::Action::Create { branch }).await
+}
+
+pub(crate) async fn set_worktree_source(State(state): State<AppState>, input: CommandJson<WorktreeSource, WorktreeSource>) -> Response {
+    let WorktreeSource { id, source_dock_id } = input.value;
+    worktree_response(state, id, docks::worktree::Action::SetSource { source_dock_id }).await
 }
 
 pub(crate) async fn delete_worktree(State(state): State<AppState>, input: DockPathRequest) -> Response {

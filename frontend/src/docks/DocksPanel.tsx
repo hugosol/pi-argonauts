@@ -9,7 +9,7 @@ import { GitAheadIndicator } from './git/GitAheadIndicator'
 import { DockBrowser } from './browser/DockBrowser'
 import { DockDialog, type DockAction } from './DockDialog'
 import { DockOrderHandle } from './DockOrderHandle'
-import type { DockSummary } from '../controllers/dockGitController'
+import type { DockSummary, WorktreeMerge } from '../controllers/dockGitController'
 import { useDockCatalog } from './useDockCatalog'
 import { useDockWatch } from './useDockWatch'
 import {
@@ -31,7 +31,20 @@ type Feedback = {
   text: string
 }
 
-type Location = { id: string; focus: 'open' | 'handle' }
+type Location = { id: string; focus: 'open' | 'handle' | 'source' }
+
+function worktreeLabels(sourceId: string | undefined, merge: WorktreeMerge) {
+  if (merge.kind === 'unset') return { source: '设置来源 Dock' }
+  if (!sourceId || merge.kind === 'unavailable') return { source: '来源不可用' }
+  const name = `来源：${dockDisplayName(sourceId)}`
+  if (!('branch' in merge)) return { source: name, status: '无目标分支' }
+  const source = `${name} · ${merge.branch}`
+  switch (merge.kind) {
+    case 'synced': return { source, status: '已同步' }
+    case 'merged': return { source, status: '已合入' }
+    case 'unmerged': return { source, status: `未合入 ${merge.count}` }
+  }
+}
 
 /** 每次进入 Dock 入口都读取服务端的有序登记列表。 */
 export function DocksPanel({
@@ -67,7 +80,8 @@ export function DocksPanel({
   const loading = progress.kind === 'registry' || progress.kind === 'loading'
   const busy = loading || ordering
   const canOrder = progress.kind === 'ready' && !ordering
-  const locationReady = location && docks?.some(dock => dock.id === location.id && summaries.has(dock.path))
+  const locationReady = location && (location.focus !== 'source' || !busy) &&
+    docks?.some(dock => dock.id === location.id && summaries.has(dock.path))
   const [restorePending, setRestorePending] = useState(initialReader !== null)
   const listScroll = useRef(0)
   useEffect(() => {
@@ -107,6 +121,8 @@ export function DocksPanel({
     if (locateId) {
       setQuery('')
       setLocation({ id: locateId, focus: 'open' })
+    } else if (dialog?.kind === 'source') {
+      setLocation({ id: dialog.target.id, focus: 'source' })
     }
     if (current !== list) void refresh(current)
   }
@@ -149,7 +165,7 @@ export function DocksPanel({
     if (!summary.repository) return null
     return (
       <>
-        <GitAheadIndicator sync={summary.sync} />
+        {!summary.linkedWorktree && <GitAheadIndicator sync={summary.sync} />}
         {summary.pendingCount !== undefined && summary.pendingCount > 0 && (
           <span
             className="dock-badge"
@@ -321,6 +337,8 @@ export function DocksPanel({
               {visibleDocks.map(({ registration, summary }, index) => {
                 const { id, path } = registration
                 const linked = summary.linkedWorktree === true
+                const sourceDockId = linked ? summary.sourceDockId : undefined
+                const labels = linked ? worktreeLabels(sourceDockId, summary.merge) : null
                 const removeLabel = linked ? '删除 Worktree' : '取消登记'
                 const highlighted = location?.id === id
                 return (
@@ -331,27 +349,52 @@ export function DocksPanel({
                     data-testid="dock-item"
                     data-dock-path={path}
                     data-dock-id={id}
+                    data-linked-worktree={linked || undefined}
                     data-highlighted={highlighted || undefined}
                   >
                     {!normalizedQuery && (
                       <DockOrderHandle id={id} index={index} disabled={!active || !canOrder || docks.length < 2} onMove={move} />
                     )}
-                    <button
-                      type="button"
-                      className="dock-item__open"
-                      aria-label={`浏览 ${path}`}
-                      title={path}
-                      data-testid="open-dock"
-                      disabled={ordering}
-                      onClick={() => { listScroll.current = window.scrollY; setOpenDock(registration) }}
-                    >
-                      <span className="dock-item__identity">
-                        <span className="dock-item__name">{dockDisplayName(id)}</span>
-                        <code>{id}</code>
-                        <span className="dock-item__path">{path}</span>
-                      </span>
-                      <span className="dock-item__status">{badgeFor(summary)}</span>
-                    </button>
+                    <div className="dock-item__body">
+                      <button
+                        type="button"
+                        className="dock-item__open"
+                        aria-label={`浏览 ${path}`}
+                        aria-description={linked ? `Worktree · ${summary.branch ?? 'HEAD（已分离）'}` : undefined}
+                        title={path}
+                        data-testid="open-dock"
+                        disabled={ordering}
+                        onClick={() => { listScroll.current = window.scrollY; setOpenDock(registration) }}
+                      >
+                        <span className="dock-item__identity">
+                          {linked && (
+                            <strong className="dock-item__branch">
+                              <span className="dock-item__tag">WT</span>
+                              {summary.branch ?? 'HEAD（已分离）'}
+                            </strong>
+                          )}
+                          <span className="dock-item__name">{dockDisplayName(id)}</span>
+                          <code>{id}</code>
+                          <span className="dock-item__path">{path}</span>
+                        </span>
+                        <span className="dock-item__status">{badgeFor(summary)}</span>
+                      </button>
+                      {linked && labels && (
+                        <div className="dock-item__comparison">
+                          <button
+                            type="button"
+                            className="dock-item__source"
+                            title={sourceDockId}
+                            aria-haspopup="dialog"
+                            disabled={busy}
+                            onClick={() => openDialog({ kind: 'source', target: { id, path, sourceDockId }, candidates: summary.sourceCandidates })}
+                          >
+                            {labels.source}
+                          </button>
+                          {labels.status && <span className="dock-item__merge" data-kind={summary.merge.kind}>{labels.status}</span>}
+                        </div>
+                      )}
+                    </div>
                     <div className="dock-item__actions">
                       <NierButton
                         data-testid="dock-launch-agent"

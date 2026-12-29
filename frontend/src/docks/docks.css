@@ -70,6 +70,58 @@
 .dock-item__handle:disabled { cursor: default; opacity: .45; touch-action: auto; }
 .dock-item__handle:enabled:is(:hover, :focus-visible) { color: var(--nier-ink); background: var(--nier-control); }
 .dock-item__handle:enabled:active { cursor: grabbing; color: var(--nier-raised); background: var(--nier-ink); }
+.dock-item__body { display: grid; grid-template-columns: minmax(0, 1fr); }
+.dock-item[data-linked-worktree] {
+  background: color-mix(in srgb, var(--nier-info-bg) 65%, var(--nier-raised));
+  box-shadow: inset 4px 0 var(--nier-info);
+}
+.dock-item[data-linked-worktree] .dock-item__open::before { display: none; }
+.dock-item__branch {
+  display: flex;
+  align-items: baseline;
+  flex-basis: 100%;
+  gap: 8px;
+  color: var(--nier-info);
+  font: 700 18px/1.5 var(--nier-code-font);
+}
+.dock-item__tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: var(--nier-info-bg);
+  background: var(--nier-info);
+  font-size: 13px;
+}
+.dock-item__comparison { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.dock-item__source {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--nier-resource);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.dock-item__source:disabled { cursor: progress; opacity: .65; }
+.dock-item__source:enabled:hover { color: var(--nier-ink); }
+.dock-item__source:focus-visible { outline: 2px solid var(--nier-info); outline-offset: 2px; }
+.dock-item__merge {
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: var(--nier-control-radius);
+  color: var(--nier-muted);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.dock-item__merge[data-kind='synced'] { color: var(--nier-positive); background: var(--nier-positive-bg); }
+.dock-item__merge[data-kind='merged'] { color: #48657b; background: var(--nier-info-bg); }
+.dock-item__merge[data-kind='unmerged'] { color: #9b4406; background: var(--nier-warning-bg); }
 .dock-list .dock-item[data-highlighted] { background: var(--nier-positive-bg); box-shadow: inset 4px 0 var(--nier-positive); }
 .dock-list .dock-item[data-drop] { position: relative; background: var(--nier-info-bg); }
 .dock-item[data-drop]::after { content: ''; position: absolute; inset-inline: 0; border-top: 3px solid var(--nier-info); pointer-events: none; }
@@ -129,7 +181,7 @@
 @keyframes dock-shimmer { to { background-position: 0 0; } }
 
 @media (hover: hover) and (forced-colors: none) {
-  .dock-item:hover {
+  .dock-item:not([data-linked-worktree]):hover {
     background-color: var(--nier-surface);
     box-shadow: inset 4px 0 var(--nier-muted);
   }
@@ -146,6 +198,20 @@
 .docks--register .dock-modal--native .nier-dialog .dock-form__label { margin-top: 6px; }
 .docks--register > .dock-modal--native.nier-sheet .dock-dialog__actions { flex-wrap: wrap; margin-top: 8px; padding-top: 16px; border-top: var(--nier-panel-edge); }
 .dock-dialog .dock-feedback .nier-button { display: flex; margin-top: 8px; overflow-wrap: anywhere; }
+.dock-source-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 12px;
+  border: var(--nier-panel-edge);
+  border-radius: var(--nier-control-radius);
+  font: 14px/1.5 var(--nier-code-font);
+  cursor: pointer;
+}
+.dock-source-option input { flex: none; accent-color: var(--nier-info); }
+.dock-source-option:has(:checked) { border-color: var(--nier-info); background: var(--nier-info-bg); }
+.dock-source-option:focus-within { outline: 2px solid var(--nier-info); outline-offset: 2px; }
 .dock-preview {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -166,6 +232,8 @@
   .dock-item__open { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px 12px; }
   .dock-item__open::before { align-self: start; margin-top: 5px; }
   .dock-item__status { grid-column: 2; max-width: none; justify-content: flex-start; }
+  .dock-item[data-linked-worktree] .dock-item__open { grid-template-columns: minmax(0, 1fr); }
+  .dock-item[data-linked-worktree] .dock-item__status { grid-column: 1; }
 }
 @media (max-width: 800px) {
   .docks__search { width: 100%; gap: 8px; }

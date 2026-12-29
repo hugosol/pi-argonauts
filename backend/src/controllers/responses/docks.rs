@@ -14,7 +14,7 @@ impl IntoResponse for HttpError<DockError> {
                 "code": error.code(), "message": error.message(), "existingId": id,
             }))).into_response();
         }
-        DockError::InvalidOrder => StatusCode::CONFLICT,
+        DockError::InvalidOrder | DockError::SourceCycle => StatusCode::CONFLICT,
         DockError::NotRegistered => StatusCode::NOT_FOUND,
         DockError::Unreadable(_) | DockError::Corrupt(_) | DockError::WriteFailed(_) => {
             StatusCode::INTERNAL_SERVER_ERROR

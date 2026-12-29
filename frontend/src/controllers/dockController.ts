@@ -8,6 +8,7 @@
 export type DockRegistration = {
   id: string
   path: string
+  sourceDockId?: string
 }
 
 /** 后端配置是否允许新建 Dock，以及创建父目录的展示值。 */
@@ -40,7 +41,8 @@ function isDockRegistration(value: unknown): value is DockRegistration {
     'id' in value &&
     typeof value.id === 'string' &&
     'path' in value &&
-    typeof value.path === 'string'
+    typeof value.path === 'string' &&
+    (!('sourceDockId' in value) || typeof value.sourceDockId === 'string')
   )
 }
 
@@ -155,6 +157,10 @@ export function unregisterDock(id: string): Promise<DockResult> {
 
 export function createWorktree(id: string, branch: string): Promise<DockResult> {
   return changeDocks('/api/docks/worktree', 'POST', { id, branch })
+}
+
+export function saveWorktreeSource(id: string, sourceDockId: string | null): Promise<DockResult> {
+  return changeDocks('/api/docks/worktree/source', 'PUT', { id, sourceDockId })
 }
 
 export function deleteWorktree({ id, path }: DockRegistration): Promise<DockResult> {

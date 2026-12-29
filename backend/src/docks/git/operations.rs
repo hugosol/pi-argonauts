@@ -20,16 +20,21 @@ pub(crate) enum Error {
     ReviewRequired,
 }
 
-async fn read_summary(state: &AppState, path: String) -> Result<git::DockSummary, Error> {
+async fn read_summary(
+    state: &AppState, docks: Arc<Vec<docks::RegisteredDock>>, index: usize,
+) -> Result<git::DockSummary, Error> {
     let timeout = state.git_timeout;
     let sync_state = Arc::clone(&state.sync_state);
-    state.git_scheduler.read(move || git::summarize(path, timeout, &sync_state))
+    state.git_scheduler.read(move || git::summarize(&docks[index], &docks, timeout, &sync_state))
         .await.map_err(|_| Error::TaskFailed(Operation::Overview))
 }
 
 pub(crate) async fn dock_summary(state: &AppState, dock: &str) -> Result<git::DockSummary, Error> {
-    let path = docks::registered_dock(state, dock).await.map_err(Error::Lookup)?;
-    read_summary(state, path).await
+    let docks = state.docks.list().await.map_err(Error::Registry)?;
+    state.dock_watch.reconcile(&docks).await;
+    let index = docks.iter().position(|entry| docks::same_path(&entry.path, dock))
+        .ok_or(Error::Lookup(docks::LookupError::Browse(docks::browse::BrowseError::DockNotRegistered)))?;
+    read_summary(state, Arc::new(docks), index).await
 }
 
 pub(crate) async fn overview(state: &AppState, offset: Option<usize>) -> Result<Vec<git::DockSummary>, Error> {
@@ -41,11 +46,13 @@ pub(crate) async fn overview(state: &AppState, offset: Option<usize>) -> Result<
     if start == 0 {
         state.dock_watch.reconcile(&docks).await;
     }
-    let batch = docks.into_iter().skip(start).take(limit);
+    let batch = (start..docks.len()).take(limit);
+    let docks = Arc::new(docks);
     // 慢仓库不阻止后续条目开始读取；响应仍按登记顺序返回。
-    let mut summaries = stream::iter(batch.enumerate())
-        .map(|(index, dock)| async move {
-            read_summary(state, dock.path).await.map(|summary| (index, summary))
+    let mut summaries = stream::iter(batch)
+        .map(|index| {
+            let docks = Arc::clone(&docks);
+            async move { read_summary(state, docks, index).await.map(|summary| (index, summary)) }
         })
         .buffer_unordered(READ_PARALLELISM)
         .try_collect::<Vec<_>>()

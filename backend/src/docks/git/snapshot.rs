@@ -9,6 +9,7 @@ use super::{ChangeKind, GitChange, GitError, command_failed};
 #[derive(Clone, Copy)]
 pub(super) enum Inspection {
     Summary,
+    LinkedSummary,
     Status,
     CommitReview,
     SyncPreflight,

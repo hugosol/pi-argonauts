@@ -14,6 +14,15 @@ struct Entry<T> {
     flight: Option<Arc<Flight<T>>>,
 }
 
+impl<T> Entry<T> {
+    fn invalidate(&mut self) -> Option<(Instant, Arc<T>)> {
+        self.generation = self.generation.wrapping_add(1);
+        // Existing callers reject this generation and join the replacement load.
+        self.flight = None;
+        self.value.take()
+    }
+}
+
 impl<T> Default for Entry<T> {
     fn default() -> Self {
         Self {
@@ -56,10 +65,7 @@ impl<T: Clone> SharedCache<T> {
         let Some(entry) = entries.get_mut(key) else {
             return;
         };
-        entry.generation = entry.generation.wrapping_add(1);
-        // Existing callers reject this generation and join the replacement load.
-        entry.flight = None;
-        let stale = entry.value.take();
+        let stale = entry.invalidate();
         drop(entries);
         drop(stale);
     }
@@ -170,6 +176,15 @@ pub struct SummaryCache {
 }
 
 impl SummaryCache {
+    pub(crate) fn invalidate_worktree_lists(&self) {
+        let mut entries = self.inner.entries.lock().unwrap_or_else(|p| p.into_inner());
+        for entry in entries.values_mut() {
+            if entry.flight.is_some() || entry.value.as_ref().is_some_and(|(_, value)| value.linked.is_some()) {
+                entry.invalidate();
+            }
+        }
+    }
+
     pub fn new(ttl: Duration) -> Self {
         Self {
             inner: SharedCache::new(ttl),
@@ -499,7 +514,7 @@ mod tests {
             calls.fetch_add(1, Ordering::SeqCst);
             Ok(GitSummary {
                 repository: true,
-                linked_worktree: false,
+                linked: None,
                 branch: Some("main".to_string()),
                 detached: false,
                 pending_count: 0,

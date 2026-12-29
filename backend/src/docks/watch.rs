@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -194,6 +195,8 @@ struct Shared {
     dock: String,
     inner: Mutex<SharedInner>,
     hub: broadcast::Sender<DockWatchFrame>,
+    source_changed: Notify,
+    dependents: Mutex<Vec<std::sync::Weak<Shared>>>,
 }
 
 struct SharedInner {
@@ -206,6 +209,8 @@ impl Shared {
     fn new(dock: String, hub: broadcast::Sender<DockWatchFrame>) -> Self {
         Self {
             key: WorktreeKey::registered(&dock),
+            source_changed: Notify::new(),
+            dependents: Mutex::new(Vec::new()),
             dock,
             inner: Mutex::new(SharedInner {
                 health: Health::Live,
@@ -219,6 +224,8 @@ impl Shared {
     fn error(dock: String, message: String, hub: broadcast::Sender<DockWatchFrame>) -> Self {
         Self {
             key: WorktreeKey::registered(&dock),
+            source_changed: Notify::new(),
+            dependents: Mutex::new(Vec::new()),
             dock,
             inner: Mutex::new(SharedInner {
                 health: Health::Error(message),
@@ -237,6 +244,12 @@ impl Shared {
             message: inner.health.message(),
             last_refresh_at: inner.last_refresh_at,
             generation: inner.generation,
+        }
+    }
+
+    fn notify_dependents(&self) {
+        for entry in self.dependents.lock().unwrap().iter().filter_map(std::sync::Weak::upgrade) {
+            entry.source_changed.notify_one();
         }
     }
 
@@ -299,7 +312,7 @@ pub struct DockWatchManager {
     interval: Duration,
     hub: broadcast::Sender<DockWatchFrame>,
     // 仅登记变更互斥；慢目录建立监听时，已有监听仍可通知和提供快照。
-    reconciling: AsyncMutex<()>,
+    reconciling: AsyncMutex<Vec<RegisteredDock>>,
     watches: Mutex<BTreeMap<String, WatchEntry>>,
     sync_state: Option<Arc<SyncState>>,
 }
@@ -310,7 +323,7 @@ impl DockWatchManager {
         Self {
             interval,
             hub,
-            reconciling: AsyncMutex::new(()),
+            reconciling: AsyncMutex::new(Vec::new()),
             watches: Mutex::new(BTreeMap::new()),
             sync_state: None,
         }
@@ -333,6 +346,7 @@ impl DockWatchManager {
             .map(|entry| Arc::clone(&entry.shared))
             .collect();
         for target in targets {
+            target.notify_dependents();
             target.refresh();
         }
     }
@@ -358,7 +372,7 @@ impl DockWatchManager {
     /// 每个 Dock 只建一条监听，多个观察者共享它；监听失败后不会自动重启，新的订阅或登记
     /// 才可能重新尝试建立监听。
     pub async fn reconcile(&self, docks: &[RegisteredDock]) {
-        let _updating = self.reconciling.lock().await;
+        let mut previous = self.reconciling.lock().await;
         let mut pending: BTreeSet<_> = docks.iter().map(|dock| dock.path.as_str()).collect();
         {
             let mut watches = self.watches.lock().expect("监听表锁不会被毒化");
@@ -375,6 +389,7 @@ impl DockWatchManager {
                 true
             });
         }
+        if pending.is_empty() && previous.as_slice() == docks { return; }
         for path in pending {
             let root = PathBuf::from(path);
             let prepared = tokio::task::spawn_blocking(move || prepare_watcher(&root))
@@ -405,6 +420,45 @@ impl DockWatchManager {
             );
             shared.publish_health();
         }
+        let watches = self.watches.lock().expect("监听表锁不会被毒化");
+        let mut dependents = BTreeMap::<_, Vec<_>>::new();
+        for dock in docks {
+            if let Some(source) = &dock.source_dock_id {
+                let shared = &watches[&dock.path].shared;
+                dependents.entry(source).or_default().push(Arc::downgrade(shared));
+            }
+        }
+        for dock in docks {
+            let shared = &watches[&dock.path].shared;
+            *shared.dependents.lock().unwrap() = dependents.remove(&dock.id).unwrap_or_default();
+        }
+        if previous.as_slice() != docks {
+            // 改序不影响 Git 摘要。改选、取消登记或恢复同 ID 时，只有直接引用者需要联动。
+            let old: BTreeMap<_, _> = previous.iter().map(|entry| (&entry.id, entry)).collect();
+            let current: BTreeMap<_, _> = docks.iter().map(|entry| (&entry.id, &entry.path)).collect();
+            let mut added = false;
+            for dock in docks {
+                let shared = &watches[&dock.path].shared;
+                let before = old.get(&dock.id);
+                let changed = before.is_none_or(|entry| entry.path != dock.path);
+                added |= changed;
+                let source_changed = before.is_some_and(|entry| entry.source_dock_id != dock.source_dock_id)
+                    || dock.source_dock_id.as_ref().is_some_and(|id| {
+                        old.get(id).map(|entry| &entry.path) != current.get(id).copied()
+                    });
+                if changed || source_changed {
+                    if let Some(state) = &self.sync_state {
+                        state.invalidate_summary(&shared.key);
+                    }
+                    if !changed { shared.source_changed.notify_one(); }
+                }
+            }
+            // 新工作树可能是现有工作树的候选来源，创建时并不会改动后者的 HEAD。
+            if added && let Some(state) = &self.sync_state {
+                state.invalidate_worktree_lists();
+            }
+            docks.clone_into(&mut *previous);
+        }
     }
 }
 
@@ -412,6 +466,7 @@ struct PreparedWatcher {
     _watcher: RecommendedWatcher,
     identities: Vec<WatchedIdentity>,
     changed: Arc<Notify>,
+    git_changed: Arc<AtomicBool>,
     failure: oneshot::Receiver<notify::Error>,
 }
 
@@ -419,6 +474,10 @@ fn prepare_watcher(root: &Path) -> Result<PreparedWatcher, String> {
     // 变化只需保留一次唤醒；首个错误单独交付，不会被大量文件事件淹没。
     let changed = Arc::new(Notify::new());
     let signal = Arc::clone(&changed);
+    let git_changed = Arc::new(AtomicBool::new(false));
+    let git_flag = Arc::clone(&git_changed);
+    let external = external_git_dir(root);
+    let metadata = external.clone().unwrap_or_else(|| root.join(".git"));
     let (sender, failure) = oneshot::channel();
     let mut sender = Some(sender);
     let mut watcher = recommended_watcher(move |result: Result<NotifyEvent, notify::Error>| {
@@ -427,6 +486,9 @@ fn prepare_watcher(root: &Path) -> Result<PreparedWatcher, String> {
                 // 读取只产生 Access 事件：它不是内容变化，不触发刷新。
                 if matches!(event.kind, EventKind::Access(_)) {
                     return;
+                }
+                if event.paths.is_empty() || event.paths.iter().any(|path| path.starts_with(&metadata)) {
+                    git_flag.store(true, Ordering::Relaxed);
                 }
                 signal.notify_one();
             }
@@ -444,7 +506,7 @@ fn prepare_watcher(root: &Path) -> Result<PreparedWatcher, String> {
         .map_err(|error| format!("无法监听 Dock 目录：{error}"))?;
     let mut identities = vec![watched_identity(root, "Dock 目录")?];
 
-    if let Some(git_dir) = external_git_dir(root) {
+    if let Some(git_dir) = external {
         watcher
             .watch(&git_dir, RecursiveMode::Recursive)
             .map_err(|error| format!("无法监听 Git 元数据目录 {}：{error}", git_dir.display()))?;
@@ -455,6 +517,7 @@ fn prepare_watcher(root: &Path) -> Result<PreparedWatcher, String> {
         _watcher: watcher,
         identities,
         changed,
+        git_changed,
         failure,
     })
 }
@@ -557,9 +620,21 @@ async fn run_watch(
                     }
                 }
             }
+            _ = shared.source_changed.notified() => {
+                // 来源变化只影响列表摘要，不向下一层传播，也不另开节流窗口。
+                if let Some(state) = &sync_state {
+                    state.invalidate_summary(&shared.key);
+                }
+                if gate.on_event(Instant::now()) {
+                    shared.refresh();
+                }
+            }
             _ = watch.changed.notified() => {
                 // 节流只限制 SSE，窗口内新写入仍使手动查询读到最新事实。
                 invalidate();
+                if watch.git_changed.swap(false, Ordering::Relaxed) {
+                    shared.notify_dependents();
+                }
                 if gate.on_event(Instant::now()) {
                     shared.refresh();
                 }
@@ -572,6 +647,7 @@ async fn run_watch(
         }
     };
     invalidate();
+    shared.notify_dependents();
     shared.fail(failure);
 }
 

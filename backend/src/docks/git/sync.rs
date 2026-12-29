@@ -168,6 +168,14 @@ impl SyncState {
     /// 同一份身份同时失效详情和首页摘要，避免在缓存锁内访问文件系统。
     pub(crate) fn invalidate(&self, key: &WorktreeKey) {
         self.cache.invalidate(key);
+        self.invalidate_summary(key);
+    }
+
+    pub(crate) fn invalidate_worktree_lists(&self) {
+        self.summary_cache.invalidate_worktree_lists();
+    }
+
+    pub(crate) fn invalidate_summary(&self, key: &WorktreeKey) {
         self.summary_cache.invalidate(key);
     }
 
