@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import './navigation.css'
 import { useBooleanPreference } from './useBooleanPreference'
 import { observeVisualViewport, useIsMobile } from './viewport'
-import { ENTITY_ICON_PATHS } from './EntityLinkLabel'
+import { AppIcon, type AppIconName } from './AppIcon'
 import { NierButton } from './NierButton'
 import { NierTitleText } from './NierTitleText'
 
@@ -43,19 +43,10 @@ const TAB_LABELS: Record<TabKey, string> = {
   tasks: 'task', files: 'dock', scheduler: 'scheduler', console: 'console', service: 'service',
   agent: 'agent', viewer: 'viewer', suite: 'suite', brick: 'brick', behavior: 'behavior', trigger: 'trigger', config: 'config',
 }
-const TAB_ICONS: Record<TabKey, string> = {
-  tasks: ENTITY_ICON_PATHS.task,
-  files: 'M3 6h7l2 2h9v12H3V6Z',
-  scheduler: ENTITY_ICON_PATHS.map,
-  console: 'M3.5 3h17A1.5 1.5 0 0 1 22 4.5v15a1.5 1.5 0 0 1-1.5 1.5h-17A1.5 1.5 0 0 1 2 19.5v-15A1.5 1.5 0 0 1 3.5 3ZM2 8h20M6 12l3 3-3 3M12 18h5',
-  service: 'M3 3h18v7H3ZM3 14h18v7H3ZM6 6.5h1M6 17.5h1',
-  agent: 'M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM2 21v-2a7 6 0 0 1 14 0v2M16 5h6M17 9h5M19 13h3',
-  viewer: 'M2 12Q6 5 12 5t10 7q-4 7-10 7T2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z',
-  suite: 'M12 2 22 7v10l-10 5-10-5V7ZM2 7l10 5 10-5M12 12v10M7 4.5l10 5v10M17 4.5l-10 5v10',
-  brick: 'M2 8l12-6 8 4v10l-12 6-8-4ZM2 8l8 4 12-6M10 12v10M8 5l8 4',
-  behavior: ENTITY_ICON_PATHS.behavior,
-  trigger: 'M13 3 5 14h6l-1 7 9-11h-6l1-7Z',
-  config: 'M5 3h10l4 4v14H5V3Zm10 0v4h4M8 11h8m-8 4h8m-8 3h5',
+const TAB_ICONS: Record<TabKey, AppIconName> = {
+  tasks: 'task', files: 'dock', agent: 'agent', viewer: 'viewer', suite: 'suite', brick: 'brick',
+  scheduler: 'map', console: 'console', behavior: 'behavior', trigger: 'trigger',
+  service: 'service', config: 'config',
 }
 
 function groupForTab(tab: TabKey) {
@@ -341,7 +332,8 @@ export default function App({
                 return <button key={key} type="button" role="tab" id={`tab-${key}`} className={selectedTab === key ? 'layout-nav-item is-active' : 'layout-nav-item'} data-testid={`tab-${key}`}
                 title={issueLabel} aria-description={issueLabel}
                 aria-selected={selectedTab === key} aria-controls={key === 'behavior' ? 'panel-scheduler' : `panel-${key === selectedTab ? tab : key}`} ref={(node) => { tabRefs.current[key] = node }} onClick={() => { if (selectTab(key === selectedTab ? tab : key) && drawerOpen) dismissDrawer() }}>
-                <svg className="layout-nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={TAB_ICONS[key]} /></svg><span>{TAB_LABELS[key]}</span>
+                <AppIcon className="layout-nav-icon" name={TAB_ICONS[key]} selected={selectedTab === key} />
+                <span>{TAB_LABELS[key]}</span>
                 {count > 0 && <b className="layout-nav-issues" aria-hidden="true">{count}</b>}
               </button>
               })}
