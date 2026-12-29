@@ -106,9 +106,23 @@ export async function serviceLinks(id: string): Promise<URL[]> {
   if (!body || typeof body !== 'object' || !('urls' in body) || !Array.isArray(body.urls) || !body.urls.length) {
     throw new ServiceError('未获取到网页地址。')
   }
-  return body.urls.map(value => {
+  if (!('localBrowser' in body) || typeof body.localBrowser !== 'boolean' ||
+    !('localIps' in body) || !Array.isArray(body.localIps) || !body.localIps.every(ip => typeof ip === 'string')) {
+    throw new ServiceError('网页地址来源无效。')
+  }
+  const target = body.localBrowser ? '127.0.0.1' : window.location.hostname
+  const urls = new Map<string, URL>()
+  for (const value of body.urls) {
     const url = typeof value === 'string' ? URL.parse(value) : null
-    if (url?.protocol === 'http:' || url?.protocol === 'https:') return url
-    throw new ServiceError('网页地址无效，仅支持 HTTP 和 HTTPS。')
-  })
+    if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) {
+      throw new ServiceError('网页地址无效，仅支持 HTTP 和 HTTPS。')
+    }
+    const host = url.hostname.replace(/\.$/, '')
+    if (host === 'localhost' || host.endsWith('.local') || host === '0.0.0.0' || /^127(?:\.\d+){3}$/.test(host) ||
+      host === '[::]' || host === '[::1]' || body.localIps.includes(host.startsWith('[') ? host.slice(1, -1) : host)) {
+      url.hostname = target
+    }
+    urls.set(url.href, url)
+  }
+  return [...urls.values()]
 }

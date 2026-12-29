@@ -84,7 +84,7 @@
 .service-actions svg { stroke: currentColor; stroke-width: 1.7; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .service-commands {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(94px, 1.5fr);
   gap: 8px;
   padding-right: 12px;
   border-right: var(--nier-panel-edge);
@@ -94,7 +94,12 @@
 .service-start { --command-color: var(--nier-positive); }
 .service-stop { --command-color: var(--nier-negative); }
 .service-open { --command-color: var(--nier-info); }
+.service-open-split { display: grid; grid-template-columns: 1fr 34px; }
+.service-open-split .nier-button:first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
+.service-open-split .nier-button:last-child { border-start-start-radius: 0; border-end-start-radius: 0; border-left: none; }
+.service-open-split [aria-expanded='true'] svg { transform: rotate(180deg); }
 .service-commands .nier-button {
+  min-width: 0;
   gap: 6px;
   min-height: 38px;
   padding: 6px 0;
@@ -130,7 +135,9 @@
 .service-switch[aria-busy='true']::before { outline: 2px dotted var(--nier-info); outline-offset: 2px; }
 .service-links { grid-column: 1 / -1; padding-block: 10px 4px; min-width: 0; }
 .service-links p { flex-basis: 100%; }
-.service-links .nier-button { min-width: 0; overflow-wrap: anywhere; }
+.service-link { display: flex; align-items: center; min-width: 0; max-width: 100%; }
+.service-link .nier-button:first-child { min-width: 0; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.service-link .nier-button + .nier-button { flex: none; width: 44px; }
 @media (prefers-reduced-motion: no-preference) {
   .service-switch::after { transition: transform var(--nier-motion) ease; }
   .service-actions button[aria-busy='true']::before { animation: service-progress .65s ease-in-out infinite alternate; }
@@ -156,11 +163,12 @@
   .service-actions { grid-column: 1 / -1; }
   .service-commands { gap: 6px; margin-right: 0; padding-right: 8px; }
   .service-commands .nier-button { min-height: 44px; gap: 4px; }
+  .service-open-split { grid-template-columns: 1fr 40px; }
 }
 @container (max-width: 320px) {
   .service-commands { gap: 4px; padding-right: 4px; border-right: none; }
   .service-commands .nier-button { font-size: 13px; gap: 3px; }
-  .service-commands svg { width: 12px; height: 12px; }
+  .service-commands .nier-button:not([aria-expanded]) svg { display: none; }
 }
 .service-editor { color: var(--nier-ink); }
 .service-editor::backdrop { background: rgb(63 61 54 / 55%); }

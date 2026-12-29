@@ -203,6 +203,36 @@ async fn unavailable_service_proxy_blocks_start_and_link_commands_but_not_stop_o
 }
 
 #[tokio::test]
+async fn link_context_distinguishes_browsers_using_the_same_lan_hostname() {
+    use axum::extract::ConnectInfo;
+    use std::net::SocketAddr;
+
+    let dir = common::TempDir::new("service browser");
+    let app = pi_argonauts::app(&common::config(dir.path()));
+    let mut service = definition(&dir);
+    service["urlMode"] = json!("fixed");
+    service["urls"] = json!(["http://my-streaming.local:51004/", "https://192.0.2.2/"]);
+    request(&app, "POST", "", service.clone(), 200).await;
+    let rows = list(&app).await;
+    let route = format!("/api/services/{}/links", rows[0]["id"].as_str().unwrap());
+    for (peer, local) in [("127.0.0.1:51001", true), ("192.0.2.1:51002", false)] {
+        let request = Request::post(&route)
+            .extension(ConnectInfo(peer.parse::<SocketAddr>().unwrap()))
+            .header("host", "pi-argonauts.local:51003")
+            .header("origin", "http://pi-argonauts.local:51003")
+            .header("content-type", "application/json")
+            .body(Body::from("{}"))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), 200);
+        let result: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+        assert_eq!(result["localBrowser"], local);
+        assert_eq!(result["localIps"], json!([]));
+        assert_eq!(result["urls"], service["urls"]);
+    }
+}
+
+#[tokio::test]
 async fn dynamic_urls_are_returned_only_on_demand_and_are_never_saved() {
     let dir = common::TempDir::new("service urls");
     let mut config = common::config(dir.path());
