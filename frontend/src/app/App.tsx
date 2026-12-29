@@ -31,15 +31,17 @@ import type { SchedulerNavigation } from '../scheduler/navigation'
 
 
 const TAB_GROUPS = [
-  ['tasks', 'files', 'agent', 'viewer', 'suite'],
+  ['tasks', 'files', 'agent', 'viewer', 'suite', 'brick'],
   ['scheduler', 'console', 'behavior', 'trigger'],
   ['service', 'config'],
 ] as const
+const MOBILE_GROUPS = [TAB_GROUPS[0].filter(key => key !== 'brick'), TAB_GROUPS[1], TAB_GROUPS[2]] as const
 const TAB_ORDER = TAB_GROUPS.flat()
+const MOBILE_ORDER = MOBILE_GROUPS.flat()
 type TabKey = (typeof TAB_ORDER)[number]
 const TAB_LABELS: Record<TabKey, string> = {
   tasks: 'task', files: 'dock', scheduler: 'scheduler', console: 'console', service: 'service',
-  agent: 'agent', viewer: 'viewer', suite: 'suite', behavior: 'behavior', trigger: 'trigger', config: 'config',
+  agent: 'agent', viewer: 'viewer', suite: 'suite', brick: 'brick', behavior: 'behavior', trigger: 'trigger', config: 'config',
 }
 const TAB_ICONS: Record<TabKey, string> = {
   tasks: ENTITY_ICON_PATHS.task,
@@ -50,6 +52,7 @@ const TAB_ICONS: Record<TabKey, string> = {
   agent: 'M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM2 21v-2a7 6 0 0 1 14 0v2M16 5h6M17 9h5M19 13h3',
   viewer: 'M2 12Q6 5 12 5t10 7q-4 7-10 7T2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z',
   suite: 'M12 2 22 7v10l-10 5-10-5V7ZM2 7l10 5 10-5M12 12v10M7 4.5l10 5v10M17 4.5l-10 5v10',
+  brick: 'M2 8l12-6 8 4v10l-12 6-8-4ZM2 8l8 4 12-6M10 12v10M8 5l8 4',
   behavior: ENTITY_ICON_PATHS.behavior,
   trigger: 'M13 3 5 14h6l-1 7 9-11h-6l1-7Z',
   config: 'M5 3h10l4 4v14H5V3Zm10 0v4h4M8 11h8m-8 4h8m-8 3h5',
@@ -79,8 +82,7 @@ export default function App({
   const initialTab: TabKey = initialReader ? 'files' : historyAgentId !== null ? 'agent' : TAB_GROUPS[0][0]
   const [tab, setTab] = useState<TabKey>(initialTab)
   const [configSession] = useState(createConfigSession)
-  const [suiteIssueCount, setSuiteIssueCount] = useState(0)
-  const suiteIssueLabel = suiteIssueCount ? `配置错误 · ${suiteIssueCount}` : undefined
+  const [issues, setIssues] = useState({ suite: 0, brick: 0 })
   const [consoleLaunchOpen, setConsoleLaunchOpen] = useState(false)
   const [consoleView, setConsoleView] = useState<'conversation' | 'history'>('conversation')
   const retiredConsoleRuns = useRef(new Set<string>())
@@ -92,6 +94,8 @@ export default function App({
   const drawerOpen = mobile && drawer === 'open'
   const layout = mobile ? (drawer === 'closed' ? 'compact' : 'drawer') : 'expanded'
   const layoutToggle = useRef<HTMLButtonElement>(null)
+  const groups = mobile ? MOBILE_GROUPS : TAB_GROUPS
+  const selectedTab = mobile && tab === 'brick' ? 'suite' : tab
   const group = groupForTab(tab)
   const [expanded, saveExpanded] = useBooleanPreference('navigation.expanded')
   const showAll = mobile || expanded || group !== 0
@@ -106,7 +110,7 @@ export default function App({
   const navTrack = useRef<HTMLDivElement>(null)
   const navViewport = useRef<HTMLDivElement>(null)
   const schedulerTab = tab === 'scheduler' || tab === 'behavior'
-  const visibleTabs: readonly TabKey[] = layout === 'compact' ? TAB_GROUPS[group] : showAll ? TAB_ORDER : TAB_GROUPS[0]
+  const visibleTabs: readonly TabKey[] = layout === 'compact' ? groups[group] : mobile ? MOBILE_ORDER : showAll ? TAB_ORDER : TAB_GROUPS[0]
   const appLayout = useRef<HTMLDivElement>(null)
   const conversationVisible = tab === 'viewer' || (consoleActive && consoleView === 'conversation')
 
@@ -127,8 +131,8 @@ export default function App({
 
   useEffect(() => {
     if (!drawerOpen) return
-    tabRefs.current[tab]?.focus({ preventScroll: true })
-  }, [drawerOpen, tab])
+    tabRefs.current[selectedTab]?.focus({ preventScroll: true })
+  }, [drawerOpen, selectedTab])
 
   function dismissDrawer() {
     setDrawer(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'closed' : 'closing')
@@ -273,16 +277,22 @@ export default function App({
 
   function selectAdjacentTab(event: KeyboardEvent<HTMLDivElement>) {
     if (!(event.target instanceof HTMLElement) || event.target.role !== 'tab') return
-    const index = visibleTabs.indexOf(tab)
+    const index = visibleTabs.indexOf(selectedTab)
+    const columns = mobile ? 1 : 2
     let nextIndex: number
     switch (event.key) {
       case 'ArrowDown':
-      case 'ArrowRight':
-        nextIndex = (index + 1) % visibleTabs.length
+        nextIndex = (index + columns) % visibleTabs.length
         break
       case 'ArrowUp':
+        nextIndex = (index - columns + visibleTabs.length) % visibleTabs.length
+        break
+      case 'ArrowRight':
       case 'ArrowLeft':
-        nextIndex = (index - 1 + visibleTabs.length) % visibleTabs.length
+        // With two columns either direction selects the other cell in the row.
+        nextIndex = mobile
+          ? (index + (event.key === 'ArrowRight' ? 1 : -1) + visibleTabs.length) % visibleTabs.length
+          : index % 2 === 0 ? index + 1 : index - 1
         break
       case 'Home':
         nextIndex = 0
@@ -323,13 +333,17 @@ export default function App({
           onTouchCancel={cancelSwipe} onTouchEnd={finishSwipe}>
           <div className="layout-nav-viewport" ref={navViewport}>
           <div role="tablist" aria-label="Pi-Argonauts 主界面分区" onKeyDown={selectAdjacentTab} className="layout-nav-track" ref={navTrack} style={layout === 'compact' ? { transform: `translateX(calc(${-100 * group}% + var(--drag-offset, 0px)))` } : undefined}>
-            {TAB_GROUPS.map((tabs, index) => (showAll || index === 0) && <div key={index} className="layout-nav-group" inert={layout === 'compact' && group !== index} aria-hidden={layout === 'compact' && group !== index ? true : undefined}>
-              {tabs.map((key) => <button key={key} type="button" role="tab" id={`tab-${key}`} className={tab === key ? 'layout-nav-item is-active' : 'layout-nav-item'} data-testid={`tab-${key}`}
-                title={key === 'suite' ? suiteIssueLabel : undefined} aria-description={key === 'suite' ? suiteIssueLabel : undefined}
-                aria-selected={tab === key} aria-controls={key === 'behavior' ? 'panel-scheduler' : `panel-${key}`} ref={(node) => { tabRefs.current[key] = node }} onClick={() => { if (selectTab(key) && drawerOpen) dismissDrawer() }}>
+            {groups.map((tabs, index) => (showAll || index === 0) && <div key={index} className="layout-nav-group" inert={layout === 'compact' && group !== index} aria-hidden={layout === 'compact' && group !== index ? true : undefined}>
+              {tabs.map(key => {
+                const count = key === 'suite' ? issues.suite + (mobile ? issues.brick : 0) : key === 'brick' ? issues.brick : 0
+                const issueLabel = count ? `配置错误 · ${count}` : undefined
+                return <button key={key} type="button" role="tab" id={`tab-${key}`} className={selectedTab === key ? 'layout-nav-item is-active' : 'layout-nav-item'} data-testid={`tab-${key}`}
+                title={issueLabel} aria-description={issueLabel}
+                aria-selected={selectedTab === key} aria-controls={key === 'behavior' ? 'panel-scheduler' : `panel-${key === selectedTab ? tab : key}`} ref={(node) => { tabRefs.current[key] = node }} onClick={() => { if (selectTab(key === selectedTab ? tab : key) && drawerOpen) dismissDrawer() }}>
                 <svg className="layout-nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={TAB_ICONS[key]} /></svg><span>{TAB_LABELS[key]}</span>
-                {key === 'suite' && suiteIssueCount > 0 && <b className="layout-nav-issues" aria-hidden="true">{suiteIssueCount}</b>}
-              </button>)}
+                {count > 0 && <b className="layout-nav-issues" aria-hidden="true">{count}</b>}
+              </button>
+              })}
               {!mobile && index === 0 && (group === 0
                 ? <button type="button" className="nav-disclosure" aria-label={expanded ? '收起更多入口' : '展开更多入口'}
                     aria-expanded={expanded} onClick={() => saveExpanded(!expanded)}>
@@ -415,9 +429,8 @@ export default function App({
           }} />
       </div>
 
-      <div id="panel-suite" role="tabpanel" aria-labelledby="tab-suite" className="tabpanel" hidden={tab !== 'suite'}>
-        <SuitesPanel active={tab === 'suite'} onIssueCount={setSuiteIssueCount} />
-      </div>
+      <SuitesPanel active={tab === 'suite' || tab === 'brick' ? tab : null} onIssueCount={setIssues}
+        onSwitch={mobile ? selectTab : undefined} />
 
       <div
         id="panel-files"

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { SuitesPanel } from '../../src/suites/SuitesPanel'
@@ -50,7 +51,11 @@ function openPanel(routes: Record<string, () => unknown> = {}, save?: (body: Cha
     if (result === undefined) throw new Error(`Unexpected request: ${method} ${url}`)
     return result instanceof Response ? result : Response.json(result)
   }))
-  render(<SuitesPanel active />)
+  function MobileCatalog() {
+    const [view, setView] = useState<'suite' | 'brick'>('suite')
+    return <SuitesPanel active={view} onSwitch={setView} />
+  }
+  render(<MobileCatalog />)
 }
 
 afterEach(() => {

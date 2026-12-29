@@ -13,7 +13,7 @@
 
 .app-layout {
   --header-height: 65px;
-  --layout-sidebar: 90px;
+  --layout-sidebar: 160px;
   width: 100%;
   min-width: 0;
   min-height: 100dvh;
@@ -118,11 +118,14 @@
   padding: 12px 7px;
   border-right: 1px solid var(--nier-line);
 }
+.app-layout[data-layout='expanded'] .layout-nav-group {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .app-layout[data-layout='expanded'] .layout-nav-item {
   position: relative;
   flex-direction: column;
   justify-content: center;
-  min-height: clamp(47px, calc((100dvh - var(--header-height) - 134px) / 11), 74px);
+  min-height: clamp(47px, calc((100dvh - var(--header-height) - 114px) / 6), 74px);
   padding: 0 2px;
   gap: 5px;
   font-size: 11px;
@@ -149,17 +152,17 @@
     margin-top: 14px;
     padding-top: 14px;
   }
-  /* Task and Dock share a frame; Suite has four open assembly marks. */
-  :is(#tab-tasks, #tab-files, #tab-suite)::after {
+  .layout-nav-item:nth-child(even)::before { left: auto; right: -7px; }
+  :is(#tab-tasks, #tab-files, #tab-suite, #tab-brick)::after {
     content: '';
     position: absolute;
     pointer-events: none;
     inset: 0;
     border: 1px solid var(--nier-border);
   }
-  #tab-tasks::after { bottom: -3px; border-bottom: 0; }
-  #tab-files::after { top: -3px; border-top: 0; }
-  #tab-suite::after {
+  #tab-tasks::after { right: -3px; border-right: 0; }
+  #tab-files::after { left: -3px; border-left: 0; }
+  :is(#tab-suite, #tab-brick)::after {
     inset: 1px;
     border-color: currentColor;
     mask: linear-gradient(to right, black 9px, transparent 9px calc(100% - 9px), black 0),
@@ -168,6 +171,7 @@
   }
 }
 .nav-disclosure {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   justify-content: center;

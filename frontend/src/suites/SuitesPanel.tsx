@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { NierButton } from '../app/NierButton'
+import { NierTitleText } from '../app/NierTitleText'
 import {
   harnessLabels, readDefinitionIssues, readSuite, reloadDefinitions, suiteRequest,
   SuiteRequestError, type BrickList, type Suite, type SuiteList,
 } from '../controllers/suiteController'
-import { BrickReferences } from './Bricks'
+import { BrickCatalog, BrickReferences } from './Bricks'
 import { BrickLinks } from './BrickLinks'
 import { byHost, SuiteCapabilities, type Capability } from './SuiteCapabilities'
 import { createEditor, editPackage, hasChanges, packageChanges, type Editor } from './suiteDraft'
@@ -26,7 +27,13 @@ function FeedbackMessage({ feedback }: { feedback: Feedback }) {
   return feedback.kind === 'error' ? <p className="suites-alert" role="alert">{feedback.message}</p> : <p className="suite-notice" role="status">{feedback.message}</p>
 }
 
-export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssueCount?: (count: number) => void }) {
+type DefinitionView = 'suite' | 'brick'
+
+export function SuitesPanel({ active, onIssueCount, onSwitch }: {
+  active: DefinitionView | null
+  onIssueCount?: (counts: Record<DefinitionView, number>) => void
+  onSwitch?: (view: DefinitionView) => void
+}) {
   const [data, setData] = useState<SuiteList | null>(null)
   const [brickIssues, setBrickIssues] = useState<BrickList['errors'] | null>([])
   const [selected, setSelected] = useState<Suite | null>(null)
@@ -37,7 +44,7 @@ export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssue
   const [expanded, setExpanded] = useState<Capability | null>(null)
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
-  const wasActive = useRef(false)
+  const [brickFeedback, setBrickFeedback] = useState<Feedback | null>(null)
   const panel = useRef<HTMLElement>(null)
   const detail = useRef<HTMLDivElement>(null)
   const origin = useRef({ label: '', scroll: 0 })
@@ -51,11 +58,11 @@ export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssue
     readDefinitionIssues().then(issues => {
       if (!current) return
       if (data) setBrickIssues(issues.bricks)
-      onIssueCount?.(issues.suites.length + issues.bricks.length)
+      onIssueCount?.({ suite: issues.suites.length, brick: issues.bricks.length })
     }, () => {
       if (!current || !data) return
       setBrickIssues(null)
-      onIssueCount?.(data.errors.length)
+      onIssueCount?.({ suite: data.errors.length, brick: 0 })
     })
     return () => { current = false }
   }, [data, onIssueCount])
@@ -67,14 +74,14 @@ export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssue
     return () => window.removeEventListener('beforeunload', leave)
   }, [dirty])
 
-  async function run(action: () => Promise<void>) {
+  async function run(action: () => Promise<void>, report = setFeedback) {
     setBusy(true)
-    setFeedback(null)
+    report(null)
     try { await action() }
     catch (error) {
       const message = error instanceof Error ? error.message : '无法连接 Suite 服务。'
       const conflict = error instanceof SuiteRequestError && error.code === 'suite-conflict'
-      setFeedback({ kind: 'error', message: conflict ? `${message} 文件已被其他人修改。当前草稿已保留，请复制需要的内容后点击“重新加载定义”。` : message })
+      report({ kind: 'error', message: conflict ? `${message} 文件已被其他人修改。当前草稿已保留，请复制需要的内容后点击“重新加载定义”。` : message })
     } finally { setBusy(false) }
   }
 
@@ -91,9 +98,7 @@ export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssue
   }
 
   useEffect(() => {
-    const entering = active && !wasActive.current
-    wasActive.current = active
-    if (!entering || draft || busy) return
+    if (active !== 'suite' || draft || busy) return
     void run(async () => {
       const result = await suiteRequest()
       setData(result)
@@ -131,15 +136,16 @@ export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssue
 
   function reload() {
     if (!canLeave()) return
+    const report = active === 'brick' ? setBrickFeedback : setFeedback
     void run(async () => {
       const result = await reloadDefinitions()
       publish(result)
       const id = selected?.id ?? draft?.source?.id
       const next = result.suites.find(suite => suite.id === id)
-      if (workspace && !next) returnToCatalog()
+      if (active === 'suite' && workspace && !next) returnToCatalog()
       else select(next ?? null)
-      setFeedback({ kind: 'notice', message: '已重新加载 Suite 和 Brick 定义。修改 setup.toml 或 config.toml 后需重启服务。' })
-    })
+      report({ kind: 'notice', message: '已重新加载 Suite 和 Brick 定义。修改 setup.toml 或 config.toml 后需重启服务。' })
+    }, report)
   }
 
   function showDetail() {
@@ -229,19 +235,41 @@ export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssue
     setFeedback({ kind: 'notice', message: 'Suite 已删除。' })
   }
 
-  const feedbackNode = feedback && <FeedbackMessage feedback={feedback} />
+  const feedbackNode = active === 'suite' && feedback && <FeedbackMessage feedback={feedback} />
+  const reloadButton = <NierButton variant="quiet" disabled={busy} onClick={reload}
+    title="从磁盘读取 Suite 和 Brick 资源定义。修改 setup.toml 或 config.toml 后需重启服务。">重新加载定义</NierButton>
+  const bricks = active === 'brick'
+  const switchButton = onSwitch && <NierButton disabled={busy} aria-label={bricks ? '查看 Suite 列表' : '查看 Brick 清单'}
+    onClick={() => onSwitch(bricks ? 'suite' : 'brick')}>
+    {bricks ? 'Suite' : 'Brick'}
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d={bricks ? 'M10 4l-4 4 4 4' : 'M6 4l4 4-4 4'} /></svg>
+  </NierButton>
   const fields = editor?.fields
   const type = editor?.source?.suiteType ?? 'feature'
   const combined = type === 'feature' ? editor?.source?.effectiveComposition : undefined
   const fixed = !!combined && showFixed
   const composition = fixed ? combined : editor?.source?.composition
-  return <section className="workbench suites-panel" aria-label="Suite 管理" ref={panel}>
+  return <>
+    <div id="panel-brick" role="tabpanel" aria-labelledby={onSwitch ? 'tab-suite' : 'tab-brick'} className="tabpanel" hidden={!bricks}>
+      <section className="workbench suites-panel suite-catalog" aria-label="Brick 清单">
+        <header className="work-actions">
+          <h1><NierTitleText>{onSwitch ? 'Suite' : 'Brick'}</NierTitleText></h1>
+          {onSwitch && <h2 className="brick-title">Brick 清单</h2>}
+          {reloadButton}
+          {bricks && switchButton}
+        </header>
+        {bricks && brickFeedback && <FeedbackMessage feedback={brickFeedback} />}
+        <BrickCatalog suites={data} active={bricks} />
+      </section>
+    </div>
+    <div id="panel-suite" role="tabpanel" aria-labelledby="tab-suite" className="tabpanel" hidden={active !== 'suite'}>
+    <section className="workbench suites-panel" aria-label="Suite 管理" ref={panel}>
     {!data ? <>
       {feedbackNode || <p role="status">正在读取 Suite…</p>}
-      {feedbackNode && <NierButton disabled={busy} onClick={reload}>重新加载定义</NierButton>}
+      {feedbackNode && reloadButton}
     </> : <>
-      <SuiteNavigation data={data} brickIssues={brickIssues} notice={feedbackNode} current={selected?.id} workspace={workspace} busy={busy}
-        onCreate={create} onSelect={open} onRepair={repair} onBack={() => cancel(true)} onReload={reload} />
+      <SuiteNavigation data={data} brickIssues={onSwitch ? brickIssues : undefined} reload={reloadButton} switchButton={!bricks && switchButton} notice={feedbackNode} current={selected?.id} workspace={workspace} busy={busy}
+        onCreate={create} onSelect={open} onRepair={repair} onBack={() => cancel(true)} />
       {workspace && <div className="suite-workspace" tabIndex={-1} ref={detail}>
         {!editor || (!draft && !fields) ? feedbackNode || <p role="status">正在读取 Suite…</p> :
           <form aria-label={draft ? 'Suite 编辑' : 'Suite 概览'} onSubmit={save}>
@@ -298,5 +326,7 @@ export function SuitesPanel({ active, onIssueCount }: { active: boolean; onIssue
           </form>}
       </div>}
     </>}
-  </section>
+    </section>
+    </div>
+  </>
 }
