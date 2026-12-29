@@ -42,9 +42,9 @@
   --reader-pad: var(--nier-panel-pad);
   --reader-ink: #35342f;
   --reader-muted: #716d61;
-  --reader-paper: #f6f3e9;
-  --reader-block: #eeebe1;
-  --reader-line: #d8d3c4;
+  --reader-paper: var(--nier-raised);
+  --reader-block: var(--nier-surface);
+  --reader-line: color-mix(in srgb, var(--reader-paper) 55%, var(--nier-line));
   --reader-teal: #176d65;
   --reader-amber: #936018;
   --reader-blue: #24688e;
@@ -236,8 +236,8 @@
   align-items: center;
   gap: 4px 8px;
   padding: 0 6px 6px;
-  background: #fcfaf4;
-  border: 1px solid #c9c5b8;
+  background: color-mix(in srgb, var(--reader-paper) 84%, white);
+  border: var(--nier-panel-edge);
   border-radius: 15px;
   box-shadow: 0 2px 6px rgb(53 52 47 / 5%);
 }
