@@ -2,7 +2,11 @@ use std::borrow::Cow;
 
 use serde_json::Value;
 
-use super::Message;
+use super::{Image, Message};
+
+fn hidden(value: &Value) -> bool {
+    value["synthetic"] == true || value["display"] == false || value["hidden"] == true
+}
 
 pub(super) fn message(entry: &Value, harness: &str) -> Option<Message> {
     let (body, role) = match entry["type"].as_str()? {
@@ -13,21 +17,22 @@ pub(super) fn message(entry: &Value, harness: &str) -> Option<Message> {
         "custom_message" => (entry, "custom"),
         _ => return None,
     };
-    if body["synthetic"] == true || body["display"] == false {
+    if hidden(body) || hidden(entry) {
         return None;
     }
 
+    let mut images = Vec::new();
     let (role, text) = match role {
-        "assistant" => ("assistant", content_text(&body["content"])?),
+        "assistant" => ("assistant", content_text(&body["content"], &mut images)?),
         "user" => {
             if !body["parentIrc"].is_null()
                 || (!body["attribution"].is_null() && body["attribution"] != "user")
             {
                 return None;
             }
-            let raw = content_text(&body["content"])?;
+            let raw = content_text(&body["content"], &mut images)?;
             let text = match harness {
-                "pi" => pi_skill(&raw).map(Cow::Owned).unwrap_or(raw),
+                "pi" => pi_skill(&raw, &mut images).map(Cow::Owned).unwrap_or(raw),
                 _ => raw,
             };
             ("user", text)
@@ -35,14 +40,14 @@ pub(super) fn message(entry: &Value, harness: &str) -> Option<Message> {
         "custom" if harness == "omp" && body["attribution"] == "user" => {
             let text = match body["customType"].as_str()? {
                 "skill-prompt" => omp_skill(&body["details"])?,
-                "collab-prompt" => content_text(&body["content"])?,
+                "collab-prompt" => content_text(&body["content"], &mut images)?,
                 _ => return None,
             };
             ("user", text)
         }
         _ => return None,
     };
-    if text.trim().is_empty() {
+    if images.is_empty() && text.trim().is_empty() {
         return None;
     }
     let timestamp = [&body["timestamp"], &entry["timestamp"]]
@@ -53,24 +58,50 @@ pub(super) fn message(entry: &Value, harness: &str) -> Option<Message> {
         id: entry["id"].as_str()?.to_owned(),
         role,
         text: text.into_owned(),
+        images,
         timestamp,
     })
 }
 
-fn content_text(content: &Value) -> Option<Cow<'_, str>> {
+fn content_text<'a>(content: &'a Value, images: &mut Vec<Image>) -> Option<Cow<'a, str>> {
     if let Some(text) = content.as_str() {
         return Some(Cow::Borrowed(text));
     }
-    let mut parts = content
-        .as_array()?
-        .iter()
-        .filter(|part| part["type"] == "text")
-        .filter_map(|part| part["text"].as_str());
-    let mut text = Cow::Borrowed(parts.next()?);
-    for part in parts {
-        text.to_mut().push_str(part);
+    let mut text = Cow::Borrowed("");
+    let mut counted = 0;
+    let mut offset = 0;
+    for part in content.as_array()?.iter().filter(|part| !hidden(part)) {
+        match part["type"].as_str() {
+            Some("text") => {
+                let Some(next) = part["text"].as_str() else { continue; };
+                if text.is_empty() { text = Cow::Borrowed(next); }
+                else { text.to_mut().push_str(next); }
+            }
+            Some("image") => {
+                let Some(src) = image_src(part) else { continue; };
+                offset += text[counted..].encode_utf16().count();
+                counted = text.len();
+                images.push(Image { offset, src });
+            }
+            _ => {}
+        }
     }
     Some(text)
+}
+
+fn image_src(part: &Value) -> Option<String> {
+    let mime = part["mimeType"].as_str()?;
+    if !matches!(mime, "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif") {
+        return None;
+    }
+    let data = part["data"].as_str()?;
+    let payload = data.trim_end_matches('=');
+    if payload.is_empty() || data.len() - payload.len() > 2 || !data.len().is_multiple_of(4)
+        || !payload.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
+    {
+        return None;
+    }
+    Some(["data:", mime, ";base64,", data].concat())
 }
 
 fn skill_call(name: &str, args: Option<&str>) -> String {
@@ -80,7 +111,7 @@ fn skill_call(name: &str, args: Option<&str>) -> String {
     }
 }
 
-fn pi_skill(text: &str) -> Option<String> {
+fn pi_skill(text: &str, images: &mut [Image]) -> Option<String> {
     let (header, body) = text.strip_prefix("<skill name=\"")?.split_once("\">\n")?;
     let (name, location) = header.split_once("\" location=\"")?;
     if name.is_empty() || location.is_empty() || name.contains('"') || location.contains('"') {
@@ -91,7 +122,17 @@ fn pi_skill(text: &str) -> Option<String> {
         None if body.ends_with("\n</skill>") => None,
         None => return None,
     };
-    Some(skill_call(name, args))
+    let call = skill_call(name, args);
+    if !images.is_empty() {
+        // Pi replaces the invocation prefix, leaving the submitted arguments intact.
+        let suffix = args.map_or(0, str::len);
+        let before = text[..text.len() - suffix].encode_utf16().count();
+        let after = call[..call.len() - suffix].encode_utf16().count();
+        for image in images.iter_mut().filter(|image| image.offset != 0) {
+            image.offset = after + image.offset.saturating_sub(before);
+        }
+    }
+    Some(call)
 }
 
 fn omp_skill(details: &Value) -> Option<Cow<'_, str>> {
@@ -151,6 +192,54 @@ mod tests {
             assert_eq!(reply.text, "开头\n\n    code\n");
             assert_eq!(reply.timestamp, Some(json!(123)));
         }
+    }
+
+    #[test]
+    fn only_visible_native_raster_blocks_can_supply_images() {
+        let image = json!({"type":"image", "mimeType":"image/png", "data":"AQID"});
+        for harness in ["pi", "omp"] {
+            for mime in ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"] {
+                let input = entry(json!({"role":"assistant", "content":[{"type":"image", "mimeType":mime, "data":"AQID"}]}));
+                let reply = message(&input, harness).unwrap();
+                assert_eq!(reply.text, "");
+                assert_eq!(reply.images[0].src, format!("data:{mime};base64,AQID"));
+            }
+            for body in [
+                json!({"role":"user", "synthetic":true, "content":[image]}),
+                json!({"role":"assistant", "display":false, "content":[image]}),
+                json!({"role":"user", "attribution":"agent", "content":[image]}),
+                json!({"role":"user", "parentIrc":{}, "content":[image]}),
+                json!({"role":"assistant", "content":[
+                    {"type":"thinking", "mimeType":"image/png", "data":"AQID"},
+                    {"type":"toolCall", "arguments":image},
+                    {"type":"image", "mimeType":"image/svg+xml", "data":"AQID"},
+                    {"type":"image", "mimeType":"image/png", "src":"file:///photo.png"},
+                    {"type":"image", "mimeType":"image/jpeg", "data":"https://example.invalid/a"},
+                    {"type":"image", "mimeType":"image/png", "data":""},
+                    {"type":"image", "mimeType":"image/png", "data":"A=B="},
+                    {"type":"image", "mimeType":"image/png", "data":"AQID", "hidden":true}
+                ]}),
+            ] {
+                assert!(message(&entry(body), harness).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn image_offsets_follow_projected_skill_text_without_exposing_expansions() {
+        let image = json!({"type":"image", "mimeType":"image/png", "data":"AQID"});
+        let blocks = json!([
+            image, {"type":"text", "text":"<skill name=\"test\" location=\"a\">\nprivate\n</skill>\n\n甲"},
+            image, {"type":"text", "text":"乙"}, image
+        ]);
+        let pi = message(&entry(json!({"role":"user", "content":blocks})), "pi").unwrap();
+        assert_eq!(pi.text, "/skill:test 甲乙");
+        assert_eq!(pi.images.iter().map(|i| i.offset).collect::<Vec<_>>(), [0, 13, 14]);
+        let skill = json!({"type":"custom_message", "id":"s", "customType":"skill-prompt",
+            "attribution":"user", "content":blocks, "details":{"prompt":"/skill:test 甲乙"}});
+        let omp = message(&skill, "omp").unwrap();
+        assert_eq!(omp.text, pi.text);
+        assert!(omp.images.is_empty());
     }
 
     #[test]

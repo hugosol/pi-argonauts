@@ -303,11 +303,28 @@ const Transcript = memo(function Transcript({ page, bookmark, loading }: {
   </div>
 })
 
-const Message = memo(function Message({ id, role, text, timestamp }: SessionMessage) {
+function messageBody({ role, text, images }: SessionMessage) {
+  const renderText = (value: string, key: number) => role === 'user'
+    ? <p key={key} className="console-user-text">{value}</p>
+    : <ConsoleMarkdown key={key} text={value} />
+  if (!images?.length) return renderText(text, 0)
+  const parts = []
+  let start = 0
+  for (const { offset, src } of images) {
+    if (offset > start) parts.push(renderText(text.slice(start, offset), parts.length))
+    parts.push(<img key={parts.length} className="console-picture" loading="lazy" src={src} alt="会话图片" />)
+    start = offset
+  }
+  if (start < text.length) parts.push(renderText(text.slice(start), parts.length))
+  return parts
+}
+
+const Message = memo(function Message(message: SessionMessage) {
+  const { id, role, timestamp } = message
   const date = timestamp == null ? null : new Date(timestamp)
   const label = role === 'user' ? '用户' : '助手'
   return <article className="console-message" data-role={role} data-message-id={id} aria-label={label}>
     <header>{label}{date && Number.isFinite(date.getTime()) && <time dateTime={date.toISOString()}>{date.toLocaleString('zh-CN')}</time>}</header>
-    {role === 'user' ? <p className="console-user-text">{text}</p> : <ConsoleMarkdown text={text} />}
+    {messageBody(message)}
   </article>
 })

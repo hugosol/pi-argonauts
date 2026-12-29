@@ -812,17 +812,35 @@ export type SessionMessage = {
   id: string
   role: 'user' | 'assistant'
   text: string
+  images?: { offset: number; src: string }[]
   timestamp?: string | number | null
 }
 export type SessionConversation = { messages: SessionMessage[]; hasMore: boolean }
 
 const conversationUrl = '/api/sessions/conversation'
 
+export function isEmbeddedImage(src: unknown): src is string {
+  return isString(src) && /^data:image\/(?:png|jpeg|gif|webp|avif);base64,[a-z0-9+/]+=*$/i.test(src)
+}
+
+function validImages(images: unknown, text: string) {
+  if (images === undefined) return true
+  if (!Array.isArray(images)) return false
+  let previous = 0
+  for (const image of images) {
+    if (!image || !isEmbeddedImage(image.src) || !Number.isSafeInteger(image.offset) ||
+        image.offset < previous || image.offset > text.length) return false
+    previous = image.offset
+  }
+  return true
+}
+
 function isSessionConversation(value: unknown): value is SessionConversation {
   if (typeof value !== 'object' || value === null || !('messages' in value) || !Array.isArray(value.messages) ||
       !('hasMore' in value) || typeof value.hasMore !== 'boolean') return false
   return value.messages.every(message => message && isString(message.id) && message.id !== '' &&
     (message.role === 'user' || message.role === 'assistant') && isString(message.text) &&
+    validImages(message.images, message.text) &&
     (message.timestamp == null || isString(message.timestamp) || typeof message.timestamp === 'number'))
 }
 
