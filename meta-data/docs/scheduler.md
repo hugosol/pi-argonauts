@@ -14,25 +14,25 @@
 
 ## TypeScript 脚本目标的表示契约
 
-[ADR 0019](../../docs/adr/0019-rust-script-bots.md) 的脚本目标字段为 `script`，例如 `create-blank-bot.ts`、`save-bot-guides.ts` 或用户自己的 `tools/export.ts`。路径相对配置 Bot 目录旁的 `scripts`（默认 `meta-data/scripts`），使用 `/` 分隔，不允许绝对路径、空段、`.`、`..`、反斜杠或冒号，扩展名为 `.ts`。与 `task_id`、`map_file` 按非 null 值两两互斥；均无值是不可运行草稿。定义保存检查形状，预检／派发检查实际脚本文件。
+[ADR 0019](../../docs/adr/0019-rust-script-bots.md) 的脚本目标字段为 `script`，例如 `github-clone.ts`、`register-dock.ts` 或用户自己的 `tools/export.ts`。路径相对配置 Behavior 目录旁的 `scripts`（默认 `meta-data/scripts`），使用 `/` 分隔，不允许绝对路径、空段、`.`、`..`、反斜杠或冒号，扩展名为 `.ts`。与 `task_id`、`map_file` 按非 null 值两两互斥；均无值是不可运行草稿。定义保存检查形状，预检／派发检查实际脚本文件。
 
-部署者须先准备 Bun 和脚本依赖。宿主动态加载可信 TypeScript，不自动安装依赖，也不提供沙箱。脚本节点的 `input_message` 传给 `context.input`。命名输入一律通过 `context.inputs` 传文件地址。脚本节点使用 `auto_approved: true` 和 `auto_close: false`，不能指定 `manager_task_id` 或充当结束节点。成功须交齐本地成果，管理者确认完成后才建立绑定。见[脚本编写示例](usage.md#动态-typescript-脚本)、[JSON Schema](contracts/script-bots.schema.json) 和 [JSONL 实例](contracts/script-bots.examples.jsonl)。
+部署者须先准备 Bun 和脚本依赖。宿主动态加载可信 TypeScript，不自动安装依赖，也不提供沙箱。脚本节点的 `input_message` 传给 `context.input`。命名输入一律通过 `context.inputs` 传文件地址。脚本节点使用 `auto_approved: true` 和 `auto_close: false`，不能指定 `manager_task_id` 或充当结束节点。成功须交齐本地成果，管理者确认完成后才建立绑定。见[脚本编写示例](usage.md#动态-typescript-脚本)、[JSON Schema](contracts/script-behaviors.schema.json) 和 [JSONL 实例](contracts/script-behaviors.examples.jsonl)。
 
 ## 定义职责与唯一格式
 
 | 对象 | 字段与职责 |
 | --- | --- |
 | Map | 必填字符串 `title`、`description`，数组 `variables` 和对象 `nodes`。节点 ID 是 `nodes` 的键。可选 `inputs`、`outputs` 定义公开接口。`default_manager_task_id` 和 `default_dock` 提供发起默认选择。 |
-| node | 必填字符串 `title`、`bot_id`、`input_message`，执行位置 `dock` 和字符串数组 `blocked_by`。可选 `inputs` 和 `outputs` 使用节点自己的名称。`auto_approved` 默认 true，`auto_close`、`end_node` 默认 false。Map 型节点用 `manager_task_id` 指定 pi-durable 管理者 Task。 |
-| Bot | 必需 `id`、`name`、`when`、`description`、`input_rule`、`output_rule` 字符串；可选 `task_id`（Map 节点用普通 Task，[Trigger](usage.md#启动时发起-chief-对话) 也可用 pi-durable chief Task）、`map_file`（目录内确切 Map JSON 文件名）或 `script`（scripts 目录内的相对 .ts 路径），三者互斥，也可都未绑定。跨 Map 共享，只保存目标引用，不复制定义。 |
-| Task | 发起 Agent 的可复用预设，持有 `harness`、task launch config 与 env config；不嵌入 Map、node 或 Bot。 |
-| Agent | 实际对话与原生会话身份，不写进静态定义。执行身份、报告、状态和历史不属于 Map 或 Bot。 |
+| node | 必填字符串 `title`、`behavior_id`、`input_message`，执行位置 `dock` 和字符串数组 `blocked_by`。可选 `inputs` 和 `outputs` 使用节点自己的名称。`auto_approved` 默认 true，`auto_close`、`end_node` 默认 false。Map 型节点用 `manager_task_id` 指定 pi-durable 管理者 Task。 |
+| Behavior | 必需 `id`、`name`、`when`、`description`、`input_rule`、`output_rule` 字符串；可选 `task_id`（Map 节点用普通 Task，[Trigger](usage.md#启动时发起-chief-对话) 也可用 pi-durable chief Task）、`map_file`（目录内确切 Map JSON 文件名）或 `script`（scripts 目录内的相对 .ts 路径），三者互斥，也可都未绑定。跨 Map 共享，只保存目标引用，不复制定义。 |
+| Task | 发起 Agent 的可复用预设，持有 `harness`、task launch config 与 env config；不嵌入 Map、node 或 Behavior。 |
+| Agent | 实际对话与原生会话身份，不写进静态定义。执行身份、报告、状态和历史不属于 Map 或 Behavior。 |
 
-Bot 的四个摘要字段不作为执行指令注入目标 Agent。Map 节点按 Bot 绑定解析目标。[Trigger](usage.md#规则保存的内容) 则保存选定的目标和参数，Bot 改绑不更新已有规则。编写或联合调整 Bot、Task、Map/node 与关联文档时，按[提示词信息归属与 DRY](prompt-information-ownership.md)归位信息并核对执行侧实际可达性。
+Behavior 的四个摘要字段不作为执行指令注入目标 Agent。Map 节点按 Behavior 绑定解析目标。[Trigger](usage.md#规则保存的内容) 则保存选定的目标和参数，Behavior 改绑不更新已有规则。编写或联合调整 Behavior、Task、Map/node 与关联文档时，按[提示词信息归属与 DRY](prompt-information-ownership.md)归位信息并核对执行侧实际可达性。
 
-Task、Bot、Map 可用顶层 `group` 分组。Map 中省略该字段表示未分组。名称区分大小写，非空且不能带首尾空白。分组不影响引用与运行。见[定义分组](usage.md#taskbot-与-map-分组)。
+Task、Behavior、Map 可用顶层 `group` 分组。Map 中省略该字段表示未分组。名称区分大小写，非空且不能带首尾空白。分组不影响引用与运行。见[定义分组](usage.md#taskbehavior-与-map-分组)。
 
-下面的 Map 先根据材料写检查记录，再原地修订记录。`prepare` 用本地成果名 `notes` 报告新文件，`review` 按本地输入名 `draft` 读取同一文件。管理者结束时以 `report` 交付它。示例假定对应的 Bot、Task、Dock 和默认文件已就绪。
+下面的 Map 先根据材料写检查记录，再原地修订记录。`prepare` 用本地成果名 `notes` 报告新文件，`review` 按本地输入名 `draft` 读取同一文件。管理者结束时以 `report` 交付它。示例假定对应的 Behavior、Task、Dock 和默认文件已就绪。
 
 ```json
 {
@@ -51,13 +51,13 @@ Task、Bot、Map 可用顶层 `group` 分组。Map 中省略该字段表示未�
   "outputs": {"report":"record"},
   "nodes": {
     "prepare": {
-      "title":"撰写", "bot_id":"review-work", "dock":"default/review",
+      "title":"撰写", "behavior_id":"review-work", "dock":"default/review",
       "input_message":"根据检查重点撰写检查记录，另存新文件。",
       "inputs":{"original":"source", "focus":"focus"},
       "outputs":{"notes":"record"}, "blocked_by":[]
     },
     "review": {
-      "title":"复核", "bot_id":"review-work", "dock":"default/review",
+      "title":"复核", "behavior_id":"review-work", "dock":"default/review",
       "input_message":"依据规范复核记录，直接修订记录文件。",
       "inputs":{"draft":"record", "rules":"guide", "original":"source"},
       "outputs":{}, "blocked_by":["prepare"]
@@ -66,7 +66,7 @@ Task、Bot、Map 可用顶层 `group` 分组。Map 中省略该字段表示未�
 }
 ```
 
-共享 Bot 是独立文件，节点按 `id` 关联，不按文件名查找：
+共享 Behavior 是独立文件，节点按 `id` 关联，不按文件名查找：
 
 
 ```json
@@ -81,9 +81,9 @@ Task、Bot、Map 可用顶层 `group` 分组。Map 中省略该字段表示未�
 }
 ```
 
-四个字段均必填字符串，可以各自为空。`when` 写适用性，`description` 写能力职责与边界，Bot 的 `input_rule`／`output_rule` 写规划用的输入／成果摘要，与 Map 和节点的文件映射不同。编写格式见[四字段编写与表达优化](business-materials.md#四字段编写与表达优化)，保存不解析标题。目标可以全省略或为 null（可保存但不可运行的草稿）；非 null 目标互斥。旧字段不再接受，备份须在在线定义读取范围外，不出现在在线列表且不会回退。
+四个字段均必填字符串，可以各自为空。`when` 写适用性，`description` 写能力职责与边界，Behavior 的 `input_rule`／`output_rule` 写规划用的输入／成果摘要，与 Map 和节点的文件映射不同。编写格式见[四字段编写与表达优化](business-materials.md#四字段编写与表达优化)，保存不解析标题。目标可以全省略或为 null（可保存但不可运行的草稿）；非 null 目标互斥。旧字段不再接受，备份须在在线定义读取范围外，不出现在在线列表且不会回退。
 
-Bot 的 `visible` 是布尔值，表示是否向 chief 开放。省略时默认为 `true`，新建 Bot 也默认开放。`false` 时，chief 的候选目录不返回该 Bot，chief 即使知道其 ID 也不能直接委派；预览后关闭开放，提交委派仍会被拒绝。已经接受的执行不撤销。此字段不限制规划者查询和选用、Map 内部执行、Trigger 或用户手动调用；chief 可以委派开放的上层 Map，由该 Map 执行未开放的内部 Bot。普通 Bot 管理目录始终保留这些定义。
+Behavior 的 `visible` 是布尔值，表示是否向 chief 开放。省略时默认为 `true`，新建 Behavior 也默认开放。`false` 时，chief 的候选目录不返回该 Behavior，chief 即使知道其 ID 也不能直接委派；预览后关闭开放，提交委派仍会被拒绝。已经接受的执行不撤销。此字段不限制规划者查询和选用、Map 内部执行、Trigger 或用户手动调用；chief 可以委派开放的上层 Map，由该 Map 执行未开放的内部 Behavior。普通 Behavior 管理目录始终保留这些定义。
 
 ### 节点输入消息
 
@@ -123,15 +123,15 @@ Bot 的 `visible` 是布尔值，表示是否向 chief 开放。省略时默认�
 
 ### 结束节点
 
-Map 可为一个 node 设置 `end_node: true`（省略为 `false`）。该节点不能声明输出或初始化变量，必须引用普通 Task 型 Bot，不能引用脚本或 Map，也不能有后继节点；其他节点全部 completed 后才可派发，不能只满足部分 `blocked_by` 就提前交给用户。
+Map 可为一个 node 设置 `end_node: true`（省略为 `false`）。该节点不能声明输出或初始化变量，必须引用普通 Task 型 Behavior，不能引用脚本或 Map，也不能有后继节点；其他节点全部 completed 后才可派发，不能只满足部分 `blocked_by` 就提前交给用户。
 
 结束节点成功发起后，manager 可显式 `finish`；不会自动结束 Run。发起失败或其他节点未完成时不能结束。它的 Agent 保留业务输入与已解析材料，但启动与恢复均不加载 node-agent，不要求 report／complete，不自动关闭。Run 的完成表示“已交给用户”，并非 Agent 已完成业务。包含结束节点的 Map 仍可嵌套使用，子 Run 结束后的上报与父层验收沿用原流程。
 
 ## 删除 Map 与历史 Run
 
-在节点视图打开标题栏的 **更多 Map 操作**，点 **删除 Map**，核对文件名后确认；取消不发送请求。`POST /api/scheduler/maps/{filename}/delete` 只接受空 JSON 对象 `{}`，只删除这张静态 Map。关联 Run 的副本、事实、报告和父子引用不变，列表和详情仍可查看。此操作也不会停止 Agent 或删除原生对话、共享 Bot、Task 和工作文件。
+在节点视图打开标题栏的 **更多 Map 操作**，点 **删除 Map**，核对文件名后确认；取消不发送请求。`POST /api/scheduler/maps/{filename}/delete` 只接受空 JSON 对象 `{}`，只删除这张静态 Map。关联 Run 的副本、事实、报告和父子引用不变，列表和详情仍可查看。此操作也不会停止 Agent 或删除原生对话、共享 Behavior、Task 和工作文件。
 
-删除前检查整个 Bot 定义目录。任一 Bot 的 `map_file` 引用本 Map 时，拒绝并显示 Bot ID 与文件位置；不自动解绑。损坏、不可读或链接／重解析点的 JSON 定义以及目录读取失败都不能按无引用处理。
+删除前检查整个 Behavior 定义目录。任一 Behavior 的 `map_file` 引用本 Map 时，拒绝并显示 Behavior ID 与文件位置；不自动解绑。损坏、不可读或链接／重解析点的 JSON 定义以及目录读取失败都不能按无引用处理。
 
 成功后刷新 Map 列表并清空该 Map 的详情和节点选择。格式损坏但能安全识别的 Map 文件也可删除。文件已删除而剩余列表读取失败时分别报告实际效果；响应丢失时刷新核实，不盲目再提交。
 
@@ -165,13 +165,13 @@ Map 可为一个 node 设置 `end_node: true`（省略为 `false`）。该节点
 | `dependency-invalid`、`dependency-cycle`、`variable-producer-not-ancestor` | 修正前置节点、解除环，确保每种合法派发顺序都先生产再消费。 |
 | `variable-required-not-guaranteed` | 可选输入若用于必交输出、必需的子输入或动态选址，请增加默认值、改为必填或更换来源。 |
 | `variable-file-alias` | 不同变量不能指向同一文件。检查默认路径和跨层原样返回的子 Map 输出。 |
-| `node-target-invalid`、`node-dock-input-invalid` | 核对 Bot、Task、节点职责和选址形参。 |
+| `node-target-invalid`、`node-dock-input-invalid` | 核对 Behavior、Task、节点职责和选址形参。 |
 | `child-map-cycle`、`child-input-mismatch`、`child-output-unknown` | 解除递归调用，核对子 Map 公开形参。 |
 | `variable-unused`、`optional-input-unused` | 警告，不阻止启动。核对无人使用的内部变量或可选输入。 |
 
 ## 从选中 Map 校验启动配置
 
-要为当前 Map 创建 Bot，在 Map 预览中点 **无关联 Bot**。这会打开 `create-bot-v2.json` 的 **发起 Map**，`target_type` 预填 `map`，`target_ref` 预填当前 Map 文件名。两项都可修改。点击入口时若无法读取创建流程，页面会显示错误。
+要为当前 Map 创建 Behavior，在 Map 预览中点 **无关联 Behavior**。这会打开 `create-behavior-v2.json` 的 **发起 Map**，`target_type` 预填 `map`，`target_ref` 预填当前 Map 文件名。两项都可修改。点击入口时若无法读取创建流程，页面会显示错误。
 
 要运行当前 Map，在 **scheduler** 中点击 **发起 Map**。可在弹窗顶部填写单行 **快捷标题**，实时预览管理者的发起名称。留空则自动分配编号。标题只用于命名，不会发给管理者，也不修改 Map。刷新选项、切换管理者 Task 或 Dock、修正发起错误时保留标题，取消后重新发起则清空。
 
@@ -199,12 +199,12 @@ Map 可为一个 node 设置 `end_node: true`（省略为 `false`）。该节点
 
 ## 目录与定义管理
 
-进入 scheduler 读取服务所在电脑的目录，与当前 Dock 无关。Map 与共享 Bot 属于定义数据，允许纳入 Git，UI 编辑会修改对应文件；node 内保存稳定 Dock ID，由运行所在 server 解析成本机目录。配置可独立省略：
+进入 scheduler 读取服务所在电脑的目录，与当前 Dock 无关。Map 与共享 Behavior 属于定义数据，允许纳入 Git，UI 编辑会修改对应文件；node 内保存稳定 Dock ID，由运行所在 server 解析成本机目录。配置可独立省略：
 
 ```toml
 [scheduler]
 map_directory = 'meta-data/workflow-maps'
-bot_directory = 'meta-data/bots'
+behavior_directory = 'meta-data/behaviors'
 ```
 
 默认值如上；普通相对路径按**服务配置文件所在目录**解析，绝对路径也可用；支持 `${core.roots.name}/relative` 前缀引用本机根，详见 [本机根目录](usage.md#本机根目录与解析规则)。首次读取创建缺失目录及父目录，保留已有文件，不安装示例。只扫描直接包含的 JSON 文件（后缀不分大小写），不递归。配置改变需重启，文件内容改变可“刷新全部”。目录创建／读取失败与正常空态分开报告。
@@ -213,30 +213,30 @@ Map 以文件名标识，列表优先显示定义中的 `title`；空白或不�
 
 选中 Map 后，常驻图显示真实的 `blocked_by` 依赖，包括无连线的节点。B 依赖 A 就画 A → B；边不代表材料流、运行状态、Agent 在线状态或实际调度顺序。静态图可平移并用键盘选择节点，不可拖动改定义或连线。node 明细分开显示本次 `input_message`、关联目标与固定 Task.prompt、成果批准模式、Dock 和命名交接规则。脚本型目标显示脚本路径，Task.prompt 不适用。缺失或不可读的引用给出原因，不沿用旧提示词或捏造配置。空 Map 可查看但不能启动。
 
-Bot 列表（含空态）可新增，预览可修改；当前 Map 可新增 node，选中 node 可修改。ID 独立输入，新增初始为空，修改时只读，JSON 不含顶层 `id`。node 编辑器的 `node_id` 表示 `nodes` 的 key，不在 node 内容中新增字段；Bot ID 由服务端补回。ID 不是文件路径。新草稿使用打包的 [天气 Bot](../../docs/example/bots/weather-capability.json)／[上海 A](../../docs/example/maps/trip-readiness.json)，部署不依赖开发仓库；打开、修改草稿或放弃不写定义，也不自动安装依赖。
+Behavior 列表（含空态）可新增，预览可修改；当前 Map 可新增 node，选中 node 可修改。ID 独立输入，新增初始为空，修改时只读，JSON 不含顶层 `id`。node 编辑器的 `node_id` 表示 `nodes` 的 key，不在 node 内容中新增字段；Behavior ID 由服务端补回。ID 不是文件路径。新草稿使用打包的 [天气 Behavior](../../docs/example/behaviors/weather-capability.json)／[上海 A](../../docs/example/maps/trip-readiness.json)，部署不依赖开发仓库；打开、修改草稿或放弃不写定义，也不自动安装依赖。
 
-Bot 的 `new`／`edit` 页面使用 `save`／`cancel`，node 编辑页按钮不变。Task／Map 选择与 JSON 中的 `task_id`／`map_file` 同步；脚本通过 JSON 的 `script` 字段手工绑定，页面只显示当前路径，不提供固定能力下拉框或脚本管理器。保存前均是草稿，取消沿用未保存确认；非法路径、错类型或冲突不覆盖原定义。Task 列表仍只提供普通 Task，失效引用保留并提示。
+Behavior 的 `new`／`edit` 页面使用 `save`／`cancel`，node 编辑页按钮不变。Task／Map 选择与 JSON 中的 `task_id`／`map_file` 同步；脚本通过 JSON 的 `script` 字段手工绑定，页面只显示当前路径，不提供固定能力下拉框或脚本管理器。保存前均是草稿，取消沿用未保存确认；非法路径、错类型或冲突不覆盖原定义。Task 列表仍只提供普通 Task，失效引用保留并提示。
 
-显式保存 Bot 使用服务端安全文件名，修改保留原文件名与全局唯一身份；保存 node 只改目标 node，保留 Map 标题、说明、其他 node 和其他文件（当前 Map 排版可变化）。确认保存成功后结束草稿；node 直接使用保存响应中的 Map 更新内容与依赖图，不再额外读取确认同一次保存。Bot 保存不改 Map，所有引用者仍读取同一共享能力。Bot 已保存但后续目录刷新失败时，保留已确认保存的 Bot 内容，明确提示“已保存，但刷新失败”，由用户显式刷新，不重新提交保存。未收到有效保存响应时不能确定是否已写入：保留原始草稿并提示先核实，不宣称未保存，也不自动重试；显式刷新仍须确认放弃未保存改动。
+显式保存 Behavior 使用服务端安全文件名，修改保留原文件名与全局唯一身份；保存 node 只改目标 node，保留 Map 标题、说明、其他 node 和其他文件（当前 Map 排版可变化）。确认保存成功后结束草稿；node 直接使用保存响应中的 Map 更新内容与依赖图，不再额外读取确认同一次保存。Behavior 保存不改 Map，所有引用者仍读取同一共享能力。Behavior 已保存但后续目录刷新失败时，保留已确认保存的 Behavior 内容，明确提示“已保存，但刷新失败”，由用户显式刷新，不重新提交保存。未收到有效保存响应时不能确定是否已写入：保留原始草稿并提示先核实，不宣称未保存，也不自动重试；显式刷新仍须确认放弃未保存改动。
 
-node 冲突版本以整个 Map 为单位，即使另一页面只改 B，旧 A 草稿也拒绝覆盖；Bot 按原文件与原始全文检查。冲突提示重新加载时，先复制要保留的草稿，再放弃并重开；不自动合并或重试。切换对象、tab／server、刷新、返回或浏览器重载前，有未保存改动须确认放弃；取消保留草稿。筛选只改变可见列表，不重新请求或丢弃草稿。没有 Map JSON 编辑、ID 重命名、node 跨 Map 搬移或独立 node 库。
+node 冲突版本以整个 Map 为单位，即使另一页面只改 B，旧 A 草稿也拒绝覆盖；Behavior 按原文件与原始全文检查。冲突提示重新加载时，先复制要保留的草稿，再放弃并重开；不自动合并或重试。切换对象、tab／server、刷新、返回或浏览器重载前，有未保存改动须确认放弃；取消保留草稿。筛选只改变可见列表，不重新请求或丢弃草稿。没有 Map JSON 编辑、ID 重命名、node 跨 Map 搬移或独立 node 库。
 
 ## 安全删除与并发
 
-删除 node 先完整检查所属 Map；有其他 node 依赖它时列出标题与 ID，不能强制、级联或清除依赖。删除 Bot 前检查全部 Map 和 Trigger。仍有 node 或规则引用该 Bot 时不能删除。停用规则或改绑 Bot 都不解除引用；请先修改或删除相关规则。损坏／不可读 Map 或目录错误也是阻塞，不能当成零引用。只有完整检查且无引用才最终确认；取消不提交删除。确认后再次检查身份、原始版本、结构和引用，外部变化则拒绝。成功只删除目标，清除其详情并更新当前列表／图；最后一项删除后显示空态。
+删除 node 先完整检查所属 Map；有其他 node 依赖它时列出标题与 ID，不能强制、级联或清除依赖。删除 Behavior 前检查全部 Map 和 Trigger。仍有 node 或规则引用该 Behavior 时不能删除。停用规则或改绑 Behavior 都不解除引用；请先修改或删除相关规则。损坏／不可读 Map 或目录错误也是阻塞，不能当成零引用。只有完整检查且无引用才最终确认；取消不提交删除。确认后再次检查身份、原始版本、结构和引用，外部变化则拒绝。成功只删除目标，清除其详情并更新当前列表／图；最后一项删除后显示空态。
 
-同一应用实例协调 Bot 和 node 写入、删除，持锁到最终检查与提交。Bot 删除先提交后，仍可保存引用该缺失 Bot 的 node；这不是允许删除已被引用的 Bot。外部编辑器不参与协调，**避免在页面提交期间编辑相关定义**；不承诺与任意外部写入跨文件原子提交。文件写到一半可报错，写完后显式刷新。不提供撤销、引用迁移或快照。
+同一应用实例协调 Behavior 和 node 写入、删除，持锁到最终检查与提交。Behavior 删除先提交后，仍可保存引用该缺失 Behavior 的 node；这不是允许删除已被引用的 Behavior。外部编辑器不参与协调，**避免在页面提交期间编辑相关定义**；不承诺与任意外部写入跨文件原子提交。文件写到一半可报错，写完后显式刷新。不提供撤销、引用迁移或快照。
 
-## 共享 Bot 问题排查
+## 共享 Behavior 问题排查
 
-合法 Map 的 node、输入和依赖边不因 Bot 问题而消失；Map 页和 Bot 管理页汇总“Bot 问题”，关联问题显示在 node。单个 Bot 出错不隐藏其他健康定义，也不捏造说明或默认实现。
+合法 Map 的 node、输入和依赖边不因 Behavior 问题而消失；Map 页和 Behavior 管理页汇总“Behavior 问题”，关联问题显示在 node。单个 Behavior 出错不隐藏其他健康定义，也不捏造说明或默认实现。
 
-- **缺失 ID**：检查配置目录、JSON 扩展名以及 `id` 与 `bot_id` 是否一致，文件名不决定身份。
+- **缺失 ID**：检查配置目录、JSON 扩展名以及 `id` 与 `behavior_id` 是否一致，文件名不决定身份。
 - **读取失败**：错误列出文件名；检查服务进程账户的文件读取权限。不能解析时可能无法推断 ID，node 同时显示缺失 ID。
 - **结构无效**：按文件名、字段路径核对 JSON、必需字段、类型、未知旧字段；尤其区分 `when` 与旧 `use_when`，空字符串与漏填／null。
 - **重复身份**：多个文件声明同一 ID 时列出全部文件，不任选赢家；即使一个文件无效也保留冲突。修正重复声明。
 
-Map 文件读取或结构解析失败时清除当前图和详情，不把上次成功内容冒充本次；目录仍可选择其他有效 Map。修复后“刷新全部”同时重读列表、当前 Map 和 Bot，保留仍存在的 node 选择并更新其详情；确认 node 已移除时才清除选择并说明原因。切换另一张 Map 不沿用原 node 选择。普通加载、从 Bot 返回和显式刷新统一校验请求归属；较早请求的迟到结果不能覆盖当前 Map、选择或错误。没有自动监听、修复、运行时迁移或跨文件快照。
+Map 文件读取或结构解析失败时清除当前图和详情，不把上次成功内容冒充本次；目录仍可选择其他有效 Map。修复后“刷新全部”同时重读列表、当前 Map 和 Behavior，保留仍存在的 node 选择并更新其详情；确认 node 已移除时才清除选择并说明原因。切换另一张 Map 不沿用原 node 选择。普通加载、从 Behavior 返回和显式刷新统一校验请求归属；较早请求的迟到结果不能覆盖当前 Map、选择或错误。没有自动监听、修复、运行时迁移或跨文件快照。
 
 ## HTTP interface 与路径边界
 
@@ -244,16 +244,16 @@ Map 文件读取或结构解析失败时清除当前图和详情，不把上次�
 | --- | --- |
 | `GET /api/scheduler/maps` | 顶层 Map 文件列表 `files`，按文件名索引的可用标题 `titles` 和分组名 `groups`；未分组文件不进入 `groups`；单个 Map 读取／校验失败不阻断目录 |
 | `PATCH /api/scheduler/maps/{filename}/group` | `{group: 字符串或null}` → 更新后的 Map 字段与 `revision` |
-| `PATCH /api/scheduler/bots/{id}/group` | `{group: 字符串或null}` → 更新后的 Bot 字段与 `revision` |
+| `PATCH /api/scheduler/behaviors/{id}/group` | `{group: 字符串或null}` → 更新后的 Behavior 字段与 `revision` |
 | `GET /api/scheduler/maps/{filename}` | 结构解析后的 Map，不表示已通过一致性检查 |
 | `GET /api/scheduler/maps/{filename}/inputs` | `variables`、`inputs`、`outputs`、已设的默认管理者和 Dock，以及 revision |
 | `POST /api/scheduler/maps/{filename}/inputs` | `{variables,inputs?,outputs?,default_manager_task_id?,default_dock?,revision}` → 更新后 Map |
 | `POST /api/scheduler/maps/{filename}/check` | 当前定义的一致性检查，返回 `{valid,issues}` |
-| `GET /api/scheduler/bots` | Bot 目录和局部问题 |
-| `GET /api/scheduler/bots/new` | 打包草稿，不含 id |
-| `POST /api/scheduler/bots/edit` | `{id}` → content、revision |
-| `POST /api/scheduler/bots/save` | `{id, content, revision}`；content 是 JSON 字符串；新增 revision 为 null |
-| `POST /api/scheduler/bots/check-delete`、`.../delete` | 检查 `{id}`，最终提交 `{id, revision}` |
+| `GET /api/scheduler/behaviors` | Behavior 目录和局部问题 |
+| `GET /api/scheduler/behaviors/new` | 打包草稿，不含 id |
+| `POST /api/scheduler/behaviors/edit` | `{id}` → content、revision |
+| `POST /api/scheduler/behaviors/save` | `{id, content, revision}`；content 是 JSON 字符串；新增 revision 为 null |
+| `POST /api/scheduler/behaviors/check-delete`、`.../delete` | 检查 `{id}`，最终提交 `{id, revision}` |
 | `GET /api/scheduler/maps/{filename}/nodes/new` | 打包 A 草稿、所属 Map revision |
 | `POST .../nodes/edit` | `{id}` → 真实 node、Map revision |
 | `POST .../nodes/save` | `{id, content, revision, create}`；create 是布尔值 |

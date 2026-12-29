@@ -3,7 +3,7 @@ import { loadMap, loadMapRules, mapFileInputs, saveMapRules, saveNode } from '..
 
 afterEach(() => vi.unstubAllGlobals())
 
-const node = { title: 'Consumer', bot_id: 'worker', input_message: 'untouched input', dock: '', blocked_by: [] }
+const node = { title: 'Consumer', behavior_id: 'worker', input_message: 'untouched input', dock: '', blocked_by: [] }
 const draft = { id: 'B', content: '{}', revision: null, create: true }
 function responseWith(fields: Record<string, unknown>) {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ title: 'Map', description: '', variables: [{ id: 'material' }], nodes: {

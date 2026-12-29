@@ -101,7 +101,7 @@ async function existingDatabase({ expectedAgent, receiptOnly = false } = {}) {
     if (schema?.version !== CURRENT_SQLITE_SCHEMA_VERSION || !metadata) throw new StorageError('storage-incomplete');
     const native = init.nativeWorkflow || init.runtimeKind === 'native';
     const state = native ? await storedDocument(db, 'durable-workflow.state', undefined, 1) : undefined;
-    if (native && state && state.deployment?.version !== 5 && !(readOnly && state.deployment?.version === 4)) {
+    if (native && state && state.deployment?.version !== 6) {
       throw new StorageError('workflow-incompatible');
     }
     if (receiptOnly) return { db, state };

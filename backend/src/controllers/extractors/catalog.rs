@@ -17,7 +17,7 @@ pub(crate) struct SuiteReload {}
 pub(crate) struct BrickCheck;
 pub(crate) struct MapRead;
 pub(crate) struct MapList;
-pub(crate) struct BotList;
+pub(crate) struct BehaviorList;
 pub(crate) struct NewDraft;
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -115,7 +115,7 @@ macro_rules! definition_read {
 definition_read!(BrickCheck, "检查 Brick 不接受查询参数或请求体。");
 definition_read!(MapRead, "Map 读取不接受查询参数或请求体。");
 definition_read!(MapList, "Map 列表不接受路径、查询参数或请求体。");
-definition_read!(BotList, "共享 Bot 读取不接受路径、查询参数或请求体。");
+definition_read!(BehaviorList, "共享 Behavior 读取不接受路径、查询参数或请求体。");
 
 impl<S: Send + Sync> FromRequest<S> for NewDraft {
     type Rejection = Response;

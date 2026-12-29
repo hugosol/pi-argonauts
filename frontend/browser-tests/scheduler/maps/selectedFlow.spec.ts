@@ -13,15 +13,15 @@ test('selected creation Map is visible with only a textual business request', as
   try {
     const release = fileURLToPath(new URL('../../../../meta-data/', import.meta.url))
     const maps = path.join(server.cwd, 'meta-data/workflow-maps')
-    const bots = path.join(server.cwd, 'meta-data/bots')
+    const behaviors = path.join(server.cwd, 'meta-data/behaviors')
     fs.mkdirSync(maps, { recursive: true })
-    fs.mkdirSync(bots, { recursive: true })
+    fs.mkdirSync(behaviors, { recursive: true })
     const savedPath = path.join(maps, 'plan_workflow.json')
     fs.copyFileSync(path.join(release, 'workflow-maps/plan_workflow.json'), savedPath)
     for (const file of [
       'bot-1794388558375394800-31524-0.json', 'bot-1793304246857557100-58200-0.json',
       'bot-1793305512701853300-58200-1.json', 'bot-1794222010819446100-10104-0.json',
-    ]) fs.copyFileSync(path.join(release, 'bots', file), path.join(bots, file))
+    ]) fs.copyFileSync(path.join(release, 'behaviors', file), path.join(behaviors, file))
     fs.copyFileSync(path.join(release, 'tasks.json'), path.join(path.dirname(server.configPath), 'tasks.json'))
     const original = fs.readFileSync(savedPath)
     const readMap = await request.get(`${server.baseURL}/api/scheduler/maps/plan_workflow.json`)

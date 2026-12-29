@@ -12,8 +12,8 @@ fn once() -> Value {
     json!({"type":"once","at":"2099-12-01T09:00:00Z"})
 }
 
-fn script_action(bot: &str, input: &str) -> Value {
-    json!({"type":"call_bot","bot_id":bot,"snapshot":{"type":"script","script":"worker.ts",
+fn script_action(behavior: &str, input: &str) -> Value {
+    json!({"type":"call_behavior","behavior_id":behavior,"snapshot":{"type":"script","script":"worker.ts",
         "dock_id":"selected","input":input,"file_inputs":[]}})
 }
 
@@ -40,14 +40,14 @@ async fn missing_config_file_is_empty_even_with_a_file_in_the_working_directory(
 #[tokio::test]
 async fn preserves_configured_snapshots_and_chief_message_input() {
     let fixture = Fixture::new();
-    let (worker, _) = fixture.configure_bots(json!({})).await;
+    let (worker, _) = fixture.configure_behaviors(json!({})).await;
     let backend = fixture.start().await;
     let mut task_rule = worker.rule("task", true, "selected", "  指示\r\n\tkeep literal whitespace  ");
     task_rule["action"]["snapshot"]["file_inputs"] = json!([
         {"id":"brief","dock_id":"materials","path":"reports/Brief draft.txt"},
         {"id":"notes","dock_id":"selected","path":"notes.txt"}
     ]);
-    let map = json!({"type":"call_bot","bot_id":"map-bot","snapshot":{"type":"map","map_file":"workflow.json",
+    let map = json!({"type":"call_behavior","behavior_id":"map-bot","snapshot":{"type":"map","map_file":"workflow.json",
         "manager_task_id":"manager-task","dock_id":"selected","input":"map input","file_inputs":[],
         "parameters":{"request":"  map parameter\r\n"}}});
     let script = script_action("script-bot", "  script input\n");
@@ -93,10 +93,10 @@ async fn keeps_invalid_and_duplicate_definitions_in_source_order() {
 #[tokio::test]
 async fn ah19_duplicate_action_field_cannot_make_a_rule_executable() {
     let fixture = Fixture::new();
-    let (worker, _) = fixture.configure_bots(json!({})).await;
+    let (worker, _) = fixture.configure_behaviors(json!({})).await;
     let file = fixture.path().join("meta-data/triggers.json");
     let rule = worker.rule("duplicate", true, "selected", "must not run");
-    let raw = json!([rule]).to_string().replace(r#""bot_id":"worker""#, r#""bot_id":"other-worker","bot_id":"worker""#);
+    let raw = json!([rule]).to_string().replace(r#""behavior_id":"worker""#, r#""behavior_id":"other-worker","behavior_id":"worker""#);
     fs::write(&file, &raw).unwrap();
     let backend = fixture.start().await;
     let list = ok(get_over_tcp(backend.addr, API).await);
@@ -132,7 +132,7 @@ async fn reports_file_errors_instead_of_an_empty_list() {
 #[tokio::test]
 async fn gets_current_disk_configuration_without_reloading_or_mutating() {
     let fixture = Fixture::new();
-    let (worker, _) = fixture.configure_bots(json!({})).await;
+    let (worker, _) = fixture.configure_behaviors(json!({})).await;
     let backend = fixture.start().await;
     let empty = ok(get_over_tcp(backend.addr, API).await);
     assert_eq!(empty["items"], json!([]));
@@ -160,7 +160,7 @@ async fn gets_current_disk_configuration_without_reloading_or_mutating() {
 #[tokio::test]
 async fn live_edit_rejects_stale_invalid_and_read_only_saves_without_writing() {
     let fixture = Fixture::new();
-    fixture.configure_bots(json!({})).await;
+    fixture.configure_behaviors(json!({})).await;
     let message = json!({"type":"send_message","input":"Original"});
     let original = definition("editable", false, once(), message);
     fixture.definitions(json!([original]));
@@ -182,7 +182,7 @@ async fn live_edit_rejects_stale_invalid_and_read_only_saves_without_writing() {
     let mut startup = original.clone();
     startup["condition"] = json!({"type":"startup"});
     let mut no_snapshot = original.clone();
-    no_snapshot["action"] = json!({"type":"call_bot","bot_id":"worker"});
+    no_snapshot["action"] = json!({"type":"call_behavior","behavior_id":"worker"});
     let mut legacy = original.clone();
     legacy["fallbacks"] = json!([]);
     let mut bad_condition = original.clone();
@@ -266,7 +266,7 @@ async fn live_delete_can_remove_an_invalid_rule_but_cannot_leave_one_or_reuse_a_
 async fn live_create_appends_to_missing_or_empty_documents_and_preserves_existing_rules() {
     for missing in [true, false] {
         let fixture = Fixture::new();
-        let (worker, _) = fixture.configure_bots(json!({})).await;
+        let (worker, _) = fixture.configure_behaviors(json!({})).await;
         if !missing { fixture.definitions(json!([])); }
         let backend = fixture.start().await;
         let path = fixture.path().join("meta-data/triggers.json");
@@ -293,7 +293,7 @@ async fn live_create_appends_to_missing_or_empty_documents_and_preserves_existin
 #[tokio::test]
 async fn live_create_rejects_duplicate_stale_and_invalid_rules_without_writing() {
     let fixture = Fixture::new();
-    let (worker, _) = fixture.configure_bots(json!({})).await;
+    let (worker, _) = fixture.configure_behaviors(json!({})).await;
     let message = json!({"type":"send_message","input":"Original"});
     let original = definition("existing", false, once(), message);
     fixture.definitions(json!([original]));
@@ -305,7 +305,7 @@ async fn live_create_rejects_duplicate_stale_and_invalid_rules_without_writing()
     invalid["id"] = json!("new-invalid");
     invalid["condition"] = json!({"type":"once","at":"bad time"});
     let mut flat = worker.rule("flat-action", true, "selected", "must not start");
-    flat["action"] = json!({"type":"call_bot","bot_id":"worker","dock_id":"selected","input":"must not start",
+    flat["action"] = json!({"type":"call_behavior","behavior_id":"worker","dock_id":"selected","input":"must not start",
         "file_inputs":[],"task_launch":flat["action"]["snapshot"]["launch"]});
     let mut mixed = worker.rule("mixed-targets", true, "selected", "must not start");
     mixed["action"]["snapshot"]["script"] = json!("other.ts");
@@ -358,7 +358,7 @@ async fn ah19_save_checks_live_suite_resources_without_assembling_or_starting() 
     fs::write(&extension, "// owned validation fixture").unwrap();
     let mcp = package.join("mcp.json");
     fs::write(&mcp, r#"{"mcpServers":{"validator":{"command":"validation-only"}}}"#).unwrap();
-    let (worker, _) = fixture.configure_bots(json!({})).await;
+    let (worker, _) = fixture.configure_behaviors(json!({})).await;
     let backend = fixture.start().await;
     let mut rule = worker.rule("live-suite", true, "selected", "DO NOT SUBMIT");
     rule["action"]["snapshot"]["launch"]["suite"] = json!("validation-only");
@@ -394,10 +394,10 @@ async fn ah19_save_checks_live_suite_resources_without_assembling_or_starting() 
 #[tokio::test]
 async fn live_edit_rejects_invalid_launches_in_other_rules_before_writing() {
     let fixture = Fixture::new();
-    let (worker, _) = fixture.configure_bots(json!({})).await;
+    let (worker, _) = fixture.configure_behaviors(json!({})).await;
     let adjustable = worker.rule("first", false, "selected", "first");
     let mut bad = worker.rule("other", false, "selected", "other");
-    bad["action"]["bot_id"] = json!("absent");
+    bad["action"]["behavior_id"] = json!("absent");
     fixture.definitions(json!([adjustable, bad]));
     let backend = fixture.start().await;
     let path = fixture.path().join("meta-data/triggers.json");
@@ -408,6 +408,6 @@ async fn live_edit_rejects_invalid_launches_in_other_rules_before_writing() {
     let body = json!({"revision":document["revision"],"index":0,"definition":candidate}).to_string();
     let response = request_json_over_tcp(backend.addr, "POST", "/api/triggers/save", Some(&body)).await;
     assert_eq!(response.status, 400, "{}", response.body);
-    assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "bot-not-found");
+    assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "behavior-not-found");
     assert_eq!(fs::read(&path).unwrap(), initial);
 }

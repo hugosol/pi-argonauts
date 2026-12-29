@@ -67,7 +67,7 @@ try {
   } });
   // From here import can run user code, even before the default export is called.
   await send({ type: "started" });
-  // The Bot binding selects this path at runtime.
+  // The Behavior binding selects this path at runtime.
   const module = await import(entryUrl);
   if (typeof module.default !== "function") throw new Error("Script must export default async function(context)");
   const host = (operation: string, args: unknown) => {

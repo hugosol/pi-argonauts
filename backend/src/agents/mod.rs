@@ -231,7 +231,7 @@ pub(crate) fn select_launch_model(
     Ok(())
 }
 
-pub(crate) struct BotAgent {
+pub(crate) struct BehaviorAgent {
     pub(crate) task: Task,
     pub(crate) model: Option<String>,
     pub(crate) thinking: Option<String>,
@@ -240,7 +240,7 @@ pub(crate) struct BotAgent {
     pub(crate) files: Vec<crate::scheduler::maps::ResolvedFile>,
 }
 
-impl BotAgent {
+impl BehaviorAgent {
     async fn prepare(self, state: &AppState, snapshot: &AgentLaunchSnapshot, agent_no: String, publish: bool) -> Result<PreparedLaunch, AgentPreparationError> {
         let input = LaunchAgentRequest {
             send_initial_message: snapshot.send_initial_message,
@@ -251,7 +251,7 @@ impl BotAgent {
             skill: Some(snapshot.skill.clone()), skill_args: None,
             prompt: Some(snapshot.prompt.clone()), quick_title: None,
         };
-        prepare_launch(state, input, LaunchSource::Bot { task: self.task, files: self.files }, publish).await
+        prepare_launch(state, input, LaunchSource::Behavior { task: self.task, files: self.files }, publish).await
     }
 
     pub(crate) async fn validate(self, state: &AppState, snapshot: &AgentLaunchSnapshot) -> Result<(), AgentPreparationError> {
@@ -266,7 +266,7 @@ impl BotAgent {
 
 enum LaunchSource {
     Manual,
-    Bot { task: Task, files: Vec<crate::scheduler::maps::ResolvedFile> },
+    Behavior { task: Task, files: Vec<crate::scheduler::maps::ResolvedFile> },
     Delegation(Task),
 }
 
@@ -341,7 +341,7 @@ async fn prepare_launch(
     let delegated = matches!(&source, LaunchSource::Delegation(_));
     let (mut task, file_inputs) = match source {
         LaunchSource::Manual => (state.tasks.get(&input.task_id).await.map_err(task_preparation_error)?, Vec::new()),
-        LaunchSource::Bot { task, files } => (task, files),
+        LaunchSource::Behavior { task, files } => (task, files),
         LaunchSource::Delegation(task) => (task, Vec::new()),
     };
     if task.task_type != tasks::TaskType::Normal {

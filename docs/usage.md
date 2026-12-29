@@ -8,7 +8,7 @@
 
 ## 升级前检查
 
-停止服务和其他写入进程，备份 `config.toml`、定义目录和运行数据目录。发布版按[升级并保留数据](GETTING-STARTED.md#升级并保留数据)更新，源码版按[从源码运行](../README.cn.md#从源码运行)重新构建。启动前核对 `core.roots.meta_data` 和 `core.roots.data`，避免从空目录加载定义或新建空库。
+先在旧版结束工作并处理待审批委派。停止服务和其他写入进程，备份 `config.toml`、定义目录和运行数据目录。发布版按[升级并保留数据](GETTING-STARTED.md#升级并保留数据)更新，源码版按[从源码运行](../README.cn.md#从源码运行)重新构建。启动前核对 `core.roots.meta_data` 和 `core.roots.data`，避免从空目录加载定义或新建空库。
 
 将 `brick.json` 中旧的 `source` 改成 `sources` 数组。例如，ok-use 的来源写为 `"sources": [{"role": "upstream", "url": "https://github.com/ok-oldking/ok-use"}]`。没有链接时可省略 `sources`。旧字段会导致该 Brick 和引用它的 Suite 不可用。源码版和发布版都须在升级前[离线迁移依赖声明](GETTING-STARTED.md#离线迁移依赖声明)。只合并需要的 Feature Brick 和 Suite 改动，保留本机定义和已有赋值。新版不读取或改写 Suite 目录中的旧声明和说明。
 
@@ -52,7 +52,7 @@ Suite 和 Brick 中的普通相对路径现在从主配置文件所在目录解�
 
 输入区保持在正文下方，Enter 换行，Ctrl／⌘ + Enter 发送；切换 Agent 保留各自草稿。向上阅读时不自动跟随新回复，点击 **回到最新** 恢复跟随。用户和助手消息按浏览器本地时间显示，非当天加日期，跨年加年份。助手时间是请求开始时间，缺少时间的旧消息不补写时间。对话默认隐藏工具调用，点击标题栏的扳手图标（**显示工具详情**）可按原顺序查看所有工具的单行摘要（包括未知工具），展开摘要查看参数、结果或错误。点击 **隐藏工具详情** 返回纯对话，切换会话后恢复默认隐藏。审批和运行异常不受此开关影响。参数和结果各最多显示 8,000 字符，错误最多显示 2,000 字符，截断处有提示。详情最高 320px，内部滚动；原始持久记录不截断。工具结束不等于业务完成。
 
-显示工具详情时，脚本型 Bot 的工具调用下方显示**脚本输出预览**。展开 Map 执行详情中的脚本节点，也能看到当前执行尝试的预览。重新执行后，旧工具记录仍保留原尝试的输出。预览合并标准输出与标准错误的最近五行，尚未换行的内容也会更新。每次执行独立保留预览，成功、失败或取消后仍可查看；刷新、重连及 Resume 后会恢复已保存的内容。预览只供用户观察，不进入模型上下文、collect 或成果报告，也不改变成功判定。预览以纯文本展示并过滤终端控制序列，每行最多保留 512 字节，超出显示省略号；不提供完整日志。后端中断后只能恢复已保存的内容，预览不能证明脚本仍在运行。未采集过输出的历史调用显示“无已保存的输出预览”。
+显示工具详情时，脚本型 Behavior 的工具调用下方显示**脚本输出预览**。展开 Map 执行详情中的脚本节点，也能看到当前执行尝试的预览。重新执行后，旧工具记录仍保留原尝试的输出。预览合并标准输出与标准错误的最近五行，尚未换行的内容也会更新。每次执行独立保留预览，成功、失败或取消后仍可查看；刷新、重连及 Resume 后会恢复已保存的内容。预览只供用户观察，不进入模型上下文、collect 或成果报告，也不改变成功判定。预览以纯文本展示并过滤终端控制序列，每行最多保留 512 字节，超出显示省略号；不提供完整日志。后端中断后只能恢复已保存的内容，预览不能证明脚本仍在运行。未采集过输出的历史调用显示“无已保存的输出预览”。
 
 **中止**停止当前轮次，**释放会话**结束运行并等待退出确认；释放不删除持久历史。输入已接纳不等于模型已回答；提交结果未知时不自动重发，只能点击 **按同一请求重传**，沿用原请求标识与原文。
 
@@ -66,9 +66,9 @@ pi-durable 裸连 Agent 目前仅支持 Windows；Linux 尚未适配或验收。
 
 普通裸连 Agent 不加载业务角色。chief 和 Map 使用随包的 `lib/extensions/durable-workflow.mjs`，无需从 Pi-Babel 单独编译或配置模块路径。pi-durable 与服务共用 Node.js。要更换程序，按[手动指定程序](../setup.md#手动指定程序)设置 `environment.core.node.executable`。Map 使用已有的 `scheduler.map_directory`。
 
-- **chief bot**：创建 `harness=pi-durable`、类型为 chief 的 Task，选择模型与思考级别，不选择 Suite 或初始 Skill。在弹窗中选中该 Task，在请求中指定 Map 的 JSON 文件名，例如 `deliver.json`。已有当前 chief 时，按钮直接打开对应会话。重启后端后，可新建 chief 或从 Console 历史明确 Resume 原 chief。
+- **chief**：创建 `harness=pi-durable`、类型为 chief 的 Task，选择模型与思考级别，不选择 Suite 或初始 Skill。在弹窗中选中该 Task，在请求中指定 Map 的 JSON 文件名，例如 `deliver.json`。已有当前 chief 时，按钮直接打开对应会话。重启后端后，可新建 chief 或从 Console 历史明确 Resume 原 chief。
 - **scheduler**：选择 `harness=pi-durable`、类型为 manager 的 Task。点击 **确认发起** 后创建独立根 Map，不经过 chief。manager Task 不从普通 Agent 发起窗口直接启动。
-- **Trigger**：用[启动规则](../meta-data/docs/usage.md#后端启动-trigger)调用 Bot，按规则保存的 pi-durable 普通 Task 或 chief Task 发起新对话，不恢复上次的 Agent。要启动管理者，改用 [Map 型 Bot](../meta-data/docs/usage.md#trigger-发起-map-run)。要[向当前 chief 发送消息](../meta-data/docs/usage.md#trigger-消息动作)，请选择定时或单次触发。
+- **Trigger**：用[启动规则](../meta-data/docs/usage.md#后端启动-trigger)调用 Behavior，按规则保存的 pi-durable 普通 Task 或 chief Task 发起新对话，不恢复上次的 Agent。要启动管理者，改用 [Map 型 Behavior](../meta-data/docs/usage.md#trigger-发起-map-run)。要[向当前 chief 发送消息](../meta-data/docs/usage.md#trigger-消息动作)，请选择定时或单次触发。
 
 后端、页面、pi-durable、Pi-Babel 原生模块和节点报告扩展必须使用同一份交接协议。
 
@@ -78,16 +78,16 @@ pi-durable 裸连 Agent 目前仅支持 Windows；Linux 尚未适配或验收。
 
 原生管理者的模型和基础扩展选择仍受存储配置约束。旧格式的工作流历史不能查看或 Resume，不会自动迁移。文件工具及外部执行沿用各自宿主权限，不提供额外沙箱。
 
-chief 委派时，按 Bot 的目标打开 **发起 Agent** 或 **发起 Map**。Bot 和目标不能更换。展开 **查看原始委派** 可对照本次修改。确认委派后，chief 会获知实际采用的配置，页面仍停留在 chief 对话。批准委派不等于执行成功。
+chief 委派时，按 Behavior 的目标打开 **发起 Agent** 或 **发起 Map**。Behavior 和目标不能更换。展开 **查看原始委派** 可对照本次修改。确认委派后，chief 会获知实际采用的配置，页面仍停留在 chief 对话。批准委派不等于执行成功。
 
-- **Task 型 Bot** 使用普通 Task，固定为 **启动并发送**。可调整 Dock、快捷标题、Pi 或 OMP、模型、思考级别、Suite、初始 Skill 和参数。Task 固定指示只读。**本次要求** 不能为空。可增删、修改命名材料和预期交付的文件名标识。Agent 收到的初始指示和报告成功时要交齐的文件都按最终确认的内容确定。直接发起 Agent 不显示委派材料和交付要求。
-- **Map 型 Bot** 使用与 [scheduler 手动发起](scheduler.md#从选中-map-校验启动配置) 相同的表单。可调整管理者 Task、Dock、本次要求和公开输入。管理者在当前 chief 的会话树中工作，不另开独立编排运行。
+- **Task 型 Behavior** 使用普通 Task，固定为 **启动并发送**。可调整 Dock、快捷标题、Pi 或 OMP、模型、思考级别、Suite、初始 Skill 和参数。Task 固定指示只读。**本次要求** 不能为空。可增删、修改命名材料和预期交付的文件名标识。Agent 收到的初始指示和报告成功时要交齐的文件都按最终确认的内容确定。直接发起 Agent 不显示委派材料和交付要求。
+- **Map 型 Behavior** 使用与 [scheduler 手动发起](scheduler.md#从选中-map-校验启动配置) 相同的表单。可调整管理者 Task、Dock、本次要求和公开输入。管理者在当前 chief 的会话树中工作，不另开独立编排运行。
 
 **关闭** 或 Esc 只收起委派，点击 **查看待审核操作** 继续编辑。切换页面保留草稿，刷新浏览器不保留未提交的修改。要拒绝，请点 **拒绝委派**，可填写拒绝原因，再点 **确认拒绝**。点 **返回** 继续编辑，不提交决定。未收到回执时，点击 **核实委派结果** 查询同一次决定，不重新发起。节点成果批准仍是独立操作。
 
 原生模块只读认证文件，不写入或刷新 OAuth token。凭据失效时先在提供凭据的客户端完成登录。使用服务原有的可信网络边界，不增加审批人权限模块。
 
-**Task 型 Bot 的两种发起方式**
+**Task 型 Behavior 的两种发起方式**
 
 - **确认发起** 是默认操作。执行 Agent 交付时请你批准成果，成功后保留对话。
 - **派发并自动完成** 只对本次委派有效。执行 Agent 交付时自动批准成果，成功后关闭该 Agent 的全部在线、可核验的受管实例，包括其他关联 Tab。关闭会终止其中的进程，历史保留。
@@ -103,7 +103,7 @@ chief 委派时，按 Bot 的目标打开 **发起 Agent** 或 **发起 Map**。
 两份文件在启动时合并。同名表逐项合并，本机标量和数组覆盖共享值；缺省项使用服务默认值。提示词直接引用同一份已加载配置，例如 `${core.roots.project}`，仅供提示词使用的文字可放在 `[core.values]`。修改这两份文件后均须重启，页面和提示词不会提前使用尚未生效的内容。不要在普通参考值中保存凭据。
 
 - `core.roots.project` 定位项目；`core.roots.meta_data = '${core.roots.project}/meta-data'` 定位定义与共享文档；`core.roots.data = '${core.roots.project}/.data'` 定位运行数据。各根也可独立改为绝对目录，不需要新增配置文件。
-- 交付配置中的 Task、Bot、Map、Suite 包、Feature Brick 及运行说明引用 `core.roots.meta_data`；历史、Dock 登记和 Run 引用 `core.roots.data`。运行数据路径由此根目录统一推导。静态页面仍通过 `core.roots.project` 定位。已有部署先做[升级前检查](#升级前检查)。
+- 交付配置中的 Task、Behavior、Map、Suite 包、Feature Brick 及运行说明引用 `core.roots.meta_data`；历史、Dock 登记和 Run 引用 `core.roots.data`。运行数据路径由此根目录统一推导。静态页面仍通过 `core.roots.project` 定位。已有部署先做[升级前检查](#升级前检查)。
 - Dock 本机绑定、Agent 历史及 Run 中的实际路径仍属于运行数据，不随配置迁移或改写。
 
 `core` 表示 Pi-Argonauts 的内置能力，`features` 表示用户无需修改 Pi-Argonauts 源码就能通过 Suite 添加的扩展能力。Suite 能引用内置能力，不代表它能提供这项能力。不要按 `core` 前缀判断启动必需项。例如 `core.node` 和 `core.hc` 都是核心环境依赖，正常启动需要 Node.js，只有 Herdr App 托管用到 `hc`。
@@ -187,11 +187,7 @@ features.brick.dap.codelldb = "/*unset*/"
 
 ## 定义数据与运行数据
 
-`meta-data/` 存放可共享的 Task、Bot、Map、Feature Suite 和 Feature Brick 定义。`.data/` 保存本机 Dock 登记、Agent 历史和 Run 记录。复制定义不会复制本机绑定或历史。目录可在[本机根目录](#本机根目录与解析规则)中分别指定。
-
-## 脚本空白 Bot 创建
-
-真实 Task／Map 的成功与拒绝实例、在途 HTTP 返回和实际文件消费者证据可用[后端隔离回归](agents/testing.md#typescript-空白创建公开-http文件回归)重现。记录型外部宿主只证明协议；不等于真实 manager 会话或页面验收。
+`meta-data/` 存放可共享的 Task、Behavior、Map、Feature Suite 和 Feature Brick 定义。`.data/` 保存本机 Dock 登记、Agent 历史和 Run 记录。复制定义不会复制本机绑定或历史。目录可在[本机根目录](#本机根目录与解析规则)中分别指定。
 
 ## 界面外观
 
@@ -204,7 +200,7 @@ features.brick.dap.codelldb = "/*unset*/"
 两种布局使用相同的三组入口：
 
 1. **Task / Dock / Agent / Suite**：选择预设和工作位置、查看会话、管理场景工具集。
-2. **Scheduler / Console / Bot / Trigger**：设计流程、对话与委派、管理可复用能力和自动触发。`chief bot` 位于 Console 内。
+2. **Scheduler / Console / Behavior / Trigger**：设计流程、对话与委派、管理可复用能力和自动触发。`chief` 位于 Console 内。
 3. **Service / Config**：管理后台服务、查看配置与检查依赖。
 
 **桌面布局（大于 900px）**：首次只显示第一组。点击 Suite 下方的双箭头或用键盘激活「展开更多入口」，三组在侧栏平铺。回到第一组时可用同一开关收起后两组。浏览器记住主动选择。通过关联操作进入后两组会自动展开；在这些页面不能收起，回到第一组则恢复原先的偏好。
@@ -217,13 +213,13 @@ features.brick.dap.codelldb = "/*unset*/"
 
 发起 Agent、新增或编辑 Task 时，按 Escape 不会关闭弹窗或丢弃输入。要退出，请点击“关闭”或“取消”。[Trigger](../meta-data/docs/usage.md#新增和编辑规则) 在同一页面编辑触发条件与动作，点击 **保存规则** 一起提交。
 
-`bot` 是共享 Bot 管理功能的独立入口。Task 列表右侧与 Scheduler 的 Map 明细标题下方显示关联 Bot：唯一关联时点击即切换到 Bot 入口并打开明细；无关联时显示不可点击的“无关联 Bot”，多个关联时显示不可点击的“关联冲突”，不任意选择，也不新增保存限制。Map 此处只查找执行目标为该 Map 的封装 Bot，不列出其节点使用的 Bot。
+`behavior` 是共享 Behavior 管理功能的独立入口。Task 列表右侧与 Scheduler 的 Map 明细标题下方显示关联 Behavior：唯一关联时点击即切换到 Behavior 入口并打开明细；无关联时显示不可点击的“无关联 Behavior”，多个关联时显示不可点击的“关联冲突”，不任意选择，也不新增保存限制。Map 此处只查找执行目标为该 Map 的封装 Behavior，不列出其节点使用的 Behavior。
 
-关联按钮显示目标类型与名称。在 Bot 明细点击目标按钮可打开已保存的 Task 或 Map；未绑定、目标不存在或读取失败时不能跳转。关联跳转会直接丢弃受影响的草稿，不自动保存或弹出离开确认。先保存需要保留的改动。普通离开确认不变，切换导航布局不会离开编辑页。
+关联按钮显示目标类型与名称。在 Behavior 明细点击目标按钮可打开已保存的 Task 或 Map；未绑定、目标不存在或读取失败时不能跳转。关联跳转会直接丢弃受影响的草稿，不自动保存或弹出离开确认。先保存需要保留的改动。普通离开确认不变，切换导航布局不会离开编辑页。
 
-Task 列表名称、Bot 明细名称和 Scheduler 的 Map 明细标题旁均提供铅笔按钮，可直接修改对应 Task 名称、Bot 名称或 Map 的 `title`。点击后在原位输入，只有按 Enter 才保存去除首尾空白后的名称；输入法选词时的 Enter 不保存。失焦、Escape、切换页面／明细或打开其他编辑／操作弹窗均取消未提交的修改；空名称或与原名相同不发送请求。保存失败会显示错误并退出输入，保留原名称；只有后端成功后才更新显示。Task 原有“编辑”三步流程和 Bot 原有完整编辑入口保留，Scheduler 原“修改显示名称／保存名称”入口移除，统一使用标题旁铅笔。
+Task 列表名称、Behavior 明细名称和 Scheduler 的 Map 明细标题旁均提供铅笔按钮，可直接修改对应 Task 名称、Behavior 名称或 Map 的 `title`。点击后在原位输入，只有按 Enter 才保存去除首尾空白后的名称；输入法选词时的 Enter 不保存。失焦、Escape、切换页面／明细或打开其他编辑／操作弹窗均取消未提交的修改；空名称或与原名相同不发送请求。保存失败会显示错误并退出输入，保留原名称；只有后端成功后才更新显示。Task 原有“编辑”三步流程和 Behavior 原有完整编辑入口保留，Scheduler 原“修改显示名称／保存名称”入口移除，统一使用标题旁铅笔。
 
-改名允许重名，不改变稳定 ID、文件名、引用关系或既有 Agent／Run 名称；修改 Map 标题也不修改 Bot 自身名称，Bot 的目标名称从 Map 读取，不另存副本。保存后以服务端返回值更新列表与明细。Map 并发修改造成版本冲突时需重新加载后编辑，不覆盖他人的修改。Bot 与 Scheduler 保留各自的刷新操作。
+改名允许重名，不改变稳定 ID、文件名、引用关系或既有 Agent／Run 名称；修改 Map 标题也不修改 Behavior 自身名称，Behavior 的目标名称从 Map 读取，不另存副本。保存后以服务端返回值更新列表与明细。Map 并发修改造成版本冲突时需重新加载后编辑，不覆盖他人的修改。Behavior 与 Scheduler 保留各自的刷新操作。
 
 键盘可用 Tab／Shift+Tab 聚焦可见入口，Enter／Space 激活，方向键及 Home／End 在可见入口之间导航。紧凑导航切组使用横向滑动及回弹过渡，布局展开／收起保留淡入效果；减少动态效果的系统设置会关闭自动过渡，但保留手指直接拖动反馈。
 
@@ -381,7 +377,7 @@ Common 和 Feature 都可以引用同一个带功能依赖的 Brick，也可以�
 
 ### Task 单 Suite 选择与删除影响
 
-在 Suite 只读页选择“删除 Suite”，先核对两组 Task。包内 Task 会随包删除，即使它选择了其他 Suite。包外引用该 Suite 的 Task 留在原处，使用前需要改选 Suite 或恢复原包。如果清单不完整，先检查提示的来源文件。取消不会写入；确认后不会自动修复 Task 或 Bot 引用。
+在 Suite 只读页选择“删除 Suite”，先核对两组 Task。包内 Task 会随包删除，即使它选择了其他 Suite。包外引用该 Suite 的 Task 留在原处，使用前需要改选 Suite 或恢复原包。如果清单不完整，先检查提示的来源文件。取消不会写入；确认后不会自动修复 Task 或 Behavior 引用。
 
 产品定向入口为 `cargo test --manifest-path backend/Cargo.toml --test suites --test suite_references`，页面用例见 `suites.spec.ts` 和 `suiteReferences.spec.ts`。隔离配置见[测试指引](agents/testing.md)。这些检查证明定义和引用管理，不证明原生资源消费。
 
@@ -418,24 +414,4 @@ $ScraplingPython = Join-Path (uv tool dir) 'scrapling/Scripts/python.exe'
 
 ## 动态脚本验收
 
-产品内的 HTTP 和文件回归见[脚本测试指引](agents/testing.md#typescript-空白创建公开-http文件回归)。外部验证项目保留 `accept-rust-script-bots` 入口名；按[隔离与授权规则](agents/testing.md)设置 `$TESTER`、`$BOT`，并从对应产品 worktree 构建页面、`pi-argonauts`、`herdr-fixture`、`pi-argonauts-paths` 和 `safe_shutdown_shell`，使用独占的绝对 `CARGO_TARGET_DIR`。Toolkit 也须使用本次指定 worktree 的已准备依赖和 OMP dock。
-
-```powershell
-python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-rust-script-bots `
-  --toolkit-worktree $TOOLKIT_WT `
-  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/pi-argonauts.exe') `
-  --static-dir (Join-Path $BOT 'backend/static') `
-  --native-entry (Join-Path $TOOLKIT_WT 'scripts/rust-script-acceptance.ts') `
-  --isolation-config $ISOLATION_JSON --evidence-dir $NEW_EVIDENCE_DIR
-```
-
-路径须为绝对路径，证据目录必须尚不存在。隔离 JSON 指定 `externalMode:"controlled-protocol-only"` 和 `bun`、`node`、`piCli`、`piNode`、`ompBaselineRecordRoot`、`chrome` 的绝对安装位置。`piCli` 是安装版 Pi 的 CLI JS，`piNode` 须满足该安装要求；OMP baseline 仅供只读定位。不要使用用户认证、现有会话或 daemon。外部 runner 的输入参数不证明它已验证当前发布定义；按实际结果检查 TS/Bun 执行、真实 OMP／Pi 管理者工具及实际文件。受控编写者的 `abc`、`hello`、空串只能证明字节原样保存和交接机制，不证明模型理解或指南质量。
-
-### H1／H2：只由用户确认
-
-自动化不代签人工验收。使用明确授权的真实 Herdr、管理者会话和模型、当前生产后端和完整发布图，另备隔离定义、文件根、会话存储和数值回环服务。只授权创建和修改本例的 Bot，不运行目标业务，不使用受控 provider 或 fixture 冒充真宿主。
-
-- **H1 正常交接。** 分别派发 `create_blank` 与 `save_bot`，核对派发回执、当前 execution、真实通知、`collect` 和管理者原生读取的 `baseline`／`handoff`、`saved`／`handoff`。通知与读回分别取证，不以 `collect` 冒充收到消息。两脚本均无 Agent 或 Tab；成功报告不自动完成，仍须管理者显式 `complete`。完整读回 Bot、真实 revision、未变目标和完成记录。由用户判断管理者是否准确解释派发、报告和交接。
-- **H2 部分保存与重跑。** 在另一个独占 Run 用本例拥有的 `handoff.json` 碰撞造成保存后的材料失败。核对真实 `canComplete:false`、可读的 `saved`、已变 revision、`write`／`readBack` 成功与 `complete` 拒绝；不得自动失败、重跑、回滚或刷新 baseline。只解除本例碰撞，经管理者显式 `fail` 和用户确认 `retry`。新 execution 使用原 baseline 时须报 `revision-conflict`，即使四段正文相同；旧报告和输出不授予新执行完成资格。确需继续时另取授权建立有效基线，保留原错误、新旧 execution 和原始文件。由用户判断管理者是否正确解释部分效果及重跑边界。
-
-保留实际身份、授权、原生工具结果和通知、公开完整配置与 revision、原始材料字节和真实绑定、当前与旧执行事实、拒绝和完成记录。记录实际观察窗口，区分业务失败与清理错误；缺真实授权或证据保持未验证。
+[脚本执行与输出预览](agents/testing.md#脚本执行与输出预览)核对原生交接和 Console 展示。[创建流程的材料与批准](agents/testing.md#创建流程的材料与批准)另行核对随附流程，不能用脚本的单独运行结果证明用户已批准成果。

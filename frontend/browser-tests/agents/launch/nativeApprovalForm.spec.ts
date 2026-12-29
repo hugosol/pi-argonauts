@@ -26,7 +26,7 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     const lastUser = messages.findLastIndex(message => message.role === 'user' && JSON.stringify(message.content).includes('NATIVE-FORM-CHIEF'))
     const delegate = lastUser !== -1 && !messages.slice(lastUser + 1).some(message => message.role === 'tool')
     const delta = delegate ? { role: 'assistant', tool_calls: [{ index: 0, id: 'delegate-' + captured.length, type: 'function',
-      function: { name: 'chief_delegate', arguments: JSON.stringify({ botId: 'form-map', dockId: 'form-dock',
+      function: { name: 'chief_delegate', arguments: JSON.stringify({ behaviorId: 'form-map', dockId: 'form-dock',
         input: 'Owned form acceptance.\nReview scope\nSource material\nDeliverables\nFinal checks', materials: [], managerTaskId, parameters: { request: 'original' } }) } }] }
       : { role: 'assistant', content: '已处理本次请求。' }
     const frame = (value: object, reason: string | null) => 'data: ' + JSON.stringify({ id: 'native-form', object: 'chat.completion.chunk',
@@ -45,15 +45,15 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     } } }))
     const maps = path.join(server.cwd, 'meta-data/workflow-maps')
     fs.mkdirSync(maps, { recursive: true })
-    const bots = path.join(server.cwd, 'meta-data/bots')
-    fs.mkdirSync(bots, { recursive: true })
-    fs.writeFileSync(path.join(bots, 'form-map.json'), JSON.stringify({ id: 'form-map', name: 'Form Map', visible: true,
+    const behaviors = path.join(server.cwd, 'meta-data/behaviors')
+    fs.mkdirSync(behaviors, { recursive: true })
+    fs.writeFileSync(path.join(behaviors, 'form-map.json'), JSON.stringify({ id: 'form-map', name: 'Form Map', visible: true,
       when: '', description: '', input_rule: '', output_rule: '', map_file: 'form-map.json' }))
     fs.writeFileSync(path.join(maps, 'form-map.json'), JSON.stringify({
       title: 'Form fixture', description: '', variables: [{ id: 'brief' }],
       inputs: { request: { variable: 'brief', mode: 'text', required: true } },
       nodes: { worker: {
-        title: 'Unused worker', bot_id: 'native-fixture', input_message: '', inputs: { source: 'brief' }, dock: 'form-dock', blocked_by: [], auto_approved: false,
+        title: 'Unused worker', behavior_id: 'native-fixture', input_message: '', inputs: { source: 'brief' }, dock: 'form-dock', blocked_by: [], auto_approved: false,
       } },
     }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native tracer"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
@@ -62,7 +62,7 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     await server.restart()
     const dockReply = await page.request.post(server.baseURL + '/api/docks', { data: { id: 'form-dock', path: dock } })
     expect(dockReply.ok(), await dockReply.text()).toBe(true)
-    await registerMapWorker(page.request, server.baseURL, bots)
+    await registerMapWorker(page.request, server.baseURL, behaviors)
     const managerReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
       name: 'Native form manager', taskType: 'manager', harness: 'pi-durable',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
@@ -76,7 +76,7 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     expect(taskReply.ok(), await taskReply.text()).toBe(true)
     await page.goto(server.baseURL)
     await clickMainTab(page, 'console')
-    await page.getByRole('button', { name: 'chief bot', exact: true }).click()
+    await page.getByRole('button', { name: 'chief', exact: true }).click()
     const chiefTask = (await taskReply.json()).tasks.find((item: { name: string }) => item.name === 'Native form chief')
     await selectAgentOption(page.getByTestId('task'), chiefTask.id)
     await selectAgentOption(page.getByTestId('agent-dock'), 'form-dock')

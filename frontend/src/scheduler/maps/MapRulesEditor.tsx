@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useState, type Ref } from 'react'
 import { GroupOptions } from '../../app/entityGroups'
-import type { BotRevision } from '../../controllers/botController'
+import type { BehaviorRevision } from '../../controllers/behaviorController'
 import { useRunLaunchCatalog } from '../../workflow/launch/RunLaunchFields'
 import { groupOnlyRevision, loadMapRules, parseDefinitionJson, saveMapRules } from '../../controllers/schedulerController'
 
@@ -17,7 +17,7 @@ export function MapRulesEditor({ file, onClose, onSaved, draftState }: {
 }) {
   const [initial, setInitial] = useState(emptyRules)
   const [text, setText] = useState(emptyRules)
-  const [revision, setRevision] = useState<BotRevision | null>(null)
+  const [revision, setRevision] = useState<BehaviorRevision | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const { manager, dock } = text
@@ -45,7 +45,7 @@ export function MapRulesEditor({ file, onClose, onSaved, draftState }: {
     return () => { cancelled = true }
   }, [file])
   useEffect(() => {
-    function updated(event: Event) { const { kind, id, revision } = (event as CustomEvent<{ kind: string; id: string; revision: BotRevision }>).detail; if (kind === 'maps' && id === file) setRevision(previous => groupOnlyRevision(previous, revision) ? revision : previous) }
+    function updated(event: Event) { const { kind, id, revision } = (event as CustomEvent<{ kind: string; id: string; revision: BehaviorRevision }>).detail; if (kind === 'maps' && id === file) setRevision(previous => groupOnlyRevision(previous, revision) ? revision : previous) }
     window.addEventListener('herdr-group-revision', updated)
     return () => window.removeEventListener('herdr-group-revision', updated)
   }, [file])

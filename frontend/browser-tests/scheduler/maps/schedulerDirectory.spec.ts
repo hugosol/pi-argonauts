@@ -138,7 +138,7 @@ test('Map titles display and filter independently of filenames with duplicate se
   }
 })
 
-// P5/P6/P9: literal whitelist, with distinct cwd/config, bots, dock and docs
+// P5/P6/P9: literal whitelist, with distinct cwd/config, behaviors, dock and docs
 // decoys. Resolving relative to cwd, recursing, or using dock-local files
 // would each produce a different list from ['alpha.json', 'beta.JSON'].
 test('P5 P6 P9 two browsers share only configured top-level Maps regardless of dock', async ({ browser }) => {
@@ -156,11 +156,11 @@ test('P5 P6 P9 two browsers share only configured top-level Maps regardless of d
     fs.writeFileSync(file, bytes)
     fs.utimesSync(file, mapTime, mapTime)
   }
-  for (const directory of [path.join(server.cwd, 'selected-maps'), path.join(root, 'shared-bots'), path.join(server.cwd, 'docs', 'example')]) {
+  for (const directory of [path.join(server.cwd, 'selected-maps'), path.join(root, 'shared-behaviors'), path.join(server.cwd, 'docs', 'example')]) {
     fs.mkdirSync(directory, { recursive: true })
     fs.writeFileSync(path.join(directory, 'excluded.json'), '{}')
   }
-  configureScheduler(server, { map_directory: 'selected-maps', bot_directory: 'shared-bots' })
+  configureScheduler(server, { map_directory: 'selected-maps', behavior_directory: 'shared-behaviors' })
   await server.restart()
   const first = await browser.newContext()
   const second = await browser.newContext()
@@ -197,12 +197,12 @@ test('P5 P6 P9 two browsers share only configured top-level Maps regardless of d
 test('P7 P8 missing parents are created and an obstructing file produces a visible creation error', async ({ page }) => {
   server = await startServer({ separateCwd: true })
   const maps = path.join(path.dirname(server.configPath), 'missing', 'parents', 'maps')
-  configureScheduler(server, { map_directory: 'missing/parents/maps', bot_directory: 'missing/parents/bots' })
+  configureScheduler(server, { map_directory: 'missing/parents/maps', behavior_directory: 'missing/parents/behaviors' })
   await server.restart()
   // Independent catalog scopes may initialize their shared missing parents at
   // the same time. Neither request may turn the other's mkdir into a 500.
   const initialCatalogs = await Promise.all(Array.from({ length: 8 }, (_, index) =>
-    page.request.get(`${server.baseURL}/api/scheduler/${index % 2 === 0 ? 'maps' : 'bots'}`)))
+    page.request.get(`${server.baseURL}/api/scheduler/${index % 2 === 0 ? 'maps' : 'behaviors'}`)))
   for (const response of initialCatalogs) expect(response.status()).toBe(200)
   await page.goto(server.baseURL)
   await clickMainTab(page, 'scheduler')

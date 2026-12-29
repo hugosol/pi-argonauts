@@ -15,7 +15,7 @@ function OriginalDelegation({ original }: { original: ConsoleDelegation }) {
   return <details className="delegation-original">
     <summary>查看原始委派</summary>
     <dl>
-      <dt>Bot</dt><dd>{original.botName} · {original.botId}</dd>
+      <dt>Behavior</dt><dd>{original.behaviorName} · {original.behaviorId}</dd>
       {original.kind === 'task' ? <><dt>Task</dt><dd>{original.taskName} · {original.taskId}</dd></> : <>
         <dt>Map</dt><dd>{original.mapName} · {original.mapFile}</dd>
         <dt>管理者 Task</dt><dd>{original.managerTaskName}{original.managerSource === 'default' && '（默认）'}</dd>

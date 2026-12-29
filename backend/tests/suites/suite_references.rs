@@ -149,10 +149,10 @@ async fn referenced_suite_deletion_lists_tasks_and_preserves_references() {
         stored_task("same", "Another source", "shared-omp"),
         stored_task("independent", "Own environment", "other")
     ]}).to_string()).unwrap();
-    config.scheduler.bot_directory = root.path().join("bots");
-    fs::create_dir(&config.scheduler.bot_directory).unwrap();
-    let bot = config.scheduler.bot_directory.join("worker.json");
-    fs::write(&bot, json!({"id":"worker","name":"Worker","when":"","description":"",
+    config.scheduler.behavior_directory = root.path().join("behaviors");
+    fs::create_dir(&config.scheduler.behavior_directory).unwrap();
+    let behavior = config.scheduler.behavior_directory.join("worker.json");
+    fs::write(&behavior, json!({"id":"worker","name":"Worker","when":"","description":"",
         "input_rule":"","output_rule":"","task_id":"worker"}).to_string()).unwrap();
     let local = root.path().join("config.toml");
     config.local_file = Some(local.clone());
@@ -173,12 +173,12 @@ async fn referenced_suite_deletion_lists_tasks_and_preserves_references() {
             "sourceTaskId":"worker","firstRecordedAt":123}]
     }));
     let server = TestServer::start(&config).await;
-    let bots = get_over_tcp(server.addr(), "/api/scheduler/bots").await;
-    assert_eq!(body(&bots)["bots"][0]["task_id"], "worker", "{}", bots.body);
+    let behaviors = get_over_tcp(server.addr(), "/api/scheduler/behaviors").await;
+    assert_eq!(body(&behaviors)["behaviors"][0]["task_id"], "worker", "{}", behaviors.body);
     let dock = send(&server, "POST", "/api/docks", &json!({"id":"dock", "path":root.path()})).await;
     assert_eq!(dock.status, 200, "{}", dock.body);
     let history = common::history_snapshot(&config.data_directory);
-    let outsiders = || [root_file, &external, &bot, &local, &tool, &setup, &instructions].map(|file| fs::read(file).unwrap());
+    let outsiders = || [root_file, &external, &behavior, &local, &tool, &setup, &instructions].map(|file| fs::read(file).unwrap());
     let before = outsiders();
     let bundled_before = fs::read(&bundled).unwrap();
     let preview = removal_preview(&server, SHARED).await;

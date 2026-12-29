@@ -33,12 +33,12 @@ export function ChiefEntry({ onConsoleLaunched }: { onConsoleLaunched: (agent: C
   }
 
   return <>
-    <NierButton className="console-chief" data-action="chief" title="chief bot" aria-disabled={pending} onClick={() => void open()} aria-busy={pending} aria-label="chief bot">
+    <NierButton className="console-chief" data-action="chief" title="chief" aria-disabled={pending} onClick={() => void open()} aria-busy={pending} aria-label="chief">
       <svg aria-hidden="true" viewBox="0 0 24 24">
         <path d="M12 6v6l-6 5m6-5 6 5" /><circle cx="12" cy="12" r="2" />
         <circle cx="12" cy="4" r="2.3" /><circle cx="5" cy="19" r="2.3" /><circle cx="19" cy="19" r="2.3" />
       </svg>
-      <span>{pending ? '正在打开…' : 'chief bot'}</span>
+      <span>{pending ? '正在打开…' : 'chief'}</span>
     </NierButton>
     {feedback && <p className="chief-entry-feedback" role={feedback.failed ? 'alert' : 'status'}>{feedback.message}{feedback.agentId && <> <a href={agentHistoryHref(feedback.agentId)}>查看历史记录</a></>}</p>}
     {launching && <AgentLaunchDialog chief onConsoleLaunched={onConsoleLaunched} onClose={() => setLaunching(false)} />}

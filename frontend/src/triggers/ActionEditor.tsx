@@ -2,17 +2,17 @@ import { useEffect, useEffectEvent, useState } from 'react'
 import { NierButton } from '../app/NierButton'
 import { GroupOptions } from '../app/entityGroups'
 import { AgentInputField, AgentDockField } from '../agents/AgentLaunchFields'
-import { BOT_TARGETS, type BotKind } from '../controllers/botController'
+import { BEHAVIOR_TARGETS, type BehaviorKind } from '../controllers/behaviorController'
 import { loadMap, mapFileInputs, type WorkflowMap } from '../controllers/schedulerController'
 import type { RunPreflightInput } from '../controllers/workflowController'
 import { changeTaskModel, TaskModelControls } from '../tasks/TaskModelControls'
 import { TaskSelectionControls, TaskSuiteControl, suiteCompatibility } from '../tasks/TaskSelectionControls'
 import { LaunchEnvironment, RunFileFields, RunLaunchFields } from '../workflow/launch/RunLaunchFields'
 import { Segments } from './Segments'
-import { eligibleBot, emptyAction, mapName, selectBot, taskName, type DraftAction, type MapSnapshot,
+import { eligibleBehavior, emptyAction, mapName, selectBehavior, taskName, type DraftAction, type MapSnapshot,
   type Snapshot, type TaskSnapshot, type TriggerFile, type TriggerMetadata } from './triggerModel'
 
-const botTypes = BOT_TARGETS.map(({ kind, name }) => ({ value: kind, label: name }))
+const behaviorTypes = BEHAVIOR_TARGETS.map(({ kind, name }) => ({ value: kind, label: name }))
 
 type Fields<T> = { value: T; metadata: TriggerMetadata; onChange: (value: T) => void; busy: boolean }
 
@@ -159,53 +159,53 @@ function ScriptFields({ value, metadata, onChange, busy }: Fields<Extract<Snapsh
 export function ActionEditor({ action, metadata, startup, busy, onChange }: {
   action: DraftAction; metadata: TriggerMetadata | null; startup: boolean; busy: boolean; onChange: (next: DraftAction) => void
 }) {
-  const bot = action.type === 'call_bot' ? action : null
-  const snapshot = bot?.snapshot
-  const kind = bot && !bot.snapshot ? bot.kind : snapshot?.type ?? ''
-  const selected = bot?.bot_id && metadata?.bots.get(bot.bot_id)
-  const eligible = metadata && kind ? [...metadata.bots.values()].filter(b => eligibleBot(b, metadata, kind)) : []
+  const behavior = action.type === 'call_behavior' ? action : null
+  const snapshot = behavior?.snapshot
+  const kind = behavior && !behavior.snapshot ? behavior.kind : snapshot?.type ?? ''
+  const selected = behavior?.behavior_id && metadata?.behaviors.get(behavior.behavior_id)
+  const eligible = metadata && kind ? [...metadata.behaviors.values()].filter(b => eligibleBehavior(b, metadata, kind)) : []
   function replace(next: DraftAction) {
     if ((snapshot || (action.type === 'send_message' && action.input)) &&
       !window.confirm('将清除当前动作的配置和输入内容，确认继续？')) return
     onChange(next)
   }
   function update(snapshot: Snapshot) {
-    if (bot?.bot_id) onChange({ type: 'call_bot', bot_id: bot.bot_id, snapshot })
+    if (behavior?.behavior_id) onChange({ type: 'call_behavior', behavior_id: behavior.behavior_id, snapshot })
   }
   return <section className="trigger-section" aria-label="动作">
     <div className="trigger-section-title"><h3>动作</h3>
-      {bot && kind && <NierButton variant="quiet" className="trigger-reset" onClick={() => replace(emptyAction)}>
+      {behavior && kind && <NierButton variant="quiet" className="trigger-reset" onClick={() => replace(emptyAction)}>
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 2 7M4 5v6h6" /></svg>重置动作
       </NierButton>}
     </div>
-    <Segments label="动作类型" value={action.type} options={[{ value: 'call_bot', label: '调用 Bot' },
-      { value: 'send_message', label: '向当前 chief 发送消息', disabled: startup, title: startup ? '服务启动时只能调用 Bot' : undefined }]}
-      onChange={type => replace(type === 'call_bot' ? emptyAction : { type, input: '' })} />
-    {startup && <p className="trigger-prompt">服务启动时只能调用 Bot。要启动 chief 并发送指示，请选择绑定 chief Task 的 Bot。</p>}
+    <Segments label="动作类型" value={action.type} options={[{ value: 'call_behavior', label: '调用 Behavior' },
+      { value: 'send_message', label: '向当前 chief 发送消息', disabled: startup, title: startup ? '服务启动时只能调用 Behavior' : undefined }]}
+      onChange={type => replace(type === 'call_behavior' ? emptyAction : { type, input: '' })} />
+    {startup && <p className="trigger-prompt">服务启动时只能调用 Behavior。要启动 chief 并发送指示，请选择绑定 chief Task 的 Behavior。</p>}
     {action.type === 'send_message' ? <>
       <label className="trigger-editor-field">消息正文<textarea rows={6} value={action.input} onChange={event => onChange({ ...action, input: event.target.value })} /></label>
       <p className="trigger-prompt">触发时发送给当前 chief。若不可用，本次消息不会补发。</p>
     </> : <>
       <div className="trigger-fields-row">
-        <div className="trigger-editor-field"><span>Bot 类型</span>
-          <Segments<BotKind> label="Bot 类型" value={kind} options={botTypes} onChange={kind => replace({ type: 'call_bot', bot_id: '', kind, snapshot: null })} />
+        <div className="trigger-editor-field"><span>Behavior 类型</span>
+          <Segments<BehaviorKind> label="Behavior 类型" value={kind} options={behaviorTypes} onChange={kind => replace({ type: 'call_behavior', behavior_id: '', kind, snapshot: null })} />
         </div>
         {kind && metadata && <div className="trigger-editor-field">
-          <label htmlFor="trigger-bot">Bot</label>
-          <select className="dock-form__input dock-form__select" id="trigger-bot" value={action.bot_id} required onChange={event => {
-            const next = metadata.bots.get(event.target.value)
-            if (next) replace(selectBot(next, metadata))
+          <label htmlFor="trigger-behavior">Behavior</label>
+          <select className="dock-form__input dock-form__select" id="trigger-behavior" value={action.behavior_id} required onChange={event => {
+            const next = metadata.behaviors.get(event.target.value)
+            if (next) replace(selectBehavior(next, metadata))
           }}>
-            <option disabled value="">{eligible.length ? '请选择 Bot' : '没有可用的 Bot'}</option>
-            {action.bot_id && !eligible.some(b => b.id === action.bot_id) && <option disabled value={action.bot_id}>
-              {selected ? selected.name || selected.id : `${action.bot_id}（不可用）`}
+            <option disabled value="">{eligible.length ? '请选择 Behavior' : '没有可用的 Behavior'}</option>
+            {action.behavior_id && !eligible.some(b => b.id === action.behavior_id) && <option disabled value={action.behavior_id}>
+              {selected ? selected.name || selected.id : `${action.behavior_id}（不可用）`}
             </option>}
-            <GroupOptions items={eligible} groupOf={bot => bot.group}>{b => <option key={b.id} value={b.id}>{b.name || b.id}</option>}</GroupOptions>
+            <GroupOptions items={eligible} groupOf={behavior => behavior.group}>{b => <option key={b.id} value={b.id}>{b.name || b.id}</option>}</GroupOptions>
           </select>
         </div>}
       </div>
-      {!metadata && <p role="status">正在读取 Bot 与发起选项……</p>}
-      {snapshot && metadata && <div className="trigger-launch-form" key={action.bot_id}>
+      {!metadata && <p role="status">正在读取 Behavior 与发起选项……</p>}
+      {snapshot && metadata && <div className="trigger-launch-form" key={action.behavior_id}>
         <h4>发起配置<span>{snapshot.type === 'task' ? `${taskName(snapshot.task_id, metadata)} · ${snapshot.launch.harness}`
           : snapshot.type === 'map' ? mapName(snapshot.map_file, metadata) : snapshot.script}</span></h4>
         {snapshot.type === 'task' ? <TaskFields value={snapshot} metadata={metadata} onChange={update} busy={busy} />

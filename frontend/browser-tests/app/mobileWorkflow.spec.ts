@@ -266,7 +266,7 @@ for (const profile of PROFILES) {
       }
 
       await clickMainTab(page, 'console', profile.hasTouch)
-      const standard = await checkEntry(page.getByRole('button', { name: 'chief bot', exact: true }), true)
+      const standard = await checkEntry(page.getByRole('button', { name: 'chief', exact: true }), true)
       await clickMainTab(page, 'agent', profile.hasTouch)
       await page.getByRole('button', { name: '查看 Agent 历史' }).click()
       const source = page.getByRole('row').filter({ hasText: '历史来源' })

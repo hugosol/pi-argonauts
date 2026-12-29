@@ -1,4 +1,4 @@
-import type { BotRevision } from './botController'
+import type { BehaviorRevision } from './behaviorController'
 
 type MapVariable = {
   id: string
@@ -13,11 +13,11 @@ type MapRules = MapLaunchDefaults & {
   inputs?: Record<string, MapInput>
   outputs?: Record<string, string>
 }
-type MapRulesDraft = MapRules & { revision: BotRevision }
+type MapRulesDraft = MapRules & { revision: BehaviorRevision }
 export type NodeDock = string | { type: 'dynamic'; input_id?: string }
 export type MapNode = {
   title: string
-  bot_id: string
+  behavior_id: string
   manager_task_id?: string
   input_message: string
   skill_args?: string
@@ -44,7 +44,7 @@ export function mapFileInputs(map: WorkflowMap): MapFileInput[] {
 }
 
 /** Only a membership-only write may advance an open draft's optimistic revision. */
-export function groupOnlyRevision(previous: BotRevision | null, next: BotRevision): boolean {
+export function groupOnlyRevision(previous: BehaviorRevision | null, next: BehaviorRevision): boolean {
   if (!previous || previous.file !== next.file) return false
   try {
     const withoutGroup = (source: string) => {
@@ -138,10 +138,10 @@ export function nodeDockProblem(dock: unknown): string | null {
   return 'input_id' in dock && !isName(dock.input_id) ? '请填写动态 Dock 的节点输入 ID。' : null
 }
 
-const nodeKeys = ['title', 'bot_id', 'manager_task_id', 'input_message', 'skill_args', 'inputs', 'outputs', 'dock', 'blocked_by', 'auto_approved', 'auto_close', 'end_node']
+const nodeKeys = ['title', 'behavior_id', 'manager_task_id', 'input_message', 'skill_args', 'inputs', 'outputs', 'dock', 'blocked_by', 'auto_approved', 'auto_close', 'end_node']
 function isNode(node: unknown): boolean {
   return onlyFields(node, nodeKeys) &&
-    typeof node.title === 'string' && typeof node.bot_id === 'string' && typeof node.input_message === 'string' &&
+    typeof node.title === 'string' && typeof node.behavior_id === 'string' && typeof node.input_message === 'string' &&
     (!('manager_task_id' in node) || typeof node.manager_task_id === 'string') && (!('skill_args' in node) || typeof node.skill_args === 'string') &&
     (!('inputs' in node) || bindings(node.inputs)) && (!('outputs' in node) || bindings(node.outputs)) &&
     !nodeDockProblem(node.dock) && stringList(node.blocked_by) &&
@@ -165,7 +165,7 @@ export type MapIssue = {
   suggestion?: string
   file?: string
   nodeId?: string
-  botId?: string
+  behaviorId?: string
   taskId?: string
   inputId?: string
   outputId?: string
@@ -180,7 +180,7 @@ function isMapIssue(issue: unknown): issue is MapIssue {
   return (item.severity === 'error' || item.severity === 'warning') &&
     typeof item.code === 'string' && typeof item.target === 'string' && (!('callChain' in item) || stringList(item.callChain)) &&
     typeof item.message === 'string' && (!('suggestion' in item) || typeof item.suggestion === 'string') &&
-    (['file', 'nodeId', 'botId', 'taskId', 'inputId', 'outputId', 'variableId'] as const).every(key => !(key in item) || typeof item[key] === 'string') &&
+    (['file', 'nodeId', 'behaviorId', 'taskId', 'inputId', 'outputId', 'variableId'] as const).every(key => !(key in item) || typeof item[key] === 'string') &&
     (!('sources' in item) || stringList(item.sources))
 }
 
@@ -202,7 +202,7 @@ export async function deleteMap(file: string): Promise<MapCatalog> {
   return writeDefinition(`/api/scheduler/maps/${encodeURIComponent(file)}/delete`, {}, isCatalog, 'Map 删除')
 }
 
-export async function loadNodeDraft(file: string, id: string | null): Promise<{ id: string; content: string; revision: BotRevision; create: boolean }> {
+export async function loadNodeDraft(file: string, id: string | null): Promise<{ id: string; content: string; revision: BehaviorRevision; create: boolean }> {
   const base = `/api/scheduler/maps/${encodeURIComponent(file)}/nodes`
   const response = await fetch(`${base}/${id === null ? 'new' : 'edit'}`, id === null ? undefined : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
@@ -212,11 +212,11 @@ export async function loadNodeDraft(file: string, id: string | null): Promise<{ 
   return { ...value, content: JSON.stringify(value.content, null, 2) }
 }
 
-export async function saveNode(file: string, draft: { id: string; content: string; revision: BotRevision | null; create: boolean }): Promise<WorkflowMap> {
+export async function saveNode(file: string, draft: { id: string; content: string; revision: BehaviorRevision | null; create: boolean }): Promise<WorkflowMap> {
   return writeDefinition(`/api/scheduler/maps/${encodeURIComponent(file)}/nodes/save`, draft, isMap, 'node 保存')
 }
 
-export async function checkNodeDeletion(file: string, id: string): Promise<{ id: string; revision: BotRevision }> {
+export async function checkNodeDeletion(file: string, id: string): Promise<{ id: string; revision: BehaviorRevision }> {
   const response = await fetch(`/api/scheduler/maps/${encodeURIComponent(file)}/nodes/check-delete`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
   })
@@ -225,7 +225,7 @@ export async function checkNodeDeletion(file: string, id: string): Promise<{ id:
   return value
 }
 
-export async function deleteNode(file: string, target: { id: string; revision: BotRevision }): Promise<WorkflowMap> {
+export async function deleteNode(file: string, target: { id: string; revision: BehaviorRevision }): Promise<WorkflowMap> {
   return writeDefinition(`/api/scheduler/maps/${encodeURIComponent(file)}/nodes/delete`, target, isMap, 'node 删除')
 }
 
@@ -237,11 +237,11 @@ export async function loadMapRules(file: string): Promise<MapRulesDraft> {
   return value
 }
 
-export async function saveMapRules(file: string, draft: MapLaunchDefaults & { variables: unknown; inputs?: unknown; outputs?: unknown; revision: BotRevision }): Promise<WorkflowMap> {
+export async function saveMapRules(file: string, draft: MapLaunchDefaults & { variables: unknown; inputs?: unknown; outputs?: unknown; revision: BehaviorRevision }): Promise<WorkflowMap> {
   return writeDefinition(`/api/scheduler/maps/${encodeURIComponent(file)}/inputs`, draft, isMap, 'Map 公开规则保存')
 }
 
-export async function loadMapTitle(file: string): Promise<{ title: string; revision: BotRevision }> {
+export async function loadMapTitle(file: string): Promise<{ title: string; revision: BehaviorRevision }> {
   const response = await fetch(`/api/scheduler/maps/${encodeURIComponent(file)}/title`)
   const value = await response.json()
   if (!response.ok) throw new Error(value.message ?? `Map 名称读取失败：HTTP ${response.status}`)
@@ -249,7 +249,7 @@ export async function loadMapTitle(file: string): Promise<{ title: string; revis
   return value
 }
 
-export async function saveMapTitle(file: string, draft: { title: string; revision: BotRevision }): Promise<WorkflowMap> {
+export async function saveMapTitle(file: string, draft: { title: string; revision: BehaviorRevision }): Promise<WorkflowMap> {
   return writeDefinition(`/api/scheduler/maps/${encodeURIComponent(file)}/title`, draft, isMap, 'Map 名称保存')
 }
 
@@ -263,7 +263,7 @@ export async function loadMap(name: string, signal?: AbortSignal): Promise<Workf
 
 export type MapCatalog = { files: string[]; titles?: Record<string, string>; groups?: Record<string, string> }
 
-export async function updateMapGroup(id: string, group: string | null): Promise<BotRevision> {
+export async function updateMapGroup(id: string, group: string | null): Promise<BehaviorRevision> {
   const response = await fetch(`/api/scheduler/maps/${encodeURIComponent(id)}/group`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ group }) })
   const value = await response.json()
   if (!response.ok) throw new Error(value?.message ?? `分组保存失败：HTTP ${response.status}`)

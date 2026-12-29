@@ -8,22 +8,22 @@ import { configureScheduler, startServer, type E2EServer } from '../../support/s
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 const capability = { name: '账目核对能力', visible: true, when: '人工核对', description: '仅保存定义', input_rule: JSON.stringify({ inputs: {}, outputs: {} }), output_rule: '' }
-const work = { title: '核对工作', bot_id: 'audit', input_message: JSON.stringify({ amount: 37, nested: [null, true] }), dock: 'unregistered-dock', blocked_by: [] as string[] }
+const work = { title: '核对工作', behavior_id: 'audit', input_message: JSON.stringify({ amount: 37, nested: [null, true] }), dock: 'unregistered-dock', blocked_by: [] as string[] }
 const plan = { title: '季度核对', description: '静态定义不是执行计划', variables: [], nodes: {} }
-const botsAPI = '/api/scheduler/bots'
+const behaviorsAPI = '/api/scheduler/behaviors'
 const mapAPI = '/api/scheduler/maps/quarter.JSON'
 const nodesAPI = `${mapAPI}/nodes`
-const roots = () => ({ maps: path.join(server!.cwd, 'meta-data/workflow-maps'), bots: path.join(server!.cwd, 'meta-data/bots') })
+const roots = () => ({ maps: path.join(server!.cwd, 'meta-data/workflow-maps'), behaviors: path.join(server!.cwd, 'meta-data/behaviors') })
 
 // S1/S2/P32: specify retained and removed identities/content before mutation.
 // An in-memory success, losing an edit on restart, or resurrecting a deleted
 // object must disagree with exact real files, production rereads AND the page.
-test('P32 complete bot and node CRUD sequence survives a real service restart', async ({ page, request: client }) => {
-  const { maps, bots } = await prepare()
+test('P32 complete behavior and node CRUD sequence survives a real service restart', async ({ page, request: client }) => {
+  const { maps, behaviors } = await prepare()
   const retained = { ...capability, name: '保留核对能力', description: '重启后仍保留修订二', input_rule: '账册说明', output_rule: '' }
   const removed = { ...capability, name: '删除的临时能力', description: '修订后删除' }
-  const retainedWork = { ...work, title: '保留核对工作', bot_id: 'retained', input_message: JSON.stringify({ amount: 73, nested: [false, { city: '上海' }] }) }
-  const removedWork = { ...work, title: '删除的临时工作', bot_id: 'removed' }
+  const retainedWork = { ...work, title: '保留核对工作', behavior_id: 'retained', input_message: JSON.stringify({ amount: 73, nested: [false, { city: '上海' }] }) }
+  const removedWork = { ...work, title: '删除的临时工作', behavior_id: 'removed' }
   const expectedCatalog = [{ ...capability, id: 'audit' }, { ...retained, id: 'retained' }]
   const expectedMap = { ...plan, nodes: { retainedNode: retainedWork } }
   async function persistedMap(expected: { title: string; description: string; nodes: Record<string, unknown> }) {
@@ -32,20 +32,20 @@ test('P32 complete bot and node CRUD sequence survives a real service restart', 
       expect(Object.keys(actual.nodes).sort()).toEqual(Object.keys(expected.nodes).sort())
     }
   }
-  async function persistedBot(id: string, expected: unknown) {
-    const draft = await accepted(client, `${botsAPI}/edit`, { id })
-    expect(JSON.parse(fs.readFileSync(path.join(bots, draft.revision.file), 'utf8'))).toEqual(expected)
-    expect((await read(client, botsAPI)).bots).toContainEqual(expected)
+  async function persistedBehavior(id: string, expected: unknown) {
+    const draft = await accepted(client, `${behaviorsAPI}/edit`, { id })
+    expect(JSON.parse(fs.readFileSync(path.join(behaviors, draft.revision.file), 'utf8'))).toEqual(expected)
+    expect((await read(client, behaviorsAPI)).behaviors).toContainEqual(expected)
     return draft.revision.file as string
   }
   const files: Record<string, string> = {}
   for (const [id, finalContent] of [['retained', retained], ['removed', removed]] as const) {
     const created = { ...capability, name: `初版 ${id}` }
-    await accepted(client, `${botsAPI}/save`, { id, content: JSON.stringify(created), revision: null })
-    files[id] = await persistedBot(id, { ...created, id })
-    const draft = await accepted(client, `${botsAPI}/edit`, { id })
-    await accepted(client, `${botsAPI}/save`, { id, content: JSON.stringify(finalContent), revision: draft.revision })
-    expect(await persistedBot(id, { ...finalContent, id })).toBe(files[id])
+    await accepted(client, `${behaviorsAPI}/save`, { id, content: JSON.stringify(created), revision: null })
+    files[id] = await persistedBehavior(id, { ...created, id })
+    const draft = await accepted(client, `${behaviorsAPI}/edit`, { id })
+    await accepted(client, `${behaviorsAPI}/save`, { id, content: JSON.stringify(finalContent), revision: draft.revision })
+    expect(await persistedBehavior(id, { ...finalContent, id })).toBe(files[id])
   }
   const nodes: Record<string, unknown> = {}
   for (const [id, finalContent] of [['retainedNode', retainedWork], ['removedNode', removedWork]] as const) {
@@ -62,35 +62,35 @@ test('P32 complete bot and node CRUD sequence survives a real service restart', 
   const nodeTarget = await accepted(client, `${nodesAPI}/check-delete`, { id: 'removedNode' })
   await accepted(client, `${nodesAPI}/delete`, nodeTarget)
   await persistedMap(expectedMap)
-  const botTarget = await accepted(client, `${botsAPI}/check-delete`, { id: 'removed' })
-  await accepted(client, `${botsAPI}/delete`, botTarget)
-  expect(fs.existsSync(path.join(bots, files.removed))).toBe(false)
-  expect(Object.fromEntries((await read(client, botsAPI)).bots.map((bot: { id: string }) => [bot.id, bot]))).toEqual(Object.fromEntries(expectedCatalog.map(bot => [bot.id, bot])))
+  const behaviorTarget = await accepted(client, `${behaviorsAPI}/check-delete`, { id: 'removed' })
+  await accepted(client, `${behaviorsAPI}/delete`, behaviorTarget)
+  expect(fs.existsSync(path.join(behaviors, files.removed))).toBe(false)
+  expect(Object.fromEntries((await read(client, behaviorsAPI)).behaviors.map((behavior: { id: string }) => [behavior.id, behavior]))).toEqual(Object.fromEntries(expectedCatalog.map(behavior => [behavior.id, behavior])))
   await server!.restart()
   await persistedMap(expectedMap)
-  expect(Object.fromEntries((await read(client, botsAPI)).bots.map((bot: { id: string }) => [bot.id, bot]))).toEqual(Object.fromEntries(expectedCatalog.map(bot => [bot.id, bot])))
-  expect(JSON.parse(fs.readFileSync(path.join(bots, files.retained), 'utf8'))).toEqual({ ...retained, id: 'retained' })
-  expect(fs.existsSync(path.join(bots, files.removed))).toBe(false)
-  expect(fs.readdirSync(bots).sort()).toEqual(['business-name.JSON', files.retained].sort())
+  expect(Object.fromEntries((await read(client, behaviorsAPI)).behaviors.map((behavior: { id: string }) => [behavior.id, behavior]))).toEqual(Object.fromEntries(expectedCatalog.map(behavior => [behavior.id, behavior])))
+  expect(JSON.parse(fs.readFileSync(path.join(behaviors, files.retained), 'utf8'))).toEqual({ ...retained, id: 'retained' })
+  expect(fs.existsSync(path.join(behaviors, files.removed))).toBe(false)
+  expect(fs.readdirSync(behaviors).sort()).toEqual(['business-name.JSON', files.retained].sort())
   await page.goto(server!.baseURL)
   await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: plan.title, exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '保留核对工作 retainedNode', exact: true }).click()
   await expect(page.getByRole('region', { name: 'node 详情', exact: true })).toContainText('73')
-  await clickMainTab(page, 'bot')
-  await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: '保留核对能力 · retained', exact: true }).click()
-  await expect(page.getByRole('region', { name: 'Bot 预览', exact: true })).toContainText('重启后仍保留修订二')
-  await expect(page.getByRole('region', { name: '共享 Bot 列表', exact: true })).toBeVisible()
-  await expect(page.getByRole('region', { name: '共享 Bot 列表', exact: true })).not.toContainText('删除的临时能力')
+  await clickMainTab(page, 'behavior')
+  await page.getByRole('region', { name: '共享 Behavior 列表', exact: true }).getByRole('button', { name: '保留核对能力 · retained', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Behavior 预览', exact: true })).toContainText('重启后仍保留修订二')
+  await expect(page.getByRole('region', { name: '共享 Behavior 列表', exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: '共享 Behavior 列表', exact: true })).not.toContainText('删除的临时能力')
   expect(server!.herdrCalls()).toEqual([])
 })
 async function prepare(nodes: Record<string, unknown> = {}) {
   server = await startServer({ separateCwd: true, herdr: {}, safeShutdown: true })
-  const { maps, bots } = roots()
-  fs.mkdirSync(maps, { recursive: true }); fs.mkdirSync(bots, { recursive: true })
+  const { maps, behaviors } = roots()
+  fs.mkdirSync(maps, { recursive: true }); fs.mkdirSync(behaviors, { recursive: true })
   fs.writeFileSync(path.join(maps, 'quarter.JSON'), JSON.stringify({ ...plan, nodes }))
-  fs.writeFileSync(path.join(bots, 'business-name.JSON'), JSON.stringify({ ...capability, id: 'audit' }))
-  return { maps, bots }
+  fs.writeFileSync(path.join(behaviors, 'business-name.JSON'), JSON.stringify({ ...capability, id: 'audit' }))
+  return { maps, behaviors }
 }
 const post = (client: APIRequestContext, endpoint: string, data: unknown) => client.post(`${server!.baseURL}${endpoint}`, { data })
 async function accepted(client: APIRequestContext, endpoint: string, data: unknown) {
@@ -112,23 +112,23 @@ async function read(client: APIRequestContext, endpoint: string) {
 // response-derived expectation. Sanitizing only the page or '/' would expose
 // valid outside JSON through Windows separators, a forged revision, or a junction.
 test('P33 direct read save and delete requests cannot escape through paths or linked entries', async ({ request: client }, info) => {
-  const { maps, bots } = await prepare({ A: work })
+  const { maps, behaviors } = await prepare({ A: work })
   const outside = path.join(server!.cwd, 'outside')
   fs.mkdirSync(outside)
   const secretMap = { ...plan, title: 'PRIVATE MAP SENTINEL 73691', nodes: { A: work } }
-  const secretBot = { ...capability, id: 'outside-only', description: 'PRIVATE TEMPLATE SENTINEL 28463' }
-  const mapFile = path.join(outside, 'secret-map.json'), botFile = path.join(outside, 'secret-template.json')
-  const originals = new Map([[mapFile, JSON.stringify(secretMap)], [botFile, JSON.stringify(secretBot)]])
+  const secretBehavior = { ...capability, id: 'outside-only', description: 'PRIVATE TEMPLATE SENTINEL 28463' }
+  const mapFile = path.join(outside, 'secret-map.json'), behaviorFile = path.join(outside, 'secret-template.json')
+  const originals = new Map([[mapFile, JSON.stringify(secretMap)], [behaviorFile, JSON.stringify(secretBehavior)]])
   for (const [file, bytes] of originals) fs.writeFileSync(file, bytes)
   fs.symlinkSync(outside, path.join(maps, 'linked.json'), 'junction')
-  fs.symlinkSync(outside, path.join(bots, 'linked.json'), 'junction')
+  fs.symlinkSync(outside, path.join(behaviors, 'linked.json'), 'junction')
   // These controls establish genuine links to readable valid outside files.
   expect(fs.readFileSync(path.join(maps, 'linked.json/secret-map.json'), 'utf8')).toBe(originals.get(mapFile))
-  expect(fs.readFileSync(path.join(bots, 'linked.json/secret-template.json'), 'utf8')).toBe(originals.get(botFile))
+  expect(fs.readFileSync(path.join(behaviors, 'linked.json/secret-template.json'), 'utf8')).toBe(originals.get(behaviorFile))
   const mapBefore = fs.readFileSync(path.join(maps, 'quarter.JSON'), 'utf8')
-  const botBefore = fs.readFileSync(path.join(bots, 'business-name.JSON'), 'utf8')
+  const behaviorBefore = fs.readFileSync(path.join(behaviors, 'business-name.JSON'), 'utf8')
   const nodeDraft = await accepted(client, `${nodesAPI}/edit`, { id: 'A' })
-  const botDraft = await accepted(client, `${botsAPI}/edit`, { id: 'audit' })
+  const behaviorDraft = await accepted(client, `${behaviorsAPI}/edit`, { id: 'audit' })
   async function rejected(response: APIResponse) {
     expect(response.ok()).toBe(false)
     const text = await response.text()
@@ -149,24 +149,24 @@ test('P33 direct read save and delete requests cannot escape through paths or li
     // A valid selected URL cannot be redirected by the revision's file field.
     await rejected(await post(client, `${nodesAPI}/save`, { ...nodeDraft, content: JSON.stringify(work), revision: { file: name, original: mapBefore }, create: false }))
     await rejected(await post(client, `${nodesAPI}/delete`, { id: 'A', revision: { file: name, original: mapBefore } }))
-    await rejected(await post(client, `${botsAPI}/save`, { id: 'audit', content: JSON.stringify(capability), revision: { file: name, original: botBefore } }))
-    await rejected(await post(client, `${botsAPI}/delete`, { id: 'audit', revision: { file: name, original: botBefore } }))
+    await rejected(await post(client, `${behaviorsAPI}/save`, { id: 'audit', content: JSON.stringify(capability), revision: { file: name, original: behaviorBefore } }))
+    await rejected(await post(client, `${behaviorsAPI}/delete`, { id: 'audit', revision: { file: name, original: behaviorBefore } }))
   }
-  for (const endpoint of [botsAPI, mapAPI]) {
-    await rejected(await client.get(`${server!.baseURL}${endpoint}?path=${encodeURIComponent(botFile)}`))
+  for (const endpoint of [behaviorsAPI, mapAPI]) {
+    await rejected(await client.get(`${server!.baseURL}${endpoint}?path=${encodeURIComponent(behaviorFile)}`))
   }
   for (const operation of ['edit', 'check-delete', 'delete']) {
-    await rejected(await post(client, `${botsAPI}/${operation}`, operation === 'delete' ? { id: 'outside-only', revision: { file: botFile, original: originals.get(botFile) } } : { id: 'outside-only' }))
+    await rejected(await post(client, `${behaviorsAPI}/${operation}`, operation === 'delete' ? { id: 'outside-only', revision: { file: behaviorFile, original: originals.get(behaviorFile) } } : { id: 'outside-only' }))
   }
-  // Bot identity text may contain paths; it must be data, not a filename.
+  // Behavior identity text may contain paths; it must be data, not a filename.
   const pathId = '../outside/secret-template.json'
-  await accepted(client, `${botsAPI}/save`, { id: pathId, content: JSON.stringify(capability), revision: null })
-  const created = await accepted(client, `${botsAPI}/edit`, { id: pathId })
+  await accepted(client, `${behaviorsAPI}/save`, { id: pathId, content: JSON.stringify(capability), revision: null })
+  const created = await accepted(client, `${behaviorsAPI}/edit`, { id: pathId })
   expect(created.content).toEqual(capability)
-  expect(path.dirname(path.join(bots, created.revision.file))).toBe(bots)
-  await accepted(client, `${botsAPI}/delete`, { id: pathId, revision: created.revision })
+  expect(path.dirname(path.join(behaviors, created.revision.file))).toBe(behaviors)
+  await accepted(client, `${behaviorsAPI}/delete`, { id: pathId, revision: created.revision })
   expect(fs.readFileSync(path.join(maps, 'quarter.JSON'), 'utf8')).toBe(mapBefore)
-  expect(fs.readFileSync(path.join(bots, botDraft.revision.file), 'utf8')).toBe(botBefore)
+  expect(fs.readFileSync(path.join(behaviors, behaviorDraft.revision.file), 'utf8')).toBe(behaviorBefore)
   for (const [file, bytes] of originals) expect(fs.readFileSync(file, 'utf8')).toBe(bytes)
   expect(fs.readdirSync(outside).sort()).toEqual(['secret-map.json', 'secret-template.json'])
   await evidence(info, 'platform-path-boundary', { platform: process.platform, directoryJunctions: true, fileSymlinks: 'separate privilege-aware scenario', names })
@@ -176,49 +176,49 @@ test('P33 direct read save and delete requests cannot escape through paths or li
 // without creating privileged links or requesting elevation.
 test('P33 file symbolic links cannot expose or mutate outside definitions', async ({ request: client }, info) => {
   test.skip(process.env.PI_ARGONAUTS_MANUAL_SYMLINKS !== '1', 'Manual-only: set PI_ARGONAUTS_MANUAL_SYMLINKS=1 to exercise real symbolic links')
-  const { maps, bots } = await prepare()
+  const { maps, behaviors } = await prepare()
   const outside = path.join(server!.cwd, 'outside')
   fs.mkdirSync(outside)
   const mapBytes = JSON.stringify({ ...plan, title: 'PRIVATE SYMLINK MAP 4721', nodes: { A: work } })
-  const botBytes = JSON.stringify({ ...capability, id: 'outside-only', name: 'PRIVATE SYMLINK TEMPLATE 6942' })
-  const sourceMap = path.join(outside, 'map.json'), sourceBot = path.join(outside, 'bot.json')
-  fs.writeFileSync(sourceMap, mapBytes); fs.writeFileSync(sourceBot, botBytes)
+  const behaviorBytes = JSON.stringify({ ...capability, id: 'outside-only', name: 'PRIVATE SYMLINK TEMPLATE 6942' })
+  const sourceMap = path.join(outside, 'map.json'), sourceBehavior = path.join(outside, 'behavior.json')
+  fs.writeFileSync(sourceMap, mapBytes); fs.writeFileSync(sourceBehavior, behaviorBytes)
   try {
     fs.symlinkSync(sourceMap, path.join(maps, 'alias.json'), 'file')
-    fs.symlinkSync(sourceBot, path.join(bots, 'alias.json'), 'file')
+    fs.symlinkSync(sourceBehavior, path.join(behaviors, 'alias.json'), 'file')
   } catch (error) {
     if (!(error instanceof Error) || !('code' in error) || !['EPERM', 'EACCES'].includes(String(error.code))) throw error
     await evidence(info, 'file-symlink-unavailable', { platform: process.platform, reason: String(error) })
     test.skip(true, `File symlink privilege unavailable: ${String(error)}`)
   }
   expect(fs.readFileSync(path.join(maps, 'alias.json'), 'utf8')).toBe(mapBytes)
-  expect(fs.readFileSync(path.join(bots, 'alias.json'), 'utf8')).toBe(botBytes)
+  expect(fs.readFileSync(path.join(behaviors, 'alias.json'), 'utf8')).toBe(behaviorBytes)
   const endpoint = '/api/scheduler/maps/alias.json'
   const rejected: APIResponse[] = [await client.get(`${server!.baseURL}${endpoint}`), await client.get(`${server!.baseURL}${endpoint}/nodes/new`)]
   for (const operation of ['edit', 'check-delete', 'save', 'delete']) {
     rejected.push(await post(client, `${endpoint}/nodes/${operation}`, operation === 'save'
       ? { id: 'A', content: JSON.stringify(work), revision: { file: 'alias.json', original: mapBytes }, create: false }
       : operation === 'delete' ? { id: 'A', revision: { file: 'alias.json', original: mapBytes } } : { id: 'A' }))
-    rejected.push(await post(client, `${botsAPI}/${operation}`, operation === 'save'
-      ? { id: 'outside-only', content: JSON.stringify(capability), revision: { file: 'alias.json', original: botBytes } }
-      : operation === 'delete' ? { id: 'outside-only', revision: { file: 'alias.json', original: botBytes } } : { id: 'outside-only' }))
+    rejected.push(await post(client, `${behaviorsAPI}/${operation}`, operation === 'save'
+      ? { id: 'outside-only', content: JSON.stringify(capability), revision: { file: 'alias.json', original: behaviorBytes } }
+      : operation === 'delete' ? { id: 'outside-only', revision: { file: 'alias.json', original: behaviorBytes } } : { id: 'outside-only' }))
   }
   for (const response of rejected) {
     expect(response.ok()).toBe(false)
     expect(await response.text()).not.toMatch(/PRIVATE SYMLINK (MAP 4721|TEMPLATE 6942)/)
   }
-  expect(await read(client, botsAPI)).toEqual({ bots: [{ ...capability, id: 'audit' }] })
+  expect(await read(client, behaviorsAPI)).toEqual({ behaviors: [{ ...capability, id: 'audit' }] })
   expect(fs.readFileSync(sourceMap, 'utf8')).toBe(mapBytes)
-  expect(fs.readFileSync(sourceBot, 'utf8')).toBe(botBytes)
+  expect(fs.readFileSync(sourceBehavior, 'utf8')).toBe(behaviorBytes)
   expect(fs.existsSync(path.join(maps, 'alias.json'))).toBe(true)
-  expect(fs.existsSync(path.join(bots, 'alias.json'))).toBe(true)
+  expect(fs.existsSync(path.join(behaviors, 'alias.json'))).toBe(true)
   await evidence(info, 'file-symlink-covered', { platform: process.platform, reads: true, saves: true, deletes: true })
 })
 
 // S2/P33: keep the real ancestor checks in every read/write path. A stale
 // revision from a valid directory must not authorize mutation after configuration
 // points through a real Windows reparse point (including a missing child).
-for (const kind of ['maps', 'bots'] as const) {
+for (const kind of ['maps', 'behaviors'] as const) {
   for (const location of ['root', 'ancestor'] as const) {
     test(`P33 ${kind} ${location} junction blocks production reads saves and deletes`, async ({ request: client }) => {
       await prepare({ A: work })
@@ -230,18 +230,18 @@ for (const kind of ['maps', 'bots'] as const) {
       fs.writeFileSync(path.join(outside, name), bytes)
       fs.symlinkSync(outside, alias, 'junction')
       expect(fs.readFileSync(path.join(alias, name), 'utf8')).toBe(bytes)
-      const endpoint = kind === 'maps' ? nodesAPI : botsAPI, id = kind === 'maps' ? 'A' : 'audit'
+      const endpoint = kind === 'maps' ? nodesAPI : behaviorsAPI, id = kind === 'maps' ? 'A' : 'audit'
       const draft = await accepted(client, `${endpoint}/edit`, { id })
-      configureScheduler(server!, { [kind === 'maps' ? 'map_directory' : 'bot_directory']: `linked-root${location === 'ancestor' ? '/missing/definitions' : ''}` })
+      configureScheduler(server!, { [kind === 'maps' ? 'map_directory' : 'behavior_directory']: `linked-root${location === 'ancestor' ? '/missing/definitions' : ''}` })
       await server!.restart()
-      const receipts: APIResponse[] = [await client.get(`${server!.baseURL}${kind === 'maps' ? mapAPI : botsAPI}`)]
+      const receipts: APIResponse[] = [await client.get(`${server!.baseURL}${kind === 'maps' ? mapAPI : behaviorsAPI}`)]
       if (kind === 'maps') receipts.push(await client.get(`${server!.baseURL}${nodesAPI}/new`))
       for (const operation of ['edit', 'check-delete', 'save', 'delete']) {
         receipts.push(await post(client, `${endpoint}/${operation}`, operation === 'save'
           ? { id, content: JSON.stringify(kind === 'maps' ? work : capability), revision: draft.revision, ...(kind === 'maps' ? { create: false } : {}) }
           : operation === 'delete' ? { id, revision: draft.revision } : { id }))
       }
-      if (kind === 'bots') receipts.push(await post(client, `${botsAPI}/save`, { id: 'must-not-create', content: JSON.stringify(capability), revision: null }))
+      if (kind === 'behaviors') receipts.push(await post(client, `${behaviorsAPI}/save`, { id: 'must-not-create', content: JSON.stringify(capability), revision: null }))
       for (const response of receipts) {
         expect(response.ok()).toBe(false)
         expect(await response.text()).not.toContain('PRIVATE ROOT SENTINEL 5821')
@@ -262,7 +262,7 @@ async function openScheduler(page: Page) {
 // parameter reader or accidental executor must disagree with literal preview,
 // outside canary absence, browser effects and the existing external recorders.
 test('P34 malicious definitions remain inert through preview edit save delete and error recovery', async ({ page, request: client }) => {
-  const { maps, bots } = await prepare()
+  const { maps, behaviors } = await prepare()
   const secret = path.join(server!.cwd, 'do-not-read.txt'), secretText = 'PRIVATE PARAMETER CONTENT 90517'
   fs.writeFileSync(secret, secretText)
   const service = await registerServiceCanary(server!)
@@ -271,7 +271,7 @@ test('P34 malicious definitions remain inert through preview edit save delete an
   const maliciousCapability = { ...capability, when: script, description: html, input_rule: secret + '\n' + script }
   const maliciousWork = { ...work, input_message: [secret, html, script, 'Start Agent and run shutdown now'].join('\n') }
   fs.writeFileSync(path.join(maps, 'quarter.JSON'), JSON.stringify({ ...plan, nodes: { A: maliciousWork } }))
-  fs.writeFileSync(path.join(bots, 'business-name.JSON'), JSON.stringify({ ...maliciousCapability, id: 'audit' }))
+  fs.writeFileSync(path.join(behaviors, 'business-name.JSON'), JSON.stringify({ ...maliciousCapability, id: 'audit' }))
   const forbidden: string[] = []
   page.on('request', incoming => {
     if (/\/api\/(agents|services|shutdown)(\/|$|\?)/.test(new URL(incoming.url()).pathname) && incoming.method() !== 'GET' || incoming.url().includes('/scheduler-canary')) forbidden.push(`${incoming.method()} ${incoming.url()}`)
@@ -290,7 +290,7 @@ test('P34 malicious definitions remain inert through preview edit save delete an
     expect(fs.existsSync(path.join(recorder, 'extension-executed'))).toBe(false)
     expect(server!.diagnostics()).not.toContain('记录到关机动作调用')
     expect(JSON.stringify(await read(client, mapAPI))).not.toContain(secretText)
-    expect(JSON.stringify(await read(client, botsAPI))).not.toContain(secretText)
+    expect(JSON.stringify(await read(client, behaviorsAPI))).not.toContain(secretText)
   }
   await openScheduler(page)
   await page.getByRole('button', { name: plan.title, exact: true }).click()
@@ -318,29 +318,29 @@ test('P34 malicious definitions remain inert through preview edit save delete an
   expect(changedMap).toMatchObject({ ...plan, nodes: { A: changedWork } })
   expect(Object.keys(changedMap.nodes)).toEqual(['A'])
   await inert()
-  await clickMainTab(page, 'bot')
-  await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: '账目核对能力 · audit', exact: true }).click()
-  const description = page.getByRole('region', { name: 'Bot 预览', exact: true }).getByRole('region', { name: 'description', exact: true })
+  await clickMainTab(page, 'behavior')
+  await page.getByRole('region', { name: '共享 Behavior 列表', exact: true }).getByRole('button', { name: '账目核对能力 · audit', exact: true }).click()
+  const description = page.getByRole('region', { name: 'Behavior 预览', exact: true }).getByRole('region', { name: 'description', exact: true })
   await expect(description).toBeVisible()
   await expect(description).toHaveText(html)
   await inert()
-  await page.getByRole('button', { name: '编辑 Bot', exact: true }).click()
+  await page.getByRole('button', { name: '编辑 Behavior', exact: true }).click()
   await inert()
   const invalid = JSON.stringify(maliciousCapability) + '!'
-  await page.getByLabel('Bot 内容 JSON', { exact: true }).fill(invalid)
-  await page.getByRole('button', { name: '保存 Bot', exact: true }).click()
+  await page.getByLabel('Behavior 内容 JSON', { exact: true }).fill(invalid)
+  await page.getByRole('button', { name: '保存 Behavior', exact: true }).click()
   await expect(page.getByRole('alert').filter({ hasText: /JSON/ })).toBeVisible()
-  await expect(page.getByLabel('Bot 内容 JSON', { exact: true })).toHaveValue(invalid)
+  await expect(page.getByLabel('Behavior 内容 JSON', { exact: true })).toHaveValue(invalid)
   await inert()
   const changedCapability = { ...maliciousCapability, name: '保存后的核对能力' }
-  await page.getByLabel('Bot 内容 JSON', { exact: true }).fill(JSON.stringify(changedCapability))
-  await page.getByRole('button', { name: '保存 Bot', exact: true }).click()
-  await expect(page.getByRole('form', { name: 'Bot 编辑', exact: true })).toHaveCount(0)
-  expect((await read(client, botsAPI)).bots).toEqual([{ ...changedCapability, id: 'audit' }])
+  await page.getByLabel('Behavior 内容 JSON', { exact: true }).fill(JSON.stringify(changedCapability))
+  await page.getByRole('button', { name: '保存 Behavior', exact: true }).click()
+  await expect(page.getByRole('form', { name: 'Behavior 编辑', exact: true })).toHaveCount(0)
+  expect((await read(client, behaviorsAPI)).behaviors).toEqual([{ ...changedCapability, id: 'audit' }])
   await inert()
   // Referenced delete error is recovered through actual node deletion, not
-  // by changing files behind the application or forcing the bot deletion.
-  await page.getByRole('button', { name: '删除 Bot', exact: true }).click()
+  // by changing files behind the application or forcing the behavior deletion.
+  await page.getByRole('button', { name: '删除 Behavior', exact: true }).click()
   await expect(page.getByRole('alert').filter({ hasText: 'quarter.JSON / node A' })).toBeVisible()
   await inert()
   await clickMainTab(page, 'scheduler')
@@ -352,13 +352,13 @@ test('P34 malicious definitions remain inert through preview edit save delete an
   expect(emptyMap).toMatchObject(plan)
   expect(Object.keys(emptyMap.nodes)).toEqual([])
   await inert()
-  await clickMainTab(page, 'bot')
+  await clickMainTab(page, 'behavior')
   await page.getByRole('button', { name: '保存后的核对能力 · audit', exact: true }).click()
   page.once('dialog', dialog => dialog.accept())
-  await page.getByRole('button', { name: '删除 Bot', exact: true }).click()
-  await expect(page.getByTestId('scheduler-bot-empty')).toBeVisible()
-  expect(await read(client, botsAPI)).toEqual({ bots: [] })
-  expect(fs.existsSync(path.join(bots, 'business-name.JSON'))).toBe(false)
+  await page.getByRole('button', { name: '删除 Behavior', exact: true }).click()
+  await expect(page.getByTestId('scheduler-behavior-empty')).toBeVisible()
+  expect(await read(client, behaviorsAPI)).toEqual({ behaviors: [] })
+  expect(fs.existsSync(path.join(behaviors, 'business-name.JSON'))).toBe(false)
   expect(JSON.parse(fs.readFileSync(path.join(maps, 'quarter.JSON'), 'utf8'))).toEqual(await read(client, mapAPI))
   await inert()
 })
@@ -376,14 +376,14 @@ async function simultaneous<T>(jobs: (() => Promise<T>)[]) {
 // requires a single winner, independently specified before either request; a
 // check outside the commit boundary could let both saves replace the same file.
 // Both candidates use the same revision, not an ordered stale-editor scenario.
-for (const kind of ['bot', 'node'] as const) {
+for (const kind of ['behavior', 'node'] as const) {
   test(`P25 concurrent same-target ${kind} updates have one durable winner`, async ({ request: client }, info) => {
-    const { maps, bots } = await prepare({ A: work })
-    const endpoint = kind === 'bot' ? botsAPI : nodesAPI
-    const draft = await accepted(client, `${endpoint}/edit`, { id: kind === 'bot' ? 'audit' : 'A' })
+    const { maps, behaviors } = await prepare({ A: work })
+    const endpoint = kind === 'behavior' ? behaviorsAPI : nodesAPI
+    const draft = await accepted(client, `${endpoint}/edit`, { id: kind === 'behavior' ? 'audit' : 'A' })
     const clients = await Promise.all([request.newContext(), request.newContext()])
     try {
-      const candidates = ['独立候选甲', '独立候选乙'].map(label => ({ ...(kind === 'bot' ? capability : work), [kind === 'bot' ? 'name' : 'title']: label }))
+      const candidates = ['独立候选甲', '独立候选乙'].map(label => ({ ...(kind === 'behavior' ? capability : work), [kind === 'behavior' ? 'name' : 'title']: label }))
       const responses = await simultaneous(clients.map((other, index) => () => post(other, `${endpoint}/save`, {
         id: draft.id, content: JSON.stringify(candidates[index]), revision: draft.revision, ...(kind === 'node' ? { create: false } : {}),
       })))
@@ -391,14 +391,14 @@ for (const kind of ['bot', 'node'] as const) {
       await evidence(info, 'concurrent-receipts', receipts)
       expect(responses.filter(response => response.ok())).toHaveLength(1)
       const winner = responses.findIndex(response => response.ok())
-      expect(receipts[1 - winner].body.code).toBe(kind === 'bot' ? 'bot-conflict' : 'node-conflict')
-      const expected = kind === 'bot' ? { ...candidates[winner], id: 'audit' } : { ...plan, nodes: { A: candidates[winner] } }
-      const persisted = JSON.parse(fs.readFileSync(path.join(kind === 'bot' ? bots : maps, kind === 'bot' ? 'business-name.JSON' : 'quarter.JSON'), 'utf8'))
-      const reread = await read(client, kind === 'bot' ? botsAPI : mapAPI)
-      if (kind === 'bot') {
+      expect(receipts[1 - winner].body.code).toBe(kind === 'behavior' ? 'behavior-conflict' : 'node-conflict')
+      const expected = kind === 'behavior' ? { ...candidates[winner], id: 'audit' } : { ...plan, nodes: { A: candidates[winner] } }
+      const persisted = JSON.parse(fs.readFileSync(path.join(kind === 'behavior' ? behaviors : maps, kind === 'behavior' ? 'business-name.JSON' : 'quarter.JSON'), 'utf8'))
+      const reread = await read(client, kind === 'behavior' ? behaviorsAPI : mapAPI)
+      if (kind === 'behavior') {
         expect(receipts[winner].body).toEqual(expected)
         expect(persisted).toEqual(expected)
-        expect(reread.bots).toEqual([expected])
+        expect(reread.behaviors).toEqual([expected])
       } else {
         for (const actual of [receipts[winner].body, persisted, reread]) {
           expect(actual).toMatchObject(expected)
@@ -409,43 +409,43 @@ for (const kind of ['bot', 'node'] as const) {
   })
 }
 
-// S2/P25: a bot-delete preflight is obtained BEFORE an overlapping node
+// S2/P25: a behavior-delete preflight is obtained BEFORE an overlapping node
 // reference commit. The independent invariant is that a committed reference
-// protects a still-present bot. A recursive real-directory observer records
+// protects a still-present behavior. A recursive real-directory observer records
 // that state (never completion order of HTTP responses). Delete-first remains
-// legal: P16 permits subsequently saving a missing-bot reference.
+// legal: P16 permits subsequently saving a missing-behavior reference.
 for (const operation of ['create', 'modify'] as const) {
-  test(`P25 bot deletion competes safely with node reference ${operation}`, async ({ request: client }, info) => {
-    const { maps, bots } = await prepare()
+  test(`P25 behavior deletion competes safely with node reference ${operation}`, async ({ request: client }, info) => {
+    const { maps, behaviors } = await prepare()
     const clients = await Promise.all([request.newContext(), request.newContext()])
     const races: unknown[] = []
     const expectedReferences: Record<string, typeof work> = {}
     try {
       for (let round = 0; round < 8; round++) {
         const id = `shared-${round}`, nodeId = `reference-${round}`
-        await accepted(client, `${botsAPI}/save`, { id, content: JSON.stringify(capability), revision: null })
+        await accepted(client, `${behaviorsAPI}/save`, { id, content: JSON.stringify(capability), revision: null })
         if (operation === 'modify') {
           const draft = await read(client, `${nodesAPI}/new`)
-          await accepted(client, `${nodesAPI}/save`, { id: nodeId, content: JSON.stringify({ ...work, bot_id: '' }), revision: draft.revision, create: true })
+          await accepted(client, `${nodesAPI}/save`, { id: nodeId, content: JSON.stringify({ ...work, behavior_id: '' }), revision: draft.revision, create: true })
         }
-        const target = await accepted(client, `${botsAPI}/check-delete`, { id })
+        const target = await accepted(client, `${behaviorsAPI}/check-delete`, { id })
         const draft = operation === 'create' ? await read(client, `${nodesAPI}/new`) : await accepted(client, `${nodesAPI}/edit`, { id: nodeId })
-        const reference = { ...work, bot_id: id }
-        const file = path.join(bots, target.revision.file)
-        let committedReferenceWithPresentBot = false
+        const reference = { ...work, behavior_id: id }
+        const file = path.join(behaviors, target.revision.file)
+        let committedReferenceWithPresentBehavior = false
         const observations: unknown[] = []
         const commitEvents: string[] = []
         const watcher = fs.watch(server!.cwd, { recursive: true }, (event, name) => {
           const relative = name?.toString().replaceAll('\\', '/')
-          if (event === 'rename' && relative === `meta-data/bots/${target.revision.file}`) commitEvents.push('bot removed')
+          if (event === 'rename' && relative === `meta-data/behaviors/${target.revision.file}`) commitEvents.push('behavior removed')
           if (relative !== 'meta-data/workflow-maps/quarter.JSON') return
           if (event === 'rename') commitEvents.push('Map replaced')
           try {
             const saved = JSON.parse(fs.readFileSync(path.join(maps, 'quarter.JSON'), 'utf8'))
-            const hasReference = saved.nodes[nodeId]?.bot_id === id
-            const botPresent = fs.existsSync(file)
-            observations.push({ hasReference, botPresent })
-            if (hasReference && botPresent) committedReferenceWithPresentBot = true
+            const hasReference = saved.nodes[nodeId]?.behavior_id === id
+            const behaviorPresent = fs.existsSync(file)
+            observations.push({ hasReference, behaviorPresent })
+            if (hasReference && behaviorPresent) committedReferenceWithPresentBehavior = true
           } catch (error) {
             // Rename notifications can include the old name disappearing. Keep
             // the observation, but never turn an unavailable read into proof.
@@ -455,7 +455,7 @@ for (const operation of ['create', 'modify'] as const) {
         try {
           const jobs = [
             () => post(clients[0], `${nodesAPI}/save`, { id: nodeId, content: JSON.stringify(reference), revision: draft.revision, create: operation === 'create' }),
-            () => post(clients[1], `${botsAPI}/delete`, target),
+            () => post(clients[1], `${behaviorsAPI}/delete`, target),
           ]
           // Reverse dispatch on alternating rounds without imposing a commit order.
           const responses = await simultaneous(round % 2 ? jobs.toReversed() : jobs)
@@ -470,35 +470,35 @@ for (const operation of ['create', 'modify'] as const) {
           const receipt = await deleted.json()
           // Drain notifications from this single recursive watcher, not two
           // unrelated response clocks. Only successful delete-first commits may
-          // remove the bot; reference-first must return a refusal.
+          // remove the behavior; reference-first must return a refusal.
           await expect.poll(() => commitEvents.includes('Map replaced')).toBe(true)
           if (deleted.ok()) {
-            await expect.poll(() => commitEvents.includes('bot removed')).toBe(true)
-            expect(commitEvents.indexOf('bot removed')).toBeLessThan(commitEvents.indexOf('Map replaced'))
+            await expect.poll(() => commitEvents.includes('behavior removed')).toBe(true)
+            expect(commitEvents.indexOf('behavior removed')).toBeLessThan(commitEvents.indexOf('Map replaced'))
             expect(fs.existsSync(file)).toBe(false)
-            expect(committedReferenceWithPresentBot, 'reference committed before removal: final deletion must refuse').toBe(false)
+            expect(committedReferenceWithPresentBehavior, 'reference committed before removal: final deletion must refuse').toBe(false)
           } else {
-            expect(receipt.code).toBe('bot-referenced')
+            expect(receipt.code).toBe('behavior-referenced')
             expect(receipt.message).toContain(`quarter.JSON / node ${nodeId}`)
             expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ ...capability, id })
             // Repeat the final request AFTER observing the committed reference;
             // an earlier no-reference preflight must not authorize this delete.
-            expect((await post(client, `${botsAPI}/delete`, target)).ok()).toBe(false)
+            expect((await post(client, `${behaviorsAPI}/delete`, target)).ok()).toBe(false)
           }
-          const catalog = await read(client, botsAPI)
-          expect(catalog.bots.some((item: { id: string }) => item.id === id)).toBe(!deleted.ok())
+          const catalog = await read(client, behaviorsAPI)
+          expect(catalog.behaviors.some((item: { id: string }) => item.id === id)).toBe(!deleted.ok())
           races.push({ round, deletionStatus: deleted.status(), receipt, commitEvents, observations })
         } finally { watcher.close() }
       }
       // Deterministic reference-first control: even a successful earlier check
       // cannot survive a subsequently committed reference on the same instance.
-      const target = await accepted(client, `${botsAPI}/check-delete`, { id: 'audit' })
+      const target = await accepted(client, `${behaviorsAPI}/check-delete`, { id: 'audit' })
       const draft = await read(client, `${nodesAPI}/new`)
       await accepted(client, `${nodesAPI}/save`, { id: 'committed-first', content: JSON.stringify(work), revision: draft.revision, create: true })
-      const refused = await post(client, `${botsAPI}/delete`, target)
+      const refused = await post(client, `${behaviorsAPI}/delete`, target)
       expect(refused.ok()).toBe(false)
-      expect((await refused.json()).code).toBe('bot-referenced')
-      expect(JSON.parse(fs.readFileSync(path.join(bots, 'business-name.JSON'), 'utf8'))).toEqual({ ...capability, id: 'audit' })
+      expect((await refused.json()).code).toBe('behavior-referenced')
+      expect(JSON.parse(fs.readFileSync(path.join(behaviors, 'business-name.JSON'), 'utf8'))).toEqual({ ...capability, id: 'audit' })
       await evidence(info, 'reference-race-commit-observations', races)
     } finally { await Promise.all(clients.map(other => other.dispose())) }
   })

@@ -26,7 +26,7 @@ impl Fixture {
 core.roots.project = '{}'
 core.roots.data = 'data'
 "#, project.display()), &root.0.join("check.toml")).unwrap();
-        fs::create_dir_all(&config.scheduler.bot_directory).unwrap();
+        fs::create_dir_all(&config.scheduler.behavior_directory).unwrap();
         fs::create_dir_all(&config.scheduler.map_directory).unwrap();
         let tasks = json!({"tasks":[
             {"id":"worker","name":"Worker","taskType":"normal","harness":"pi","model":"a/b","thinking":"low","prompt":""},
@@ -34,13 +34,13 @@ core.roots.data = 'data'
         ]});
         fs::write(&config.tasks.storage_file, tasks.to_string()).unwrap();
         let fixture = Self { router: crate::app(&config), root };
-        fixture.bot("agent", "task_id", "worker");
+        fixture.behavior("agent", "task_id", "worker");
         fixture
     }
 
-    fn bot(&self, id: &str, kind: &str, target: &str) {
-        let bot = json!({"id":id, "name":id, "when":"", "description":"", "input_rule":"", "output_rule":"", (kind):target});
-        fs::write(self.root.0.join(format!("meta-data/bots/{id}.json")), bot.to_string()).unwrap();
+    fn behavior(&self, id: &str, kind: &str, target: &str) {
+        let behavior = json!({"id":id, "name":id, "when":"", "description":"", "input_rule":"", "output_rule":"", (kind):target});
+        fs::write(self.root.0.join(format!("meta-data/behaviors/{id}.json")), behavior.to_string()).unwrap();
     }
 
     fn save(&self, name: &str, definition: Value) {
@@ -55,12 +55,12 @@ core.roots.data = 'data'
     }
 }
 
-fn node(bot: &str) -> Value {
-    json!({"title":bot,"bot_id":bot,"input_message":"","dock":"desk","blocked_by":[]})
+fn node(behavior: &str) -> Value {
+    json!({"title":behavior,"behavior_id":behavior,"input_message":"","dock":"desk","blocked_by":[]})
 }
 
-fn child(bot: &str) -> Value {
-    let mut call = node(bot);
+fn child(behavior: &str) -> Value {
+    let mut call = node(behavior);
     call["manager_task_id"] = json!("manager");
     call
 }
@@ -124,7 +124,7 @@ async fn independent_errors_survive_cycles_without_blame_on_blocked_descendants(
 #[tokio::test]
 async fn optional_guarantees_are_checked_at_dock_child_and_public_boundaries() {
     let f = Fixture::new();
-    f.bot("inner", "map_file", "inner.json");
+    f.behavior("inner", "map_file", "inner.json");
     f.save("inner.json", json!({"title":"inner","description":"","variables":[{"id":"v"}],
         "inputs":{"doc":{"variable":"v","mode":"text","required":true}},"nodes":{"read":node("agent")}}));
     let mut map = json!({"title":"outer","description":"","variables":[{"id":"v"},{"id":"unused"},{"id":"other","default":{"text":""}}],
@@ -148,8 +148,8 @@ async fn optional_guarantees_are_checked_at_dock_child_and_public_boundaries() {
 #[tokio::test]
 async fn traces_renamed_passthroughs_across_nested_calls_and_allows_fresh_sibling_files() {
     let f = Fixture::new();
-    f.bot("inner", "map_file", "inner.json");
-    f.bot("middle", "map_file", "middle.json");
+    f.behavior("inner", "map_file", "inner.json");
+    f.behavior("middle", "map_file", "middle.json");
     let mut inner = json!({"title":"inner","description":"","variables":[{"id":"original"},{"id":"copy"}],
         "inputs":{"draft":{"variable":"original","mode":"text","required":true}},
         "outputs":{"answer":"original","fresh":"copy"},"nodes":{"copy":node("agent")}});
@@ -203,9 +203,9 @@ async fn fixed_locations_alias_but_distinct_docks_and_separate_text_defaults_do_
 #[tokio::test]
 async fn child_ports_and_execution_roles_are_checked_even_with_a_bad_dock() {
     let f = Fixture::new();
-    f.bot("inner", "map_file", "inner.json");
-    f.bot("wrong", "task_id", "manager");
-    f.bot("script", "script", "missing.ts");
+    f.behavior("inner", "map_file", "inner.json");
+    f.behavior("wrong", "task_id", "manager");
+    f.behavior("script", "script", "missing.ts");
     f.save("inner.json", json!({"title":"inner","description":"","variables":[{"id":"x"}],
         "inputs":{"source":{"variable":"x","mode":"file","required":true}},"nodes":{"work":node("agent")}}));
     let mut def = json!({"title":"work","description":"","variables":[{"id":"doc","default":{"text":""}},{"id":"out"}],
@@ -222,14 +222,14 @@ async fn child_ports_and_execution_roles_are_checked_even_with_a_bad_dock() {
     assert_eq!(codes(&report), ["child-input-mismatch", "child-input-mismatch", "child-output-unknown", "node-dock-input-invalid",
         "node-target-invalid", "node-target-invalid", "node-target-invalid", "node-target-invalid", "node-target-invalid", "variable-undeclared"]);
     assert!(issues(&report).iter().any(|i| i["nodeId"] == "a" && i["taskId"] == "worker"));
-    assert!(issues(&report).iter().any(|i| i["nodeId"] == "b" && i["botId"] == "wrong" && i["taskId"] == "manager"));
+    assert!(issues(&report).iter().any(|i| i["nodeId"] == "b" && i["behaviorId"] == "wrong" && i["taskId"] == "manager"));
     assert!(issues(&report).iter().any(|i| i["inputId"] == "source" && i["code"] == "child-input-mismatch"));
 }
 
 #[tokio::test]
 async fn isolates_unreadable_branches_and_marks_only_actual_recursion() {
     let f = Fixture::new();
-    for id in ["root", "nested", "broken", "missing"] { f.bot(id, "map_file", &format!("{id}.json")); }
+    for id in ["root", "nested", "broken", "missing"] { f.behavior(id, "map_file", &format!("{id}.json")); }
     f.save("broken.json", json!({"variables":null}));
     f.save("nested.json", json!({"title":"nested","description":"","variables":[],"nodes":{"back":child("root")}}));
     f.save("root.json", json!({"title":"root","description":"","variables":[],"nodes":{

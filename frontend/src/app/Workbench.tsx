@@ -19,7 +19,7 @@ export function WorkbenchHeading({ title, description, id, headingRef, children 
 }
 
 type VisibilityFilterProps = {
-  entity: 'Task' | 'Bot'
+  entity: 'Task' | 'Behavior'
   matched: number
   total: number
   visibleOnly: boolean

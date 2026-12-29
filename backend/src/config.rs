@@ -294,7 +294,7 @@ fn static_directory_by_default() -> PathBuf {
 #[serde(default, deny_unknown_fields)]
 pub struct SchedulerConfig {
     pub map_directory: PathBuf,
-    pub bot_directory: PathBuf,
+    pub behavior_directory: PathBuf,
     #[serde(skip)]
     pub run_directory: PathBuf,
     pub run_instructions: PathBuf,
@@ -326,7 +326,7 @@ impl Default for SchedulerConfig {
     fn default() -> Self {
         Self {
             map_directory: PathBuf::from("meta-data/workflow-maps"),
-            bot_directory: PathBuf::from("meta-data/bots"),
+            behavior_directory: PathBuf::from("meta-data/behaviors"),
             run_directory: PathBuf::from(".data/workflow-runs"),
             run_instructions: PathBuf::from("meta-data/docs/workflow-runtime.md"),
             collect_wait_seconds: CollectWaitSeconds(90 * 60),
@@ -891,7 +891,7 @@ impl Config {
             ("tasks.metadata_file", &mut config.tasks.metadata_file),
             ("suites.directory", &mut config.suites.directory),
             ("scheduler.map_directory", &mut config.scheduler.map_directory),
-            ("scheduler.bot_directory", &mut config.scheduler.bot_directory),
+            ("scheduler.behavior_directory", &mut config.scheduler.behavior_directory),
             ("scheduler.run_instructions", &mut config.scheduler.run_instructions),
             ("static_directory", &mut config.static_directory),
         ] {

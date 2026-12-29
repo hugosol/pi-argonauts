@@ -33,7 +33,7 @@ function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promi
         model: 'fixture/model', thinking: 'medium', skill: null, prompt: '' }],
       options: { harnesses: ['pi-durable'], models: ['fixture/model'], thinking: { 'pi-durable': { 'fixture/model': ['medium'] } }, skills: [], suites: [] },
     })
-    if (url === '/api/scheduler/bots') return Response.json({ bots: [] })
+    if (url === '/api/scheduler/behaviors') return Response.json({ behaviors: [] })
     if (url === '/api/docks') return Response.json({ docks: [{ id: 'dock', path: 'C:\\owned' }] })
     if (url === '/api/agents/preview') return Response.json({ agentNo: 'a7f3c2', name: 'Agent · a7f3c2', dock: 'C:\\owned',
       taskId: 'preset', harness: 'pi-durable', taskName: 'Preset', dockName: 'dock' })
@@ -641,15 +641,15 @@ it('console:tools accepts registered names and renders only bounded detail after
   const errorText = 'Search outcome uncertain. ' + 'e'.repeat(1974)
   const resultText = 'Receipt accepted. ' + 'r'.repeat(7982)
   emitSnapshot(alpha, { working: false, tools: [
-    { ...tool, callId: 'delegation', name: 'chief_delegate', summary: 'Bot workflow · Map · 已接纳', isError: false,
-      argumentsText: '{"botId":"workflow"}', resultText, resultTruncated: true },
+    { ...tool, callId: 'delegation', name: 'chief_delegate', summary: 'Behavior workflow · Map · 已接纳', isError: false,
+      argumentsText: '{"behaviorId":"workflow"}', resultText, resultTruncated: true },
     { ...tool, callId: 'search', name: 'custom_search', isError: true,
       argumentsText: '{"query":"owned"}', errorText, errorTruncated: true },
     { ...tool, callId: 'shell', name: 'bash', command: 'echo one\n  echo two' },
   ] })
   await user.click(screen.getByRole('button', { name: '显示工具详情' }))
   const [delegate, search, shell] = transcript.getAllByRole('listitem')
-  expect(within(delegate).getByText('Bot workflow · Map · 已接纳')).toBeVisible()
+  expect(within(delegate).getByText('Behavior workflow · Map · 已接纳')).toBeVisible()
   expect(delegate).not.toHaveTextContent('已完成')
   expect(within(search).getByText('custom_search')).toBeVisible()
   expect(within(search).getByText('错误')).toBeVisible()
@@ -1185,7 +1185,7 @@ it('preserves the edited Map draft when dismissed and only queries the recorded 
   await launch(user, 'Alpha')
   reviewing = true
   emitSnapshot(alpha, { working: false, confirmations: [{ ...nativeApproval, delegation: {
-    kind: 'map', botId: 'bot', botName: 'Review Bot', mapFile: 'check.json', mapName: 'Review',
+    kind: 'map', behaviorId: 'behavior', behaviorName: 'Review Behavior', mapFile: 'check.json', mapName: 'Review',
     managerSource: 'chief', managerTaskId: 'manager', managerTaskName: 'Reviewer',
     dockId: 'dock', dockSource: 'chief', cwd: 'C:\owned', userInput: 'Inspect', outputRule: [], materials: [], files: [],
     inputs: [{ id: 'request', mode: 'text', required: true }], parameters: { request: 'old' },
@@ -1504,7 +1504,7 @@ it('shows direct chief Tasks as read-only delegations and each delegated Map onc
   const mapCall = { callId: 'chief:1', mapTitle: 'internal.json', mapName: '委派流程', conversationId: 2, status: 'active', nodes: [] }
   emitSnapshot(alpha, { working: false, workflow: { calls: [mapCall] }, tools: [
     { conversationId: 1, entryId: 2, callId: 'task-delegate', name: 'chief_delegate', status: 'done', isError: false,
-      target: { kind: 'task', botId: 'worker-bot', taskId: 'leaf', agentId: 'child-agent' },
+      target: { kind: 'task', behaviorId: 'worker-behavior', taskId: 'leaf', agentId: 'child-agent' },
       resultText: '{"id":"native-task-1","name":"Delegated original Task","taskId":"leaf","stage":"starting"}' },
     { conversationId: 1, entryId: 3, callId: 'map-delegate', name: 'chief_delegate', status: 'done', isError: false,
       target: { kind: 'map', callId: 'chief:1' }, resultText: '{"callId":"chief:1","conversationId":2}' },
@@ -1513,12 +1513,12 @@ it('shows direct chief Tasks as read-only delegations and each delegated Map onc
   const root = within(tree).getByRole('listitem', { name: 'conversation' })
   const branches = within(root).getByRole('list', { name: 'conversation 的分支' })
   expect([...branches.children].map(item => item.getAttribute('aria-label')))
-    .toEqual(['Map manager 委派流程', 'Task 委派 worker-bot'])
+    .toEqual(['Map manager 委派流程', 'Task 委派 worker-behavior'])
   expect(within(tree).getByRole('button', { name: 'Map manager 委派流程' })).toHaveTextContent('委派流程')
   expect(tree).not.toHaveTextContent('internal.json')
-  const delegation = within(branches).getByRole('listitem', { name: 'Task 委派 worker-bot' })
+  const delegation = within(branches).getByRole('listitem', { name: 'Task 委派 worker-behavior' })
   expect(delegation).toHaveTextContent('Task')
-  expect(delegation).toHaveTextContent('worker-bot')
+  expect(delegation).toHaveTextContent('worker-behavior')
   expect(within(delegation).queryByRole('button')).not.toBeInTheDocument()
   expect(screen.queryByRole('region', { name: '执行详情' })).not.toBeInTheDocument()
   expect(within(tree).queryByText('Delegated original Task')).not.toBeInTheDocument()
@@ -1536,9 +1536,9 @@ it('keeps a chief Task delegation non-selectable and its input on the root conve
   await launch(user, 'Alpha')
   emitSnapshot(alpha, { working: false, messages: [{ entryId: 1, role: 'assistant', text: '根正文' }],
     tools: [{ conversationId: 1, entryId: 2, callId: 'task-delegate', name: 'chief_delegate', status: 'done', isError: false,
-      target: { kind: 'task', botId: 'worker-bot', taskId: 'leaf', agentId: 'child-agent' } }] })
+      target: { kind: 'task', behaviorId: 'worker-behavior', taskId: 'leaf', agentId: 'child-agent' } }] })
   const tree = screen.getByRole('region', { name: '会话树' })
-  const item = within(tree).getByRole('listitem', { name: 'Task 委派 worker-bot' })
+  const item = within(tree).getByRole('listitem', { name: 'Task 委派 worker-behavior' })
   expect(within(item).queryByRole('button')).not.toBeInTheDocument()
   await user.click(item)
   expect(within(tree).getByRole('button', { name: 'conversation' })).toHaveAttribute('aria-current', 'true')
@@ -1993,9 +1993,9 @@ it('keeps node details free of Task metadata and never reads child Agent history
   ] }
   const historyReads = requests.filter(url => /\/history([/?]|$)/.test(url))
   emitSnapshot(alpha, { working: false, tools: [{ conversationId: 1, entryId: 2, callId: 'delegation',
-    name: 'chief_delegate', summary: 'Bot workflow · Map · 已接纳', status: 'done' }], workflow: { calls: [rootCall] } })
+    name: 'chief_delegate', summary: 'Behavior workflow · Map · 已接纳', status: 'done' }], workflow: { calls: [rootCall] } })
   await user.click(screen.getByRole('button', { name: '显示工具详情' }))
-  expect(screen.getByText('Bot workflow · Map · 已接纳')).toBeVisible()
+  expect(screen.getByText('Behavior workflow · Map · 已接纳')).toBeVisible()
   expect(historyReads).toEqual([])
   await user.click(screen.getByLabelText('节点 review 已启动'))
   const details = screen.getByRole('group', { name: '节点 review 的详情' })
@@ -2076,10 +2076,10 @@ it('console:mobile leaves a direct Task read-only without closing the tree or re
   const { user, focusCalls } = await openMobileAlpha()
   emitSnapshot(alpha, { working: false, tools: [
     { conversationId: 1, entryId: 2, callId: 'task-delegate', name: 'chief_delegate', status: 'done', isError: false,
-      target: { kind: 'task', botId: 'worker-bot', taskId: 'leaf', agentId: 'child-agent' } },
+      target: { kind: 'task', behaviorId: 'worker-behavior', taskId: 'leaf', agentId: 'child-agent' } },
   ] })
   await user.click(screen.getByRole('button', { name: '会话树' }))
-  const task = drawer().getByRole('listitem', { name: 'Task 委派 worker-bot' })
+  const task = drawer().getByRole('listitem', { name: 'Task 委派 worker-behavior' })
   expect(within(task).queryByRole('button')).not.toBeInTheDocument()
   await user.click(task)
   expect(drawer().getByRole('button', { name: 'conversation', current: true })).toBeVisible()
@@ -2889,7 +2889,7 @@ it('launches the selected pi-durable chief Task from the shared chief entry', as
       return Response.json({ ...alpha, name: 'Chief · Review' }, { status: 201 })
     }
   })
-  await user.click(screen.getByRole('button', { name: 'chief bot' }))
+  await user.click(screen.getByRole('button', { name: 'chief' }))
   await pickLaunchOption(user, await screen.findByTestId('task'), 'durable-chief-bot')
   await pickLaunchOption(user, screen.getByTestId('agent-dock'), 'dock')
   await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent('Chief · a7f3c2'))
@@ -2904,7 +2904,7 @@ it('launches the selected pi-durable chief Task from the shared chief entry', as
 it('selects only the pi-durable chief in the shared chief dialog', async () => {
   const user = openApp((url) => {
     if (url === '/api/chief') return Response.json({ current: null })
-    if (url === '/api/scheduler/bots') return Response.json({ bots: [
+    if (url === '/api/scheduler/behaviors') return Response.json({ behaviors: [
       { id: 'omp-chief', name: 'OMP chief', task_id: 'chief-bot', visible: false, when: '', description: '', input_rule: '', output_rule: '' },
       { id: 'durable-chief', name: 'Durable chief', task_id: 'durable-chief-bot', visible: false, when: '', description: '', input_rule: '', output_rule: '' },
     ] })
@@ -2917,7 +2917,7 @@ it('selects only the pi-durable chief in the shared chief dialog', async () => {
         thinking: { omp: { 'fixture/model': ['medium'] }, 'pi-durable': { 'fixture/model': ['medium'] } }, skills: [], suites: [] },
     })
   })
-  await user.click(screen.getByRole('button', { name: 'chief bot' }))
+  await user.click(screen.getByRole('button', { name: 'chief' }))
   const tasks = await screen.findByTestId('task')
   await vi.waitFor(() => expect(tasks).toBeEnabled())
   await user.click(tasks)
@@ -2937,7 +2937,7 @@ it('opens the current native chief from the shared button without creating anoth
     if (url === '/api/chief') return Response.json({ current: { phase: 'registered', agentId: 'native-chief' } })
     if (url === '/api/chief/locate') return Response.json({ outcome: 'located', message: 'Opened native chief' })
   })
-  await user.click(screen.getByRole('button', { name: 'chief bot' }))
+  await user.click(screen.getByRole('button', { name: 'chief' }))
   expect(await screen.findByText('Opened native chief')).toBeVisible()
   expect(calls.filter(url => url === '/api/chief/locate')).toHaveLength(1)
   expect(screen.queryByTestId('agent-launch-submit')).not.toBeInTheDocument()
@@ -2954,9 +2954,9 @@ it('opens the current chief in console instead of locating or creating an extern
   })
   expect(await screen.findByRole('tab', { name: 'Beta', selected: true })).toBeVisible()
   await clickMainTab(user, 'agent')
-  expect(screen.queryByRole('button', { name: 'chief bot' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'chief' })).not.toBeInTheDocument()
   await clickMainTab(user, 'console')
-  await user.click(screen.getByRole('button', { name: 'chief bot' }))
+  await user.click(screen.getByRole('button', { name: 'chief' }))
   expect(await screen.findByRole('tab', { name: 'Alpha', selected: true })).toBeVisible()
   expect(screen.getByRole('tab', { name: 'console' })).toHaveAttribute('aria-selected', 'true')
   expect(calls).not.toContain('/api/chief/locate')

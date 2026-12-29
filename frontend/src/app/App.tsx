@@ -30,14 +30,14 @@ import type { SchedulerNavigation } from '../scheduler/navigation'
 
 const TAB_GROUPS = [
   ['tasks', 'files', 'agent', 'suite'],
-  ['scheduler', 'console', 'bot', 'trigger'],
+  ['scheduler', 'console', 'behavior', 'trigger'],
   ['service', 'config'],
 ] as const
 const TAB_ORDER = TAB_GROUPS.flat()
 type TabKey = (typeof TAB_ORDER)[number]
 const TAB_LABELS: Record<TabKey, string> = {
   tasks: 'task', files: 'dock', scheduler: 'scheduler', console: 'console', service: 'service',
-  agent: 'agent', suite: 'suite', bot: 'bot', trigger: 'trigger', config: 'config',
+  agent: 'agent', suite: 'suite', behavior: 'behavior', trigger: 'trigger', config: 'config',
 }
 const TAB_ICONS: Record<TabKey, string> = {
   tasks: ENTITY_ICON_PATHS.task,
@@ -47,7 +47,7 @@ const TAB_ICONS: Record<TabKey, string> = {
   service: 'M3 3h18v7H3ZM3 14h18v7H3ZM6 6.5h1M6 17.5h1',
   agent: 'M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM2 21v-2a7 6 0 0 1 14 0v2M16 5h6M17 9h5M19 13h3',
   suite: 'M12 2 22 7v10l-10 5-10-5V7ZM2 7l10 5 10-5M12 12v10M7 4.5l10 5v10M17 4.5l-10 5v10',
-  bot: ENTITY_ICON_PATHS.bot,
+  behavior: ENTITY_ICON_PATHS.behavior,
   trigger: 'M13 3 5 14h6l-1 7 9-11h-6l1-7Z',
   config: 'M5 3h10l4 4v14H5V3Zm10 0v4h4M8 11h8m-8 4h8m-8 3h5',
 }
@@ -101,7 +101,7 @@ export default function App({
   const navigation = useRef<HTMLElement>(null)
   const navTrack = useRef<HTMLDivElement>(null)
   const navViewport = useRef<HTMLDivElement>(null)
-  const schedulerTab = tab === 'scheduler' || tab === 'bot'
+  const schedulerTab = tab === 'scheduler' || tab === 'behavior'
   const visibleTabs: readonly TabKey[] = layout === 'compact' ? TAB_GROUPS[group] : showAll ? TAB_ORDER : TAB_GROUPS[0]
   const appLayout = useRef<HTMLDivElement>(null)
   const conversationVisible = consoleActive && consoleView === 'conversation'
@@ -322,7 +322,7 @@ export default function App({
             {TAB_GROUPS.map((tabs, index) => (showAll || index === 0) && <div key={index} className="layout-nav-group" inert={layout === 'compact' && group !== index} aria-hidden={layout === 'compact' && group !== index ? true : undefined}>
               {tabs.map((key) => <button key={key} type="button" role="tab" id={`tab-${key}`} className={tab === key ? 'layout-nav-item is-active' : 'layout-nav-item'} data-testid={`tab-${key}`}
                 title={key === 'suite' ? suiteIssueLabel : undefined} aria-description={key === 'suite' ? suiteIssueLabel : undefined}
-                aria-selected={tab === key} aria-controls={key === 'bot' ? 'panel-scheduler' : `panel-${key}`} ref={(node) => { tabRefs.current[key] = node }} onClick={() => { if (selectTab(key) && drawerOpen) dismissDrawer() }}>
+                aria-selected={tab === key} aria-controls={key === 'behavior' ? 'panel-scheduler' : `panel-${key}`} ref={(node) => { tabRefs.current[key] = node }} onClick={() => { if (selectTab(key) && drawerOpen) dismissDrawer() }}>
                 <svg className="layout-nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={TAB_ICONS[key]} /></svg><span>{TAB_LABELS[key]}</span>
                 {key === 'suite' && suiteIssueCount > 0 && <b className="layout-nav-issues" aria-hidden="true">{suiteIssueCount}</b>}
               </button>)}
@@ -403,7 +403,7 @@ export default function App({
           onNavigate={target => {
             setTaskEditRequest(null)
             setSchedulerNavigationRequest(target)
-            selectTab(target.kind === 'bot' ? 'bot' : 'scheduler', false)
+            selectTab(target.kind === 'behavior' ? 'behavior' : 'scheduler', false)
           }} />
       </div>
 
@@ -425,15 +425,15 @@ export default function App({
       <div
         id="panel-scheduler"
         role="tabpanel"
-        aria-labelledby={tab === 'bot' ? 'tab-bot' : 'tab-scheduler'}
+        aria-labelledby={tab === 'behavior' ? 'tab-behavior' : 'tab-scheduler'}
         className="tabpanel"
         data-testid="panel-scheduler"
         hidden={!schedulerTab}
       >
-        <SchedulerPanel onConsoleLaunched={openConsoleAgent} active={schedulerTab} view={tab === 'bot' ? 'bot' : 'map'}
+        <SchedulerPanel onConsoleLaunched={openConsoleAgent} active={schedulerTab} view={tab === 'behavior' ? 'behavior' : 'map'}
           navigationRequest={schedulerNavigationRequest}
           onNavigateTask={(id) => { setTaskEditRequest(null); setTaskDetailRequest({ id }); selectTab('tasks', false) }}
-          onViewChange={(view) => { selectTab(view === 'bot' ? 'bot' : 'scheduler', false) }} navigationGuard={schedulerNavigationGuard}
+          onViewChange={(view) => { selectTab(view === 'behavior' ? 'behavior' : 'scheduler', false) }} navigationGuard={schedulerNavigationGuard}
           onTask={(id) => { if (selectTab('tasks')) setTaskEditRequest(id ? { id } : null) }}
           onDocks={() => { selectTab('files') }} />
       </div>

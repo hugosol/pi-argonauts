@@ -4,7 +4,7 @@
 
 按[测试指引](agents/testing.md)设置 `$TESTER`、`$BOT`，并遵守通用隔离和取证规则。
 
-本场景覆盖文件交接协议的 P23/P24：真实 Herdr、Pi 原生 Agent、实际模型和两个参与 worktree。受控 HTTP 回归、已有旧版 A/B→C 示例、准备好的文件或最终 completed 状态都不能替代本场景。角色工具与门禁另见[测试指引](agents/testing.md#文件交接真实角色自动验收)；本入口复用其隔离部署和真实模型传输，不复制旧例中“manager 默认读材料验收”的职责。
+本场景覆盖文件交接协议的 P23/P24：真实 Herdr、Pi 原生 Agent、实际模型和两个参与 worktree。受控 HTTP 回归、已有旧版 A/B→C 示例、准备好的文件或最终 completed 状态都不能替代本场景。角色工具与门禁另见[测试指引](https://github.com/hugosol/pi-argonauts/blob/177df0330cce6c869f1d8fe1213e4d9cd3076626/docs/agents/testing.md#文件交接真实角色自动验收)；本入口复用其隔离部署和真实模型传输，不复制旧例中“manager 默认读材料验收”的职责。
 
 ## 入口与依赖
 

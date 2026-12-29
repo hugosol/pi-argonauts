@@ -161,7 +161,7 @@ test('发起 Agent 只标记入口带入的选项，改回原值不恢复，切�
   await expectBorders(plain, accent, secondary)
 })
 
-test('发起 Agent 和 Task 页按 Bot 可见性筛选，隐藏项不可发起', async ({ page }, testInfo) => {
+test('发起 Agent 和 Task 页按 Behavior 可见性筛选，隐藏项不可发起', async ({ page }, testInfo) => {
   server = await startServer()
   const docks = await prepareDocks(server.baseURL)
   const cases: { name: string; flags: (boolean | undefined)[]; shown: boolean }[] = [
@@ -173,14 +173,14 @@ test('发起 Agent 和 Task 页按 Bot 可见性筛选，隐藏项不可发起',
     { name: '单项隐藏', flags: [false], shown: false },
     { name: '默认可见', flags: [undefined], shown: true },
   ]
-  const directory = path.join(server.cwd, 'meta-data', 'bots')
+  const directory = path.join(server.cwd, 'meta-data', 'behaviors')
   fs.mkdirSync(directory, { recursive: true })
   const ids = new Map<string, string>()
   for (const [index, entry] of cases.entries()) {
     const task = await prepareTask(server.baseURL, { ...TASK, name: entry.name })
     ids.set(entry.name, task.id)
     for (const [n, visible] of entry.flags.entries()) {
-      const id = 'bot-' + index + '-' + n
+      const id = 'behavior-' + index + '-' + n
       fs.writeFileSync(path.join(directory, id + '.json'), JSON.stringify({
         id, name: id, task_id: task.id, visible,
         when: '', description: '', input_rule: '', output_rule: '',

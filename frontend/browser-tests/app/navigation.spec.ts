@@ -7,7 +7,7 @@ import { jsonPost, swipe, switchToTaskList } from '../support/ui'
 
 const menuLabel = /^(展开|收起)导航$/
 const workTabs = ['task', 'dock', 'agent', 'suite']
-const workflowTabs = ['scheduler', 'console', 'bot', 'trigger']
+const workflowTabs = ['scheduler', 'console', 'behavior', 'trigger']
 const systemTabs = ['service', 'config']
 const allTabs = [...workTabs, ...workflowTabs, ...systemTabs]
 
@@ -17,7 +17,7 @@ test('keyboard navigation keeps focus and selection together across Service and 
   const originalURL = page.url()
   const navigation = page.getByRole('tablist', { name: 'Pi-Argonauts 主界面分区' })
   const selectedTab = navigation.getByRole('tab', { selected: true })
-  const chief = page.getByRole('button', { name: 'chief bot', exact: true })
+  const chief = page.getByRole('button', { name: 'chief', exact: true })
   await expect(chief).toBeHidden()
   await expect(page.getByRole('button', { name: menuLabel })).toHaveCount(0)
   await page.keyboard.press('Tab')
@@ -249,24 +249,24 @@ test.describe('mobile navigation interruption', () => {
   })
 })
 
-test('linked Bot reveals all groups without replacing the desktop preference', async ({ page }) => {
+test('linked Behavior reveals all groups without replacing the desktop preference', async ({ page }) => {
   server = await startServer({ separateCwd: true, herdr: {} })
   await jsonPost(server.baseURL, '/api/tasks', {
     name: 'Review', taskType: 'normal', harness: 'pi', model: 'default', thinking: 'default', skill: null, prompt: '',
   })
   const task = (await server.getTasks()).tasks.find(item => item.name === 'Review')!
-  const bots = path.join(server.cwd, 'meta-data/bots')
-  fs.mkdirSync(bots, { recursive: true })
-  fs.writeFileSync(path.join(bots, 'review.json'), JSON.stringify({
-    id: 'review', name: 'Review bot', task_id: task.id, visible: true, when: '', description: '', input_rule: '', output_rule: '',
+  const behaviors = path.join(server.cwd, 'meta-data/behaviors')
+  fs.mkdirSync(behaviors, { recursive: true })
+  fs.writeFileSync(path.join(behaviors, 'review.json'), JSON.stringify({
+    id: 'review', name: 'Review behavior', task_id: task.id, visible: true, when: '', description: '', input_rule: '', output_rule: '',
   }))
   await page.goto(server.baseURL)
   const tabs = page.getByRole('navigation', { name: '主导航' }).getByRole('tab')
   await switchToTaskList(page)
   for (const expanded of [false, true]) {
     if (expanded) await page.getByRole('button', { name: '展开更多入口' }).click()
-    await page.getByRole('button', { name: '打开 Bot：Review bot' }).click()
-    await expect(page.getByTestId('tab-bot')).toHaveAttribute('aria-selected', 'true')
+    await page.getByRole('button', { name: '打开 Behavior：Review behavior' }).click()
+    await expect(page.getByTestId('tab-behavior')).toHaveAttribute('aria-selected', 'true')
     await expect(tabs).toHaveText(allTabs)
     await expect(page.getByRole('button', { name: '收起更多入口' })).toHaveCount(0)
     await page.getByTestId('tab-config').click()
@@ -277,22 +277,22 @@ test('linked Bot reveals all groups without replacing the desktop preference', a
   }
 })
 
-test('drawer Home keeps a dirty Bot and its focus until departure is confirmed', async ({ page }) => {
+test('drawer Home keeps a dirty Behavior and its focus until departure is confirmed', async ({ page }) => {
   server = await startServer({ separateCwd: true })
   await page.setViewportSize({ width: 900, height: 844 })
   await page.goto(server.baseURL)
   const toggle = page.getByRole('button', { name: '展开导航' })
   const selected = page.getByRole('navigation', { name: '主导航' }).getByRole('tab', { selected: true })
   await toggle.click()
-  await page.getByRole('tab', { name: 'bot', exact: true }).click()
-  await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
-  const id = page.getByLabel('Bot ID', { exact: true })
+  await page.getByRole('tab', { name: 'behavior', exact: true }).click()
+  await page.getByRole('button', { name: '新增 Behavior', exact: true }).click()
+  const id = page.getByLabel('Behavior ID', { exact: true })
   await id.fill('unsaved-navigation')
   await toggle.click()
   await expect(selected).toBeFocused()
   page.once('dialog', dialog => dialog.dismiss())
   await page.keyboard.press('Home')
-  await expect(selected).toHaveText('bot')
+  await expect(selected).toHaveText('behavior')
   await expect(selected).toBeFocused()
   await expect(id).toHaveValue('unsaved-navigation')
   page.once('dialog', dialog => dialog.accept())
@@ -330,13 +330,13 @@ test('the full product name fits beside the header controls on desktop and mobil
   await expect(page).toHaveTitle('Pi-Argonauts')
   const brand = page.locator('.layout-brand > span[aria-hidden="true"]')
   await expect(brand).toHaveText('Pi-Argonauts')
-  await expect(page.getByRole('button', { name: 'chief bot' })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'chief', exact: true })).toBeHidden()
   await page.getByRole('button', { name: '展开更多入口' }).click()
   await page.getByTestId('tab-console').click()
   for (const width of [1280, 431, 390, 360, 320]) {
     await page.setViewportSize({ width, height: 800 })
     await expect(brand).toBeInViewport({ ratio: 1 })
-    await expect(page.getByRole('button', { name: 'chief bot', exact: true })).toBeInViewport({ ratio: 1 })
+    await expect(page.getByRole('button', { name: 'chief', exact: true })).toBeInViewport({ ratio: 1 })
   }
 })
 

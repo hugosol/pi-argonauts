@@ -8,9 +8,9 @@ import { clickMainTab } from '../../support/ui'
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 const original = { title: '保留 Map 标题', description: '保留 Map 说明', variables: [], nodes: {
-  A: { title: '独立审计', bot_id: 'audit', input_message: JSON.stringify({ id: 'business-id', extra: { list: [1, null, { approved: false }] } }), dock: 'unregistered-dock', blocked_by: [] as string[] },
-  B: { title: '后继工作', bot_id: 'summary', input_message: JSON.stringify({ nested: { order: ['keep', null, 7], enabled: true } }), dock: 'unregistered-dock', blocked_by: ['A'] },
-  D: { title: '独立工作', bot_id: 'missing', input_message: JSON.stringify({ untouched: [{ count: 9 }, null] }), dock: 'unregistered-dock', blocked_by: [] as string[] },
+  A: { title: '独立审计', behavior_id: 'audit', input_message: JSON.stringify({ id: 'business-id', extra: { list: [1, null, { approved: false }] } }), dock: 'unregistered-dock', blocked_by: [] as string[] },
+  B: { title: '后继工作', behavior_id: 'summary', input_message: JSON.stringify({ nested: { order: ['keep', null, 7], enabled: true } }), dock: 'unregistered-dock', blocked_by: ['A'] },
+  D: { title: '独立工作', behavior_id: 'missing', input_message: JSON.stringify({ untouched: [{ count: 9 }, null] }), dock: 'unregistered-dock', blocked_by: [] as string[] },
 } }
 const inventory = (root: string) => Object.fromEntries(fs.readdirSync(root).sort().map(name => [name, fs.readFileSync(path.join(root, name), 'utf8')]))
 async function setup(page: Page, source: unknown = original) {

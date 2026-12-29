@@ -170,7 +170,7 @@ struct TaskLaunchOptions {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct BotLaunchSnapshot {
+pub(crate) struct BehaviorLaunchSnapshot {
     #[serde(rename = "harness")]
     _harness: DurableHarness,
     pub(crate) model: String,
@@ -263,8 +263,8 @@ impl LaunchRequest {
     }
 }
 
-pub(crate) async fn prepare_bot(state: &AppState, agent: agents::BotAgent, snapshot: &BotLaunchSnapshot) -> Result<PreparedLaunch, agents::AgentPreparationError> {
-    let agents::BotAgent { task, model, thinking, dock, input, files } = agent;
+pub(crate) async fn prepare_behavior(state: &AppState, agent: agents::BehaviorAgent, snapshot: &BehaviorLaunchSnapshot) -> Result<PreparedLaunch, agents::AgentPreparationError> {
+    let agents::BehaviorAgent { task, model, thinking, dock, input, files } = agent;
     let purpose = match task.task_type {
         TaskType::Normal => None,
         TaskType::Chief => Some(Purpose::Chief),
@@ -280,7 +280,7 @@ pub(crate) async fn prepare_bot(state: &AppState, agent: agents::BotAgent, snaps
     Ok(request.prepare(state, Some(task), &files).await?)
 }
 
-pub(crate) fn validate_bot_runtime(state: &AppState, launch: &PreparedLaunch) -> Result<(), agents::AgentPreparationError> {
+pub(crate) fn validate_behavior_runtime(state: &AppState, launch: &PreparedLaunch) -> Result<(), agents::AgentPreparationError> {
     let runtime = &state.pi_durable;
     launch_config(runtime, launch.purpose).map_err(|error| {
         let (code, message) = error.diagnostic();
@@ -721,7 +721,7 @@ async fn start_prepared(state: &AppState, prepared: PreparedLaunch) -> Result<wa
     Ok(startup(runtime, agent, config, initial_input, None).await)
 }
 
-pub(crate) async fn launch_bot(state: &AppState, prepared: PreparedLaunch) -> Result<String, BotLaunchFailure> {
+pub(crate) async fn launch_behavior(state: &AppState, prepared: PreparedLaunch) -> Result<String, BehaviorLaunchFailure> {
     use agents::HarnessStartOutcome::{NotStarted, Started, Unknown};
     let observer = start_prepared(state, prepared).await.map_err(|error| {
         let reason = match error {
@@ -730,7 +730,7 @@ pub(crate) async fn launch_bot(state: &AppState, prepared: PreparedLaunch) -> Re
             StartError::Identity => "console-identity-failed",
             StartError::Configuration(error) => error.diagnostic().0,
         };
-        BotLaunchFailure { agent_id: None, effect: NotStarted, reason }
+        BehaviorLaunchFailure { agent_id: None, effect: NotStarted, reason }
     })?;
     let view = observer.borrow();
     let (effect, reason) = if let Some(InputResult::Failed { code, .. }) = view.initial_input_failure.as_ref() {
@@ -745,10 +745,10 @@ pub(crate) async fn launch_bot(state: &AppState, prepared: PreparedLaunch) -> Re
     } else {
         (Unknown, "durable-startup-unconfirmed")
     };
-    Err(BotLaunchFailure { agent_id: Some(view.agent_id.clone()), effect, reason })
+    Err(BehaviorLaunchFailure { agent_id: Some(view.agent_id.clone()), effect, reason })
 }
 
-pub(crate) struct BotLaunchFailure {
+pub(crate) struct BehaviorLaunchFailure {
     pub(crate) agent_id: Option<String>,
     pub(crate) effect: agents::HarnessStartOutcome,
     pub(crate) reason: &'static str,

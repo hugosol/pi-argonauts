@@ -42,11 +42,11 @@ for (const entry of ['manual', 'trigger']) {
         if (scenario === 'unavailable') fs.unlinkSync(path.join(server.cwd, 'herdr', 'input_port.txt'))
         if (entry === 'trigger') {
           const meta = path.join(server.cwd, 'meta-data')
-          fs.mkdirSync(path.join(meta, 'bots'), { recursive: true })
-          fs.writeFileSync(path.join(meta, 'bots', 'worker.json'), JSON.stringify({ id: 'worker', name: 'Worker',
+          fs.mkdirSync(path.join(meta, 'behaviors'), { recursive: true })
+          fs.writeFileSync(path.join(meta, 'behaviors', 'worker.json'), JSON.stringify({ id: 'worker', name: 'Worker',
             when: '', description: '', input_rule: '', output_rule: '', task_id: taskId }))
           fs.writeFileSync(path.join(meta, 'triggers.json'), JSON.stringify([{ id: 'review', enabled: true,
-            condition: { type: 'startup' }, action: { type: 'call_bot', bot_id: 'worker', snapshot: {
+            condition: { type: 'startup' }, action: { type: 'call_behavior', behavior_id: 'worker', snapshot: {
               type: 'task', task_id: taskId, dock_id: 'work', input: text, file_inputs: [],
               launch: { harness: 'omp', model: 'default', thinking: 'default', suite: null, skill: null, prompt: '' },
             } } }]))

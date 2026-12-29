@@ -25,7 +25,7 @@ test('native candidate approval survives page and execution reopen without a sec
     const lastUser = messages.findLastIndex(message => message.role === 'user' && JSON.stringify(message.content).includes('NATIVE-DELEGATE-'))
     const delegate = lastUser !== -1 && !messages.slice(lastUser + 1).some(message => message.role === 'tool')
     const delta = delegate ? { role: 'assistant', tool_calls: [{ index: 0, id: 'delegate-' + captured.length, type: 'function',
-      function: { name: 'chief_delegate', arguments: JSON.stringify({ botId: 'approval-map', dockId: 'native-dock', input: 'Owned approval recovery acceptance.', materials: [], managerTaskId }) } }] }
+      function: { name: 'chief_delegate', arguments: JSON.stringify({ behaviorId: 'approval-map', dockId: 'native-dock', input: 'Owned approval recovery acceptance.', materials: [], managerTaskId }) } }] }
       : { role: 'assistant', content: '已处理本次请求。' }
     const frame = (delta: object, finish_reason: string | null) => 'data: ' + JSON.stringify({ id: 'native-approval', object: 'chat.completion.chunk',
       created: 1, model: 'mechanical', choices: [{ index: 0, delta, finish_reason }] }) + '\n\n'
@@ -63,13 +63,13 @@ test('native candidate approval survives page and execution reopen without a sec
     } } }))
     const maps = path.join(server.cwd, 'meta-data/workflow-maps')
     fs.mkdirSync(maps, { recursive: true })
-    const bots = path.join(server.cwd, 'meta-data/bots')
-    fs.mkdirSync(bots, { recursive: true })
-    fs.writeFileSync(path.join(bots, 'approval-map.json'), JSON.stringify({ id: 'approval-map', name: 'Approval Map', visible: true,
+    const behaviors = path.join(server.cwd, 'meta-data/behaviors')
+    fs.mkdirSync(behaviors, { recursive: true })
+    fs.writeFileSync(path.join(behaviors, 'approval-map.json'), JSON.stringify({ id: 'approval-map', name: 'Approval Map', visible: true,
       when: '', description: '', input_rule: '', output_rule: '', map_file: 'approval.json' }))
     fs.writeFileSync(path.join(maps, 'approval.json'), JSON.stringify({
       title: 'Approval fixture', description: '', variables: [], nodes: { worker: {
-        title: 'Unused worker', bot_id: 'native-fixture', input_message: '', dock: 'native-dock', blocked_by: [], auto_approved: false,
+        title: 'Unused worker', behavior_id: 'native-fixture', input_message: '', dock: 'native-dock', blocked_by: [], auto_approved: false,
       } },
     }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native tracer"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
@@ -78,7 +78,7 @@ test('native candidate approval survives page and execution reopen without a sec
     await server.restart()
     const dockReply = await page.request.post(relay.baseURL + '/api/docks', { data: { id: 'native-dock', path: dock } })
     expect(dockReply.ok(), await dockReply.text()).toBe(true)
-    await registerMapWorker(page.request, relay.baseURL, bots)
+    await registerMapWorker(page.request, relay.baseURL, behaviors)
     const managerReply = await page.request.post(relay.baseURL + '/api/tasks', { data: {
       name: 'Native approval manager', taskType: 'manager', harness: 'pi-durable',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
@@ -92,7 +92,7 @@ test('native candidate approval survives page and execution reopen without a sec
     expect(taskReply.ok(), await taskReply.text()).toBe(true)
     await page.goto(relay.baseURL)
     await clickMainTab(page, 'console')
-    await page.getByRole('button', { name: 'chief bot', exact: true }).click()
+    await page.getByRole('button', { name: 'chief', exact: true }).click()
     const chiefTask = (await taskReply.json()).tasks.find((item: { name: string }) => item.name === 'Native chief')
     await selectAgentOption(page.getByTestId('task'), chiefTask.id)
     await selectAgentOption(page.getByTestId('agent-dock'), 'native-dock')

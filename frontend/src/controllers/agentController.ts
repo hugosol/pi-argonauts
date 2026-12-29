@@ -276,7 +276,7 @@ export type ScriptOutputObservation = {
 // shape is projected; the page never reads the child Agent.
 export type ConsoleToolTarget = {
   kind: 'task' | 'map'
-  botId?: string
+  behaviorId?: string
   callId?: string
   taskId?: string
   agentId?: string
@@ -290,8 +290,8 @@ type DelegationInput = Pick<MapFileInput, 'id' | 'mode' | 'required' | 'descript
 
 // The original delegation, not the editable form draft or an authorization payload.
 export type ConsoleDelegation = {
-  botId: string
-  botName: string
+  behaviorId: string
+  behaviorName: string
   dockId: string
   dockSource: DelegationSource
   cwd: string
@@ -407,7 +407,7 @@ function isToolTarget(value: unknown): value is ConsoleToolTarget {
   if (!value || typeof value !== 'object') return false
   const target = value as Record<string, unknown>
   return (target.kind === 'task' || target.kind === 'map') &&
-    isNullableString(target.botId) && isNullableString(target.callId) &&
+    isNullableString(target.behaviorId) && isNullableString(target.callId) &&
     isNullableString(target.taskId) && isNullableString(target.agentId)
 }
 
@@ -524,7 +524,7 @@ function isDelegationInput(value: unknown): value is DelegationInput {
 function isConsoleDelegation(value: unknown): value is ConsoleDelegation {
   if (!value || typeof value !== 'object') return false
   const item = value as Record<string, unknown>
-  if (!isString(item.botId) || !isString(item.botName) || !isString(item.dockId) || !isString(item.cwd) ||
+  if (!isString(item.behaviorId) || !isString(item.behaviorName) || !isString(item.dockId) || !isString(item.cwd) ||
     (item.dockSource !== 'chief' && item.dockSource !== 'default') || !isString(item.userInput) ||
     !Array.isArray(item.materials) || !item.materials.every(file => file && isString(file.id) && isString(file.path) && isString(file.dockId)) ||
     item.files === undefined || !isOptionalWorkflowFiles(item.files) || !Array.isArray(item.outputRule) ||

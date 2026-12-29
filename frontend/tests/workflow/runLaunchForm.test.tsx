@@ -30,7 +30,7 @@ const map: WorkflowMap = {
     { id: 'notes' },
   ],
 }
-const props = { file, active: true, onClose: vi.fn(), onNode: vi.fn(), onBot: vi.fn(), onTask: vi.fn(), onDocks: vi.fn(), onConsoleLaunched: vi.fn() }
+const props = { file, active: true, onClose: vi.fn(), onNode: vi.fn(), onBehavior: vi.fn(), onTask: vi.fn(), onDocks: vi.fn(), onConsoleLaunched: vi.fn() }
 const preview = `/api/scheduler/maps/${file}/launch-preview`
 const commit = '/api/workflow/launches/owned-preview/commit'
 const approved = { previewId: 'owned-preview', title: '确认 Map 发起', message: '参数预览', expiresAt: null }
@@ -302,7 +302,7 @@ it('keeps chief input edits in memory across dismissal and approves only the fin
   const calls = serve()
   const review: DelegationReview<'map'> = {
     busy: false, error: null, onApprove: vi.fn(), onReject: vi.fn(), onDismiss: vi.fn(),
-    delegation: { kind: 'map', botName: '仓库助手', botId: 'explore', mapName: map.title, mapFile: file,
+    delegation: { kind: 'map', behaviorName: '仓库助手', behaviorId: 'explore', mapName: map.title, mapFile: file,
       managerTaskId: 'pi-durable-manager-2', managerTaskName: 'pi-durable manager 2', managerSource: 'chief',
       dockId: 'test/other', dockSource: 'chief', cwd: 'D:/other/', userInput: '检查原文', parameters: { target: 'chief 的仓库' },
       materials: [{ id: 'brief', dockId: 'test/files', path: 'brief.md' }], files: [{ id: 'brief', dockId: 'test/files', path: 'E:/files/brief.md' }],

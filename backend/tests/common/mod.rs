@@ -12,9 +12,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-/// Install the shipped script modules beside an isolated Bot directory.
-pub fn install_bot_scripts(bot_directory: &Path) {
-    let target = bot_directory.parent().unwrap().join("scripts");
+/// Install the shipped script modules beside an isolated Behavior directory.
+pub fn install_behavior_scripts(behavior_directory: &Path) {
+    let target = behavior_directory.parent().unwrap().join("scripts");
     fs::create_dir_all(&target).unwrap();
     let source = repo_root().join("meta-data/scripts");
     for entry in fs::read_dir(source).unwrap() {

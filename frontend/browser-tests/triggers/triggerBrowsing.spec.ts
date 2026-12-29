@@ -9,11 +9,11 @@ test('browses configured Trigger definitions without changing files or executing
   try {
     const configMetadata = path.join(path.dirname(server.configPath), 'meta-data')
     const triggerFile = path.join(configMetadata, 'triggers.json')
-    const botFile = path.join(server.cwd, 'meta-data', 'bots', 'review.json')
+    const behaviorFile = path.join(server.cwd, 'meta-data', 'behaviors', 'review.json')
     const mapFile = path.join(server.cwd, 'meta-data', 'workflow-maps', 'review.json')
     const input = '  collect outcomes\r\n\tkeep the original notes  '
     const action = { type: 'send_message', input: 'diagnose only' }
-    const review = { type: 'call_bot', bot_id: 'review', snapshot: {
+    const review = { type: 'call_behavior', behavior_id: 'review', snapshot: {
       type: 'map', map_file: 'review.json', manager_task_id: 'review-manager', dock_id: 'review-dock', input,
       file_inputs: [{ id: 'notes', dock_id: 'source-dock', path: 'docs/notes.md' }],
     } }
@@ -28,10 +28,10 @@ test('browses configured Trigger definitions without changing files or executing
       { id: 'archive', name: '归档月报', enabled: false, condition: { type: 'once', at: '2020-12-28T16:20:15-05:00' }, action },
       { id: 'deployment-environment-availability-check', enabled: false, condition: { type: 'cron', expression: '*/7 * * * *', time_zone: 'UTC' }, action },
     ], null, 2) + '\n'
-    const botBytes = JSON.stringify({ id: 'review', name: 'Review Bot', when: '', description: '', input_rule: '', output_rule: '', map_file: 'review.json' })
+    const behaviorBytes = JSON.stringify({ id: 'review', name: 'Review Behavior', when: '', description: '', input_rule: '', output_rule: '', map_file: 'review.json' })
     const mapBytes = JSON.stringify({ title: 'Review process', description: '', variables: [{ id: 'document' }],
       inputs: { notes: { variable: 'document', mode: 'file', required: true } }, nodes: {} })
-    for (const [file, content] of [[triggerFile, triggerBytes], [botFile, botBytes], [mapFile, mapBytes]]) {
+    for (const [file, content] of [[triggerFile, triggerBytes], [behaviorFile, behaviorBytes], [mapFile, mapBytes]]) {
       fs.mkdirSync(path.dirname(file), { recursive: true })
       fs.writeFileSync(file, content)
     }
@@ -63,7 +63,7 @@ test('browses configured Trigger definitions without changing files or executing
     await expect(list.getByRole('button', { name: '年终复盘' })).toContainText('2099年12月28日 14:30')
     await expect(list.getByRole('button', { name: '归档月报' })).toContainText('2020年12月28日 16:20:15')
     await expect(cards.filter({ hasText: '已过期' })).toHaveText([/归档月报/])
-    await expect(list).not.toContainText(/调用 Bot|发送消息|Review Bot|Review process|当前 chief|Asia\/Shanghai|UTC|已启用|已停用/)
+    await expect(list).not.toContainText(/调用 Behavior|发送消息|Review Behavior|Review process|当前 chief|Asia\/Shanghai|UTC|已启用|已停用/)
     await expect(list.getByRole('switch', { name: 'review-reminder', exact: true })).not.toBeChecked()
     await expect(list.getByRole('switch', { name: '年终复盘', exact: true })).toBeChecked()
     await expect(cards.last().getByRole('switch')).toHaveCount(0)
@@ -91,8 +91,8 @@ test('browses configured Trigger definitions without changing files or executing
     await expect(detail.getByRole('heading', { name: 'review-reminder' })).toBeFocused()
     await expect(detail.getByRole('region', { name: '触发条件' })).toContainText('Asia/Shanghai')
     await expect(detail).toContainText('已停用')
-    await expect(detail.getByText('调用 Bot', { exact: true })).toBeVisible()
-    await expect(detail.getByText('Review Bot', { exact: true })).toBeVisible()
+    await expect(detail.getByText('调用 Behavior', { exact: true })).toBeVisible()
+    await expect(detail.getByText('Review Behavior', { exact: true })).toBeVisible()
     await expect(detail.getByText('Map', { exact: true })).toBeVisible()
     await expect(detail.getByText('Review process', { exact: true })).toBeVisible()
     await expect(detail.getByRole('region', { name: '触发条件' })).not.toContainText('15 9 * * 1')
@@ -126,7 +126,7 @@ test('browses configured Trigger definitions without changing files or executing
     await page.screenshot({ path: testInfo.outputPath('trigger-mobile-invalid-detail.png'), fullPage: true, animations: 'disabled' })
 
     expect(writes).toEqual([])
-    for (const [file, content] of [[triggerFile, triggerBytes], [botFile, botBytes], [mapFile, mapBytes]]) {
+    for (const [file, content] of [[triggerFile, triggerBytes], [behaviorFile, behaviorBytes], [mapFile, mapBytes]]) {
       expect(fs.readFileSync(file, 'utf8')).toBe(content)
     }
     expect(server.herdrCalls()).toEqual([])
@@ -140,10 +140,10 @@ test('creates Trigger rules from an empty list using the inline editor without d
   try {
     const triggerFile = path.join(path.dirname(server.configPath), 'meta-data', 'triggers.json')
     const metadata = path.join(server.cwd, 'meta-data')
-    fs.mkdirSync(path.join(metadata, 'bots'), { recursive: true })
+    fs.mkdirSync(path.join(metadata, 'behaviors'), { recursive: true })
     fs.mkdirSync(path.join(metadata, 'workflow-maps'), { recursive: true })
-    fs.writeFileSync(path.join(metadata, 'bots', 'review.json'), JSON.stringify({
-      id: 'review', name: 'Review Bot', when: '', description: '', input_rule: '', output_rule: '', map_file: 'review.json',
+    fs.writeFileSync(path.join(metadata, 'behaviors', 'review.json'), JSON.stringify({
+      id: 'review', name: 'Review Behavior', when: '', description: '', input_rule: '', output_rule: '', map_file: 'review.json',
     }))
     fs.writeFileSync(path.join(metadata, 'workflow-maps', 'review.json'), JSON.stringify({ title: 'Review', description: '', variables: [], nodes: {} }))
     await page.goto(server.baseURL)
@@ -155,7 +155,7 @@ test('creates Trigger rules from an empty list using the inline editor without d
       await create.click()
       await expect(panel.getByLabel('启用规则')).not.toBeChecked()
       await expect(panel.getByRole('button', { name: '服务启动', pressed: true })).toBeVisible()
-      await expect(panel.getByRole('button', { name: '调用 Bot', pressed: true })).toBeVisible()
+      await expect(panel.getByRole('button', { name: '调用 Behavior', pressed: true })).toBeVisible()
       await expect(panel.getByRole('button', { name: '向当前 chief 发送消息' })).toBeDisabled()
       await expect(panel.getByRole('button', { name: '保存规则' })).toBeDisabled()
       await panel.getByRole('button', { name: exit, exact: true }).click()
@@ -169,7 +169,7 @@ test('creates Trigger rules from an empty list using the inline editor without d
     await name.fill('  审核提醒  ')
     await page.setViewportSize({ width: 390, height: 844 })
     await panel.getByRole('button', { name: 'Map', exact: true }).click()
-    await panel.getByLabel('Bot', { exact: true }).selectOption({ label: 'Review Bot' })
+    await panel.getByLabel('Behavior', { exact: true }).selectOption({ label: 'Review Behavior' })
     await expect(page.getByRole('dialog')).toHaveCount(0)
     const input = panel.getByLabel('本次要求')
     await input.fill('first draft')
@@ -186,7 +186,7 @@ test('creates Trigger rules from an empty list using the inline editor without d
     await expect(input).toHaveValue('first draft')
     page.once('dialog', dialog => dialog.accept())
     await send.click()
-    await expect(panel.getByLabel('Bot', { exact: true })).toHaveCount(0)
+    await expect(panel.getByLabel('Behavior', { exact: true })).toHaveCount(0)
     await expect(panel.getByLabel(/消息目标|Agent ID/)).toHaveCount(0)
     await panel.getByLabel('消息正文').fill('  New message\nkeep whitespace  ')
     await panel.getByLabel('触发日期').fill('2099-12-01')
@@ -291,12 +291,12 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     const dockResponse = await request.post(`${server.baseURL}/api/docks`, { data: { id: 'work', path: dockPath } })
     expect(dockResponse.status()).toBe(200)
 
-    const botDirectory = path.join(server.cwd, 'meta-data', 'bots')
+    const behaviorDirectory = path.join(server.cwd, 'meta-data', 'behaviors')
     const mapDirectory = path.join(server.cwd, 'meta-data', 'workflow-maps')
-    fs.mkdirSync(botDirectory, { recursive: true })
+    fs.mkdirSync(behaviorDirectory, { recursive: true })
     fs.mkdirSync(mapDirectory, { recursive: true })
-    const botFields = { when: '', description: '', input_rule: '', output_rule: '' }
-    const tasksByBot: Record<string, string> = {}
+    const behaviorFields = { when: '', description: '', input_rule: '', output_rule: '' }
+    const tasksByBehavior: Record<string, string> = {}
     for (const [id, name, prompt] of [['first', 'First Task', 'first default'], ['second', 'Second Task', 'second default']]) {
       const response = await request.post(`${server.baseURL}/api/tasks`, { data: {
         name, taskType: 'normal', harness: 'omp', model: 'default', thinking: 'default', skill: null, prompt,
@@ -304,15 +304,15 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
       } })
       expect(response.status()).toBe(200)
       const tasks: { name: string; id: string }[] = (await response.json()).tasks
-      tasksByBot[id] = tasks.find(task => task.name === name)!.id
-      fs.writeFileSync(path.join(botDirectory, id + '.json'), JSON.stringify({ ...botFields, id, name, task_id: tasksByBot[id] }))
+      tasksByBehavior[id] = tasks.find(task => task.name === name)!.id
+      fs.writeFileSync(path.join(behaviorDirectory, id + '.json'), JSON.stringify({ ...behaviorFields, id, name, task_id: tasksByBehavior[id] }))
     }
-    fs.writeFileSync(path.join(botDirectory, 'diagram.json'), JSON.stringify({ ...botFields, id: 'diagram', name: 'Diagram Bot', map_file: 'diagram.json' }))
-    fs.writeFileSync(path.join(botDirectory, 'unbound.json'), JSON.stringify({ ...botFields, id: 'unbound', name: 'No target' }))
+    fs.writeFileSync(path.join(behaviorDirectory, 'diagram.json'), JSON.stringify({ ...behaviorFields, id: 'diagram', name: 'Diagram Behavior', map_file: 'diagram.json' }))
+    fs.writeFileSync(path.join(behaviorDirectory, 'unbound.json'), JSON.stringify({ ...behaviorFields, id: 'unbound', name: 'No target' }))
     fs.writeFileSync(path.join(mapDirectory, 'diagram.json'), JSON.stringify({ title: 'Diagram', description: '', variables: [], nodes: {} }))
     fs.mkdirSync(path.dirname(triggerFile), { recursive: true })
-    const call = (botId: string, prompt: string, input: string) => ({ type: 'call_bot', bot_id: botId, snapshot: {
-      type: 'task', task_id: tasksByBot[botId], dock_id: 'work', input, file_inputs: [],
+    const call = (behaviorId: string, prompt: string, input: string) => ({ type: 'call_behavior', behavior_id: behaviorId, snapshot: {
+      type: 'task', task_id: tasksByBehavior[behaviorId], dock_id: 'work', input, file_inputs: [],
       launch: { harness: 'omp', suite: null, model: 'default', thinking: 'default', skill: null, prompt },
     } })
     const rules = [
@@ -330,7 +330,7 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     const button = (name: string) => panel.getByRole('button', { name, exact: true })
     const back = panel.getByRole('button', { name: /返回 Trigger 列表/ })
     const reload = button('重新加载规则')
-    const target = panel.getByLabel('Bot', { exact: true })
+    const target = panel.getByLabel('Behavior', { exact: true })
     const dock = panel.getByLabel('Dock', { exact: true })
     const prompt = panel.getByLabel('Task 固定指示')
     const input = panel.getByLabel('初始输入')
@@ -400,7 +400,7 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     await panel.getByLabel('UTC 偏移').fill('Z')
     await button('保存规则').click()
     await expect(panel.getByText('规则已保存并生效。')).toBeVisible()
-    await expect(detail).toContainText('调用 Bot')
+    await expect(detail).toContainText('调用 Behavior')
     await expect(detail).toContainText('Second Task')
     await expect(detail.getByText('frozen input', { exact: true })).toBeVisible()
     await detail.getByText('详细发起配置').click()
@@ -453,17 +453,17 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     }
 
     await button('编辑规则').click()
-    await text.fill('must not overwrite the Bot')
+    await text.fill('must not overwrite the Behavior')
     page.once('dialog', dialog => dialog.accept())
-    await button('调用 Bot').click()
+    await button('调用 Behavior').click()
     await expect(button('保存规则')).toBeDisabled()
     await button('Task').click()
     await target.selectOption('first')
-    await input.fill('new Bot input')
+    await input.fill('new Behavior input')
     await button('保存规则').click()
     await expect(panel.getByText('规则已保存并生效。')).toBeVisible()
-    await expect(message.getByText('new Bot input')).toBeVisible()
-    expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))[1]).toEqual({ ...rules[1], action: call('first', 'first default', 'new Bot input') })
+    await expect(message.getByText('new Behavior input')).toBeVisible()
+    expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))[1]).toEqual({ ...rules[1], action: call('first', 'first default', 'new Behavior input') })
     await button('编辑规则').click()
     page.once('dialog', dialog => dialog.accept())
     await chief.click()

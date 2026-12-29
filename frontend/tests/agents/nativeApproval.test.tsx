@@ -7,7 +7,7 @@ import type { ConsoleAgent, ConsoleDelegation } from '../../src/controllers/agen
 
 const chief: ConsoleAgent = { agentId: 'chief', runId: 'run', conversationId: 1, name: 'Chief', status: 'ready', model: 'local', thinking: 'off' }
 const original: Extract<ConsoleDelegation, { kind: 'map' }> = {
-  kind: 'map', botId: 'review', botName: '方案评审', userInput: '对照文档核实方案。',
+  kind: 'map', behaviorId: 'review', behaviorName: '方案评审', userInput: '对照文档核实方案。',
   dockId: 'work', cwd: 'C:\\work', dockSource: 'chief', mapName: '方案流程', mapFile: 'review.json',
   managerSource: 'default', managerTaskId: 'manager', managerTaskName: '评审管理者',
   materials: [{ id: 'source', dockId: 'docs', path: 'input/brief.md' }],
@@ -74,7 +74,7 @@ it('locks both Task actions, checks a lost automatic decision once and keeps Ent
   const user = userEvent.setup()
   const task = { id: 'audit', name: '审查', taskType: 'normal', harness: 'pi', model: 'default', thinking: 'default', skill: null, prompt: '' }
   const delegation = {
-    kind: 'task' as const, taskId: task.id, taskName: task.name, botId: 'worker', botName: '审查员',
+    kind: 'task' as const, taskId: task.id, taskName: task.name, behaviorId: 'worker', behaviorName: '审查员',
     dockId: 'work', dockSource: 'chief' as const, cwd: 'C:/work', userInput: '检查变更',
     materials: [], files: [], outputRule: [{ id: 'summary' }],
   }

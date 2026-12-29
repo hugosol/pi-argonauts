@@ -7,7 +7,7 @@ use super::responses::HttpError;
 pub(crate) fn definition_routes(state: AppState) -> axum::Router<AppState> {
     use axum::{Router, routing::get};
     Router::new()
-        .route("/api/tools/scheduler/bots", get(super::bots_controller::list_chief_bots))
+        .route("/api/tools/scheduler/behaviors", get(super::behaviors_controller::list_chief_behaviors))
         .route("/api/tools/tasks", get(super::tasks_controller::list_tasks))
         .route("/api/tools/tasks/{id}", get(super::tasks_controller::get_task))
         .route("/api/tools/scheduler/maps", get(super::scheduler_controller::list_maps))

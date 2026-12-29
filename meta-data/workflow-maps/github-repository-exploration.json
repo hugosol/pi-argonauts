@@ -17,7 +17,7 @@
   "nodes": {
     "W1": {
       "title": "SSH 浅克隆 GitHub 仓库",
-      "bot_id": "github-clone",
+      "behavior_id": "github-clone",
       "input_message": "",
       "inputs": {"github_url": "github_url", "parent_directory": "parent_directory"},
       "outputs": {"cloned_repository": "cloned_repository"},
@@ -29,7 +29,7 @@
     },
     "W2": {
       "title": "登记仓库 dock",
-      "bot_id": "register-dock",
+      "behavior_id": "register-dock",
       "input_message": "",
       "inputs": {"cloned_repository": "cloned_repository"},
       "outputs": {"registered_dock": "registered_dock"},
@@ -41,7 +41,7 @@
     },
     "W3": {
       "title": "探索仓库并交给用户",
-      "bot_id": "github-repository-exploration",
+      "behavior_id": "github-repository-exploration",
       "input_message": "",
       "inputs": {"registered_dock": "registered_dock"},
       "outputs": {},

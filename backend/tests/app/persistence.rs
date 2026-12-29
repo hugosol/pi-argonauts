@@ -156,37 +156,15 @@ fn directory_entries_remain_owned_after_the_scope_closes() {
 }
 
 #[test]
-fn creation_and_copy_never_clobber_existing_content_or_consume_the_source() {
+fn creation_never_clobbers_existing_content() {
     let root = TempDir::new("persistence no clobber");
-    let source = root.path().join("source");
     let target = root.path().join("target");
-    fs::write(&source, b"source bytes").unwrap();
     fs::write(&target, b"kept bytes").unwrap();
     FileStore::default().with(&[root.path().to_path_buf()], |access| {
         assert_eq!(access.create(&target, b"bad").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(access.publish_checked(&target, b"bad", PublishMode::Create, |_| Ok(()), |error| error).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
-        assert!(!access.copy_if_absent(&source, &target).unwrap());
         assert_eq!(access.read(&target).unwrap(), b"kept bytes");
-        access.remove_file(&target).unwrap();
-        assert!(access.copy_if_absent(&source, &target).unwrap());
-        assert_eq!(access.read(&target).unwrap(), b"source bytes");
-        assert_eq!(access.read(&source).unwrap(), b"source bytes");
-        assert_eq!(access.read_dir(root.path()).unwrap().len(), 2, "no temporary files survive");
-    }).unwrap();
-}
-
-#[test]
-fn existing_copy_target_remains_authoritative_when_source_disappears() {
-    let root = TempDir::new("persistence copy existing target");
-    let source = root.path().join("missing-source");
-    let target = root.path().join("target");
-    fs::write(&target, b"already migrated").unwrap();
-    FileStore::default().with(&[root.path().to_path_buf()], |access| {
-        assert!(!access.copy_if_absent(&source, &target).unwrap());
-        assert_eq!(access.read(&target).unwrap(), b"already migrated");
-        access.remove_file(&target).unwrap();
-        assert_eq!(access.copy_if_absent(&source, &target).unwrap_err().kind(), io::ErrorKind::NotFound);
-        assert!(!access.try_exists(&target).unwrap(), "failed copy must remove only its newly created target");
+        assert_eq!(access.read_dir(root.path()).unwrap().len(), 1, "no temporary files survive");
     }).unwrap();
 }
 

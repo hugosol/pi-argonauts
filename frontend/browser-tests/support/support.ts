@@ -281,7 +281,7 @@ function writeConfig(
       '',
       '[scheduler]',
       `map_directory = '${path.join(cwd, 'meta-data', 'workflow-maps')}'`,
-      `bot_directory = '${path.join(cwd, 'meta-data', 'bots')}'`,
+      `behavior_directory = '${path.join(cwd, 'meta-data', 'behaviors')}'`,
       `run_instructions = '${path.join(repoRoot, 'docs', 'workflow-runtime.md')}'`,
       '',
       '[mdns]',

@@ -13,11 +13,11 @@ export type QuickPolicy = {
 }
 
 type Props = { value: NodeSettingsValue; script?: boolean } & (
-  { readOnly: true; botName?: string; quick?: QuickPolicy } |
+  { readOnly: true; behaviorName?: string; quick?: QuickPolicy } |
   { readOnly?: false; disabled: boolean; onChange: (patch: Partial<NodeSettingsValue>) => void }
 )
 
-function PolicySummary({ value, script, quick, botName }: Extract<Props, { readOnly: true }>) {
+function PolicySummary({ value, script, quick, behaviorName }: Extract<Props, { readOnly: true }>) {
   const { dock, auto_approved, auto_close, end_node } = value
   const dockName = typeof dock === 'string' ? dock || '未绑定'
     : dock.input_id === undefined ? '执行时指定' : `来自节点输入 ${dock.input_id}`
@@ -25,7 +25,7 @@ function PolicySummary({ value, script, quick, botName }: Extract<Props, { readO
   const close = <PolicyMark policy={auto_close ? 'close' : 'keep'} />
   return <section aria-label="node 配置概览" className="scheduler-policy-summary">
     <div className="scheduler-node-context">
-      {botName && <><span>{botName}</span><span aria-hidden="true">·</span></>}
+      {behaviorName && <><span>{behaviorName}</span><span aria-hidden="true">·</span></>}
       <span className="scheduler-dock-setting">Dock：{dockName}</span>
     </div>
     <div className="scheduler-quick-policy">
@@ -54,7 +54,7 @@ export function NodeSettings(props: Props) {
     <div className="scheduler-status-setting">
       <span className="scheduler-setting-label">end_node</span>
       <label className="scheduler-setting-choice"><input type="checkbox" aria-label="end_node" checked={value.end_node === true} disabled={props.disabled} aria-describedby={`${id}-end-help`} onChange={event => props.onChange({ end_node: event.target.checked })} />结束节点 · 交给用户</label>
-      <p id={`${id}-end-help`} className="scheduler-help">每个 Map 最多一个结束节点，只能绑定普通 normal Task 的 Bot（非 Map／脚本），不能有后继，也不能交付新成果。其他所有节点完成后才可派发；派发成功后由管理者显式结束 Run，不表示业务完成。无需节点报告或 complete，Agent 保持开放且可 Resume，不自动关闭。保存后可用「检查」核对。</p>
+      <p id={`${id}-end-help`} className="scheduler-help">每个 Map 最多一个结束节点，只能绑定普通 normal Task 的 Behavior（非 Map／脚本），不能有后继，也不能交付新成果。其他所有节点完成后才可派发；派发成功后由管理者显式结束 Run，不表示业务完成。无需节点报告或 complete，Agent 保持开放且可 Resume，不自动关闭。保存后可用「检查」核对。</p>
       {value.end_node && <p className="scheduler-help">成果批准／auto_close 对结束节点不适用；原值保留，取消结束节点后恢复显示。</p>}
     </div>
     {!value.end_node && <div className="scheduler-status-grid">

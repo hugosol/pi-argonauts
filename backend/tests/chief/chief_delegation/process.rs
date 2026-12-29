@@ -27,7 +27,7 @@ impl TestServer {
                 "agent_host":config.agent_host
             },
             "tasks":{"storage_file":config.tasks.storage_file,"metadata_file":config.tasks.metadata_file},
-            "scheduler":{"bot_directory":config.scheduler.bot_directory,"map_directory":config.scheduler.map_directory,
+            "scheduler":{"behavior_directory":config.scheduler.behavior_directory,"map_directory":config.scheduler.map_directory,
                 "run_instructions":root.join("run-guide.md")},
             "suites":{"directory":config.suites.directory}
         });

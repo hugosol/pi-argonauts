@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
-import { botTaskUse, type Bot, type BotCatalog } from '../../controllers/botController'
+import { behaviorTaskUse, type Behavior, type BehaviorCatalog } from '../../controllers/behaviorController'
 import { parseDefinitionJson, type WorkflowMap } from '../../controllers/schedulerController'
 import { GroupOptions, useGroupRefresh } from '../../app/entityGroups'
 import { fetchTasks, type Task, type TaskResult } from '../../controllers/taskController'
@@ -29,13 +29,13 @@ function parseContent(content: string): { definition: Record<string, unknown> | 
   }
 }
 
-function TaskPrompt({ bot, botProblem, result, task }: { bot?: Bot; botProblem?: string; result: TaskResult | null; task?: Task }) {
-  const taskProblem = botProblem ? 'Bot 无效，无法读取绑定 Task 的 prompt。'
-    : !bot ? '尚未取得关联 Bot。'
-      : bot.task_id == null ? '尚未绑定 Task。'
+function TaskPrompt({ behavior, behaviorProblem, result, task }: { behavior?: Behavior; behaviorProblem?: string; result: TaskResult | null; task?: Task }) {
+  const taskProblem = behaviorProblem ? 'Behavior 无效，无法读取绑定 Task 的 prompt。'
+    : !behavior ? '尚未取得关联 Behavior。'
+      : behavior.task_id == null ? '尚未绑定 Task。'
         : result == null ? '正在读取 Task prompt…'
           : result.kind !== 'ok' ? `Task prompt 读取失败${result.kind === 'rejected' ? `：${result.message}` : '，请刷新重试。'}`
-            : !task ? `绑定的 Task 不存在（${bot.task_id}）` : null
+            : !task ? `绑定的 Task 不存在（${behavior.task_id}）` : null
   return <section aria-label="Task.prompt"><h4>Task 固定指示 <small>Task.prompt</small></h4>
     {taskProblem ? <p>{taskProblem}</p> : <>
       <p className="scheduler-text scheduler-reference">Task：{task!.name || '（Task 未命名）'}</p>
@@ -45,7 +45,7 @@ function TaskPrompt({ bot, botProblem, result, task }: { bot?: Bot; botProblem?:
 }
 
 export function MapNodeDetails({ map, nodeId, catalog, onSelect, edit, quick, onFlow, actions }: {
-  map: WorkflowMap; nodeId: string; catalog?: BotCatalog
+  map: WorkflowMap; nodeId: string; catalog?: BehaviorCatalog
   onSelect: (id: string) => void
   edit?: NodeEdit
   quick?: QuickPolicy
@@ -59,37 +59,37 @@ export function MapNodeDetails({ map, nodeId, catalog, onSelect, edit, quick, on
   const { definition, error } = parsed
   const showJson = !!edit && (jsonMode || definition === null)
   const title = typeof definition?.title === 'string' ? definition.title : ''
-  const botId = typeof definition?.bot_id === 'string' ? definition.bot_id : ''
+  const behaviorId = typeof definition?.behavior_id === 'string' ? definition.behavior_id : ''
   const input = typeof definition?.input_message === 'string' ? definition.input_message : ''
   const dependencies: unknown[] = Array.isArray(definition?.blocked_by) ? definition.blocked_by : []
   const prerequisites = dependencies.filter((value): value is string => typeof value === 'string')
   const dependents = Object.keys(map.nodes).filter(key => map.nodes[key].blocked_by.includes(nodeId))
-  const bot = catalog?.bots.find(item => item.id === botId)
-  const problem = catalog?.problems?.find(item => item.bot_id === botId)
+  const behavior = catalog?.behaviors.find(item => item.id === behaviorId)
+  const problem = catalog?.problems?.find(item => item.behavior_id === behaviorId)
   const [taskLookup, setTaskLookup] = useState<TaskResult | null>(null)
   const editing = !!edit
-  const needsTasks = editing || (bot?.task_id != null && !problem)
+  const needsTasks = editing || (behavior?.task_id != null && !problem)
   useEffect(() => {
     if (!needsTasks) return
     let cancelled = false
     void fetchTasks().then(result => { if (!cancelled) setTaskLookup(result) })
     return () => { cancelled = true }
   }, [needsTasks, groupRevision, catalog])
-  const nodeBots = useMemo(() => {
+  const nodeBehaviors = useMemo(() => {
     if (!editing || !catalog) return []
     const workers = new Set<string>()
     if (taskLookup?.kind === 'ok') {
-      for (const task of taskLookup.tasks) if (botTaskUse(task) === 'worker') workers.add(task.id)
+      for (const task of taskLookup.tasks) if (behaviorTaskUse(task) === 'worker') workers.add(task.id)
     }
-    return catalog.bots.filter(item => item.task_id == null || workers.has(item.task_id))
+    return catalog.behaviors.filter(item => item.task_id == null || workers.has(item.task_id))
   }, [catalog, editing, taskLookup])
-  const task = bot?.task_id && taskLookup?.kind === 'ok' ? taskLookup.tasks.find(task => task.id === bot.task_id) : undefined
-  const incompatible = task && botTaskUse(task) !== 'worker' ? `Bot ${botId} 绑定的 Task ${task.id} 不能用于 Map 节点。请选择 Pi 或 OMP 的普通 Task。` : undefined
-  const botProblem = problem ? `共享 Bot ${botId}：${problem.message}` : catalog && botId && !bot ? `缺失共享 Bot：${botId}` : incompatible
-  const validateBot = (field: HTMLInputElement | HTMLTextAreaElement | null) => { field?.setCustomValidity(incompatible ?? '') }
-  const target = bot?.script != null ? <section aria-label="TypeScript 脚本">
-    <h4>TypeScript 脚本</h4><p className="scheduler-path">{bot.script}</p>
-  </section> : bot?.map_file == null ? <TaskPrompt bot={bot} botProblem={botProblem} result={taskLookup} task={task} /> : null
+  const task = behavior?.task_id && taskLookup?.kind === 'ok' ? taskLookup.tasks.find(task => task.id === behavior.task_id) : undefined
+  const incompatible = task && behaviorTaskUse(task) !== 'worker' ? `Behavior ${behaviorId} 绑定的 Task ${task.id} 不能用于 Map 节点。请选择 Pi 或 OMP 的普通 Task。` : undefined
+  const behaviorProblem = problem ? `共享 Behavior ${behaviorId}：${problem.message}` : catalog && behaviorId && !behavior ? `缺失共享 Behavior：${behaviorId}` : incompatible
+  const validateBehavior = (field: HTMLInputElement | HTMLTextAreaElement | null) => { field?.setCustomValidity(incompatible ?? '') }
+  const target = behavior?.script != null ? <section aria-label="TypeScript 脚本">
+    <h4>TypeScript 脚本</h4><p className="scheduler-path">{behavior.script}</p>
+  </section> : behavior?.map_file == null ? <TaskPrompt behavior={behavior} behaviorProblem={behaviorProblem} result={taskLookup} task={task} /> : null
 
   function changeField(field: string, value: unknown) {
     if (!edit || edit.disabled || !definition) return
@@ -115,25 +115,25 @@ export function MapNodeDetails({ map, nodeId, catalog, onSelect, edit, quick, on
         <div className="scheduler-node-title"><h3>{title || '未命名节点'}</h3><span className="scheduler-identifier">{nodeId}</span></div>
         {actions}
       </div>
-      <NodeSettings readOnly value={settings} botName={bot?.name || botId || '尚未填写 Bot ID'} script={bot?.script != null} quick={quick} />
-      {botProblem && <p role="alert">{botProblem}</p>}
+      <NodeSettings readOnly value={settings} behaviorName={behavior?.name || behaviorId || '尚未填写 Behavior ID'} script={behavior?.script != null} quick={quick} />
+      {behaviorProblem && <p role="alert">{behaviorProblem}</p>}
       <section aria-label="input_message">
         <h4>节点输入消息 <small>input_message</small></h4>
         {input === '' && <p>未填写输入内容。</p>}
         <pre className="scheduler-text scheduler-prose" data-testid="node-input">{input}</pre>
       </section>
-      {bot?.map_file != null ? <section aria-label="Map 调用配置">
-        <h4>子 Map</h4><p className="scheduler-path">{bot.map_file}</p>
+      {behavior?.map_file != null ? <section aria-label="Map 调用配置">
+        <h4>子 Map</h4><p className="scheduler-path">{behavior.map_file}</p>
         <p>manager Task：{node.manager_task_id || '未指定 manager Task'}</p>
       </section> : target}
-      {bot?.map_file == null && node.manager_task_id != null && <p role="status">
-        {bot?.script != null ? '脚本节点不能指定 manager_task_id' : catalog ? '当前 Bot 不是 Map 型；请修正 manager_task_id' : '未查询共享 Bot 的 Map 引用'}：{node.manager_task_id}
+      {behavior?.map_file == null && node.manager_task_id != null && <p role="status">
+        {behavior?.script != null ? '脚本节点不能指定 manager_task_id' : catalog ? '当前 Behavior 不是 Map 型；请修正 manager_task_id' : '未查询共享 Behavior 的 Map 引用'}：{node.manager_task_id}
       </p>}
       <div className="scheduler-node-more">
         <details>
           <summary>更多配置</summary>
           <div className="scheduler-node-fields">
-            <span>Bot ID：<code>{botId || '未填写'}</code></span>
+            <span>Behavior ID：<code>{behaviorId || '未填写'}</code></span>
             {node.skill_args != null && <span>skill_args：<code>{node.skill_args}</code></span>}
           </div>
           <div className="scheduler-node-relations">
@@ -152,15 +152,15 @@ export function MapNodeDetails({ map, nodeId, catalog, onSelect, edit, quick, on
       <div><label htmlFor={`${id}-node-id`}>node_id</label><input id={`${id}-node-id`} value={nodeId} readOnly={!edit.create} disabled={edit.disabled} onChange={event => edit.onIdChange(event.target.value)} /></div>
       <div><label htmlFor={`${id}-title`}>节点标题</label>{!showJson ? <input id={`${id}-title`} value={title} disabled={edit.disabled} onChange={event => changeField('title', event.target.value)} /> : <h3 className="scheduler-node-value">{title || '由下方 JSON 编辑'}</h3>}</div>
     </div>
-    <NodeSettings value={edit.settings} script={bot?.script != null} disabled={edit.disabled} onChange={edit.onSettingsChange} />
-    <div className="scheduler-node-bot"><label htmlFor={`${id}-bot`}>Bot ID</label>
-      {!showJson ? <><input id={`${id}-bot`} ref={validateBot} value={botId} disabled={edit.disabled} onChange={event => changeField('bot_id', event.target.value)} /><select aria-label="选择已有 Bot" value={nodeBots.some(item => item.id === botId) ? botId : ''} disabled={edit.disabled} onChange={event => { if (event.target.value) changeField('bot_id', event.target.value) }}><option value="">选择已有 Bot</option><GroupOptions items={nodeBots} groupOf={item => item.group}>{item => <option key={item.id} value={item.id}>{item.name} · {item.id}</option>}</GroupOptions></select></> : <p className="scheduler-node-value scheduler-identifier">{botId || '尚未填写 Bot ID'}</p>}
-      {botProblem && <p role="alert">{botProblem}</p>}
+    <NodeSettings value={edit.settings} script={behavior?.script != null} disabled={edit.disabled} onChange={edit.onSettingsChange} />
+    <div className="scheduler-node-behavior"><label htmlFor={`${id}-behavior`}>Behavior ID</label>
+      {!showJson ? <><input id={`${id}-behavior`} ref={validateBehavior} value={behaviorId} disabled={edit.disabled} onChange={event => changeField('behavior_id', event.target.value)} /><select aria-label="选择已有 Behavior" value={nodeBehaviors.some(item => item.id === behaviorId) ? behaviorId : ''} disabled={edit.disabled} onChange={event => { if (event.target.value) changeField('behavior_id', event.target.value) }}><option value="">选择已有 Behavior</option><GroupOptions items={nodeBehaviors} groupOf={item => item.group}>{item => <option key={item.id} value={item.id}>{item.name} · {item.id}</option>}</GroupOptions></select></> : <p className="scheduler-node-value scheduler-identifier">{behaviorId || '尚未填写 Behavior ID'}</p>}
+      {behaviorProblem && <p role="alert">{behaviorProblem}</p>}
     </div>
-    {(bot?.map_file != null || definition?.manager_task_id != null) && <section aria-label="Map 调用配置">
-      <p className="scheduler-path">Map：{bot?.map_file ?? (catalog ? '当前 Bot 不是 Map 型；请修正 manager_task_id' : '未查询共享 Bot 的 Map 引用')}</p>
+    {(behavior?.map_file != null || definition?.manager_task_id != null) && <section aria-label="Map 调用配置">
+      <p className="scheduler-path">Map：{behavior?.map_file ?? (catalog ? '当前 Behavior 不是 Map 型；请修正 manager_task_id' : '未查询共享 Behavior 的 Map 引用')}</p>
       <label htmlFor={`${id}-manager`}>manager Task</label>
-      {bot?.script != null ? <><p className="scheduler-identifier">脚本节点不能指定 manager_task_id：{String(definition?.manager_task_id)}</p>
+      {behavior?.script != null ? <><p className="scheduler-identifier">脚本节点不能指定 manager_task_id：{String(definition?.manager_task_id)}</p>
         <button type="button" disabled={edit.disabled} onClick={() => changeField('manager_task_id', undefined)}>移除 manager_task_id</button>
       </> : !showJson ? <select id={`${id}-manager`} value={typeof definition?.manager_task_id === 'string' ? definition.manager_task_id : ''} disabled={edit.disabled || taskLookup?.kind !== 'ok'} onChange={event => changeField('manager_task_id', event.target.value || undefined)}>
         <option value="">未指定</option>
@@ -168,7 +168,7 @@ export function MapNodeDetails({ map, nodeId, catalog, onSelect, edit, quick, on
         {taskLookup?.kind === 'ok' && <GroupOptions items={taskLookup.tasks.filter(task => task.taskType === 'manager' && task.harness === 'pi-durable')} groupOf={task => task.group}>{task => <option key={task.id} value={task.id}>{task.name} · {task.id}</option>}</GroupOptions>}
       </select> : <p className="scheduler-identifier">{typeof definition?.manager_task_id === 'string' ? definition.manager_task_id : '未指定 manager Task'}</p>}
       {taskLookup && taskLookup.kind !== 'ok' && <p role="status">manager Task 列表读取失败；当前配置未改变。</p>}
-      <p className="scheduler-help">manager_task_id 属于本次调用节点，不保存到 Bot；仅 manager 类型 Task 可管理子 Run。</p>
+      <p className="scheduler-help">manager_task_id 属于本次调用节点，不保存到 Behavior；仅 manager 类型 Task 可管理子 Run。</p>
     </section>}
     <div className="scheduler-node-relations">
       <div className="scheduler-relation-column">
@@ -191,7 +191,7 @@ export function MapNodeDetails({ map, nodeId, catalog, onSelect, edit, quick, on
       <div className="scheduler-content-mode"><span>参考内容</span><button type="button" disabled={edit.disabled || (showJson && definition === null)} onClick={() => setJsonMode(!showJson)} aria-controls={`${id}-reference`}>{showJson ? '表单编辑' : 'JSON 编辑'}</button></div>
       <div id={`${id}-reference`}>
         {showJson ? <div className="scheduler-node-content-json"><label htmlFor={`${id}-json`}>node 内容 JSON</label>
-          <textarea id={`${id}-json`} ref={validateBot} value={edit.content} disabled={edit.disabled} rows={18} spellCheck={false} aria-invalid={error !== null || !!incompatible} aria-describedby={`${id}-json-help${error ? ` ${id}-json-error` : ''}`} onChange={event => { setJsonMode(true); edit.onContentChange(event.target.value) }} />
+          <textarea id={`${id}-json`} ref={validateBehavior} value={edit.content} disabled={edit.disabled} rows={18} spellCheck={false} aria-invalid={error !== null || !!incompatible} aria-describedby={`${id}-json-help${error ? ` ${id}-json-error` : ''}`} onChange={event => { setJsonMode(true); edit.onContentChange(event.target.value) }} />
           <p id={`${id}-json-help`} className="scheduler-field-help">编辑 inputs 和 outputs 时，左侧填本地名，右侧填 Map 变量 ID。无效 JSON 不会被自动修复或覆盖；有效对象可切换回表单。</p>
           {error && <p id={`${id}-json-error`} className="scheduler-node-content-error" role="status">{error}</p>}
         </div> : <section aria-label="input_message"><h4>输入内容 · input_message</h4>

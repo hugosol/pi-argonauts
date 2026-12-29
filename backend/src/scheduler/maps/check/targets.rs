@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use crate::{AppState, files::FileAccess, scheduler::{DirectoryError, bots::{BotCatalog, read_bots}, with_definitions}, tasks::{Harness, Snapshot, TaskError, TaskType}};
+use crate::{AppState, files::FileAccess, scheduler::{DirectoryError, behaviors::{BehaviorCatalog, read_behaviors}, with_definitions}, tasks::{Harness, Snapshot, TaskError, TaskType}};
 use super::{Issue, MapNode, WorkflowMap};
 
 // Catalog reads normally initialize a missing definition directory. A check is read-only.
@@ -16,7 +16,7 @@ pub(super) fn read(state: &AppState, name: &str) -> Result<WorkflowMap, Director
 
 pub(super) struct Definitions<'a> {
     pub(super) state: &'a AppState,
-    bots: Result<BotCatalog, DirectoryError>,
+    behaviors: Result<BehaviorCatalog, DirectoryError>,
     tasks: Result<Snapshot, TaskError>,
 }
 
@@ -24,7 +24,7 @@ impl<'a> Definitions<'a> {
     pub(super) fn load(state: &'a AppState) -> Self {
         Self {
             state,
-            bots: existing(&state.bot_directory, |access| read_bots(access, &state.bot_directory)),
+            behaviors: existing(&state.behavior_directory, |access| read_behaviors(access, &state.behavior_directory)),
             tasks: state.tasks.snapshot(),
         }
     }
@@ -66,30 +66,30 @@ impl<'a> Definitions<'a> {
         if node.dock.fixed().is_some_and(|dock| dock.trim().is_empty() || dock != dock.trim()) {
             invalid(format!("节点 {id} 的固定 Dock ID 不能为空或含首尾空白。"));
         }
-        let catalog = match &self.bots {
+        let catalog = match &self.behaviors {
             Ok(catalog) => catalog,
             Err(error) => {
-                invalid(format!("节点 {id} 无法读取 Bot {}：{}", node.bot_id, error.message));
+                invalid(format!("节点 {id} 无法读取 Behavior {}：{}", node.behavior_id, error.message));
                 return None;
             }
         };
-        let Some(bot) = catalog.bots.iter().find(|bot| bot.id == node.bot_id) else {
-            let problem = catalog.problems.iter().find(|p| p.bot_id.as_ref() == Some(&node.bot_id))
-                .or_else(|| catalog.problems.iter().find(|p| p.bot_id.is_none()));
+        let Some(behavior) = catalog.behaviors.iter().find(|behavior| behavior.id == node.behavior_id) else {
+            let problem = catalog.problems.iter().find(|p| p.behavior_id.as_ref() == Some(&node.behavior_id))
+                .or_else(|| catalog.problems.iter().find(|p| p.behavior_id.is_none()));
             let reason = problem.map_or("不存在。", |p| p.message.as_str());
-            invalid(format!("节点 {id} 的 Bot {} 无法解析：{reason}", node.bot_id));
+            invalid(format!("节点 {id} 的 Behavior {} 无法解析：{reason}", node.behavior_id));
             return None;
         };
-        if let Some(problem) = catalog.problems.iter().find(|p| p.bot_id.is_none()) {
-            invalid(format!("节点 {id} 的 Bot {} 无法确认唯一性：{}", node.bot_id, problem.message));
+        if let Some(problem) = catalog.problems.iter().find(|p| p.behavior_id.is_none()) {
+            invalid(format!("节点 {id} 的 Behavior {} 无法确认唯一性：{}", node.behavior_id, problem.message));
         }
-        if node.end_node && bot.task_id.is_none() {
-            invalid(format!("结束节点 {id} 必须使用普通 Task Bot。"));
+        if node.end_node && behavior.task_id.is_none() {
+            invalid(format!("结束节点 {id} 必须使用普通 Task Behavior。"));
         }
-        if node.skill_args.is_some() && bot.task_id.is_none() {
-            invalid(format!("节点 {id} 只能为带初始 Skill 的普通 Task Bot 指定 skill_args。"));
+        if node.skill_args.is_some() && behavior.task_id.is_none() {
+            invalid(format!("节点 {id} 只能为带初始 Skill 的普通 Task Behavior 指定 skill_args。"));
         }
-        if let Some(child) = &bot.map_file {
+        if let Some(child) = &behavior.map_file {
             match node.manager_task_id.as_deref().filter(|task| !task.trim().is_empty()) {
                 Some(task) => issues.extend(self.task(task, TaskType::Manager, false).map(|issue| issue.node(id))),
                 None => invalid(format!("调用 Map {child} 的节点 {id} 缺少 manager_task_id。")),
@@ -99,17 +99,17 @@ impl<'a> Definitions<'a> {
         if node.manager_task_id.is_some() {
             invalid(format!("节点 {id} 未调用子 Map，不能指定 manager_task_id。"));
         }
-        if let Some(script) = &bot.script {
+        if let Some(script) = &behavior.script {
             if !node.auto_approved || node.auto_close {
                 invalid(format!("脚本节点 {id} 只允许 auto_approved:true、auto_close:false。"));
             }
             if let Err(error) = crate::runs::scripts::validate_binding(self.state, script) {
                 invalid(format!("节点 {id} 的脚本 {script} 无效：{error}"));
             }
-        } else if let Some(task) = bot.task_id.as_deref().filter(|task| !task.trim().is_empty()) {
+        } else if let Some(task) = behavior.task_id.as_deref().filter(|task| !task.trim().is_empty()) {
             issues.extend(self.task(task, TaskType::Normal, node.skill_args.is_some()).map(|issue| issue.node(id)));
         } else {
-            invalid(format!("节点 {id} 的 Bot {} 尚未绑定执行目标。", node.bot_id));
+            invalid(format!("节点 {id} 的 Behavior {} 尚未绑定执行目标。", node.behavior_id));
         }
         None
     }

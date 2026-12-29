@@ -7,16 +7,16 @@ import { clickMainTab } from '../../support/ui'
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 
-const originalBot = { id: 'shared', name: '原能力标题', when: '原适用说明', description: '原能力说明', input_rule: JSON.stringify({ inputs: { target: '原输入说明' }, outputs: { report: '原输出说明' } }), output_rule: '原报告格式' }
-const updatedBot = { id: 'shared', name: '新能力标题', when: '新适用说明', description: '新能力说明', input_rule: JSON.stringify({ inputs: { target: '新输入说明' }, outputs: { report: '新输出说明' } }), output_rule: '新报告格式' }
+const originalBehavior = { id: 'shared', name: '原能力标题', when: '原适用说明', description: '原能力说明', input_rule: JSON.stringify({ inputs: { target: '原输入说明' }, outputs: { report: '原输出说明' } }), output_rule: '原报告格式' }
+const updatedBehavior = { id: 'shared', name: '新能力标题', when: '新适用说明', description: '新能力说明', input_rule: JSON.stringify({ inputs: { target: '新输入说明' }, outputs: { report: '新输出说明' } }), output_rule: '新报告格式' }
 const originalMap = { title: '原计划', description: '原计划说明', variables: [], nodes: {
-  A: { title: '原准备', bot_id: 'shared', input_message: JSON.stringify({ target: 'old-alpha' }), dock: 'unregistered-dock', blocked_by: [] },
-  B: { title: '原核对', bot_id: 'shared', input_message: JSON.stringify({ target: 'old-beta' }), dock: 'unregistered-dock', blocked_by: ['A'] },
+  A: { title: '原准备', behavior_id: 'shared', input_message: JSON.stringify({ target: 'old-alpha' }), dock: 'unregistered-dock', blocked_by: [] },
+  B: { title: '原核对', behavior_id: 'shared', input_message: JSON.stringify({ target: 'old-beta' }), dock: 'unregistered-dock', blocked_by: ['A'] },
 } }
 const updatedMap = { title: '新计划', description: '新计划说明', variables: [], nodes: {
-  A: { title: '新准备', bot_id: 'shared', input_message: JSON.stringify({ target: 'new-alpha' }), dock: 'unregistered-dock', blocked_by: ['B'] },
-  B: { title: '新核对', bot_id: 'shared', input_message: JSON.stringify({ target: 'new-beta', count: 17 }), dock: 'unregistered-dock', blocked_by: [] },
-  C: { title: '新独立项', bot_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
+  A: { title: '新准备', behavior_id: 'shared', input_message: JSON.stringify({ target: 'new-alpha' }), dock: 'unregistered-dock', blocked_by: ['B'] },
+  B: { title: '新核对', behavior_id: 'shared', input_message: JSON.stringify({ target: 'new-beta', count: 17 }), dock: 'unregistered-dock', blocked_by: [] },
+  C: { title: '新独立项', behavior_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
 } }
 
 // S1 P25: fixed before/after filenames distinguish a fresh directory read
@@ -25,7 +25,7 @@ test('P25 refreshing the list sees added and removed Map files in the running se
   server = await startServer()
   const fixture = files()
   fs.writeFileSync(fixture.map, JSON.stringify(originalMap))
-  fs.writeFileSync(fixture.bot, JSON.stringify(originalBot))
+  fs.writeFileSync(fixture.behavior, JSON.stringify(originalBehavior))
   await page.goto(server.baseURL)
   await clickMainTab(page, 'scheduler')
   const list = page.getByTestId('scheduler-map-list')
@@ -65,10 +65,10 @@ async function holdResponse(page: Page, url: string) {
   return { captured: captured.promise, release: release.resolve, delivered: delivered.promise }
 }
 
-async function openBot(page: Page, expected: typeof originalBot) {
-  await clickMainTab(page, 'bot')
-  await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: `${expected.name} · ${expected.id}`, exact: true }).click()
-  const preview = page.getByRole('region', { name: 'Bot 预览', exact: true })
+async function openBehavior(page: Page, expected: typeof originalBehavior) {
+  await clickMainTab(page, 'behavior')
+  await page.getByRole('region', { name: '共享 Behavior 列表', exact: true }).getByRole('button', { name: `${expected.name} · ${expected.id}`, exact: true }).click()
+  const preview = page.getByRole('region', { name: 'Behavior 预览', exact: true })
   await expect(preview.getByRole('heading', { name: expected.name, exact: true })).toBeVisible()
   for (const field of ['when', 'description', 'input_rule', 'output_rule'] as const) {
     const region = preview.getByRole('region', { name: field, exact: true })
@@ -79,29 +79,29 @@ async function openBot(page: Page, expected: typeof originalBot) {
 
 // S1 P26. Old A responses contain the original plan/capability, while B has
 // independently specified new values. Holding both real responses catches
-// selection-scoped Map guards that forget to guard the bot request.
+// selection-scoped Map guards that forget to guard the behavior request.
 // @time-contract: late-result attribution, not an elapsed-time budget.
 for (const scenario of ['selection', 'reload'] as const) {
-test(`P26 @time-contract late ${scenario} responses cannot replace current graph node or expanded bot`, async ({ page }) => {
+test(`P26 @time-contract late ${scenario} responses cannot replace current graph node or expanded behavior`, async ({ page }) => {
   server = await startServer()
   const fixture = files()
   fs.writeFileSync(fixture.map, JSON.stringify(originalMap))
-  fs.writeFileSync(fixture.bot, JSON.stringify(originalBot))
+  fs.writeFileSync(fixture.behavior, JSON.stringify(originalBehavior))
   fs.writeFileSync(path.join(fixture.maps, 'next.json'), JSON.stringify(updatedMap))
   await page.goto(server.baseURL)
   await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '原计划', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '原核对 B', exact: true }).click()
-  await openBot(page, originalBot)
+  await openBehavior(page, originalBehavior)
   await clickMainTab(page, 'scheduler')
   if (scenario === 'selection') {
     await page.getByRole('button', { name: '新计划', exact: true }).click()
     await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '新核对 B', exact: true }).click()
-    await openBot(page, originalBot)
+    await openBehavior(page, originalBehavior)
   }
-  // Selection reuses a ready Bot catalog. Hold the tab refresh so selection
+  // Selection reuses a ready Behavior catalog. Hold the tab refresh so selection
   // must request both resources, rather than waiting for a cache hit to send HTTP.
-  const returning = scenario === 'selection' ? await holdResponse(page, '**/api/scheduler/bots') : null
+  const returning = scenario === 'selection' ? await holdResponse(page, '**/api/scheduler/behaviors') : null
   if (returning) {
     await clickMainTab(page, 'scheduler')
     await returning.captured
@@ -109,21 +109,21 @@ test(`P26 @time-contract late ${scenario} responses cannot replace current graph
     await expect(page.getByRole('button', { name: '刷新全部', exact: true })).toBeEnabled()
   }
   const map = await holdResponse(page, '**/api/scheduler/maps/current.json')
-  const bot = await holdResponse(page, '**/api/scheduler/bots')
+  const behavior = await holdResponse(page, '**/api/scheduler/behaviors')
   try {
     await page.getByRole('button', { name: scenario === 'selection' ? '原计划' : '刷新全部', exact: true }).click()
-    await Promise.all([map.captured, bot.captured])
-    fs.writeFileSync(fixture.bot, JSON.stringify(updatedBot))
+    await Promise.all([map.captured, behavior.captured])
+    fs.writeFileSync(fixture.behavior, JSON.stringify(updatedBehavior))
     await expect(page.getByRole('button', { name: '刷新全部', exact: true })).toBeDisabled()
-    await expect(page.getByRole('region', { name: 'Bot 预览', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('region', { name: 'Behavior 预览', exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: '新计划', exact: true }).click()
     await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '新核对 B', exact: true }).click()
-    await openBot(page, updatedBot)
+    await openBehavior(page, updatedBehavior)
     await clickMainTab(page, 'scheduler')
     returning?.release()
     map.release()
-    bot.release()
-    await Promise.all([returning?.delivered, map.delivered, bot.delivered])
+    behavior.release()
+    await Promise.all([returning?.delivered, map.delivered, behavior.delivered])
     // A rendering opportunity after transport release, rather than a sleep.
     await page.evaluate(() => {
       const frame = Promise.withResolvers<void>()
@@ -143,14 +143,14 @@ test(`P26 @time-contract late ${scenario} responses cannot replace current graph
     await expect(details.getByText('B', { exact: true })).toBeVisible()
     await expect(details.getByTestId('node-input')).toContainText('new-beta')
     await expect(details.getByTestId('node-input')).toContainText('17')
-    await openBot(page, updatedBot)
+    await openBehavior(page, updatedBehavior)
     await clickMainTab(page, 'scheduler')
     for (const stale of ['原计划', '原准备', '原核对', 'old-alpha', 'old-beta', '原能力标题']) await expect(preview).not.toContainText(stale)
   } finally {
     returning?.release()
     map.release()
-    bot.release()
-    await Promise.all([returning?.delivered, map.delivered, bot.delivered])
+    behavior.release()
+    await Promise.all([returning?.delivered, map.delivered, behavior.delivered])
   }
 })
 }
@@ -159,13 +159,13 @@ test('Scheduler tab refresh @time-contract cannot replace a subsequently selecte
   server = await startServer({ separateCwd: true })
   const fixture = files()
   fs.writeFileSync(fixture.map, JSON.stringify(originalMap))
-  fs.writeFileSync(fixture.bot, JSON.stringify(originalBot))
+  fs.writeFileSync(fixture.behavior, JSON.stringify(originalBehavior))
   fs.writeFileSync(path.join(fixture.maps, 'next.json'), JSON.stringify(updatedMap))
   await page.goto(server.baseURL)
   await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '原计划', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '原核对 B', exact: true }).click()
-  await openBot(page, originalBot)
+  await openBehavior(page, originalBehavior)
   const returning = await holdResponse(page, '**/api/scheduler/maps/current.json')
   try {
     await clickMainTab(page, 'scheduler')
@@ -198,33 +198,33 @@ test('Scheduler tab refresh @time-contract cannot replace a subsequently selecte
 
 function files() {
   const maps = path.join(server!.cwd, 'meta-data', 'workflow-maps')
-  const bots = path.join(server!.cwd, 'meta-data', 'bots')
+  const behaviors = path.join(server!.cwd, 'meta-data', 'behaviors')
   fs.mkdirSync(maps, { recursive: true })
-  fs.mkdirSync(bots, { recursive: true })
-  return { map: path.join(maps, 'current.json'), bot: path.join(bots, 'capability.json'), maps }
+  fs.mkdirSync(behaviors, { recursive: true })
+  return { map: path.join(maps, 'current.json'), behavior: path.join(behaviors, 'capability.json'), maps }
 }
 
 // Approved seam S1, P25. The literal new plan/capability above is independent
-// of the response. A cached Map or bot would leave A -> B, old-beta or an
+// of the response. A cached Map or behavior would leave A -> B, old-beta or an
 // old capability field. One real process reads both generations; no restart.
-test('P25 explicit reload replaces dependencies parameters and every bot field without restarting', async ({ page }) => {
+test('P25 explicit reload replaces dependencies parameters and every behavior field without restarting', async ({ page }) => {
   server = await startServer({ herdr: {} })
   const fixture = files()
   fs.writeFileSync(fixture.map, JSON.stringify(originalMap))
-  fs.writeFileSync(fixture.bot, JSON.stringify(originalBot))
+  fs.writeFileSync(fixture.behavior, JSON.stringify(originalBehavior))
   await page.goto(server.baseURL)
   await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '原计划', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '原核对 B', exact: true }).click()
   const details = page.getByRole('region', { name: 'node 详情', exact: true })
   await expect(details.getByTestId('node-input')).toContainText('old-beta')
-  await openBot(page, originalBot)
+  await openBehavior(page, originalBehavior)
   await clickMainTab(page, 'scheduler')
 
   const newMapBytes = `${JSON.stringify(updatedMap)}\n`
-  const newBotBytes = `${JSON.stringify(updatedBot)}\n`
+  const newBehaviorBytes = `${JSON.stringify(updatedBehavior)}\n`
   fs.writeFileSync(fixture.map, newMapBytes)
-  fs.writeFileSync(fixture.bot, newBotBytes)
+  fs.writeFileSync(fixture.behavior, newBehaviorBytes)
   await page.getByRole('button', { name: '刷新全部', exact: true }).click()
   const preview = page.getByRole('region', { name: 'Map 预览', exact: true })
   await expect(preview.getByRole('heading', { name: '新计划', exact: true })).toBeVisible()
@@ -241,7 +241,7 @@ test('P25 explicit reload replaces dependencies parameters and every bot field w
   await expect(details.getByTestId('node-input')).toContainText('17')
   await page.getByText('更多配置', { exact: true }).click()
   await expect(details.getByRole('region', { name: 'blocked_by' }).getByRole('listitem')).toHaveCount(0)
-  await openBot(page, updatedBot)
+  await openBehavior(page, updatedBehavior)
   await clickMainTab(page, 'scheduler')
   await graph.getByRole('button', { name: '新准备 A', exact: true }).click()
   await expect(details.getByTestId('node-input')).toContainText('new-alpha')
@@ -249,7 +249,7 @@ test('P25 explicit reload replaces dependencies parameters and every bot field w
   await expect(details.getByRole('region', { name: 'blocked_by' }).getByRole('button')).toHaveAccessibleName('查看前置节点 新核对 B')
   for (const stale of ['原计划', '原准备', '原核对', 'old-alpha', 'old-beta', '原能力标题']) await expect(preview).not.toContainText(stale)
   expect(fs.readFileSync(fixture.map, 'utf8')).toBe(newMapBytes)
-  expect(fs.readFileSync(fixture.bot, 'utf8')).toBe(newBotBytes)
+  expect(fs.readFileSync(fixture.behavior, 'utf8')).toBe(newBehaviorBytes)
 
   // A remains selected above; only a confirmed removal may now clear it.
   fs.writeFileSync(fixture.map, JSON.stringify({ ...updatedMap, nodes: { B: updatedMap.nodes.B, C: updatedMap.nodes.C } }))

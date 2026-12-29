@@ -2,15 +2,15 @@
 
 定义、保存与公开接口的权威契约见 [scheduler 运行参考](../meta-data/docs/scheduler.md)。
 
-scheduler 管理服务级 Map、node 与共享 Bot 的静态定义；定义保存和浏览不发起 Agent、不调度工作。安装见 [README](../README.cn.md#构建与运行)，可复制样例与隔离操作见 [体验指引](example/README.md)。本页说明定义读写，不把尚未绑定的定义当成可以启动的 Run。
+scheduler 管理服务级 Map、node 与共享 Behavior 的静态定义；定义保存和浏览不发起 Agent、不调度工作。安装见 [README](../README.cn.md#构建与运行)，可复制样例与隔离操作见 [体验指引](example/README.md)。本页说明定义读写，不把尚未绑定的定义当成可以启动的 Run。
 
-在[主导航](usage.md#页面导航)第二组选 **scheduler** 管理 Map，选 **bot** 管理共享 Bot。Bot 页 **refresh** 重新读取 Bot；Map 页 **刷新全部** 重新读取目录、当前 Map 及 Bot。查看、筛选和刷新都不会执行工作。
+在[主导航](usage.md#页面导航)第二组选 **scheduler** 管理 Map，选 **behavior** 管理共享 Behavior。点 **刷新全部** 重新读取目录、当前 Map 和 Behavior。查看、筛选和刷新都不会执行工作。
 
-Map 目录可按名称、文件名或组名搜索，并与分组筛选组合使用。筛选不改变当前选择或定义；修改分组见[定义分组](../meta-data/docs/usage.md#taskbot-与-map-分组)。无定义、无匹配和读取失败是不同结果。
+Map 目录可按名称、文件名或组名搜索，并与分组筛选组合使用。筛选不改变当前选择或定义；修改分组见[定义分组](../meta-data/docs/usage.md#taskbehavior-与-map-分组)。无定义、无匹配和读取失败是不同结果。
 
 ## 定义职责与唯一格式
 
-Map 和 Bot 只接受[当前定义格式](../meta-data/docs/scheduler.md)，不使用 `schema_version`。节点业务指示写入 `input_message`，工作位置由 `dock` 指定。修改定义不会改写已启动 Run 的冻结 Map、执行记录或 Agent 历史。
+Map 和 Behavior 只接受[当前定义格式](../meta-data/docs/scheduler.md)，不使用 `schema_version`。节点业务指示写入 `input_message`，工作位置由 `dock` 指定。修改定义不会改写已启动 Run 的冻结 Map、执行记录或 Agent 历史。
 
 ### node 策略编辑
 
@@ -20,7 +20,7 @@ Map 和 Bot 只接受[当前定义格式](../meta-data/docs/scheduler.md)，不�
 
 `node_id` 是独立身份输入，编辑已有节点时只读。用独立控件设置 `dock`、`auto_approved`、`auto_close` 和 `end_node`。关闭 Tab 会终止 Tab 内终端及相关进程。结束节点不使用批准或自动关闭设置；取消结束节点后可继续编辑原值。脚本策略冲突会保留并显示原值，显式修正后再保存。
 
-常用表单编辑标题、Bot ID、输入和前置依赖；后继依赖与关联的 Task.prompt 只读。用 **JSON 编辑** 编辑 `inputs`、`outputs` 等内容字段。内容 JSON 不得包含 `node_id`、`dock`、`auto_approved`、`auto_close` 或 `end_node`，避免与独立控件形成双重来源。保存合并内容对象和独立设置，不丢其他字段。无效 JSON 或非对象保留原文，不写文件；在草稿中切换模式不会静默覆盖内容。内容和独立设置均受离开确认保护，放弃不写定义。
+常用表单编辑标题、Behavior ID、输入和前置依赖；后继依赖与关联的 Task.prompt 只读。用 **JSON 编辑** 编辑 `inputs`、`outputs` 等内容字段。内容 JSON 不得包含 `node_id`、`dock`、`auto_approved`、`auto_close` 或 `end_node`，避免与独立控件形成双重来源。保存合并内容对象和独立设置，不丢其他字段。无效 JSON 或非对象保留原文，不写文件；在草稿中切换模式不会静默覆盖内容。内容和独立设置均受离开确认保护，放弃不写定义。
 
 ## 检查定义
 
@@ -32,11 +32,11 @@ Map 和 Bot 只接受[当前定义格式](../meta-data/docs/scheduler.md)，不�
 
 从节点视图或文件流转视图点 **发起 Map**，在同一窗口核对管理者 Task、Dock、流程参数和本次要求。缺少必需输入时可以先发起，依赖它的节点须等管理者补交后才能派发。点击 **确认发起** 时检查定义和配置。直接发起成功后，Console 打开新管理者对话。详见[发起操作](../meta-data/docs/scheduler.md#从选中-map-校验启动配置)。
 
-拒绝保留发起页并逐项指出错误及来源 node／Bot／Task。用“修正 node”回到原 node 编辑器，用“修正 Bot”回到共享 Bot 配置，用“修正 Task”直接打开原 Task 编辑器；Task 已删除时明确显示不存在，不转成新增或默认 Task。Dock 错误可回到 Dock 登记入口，或回到原 node 修改 Dock ID。原 Map 文件损坏时按错误修复配置目录中的文件。修正后返回 scheduler，重新核对并确认发起；**刷新选项** 可重读 Task 和 Dock，不自动重试启动。
+拒绝保留发起页并逐项指出错误及来源 node／Behavior／Task。用“修正 node”回到原 node 编辑器，用“修正 Behavior”回到共享 Behavior 配置，用“修正 Task”直接打开原 Task 编辑器；Task 已删除时明确显示不存在，不转成新增或默认 Task。Dock 错误可回到 Dock 登记入口，或回到原 node 修改 Dock ID。原 Map 文件损坏时按错误修复配置目录中的文件。修正后返回 scheduler，重新核对并确认发起；**刷新选项** 可重读 Task 和 Dock，不自动重试启动。
 
 ## 目录与定义管理
 
-从外侧 **bot** 选择共享定义，不从 node 明细打开第二份编辑器。可按名称或 ID 筛选。切换 `when`、`description`、`input_rule`、`output_rule` 阅读能力摘要，`json` 为只读原始定义。Task 栏读取当前名称，未绑定、引用不存在或读取失败时给出相应提示。回到 **scheduler** 时重新读取来源，保留仍存在的 node 选择。窄屏可用 **返回 Map** 回到节点清单，未保存修改仍须确认。
+从外侧 **behavior** 选择共享定义，不从 node 明细打开第二份编辑器。可按名称或 ID 筛选。切换 `when`、`description`、`input_rule`、`output_rule` 阅读能力摘要，`json` 为只读原始定义。Task 栏读取当前名称，未绑定、引用不存在或读取失败时给出相应提示。回到 **scheduler** 时重新读取来源，保留仍存在的 node 选择。窄屏可用 **返回 Map** 回到节点清单，未保存修改仍须确认。
 
 ## HTTP interface 与路径边界
 

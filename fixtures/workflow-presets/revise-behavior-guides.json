@@ -1,0 +1,107 @@
+{
+  "title": "Revise the four fields of an existing Behavior",
+  "description": "Prepare one shared baseline, revise each field independently, then save all four fields without changing the target. Identify the existing Behavior and the requested scope of revision.",
+  "variables": [
+    {"id":"request","description":"Existing Behavior ID and authorized field changes."},
+    {"id":"materials","description":"Optional references for the revision."},
+    {"id":"baseline"},
+    {"id":"baseline_handoff"},
+    {"id":"when_text"},
+    {"id":"when_handoff"},
+    {"id":"description_text"},
+    {"id":"description_handoff"},
+    {"id":"input_rule_text"},
+    {"id":"input_rule_handoff"},
+    {"id":"saved"},
+    {"id":"handoff"},
+    {"id":"output_rule_text"},
+    {"id":"output_rule_handoff"}
+  ],
+  "inputs": {
+    "request": {
+      "variable": "request",
+      "mode": "file",
+      "required": true
+    },
+    "materials": {
+      "variable": "materials",
+      "mode": "file",
+      "required": false
+    }
+  },
+  "outputs": {},
+  "nodes": {
+    "w1": {
+      "title": "Read the existing Behavior and prepare the revision baseline",
+      "behavior_id": "prepare-bot-revision",
+      "input_message": "Read the current Behavior and its target. Record its identity, revision and authorized scope without saving any changes.",
+      "inputs": {"request": "request","materials": "materials"},
+      "outputs": {"baseline": "baseline","handoff": "baseline_handoff"},
+      "blocked_by": [],
+      "auto_approved": true,
+      "auto_close": false,
+      "end_node": false,
+      "dock": "node"
+    },
+    "w2": {
+      "title": "Revise and confirm Behavior.when",
+      "behavior_id": "write-bot-when",
+      "input_message": "Use the baseline to revise and confirm only the selection guidance.",
+      "inputs": {"baseline": "baseline"},
+      "outputs": {"text": "when_text","handoff": "when_handoff"},
+      "blocked_by": ["w1"],
+      "auto_approved": false,
+      "auto_close": false,
+      "end_node": false,
+      "dock": "node"
+    },
+    "w3": {
+      "title": "Revise and confirm Behavior.description",
+      "behavior_id": "write-bot-plan-guide",
+      "input_message": "Use the baseline to revise and confirm only the description.",
+      "inputs": {"baseline": "baseline"},
+      "outputs": {"text": "description_text","handoff": "description_handoff"},
+      "blocked_by": ["w1"],
+      "auto_approved": false,
+      "auto_close": false,
+      "end_node": false,
+      "dock": "node"
+    },
+    "w4": {
+      "title": "Revise and confirm Behavior.input_rule",
+      "behavior_id": "write-bot-node-guide",
+      "input_message": "Use the baseline to revise and confirm only the input summary.",
+      "inputs": {"baseline": "baseline"},
+      "outputs": {"text": "input_rule_text","handoff": "input_rule_handoff"},
+      "blocked_by": ["w1"],
+      "auto_approved": false,
+      "auto_close": false,
+      "end_node": false,
+      "dock": "node"
+    },
+    "w5": {
+      "title": "Save the four confirmed revisions together",
+      "behavior_id": "replace-text",
+      "input_message": "Use the baseline for the Behavior revision and each handoff to confirm its text. Change only the four authorized fields.",
+      "inputs": {"baseline": "baseline","when_text": "when_text","when_handoff": "when_handoff","description_text": "description_text","description_handoff": "description_handoff","input_rule_text": "input_rule_text","input_rule_handoff": "input_rule_handoff","output_rule_text": "output_rule_text","output_rule_handoff": "output_rule_handoff"},
+      "outputs": {"saved": "saved","handoff": "handoff"},
+      "blocked_by": ["w2","w3","w4","w6"],
+      "auto_approved": true,
+      "auto_close": false,
+      "end_node": false,
+      "dock": "node"
+    },
+    "w6": {
+      "title": "Revise and confirm Behavior.output_rule",
+      "behavior_id": "write-bot-output-rule",
+      "input_message": "Use the baseline to revise and confirm only the output summary.",
+      "inputs": {"baseline": "baseline"},
+      "outputs": {"text": "output_rule_text","handoff": "output_rule_handoff"},
+      "blocked_by": ["w1"],
+      "auto_approved": false,
+      "auto_close": false,
+      "end_node": false,
+      "dock": "node"
+    }
+  }
+}

@@ -36,7 +36,7 @@
 .scheduler-workspace .scheduler-map-heading { flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 8px 16px; padding: var(--work-pad) var(--work-pad) 12px; border: 0; }
 .scheduler-map-identity { flex: 1 1 260px; }
 .scheduler-map-association { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; overflow-wrap: anywhere; }
-.scheduler-workspace .scheduler-associated-bot { min-height: 32px; padding: 2px 6px; max-width: 100%; border: 0; color: var(--scheduler-accent); font-size: 13px; }
+.scheduler-workspace .scheduler-associated-behavior { min-height: 32px; padding: 2px 6px; max-width: 100%; border: 0; color: var(--scheduler-accent); font-size: 13px; }
 .scheduler-map-description { flex: 1 0 100%; min-width: 0; margin: 0; }
 .scheduler-main > .scheduler-map-actions { padding: var(--work-pad); }
 .scheduler-map-heading .scheduler-map-actions { display: contents; }
@@ -75,7 +75,7 @@
 .scheduler-workspace .scheduler-details > p { font-size: 13px; }
 .scheduler-workspace .scheduler-node-content { display: grid; gap: 20px; }
 .scheduler-workspace .scheduler-node-identity { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px; }
-.scheduler-workspace .scheduler-node-content :is(.scheduler-node-identity, .scheduler-node-bot, .scheduler-dock-setting) label { display: block; font-size: 13px; color: var(--scheduler-muted); margin: 0 0 8px; }
+.scheduler-workspace .scheduler-node-content :is(.scheduler-node-identity, .scheduler-node-behavior, .scheduler-dock-setting) label { display: block; font-size: 13px; color: var(--scheduler-muted); margin: 0 0 8px; }
 .scheduler-workspace .scheduler-node-content input:not([type="checkbox"]):not([type="radio"]) { width: 100%; min-width: 0; }
 .scheduler-workspace .scheduler-node-value { margin: 0; min-height: 44px; display: flex; align-items: center; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--nier-ink); }
 .scheduler-workspace .scheduler-status-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

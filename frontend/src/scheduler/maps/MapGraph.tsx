@@ -30,8 +30,8 @@ function constrain(view: View, size: Size, width: number, height: number): View 
   return { ...view, x: axis(view.x, width * view.scale, size.width), y: axis(view.y, height * view.scale, size.height) }
 }
 
-export function MapGraph({ map, selectedId, onSelect, botProblems = {} }: {
-  map: WorkflowMap; selectedId: string | null; onSelect: (id: string) => void; botProblems?: Record<string, string>
+export function MapGraph({ map, selectedId, onSelect, behaviorProblems = {} }: {
+  map: WorkflowMap; selectedId: string | null; onSelect: (id: string) => void; behaviorProblems?: Record<string, string>
 }) {
   const instanceId = useId()
   const markerId = `${instanceId}-arrow`
@@ -163,7 +163,7 @@ export function MapGraph({ map, selectedId, onSelect, botProblems = {} }: {
               <span className="scheduler-node-notes">
                 {prerequisites.has(id) && <small className="scheduler-node-relation">直接前置</small>}
                 {successors.has(id) && <small className="scheduler-node-relation">直接后继</small>}
-                {botProblems[id] && <small className="scheduler-node-problem" title={botProblems[id]}>{botProblems[id]}</small>}
+                {behaviorProblems[id] && <small className="scheduler-node-problem" title={behaviorProblems[id]}>{behaviorProblems[id]}</small>}
               </span>
               <span className="scheduler-node-footer">
                 <span className="scheduler-node-id-label" title={id}>{id}</span>

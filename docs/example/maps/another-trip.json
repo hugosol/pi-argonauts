@@ -1,13 +1,13 @@
 {
   "title": "另一张出行计划（人工示例）",
-  "description": "跨 Map 复用 destination-weather；不复制 Bot，也不执行查询。在本次要求中说明需要核对的行程，核对结论通过对话展示，无需交付文件。",
+  "description": "跨 Map 复用 destination-weather；不复制 Behavior，也不执行查询。在本次要求中说明需要核对的行程，核对结论通过对话展示，无需交付文件。",
   "variables": [],
   "inputs": {},
   "outputs": {},
   "nodes": {
     "E": {
       "title": "广州出行天气",
-      "bot_id": "destination-weather",
+      "behavior_id": "destination-weather",
       "input_message": "城市：广州\n日期：2026-11-03",
       "auto_approved": true,
       "dock": "example/travel",

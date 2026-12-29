@@ -1,0 +1,79 @@
+{
+  "title": "创建Behavior-V2",
+  "group": "meta-map",
+  "description": "为既有 normal Task、Map 或 TypeScript 脚本创建 Behavior。可在本次要求中补充创建要求、约束和参考资料。",
+  "default_manager_task_id": "task-18ee08eb121a3bd4-0",
+  "default_dock": "default/bot-playground",
+  "variables": [
+    {
+      "id": "target_type",
+      "description": "目标类型，填写 task、map 或 script。"
+    },
+    {
+      "id": "target_ref",
+      "description": "task 填 Task ID 或唯一名称，map 填 Map 文件名或唯一名称，script 填相对 scripts 目录的脚本路径。"
+    },
+    {
+      "id": "behavior_requirements",
+      "description": "已确认的 Behavior 需求及必要上下文，保存为 UTF-8 Markdown。"
+    },
+    {
+      "id": "created_behavior",
+      "description": "已创建 Behavior 的身份 JSON 文件，唯一字段 behavior_id 为正式配置的 Behavior ID；用于读取或引用该 Behavior，不是完整配置副本。"
+    }
+  ],
+  "inputs": {
+    "target_type": {
+      "variable": "target_type",
+      "mode": "text",
+      "required": true
+    },
+    "target_ref": {
+      "variable": "target_ref",
+      "mode": "text",
+      "required": true
+    }
+  },
+  "outputs": {
+    "created_behavior": "created_behavior"
+  },
+  "nodes": {
+    "align_requirements": {
+      "title": "对齐 Behavior 需求",
+      "behavior_id": "align-bot-requirements-v2",
+      "input_message": "核实目标前，读取 ${core.roots.meta_data}/workflow-maps/create-behavior-v2/materials.md「target_type 与 target_ref」。写入需求交接文件前，读取同文档「behavior_requirements」和「材料写入授权」。",
+      "inputs": {
+        "target_type": "target_type",
+        "target_ref": "target_ref"
+      },
+      "outputs": {
+        "behavior_requirements": "behavior_requirements"
+      },
+      "auto_approved": false,
+      "auto_close": true,
+      "end_node": false,
+      "dock": "hugosol/pi-argonauts",
+      "blocked_by": []
+    },
+    "design_and_create": {
+      "title": "整体分层设计并创建 Behavior",
+      "behavior_id": "bot-task-18e89651aa593290-1",
+      "input_message": "核实基线前，读取 ${core.roots.meta_data}/workflow-maps/create-behavior-v2/materials.md「target_type 与 target_ref」和「behavior_requirements」。写入身份文件前，读取同文档「created_behavior」和「材料写入授权」。",
+      "inputs": {
+        "target_type": "target_type",
+        "target_ref": "target_ref",
+        "behavior_requirements": "behavior_requirements"
+      },
+      "outputs": {
+        "created_behavior": "created_behavior"
+      },
+      "auto_approved": false,
+      "auto_close": true,
+      "end_node": false,
+      "dock": "hugosol/pi-argonauts",
+      "blocked_by": [
+        "align_requirements"
+      ]
+    }
+  }
+}

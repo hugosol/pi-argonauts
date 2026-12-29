@@ -1,14 +1,14 @@
 # scheduler：可复制的静态定义样例
 
-这些是**人工编写的业务能力示例，不是已实现执行的证明**。天气、额度与清单都不会被查询、计算或生成；保存定义不启动 Agent。Map 与 node 是静态工作定义，不是运行状态或执行实例。共享 `Bot` 描述业务能力，Task 则是发起 Agent 的可复用预设，两者不同。
+这些是**人工编写的业务能力示例，不是已实现执行的证明**。天气、额度与清单都不会被查询、计算或生成；保存定义不启动 Agent。Map 与 node 是静态工作定义，不是运行状态或执行实例。共享 `Behavior` 描述业务能力，Task 则是发起 Agent 的可复用预设，两者不同。
 
 ## 文件与事先规定的核对结果
 
 - `maps/trip-readiness.json`：A「上海出行天气」、B「北京出行天气」并行，**仅 A → C、B → C** 两条边，C「汇总出行准备」汇合，D「独立额度估算」无连接。
 - `maps/another-trip.json`：独立 E「广州出行天气」，显式声明空 `inputs` 和 `outputs`；`trip-readiness.json` 省略这两个对象，效果相同。两张图都用 `variables: []` 表示不交接文件。
-- `bots/weather-capability.json`：身份为 `destination-weather`，被 A、B、E 跨 node／跨 Map 复用；**文件名故意不同于 id**。
-- `bots/summary-capability.json`：身份为 `trip-summary`，用于 C。
-- `bots/quota-capability.json`：身份为 `quota-estimate`，用于 D。
+- `behaviors/weather-capability.json`：身份为 `destination-weather`，被 A、B、E 跨 node／跨 Map 复用；**文件名故意不同于 id**。
+- `behaviors/summary-capability.json`：身份为 `trip-summary`，用于 C。
+- `behaviors/quota-capability.json`：身份为 `quota-estimate`，用于 D。
 
 |node|input_message 原文（换行分隔）|前置|
 |---|---|---|
@@ -18,7 +18,7 @@
 |D|账户：人工示例账户；人工观察的剩余额度：25%；观察时间：未知。|无|
 |E|城市：广州；日期：2026-11-03|无|
 
-每项 Dock 都是 `example/travel`，三份 Bot 均暂未绑定 Task。这些内部合法但外部未完成的定义可保存，不制造默认绑定，不能据此启动。A、B 的不同 `input_message` 不会被 Bot 文档或彼此内容覆盖。C 的边不会自动传入 A、B 材料。
+每项 Dock 都是 `example/travel`，三份 Behavior 均暂未绑定 Task。这些内部合法但外部未完成的定义可保存，不制造默认绑定，不能据此启动。A、B 的不同 `input_message` 不会被 Behavior 文档或彼此内容覆盖。C 的边不会自动传入 A、B 材料。
 
 ## Dock 与文件引用
 
@@ -26,7 +26,7 @@
 
 ## 在隔离目录运行
 
-以下 PowerShell 从**仓库根目录**执行；先按根 [README](../../README.cn.md#构建与运行) 安装依赖。所有可变数据均写入新建临时目录，不使用用户的 Task、Dock、Map 或 Bot。不将样例自动安装到用户数据。
+以下 PowerShell 从**仓库根目录**执行；先按根 [README](../../README.cn.md#构建与运行) 安装依赖。所有可变数据均写入新建临时目录，不使用用户的 Task、Dock、Map 或 Behavior。不将样例自动安装到用户数据。
 
 先构建页面和现有安全关机壳；它与交付程序使用同一应用及读取接口，但不会真的关机。此页面仅供本机预览。不要启动 Service、发起 Agent 或用于 LAN／mDNS 验收。
 
@@ -45,7 +45,7 @@ $work = Join-Path $demo 'process-cwd'
 New-Item -ItemType Directory -Path $work | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $work 'plans'), (Join-Path $work 'capabilities') | Out-Null
 Copy-Item "$repo/docs/example/maps/*.json" (Join-Path $work 'plans')
-Copy-Item "$repo/docs/example/bots/*.json" (Join-Path $work 'capabilities')
+Copy-Item "$repo/docs/example/behaviors/*.json" (Join-Path $work 'capabilities')
 $config = Join-Path $demo 'preview.toml'
 "throw new Error('Preview only: do not launch agents');" | Set-Content -Encoding utf8 (Join-Path $demo 'preview-extension.ts')
 $metadata = (Get-Content -Raw "$repo/meta-data/task-options.toml") -replace '(?m)^entrypoint = .*$', "entrypoint = '$demo/preview-extension.ts'"
@@ -63,7 +63,7 @@ storage_file = 'meta-data/tasks.json'
 metadata_file = 'task-options.toml'
 [scheduler]
 map_directory = 'process-cwd/plans'
-bot_directory = 'process-cwd/capabilities'
+behavior_directory = 'process-cwd/capabilities'
 "@ | Set-Content -Encoding utf8 $config
 Write-Host "隔离目录：$demo"
 Push-Location $work
@@ -78,28 +78,28 @@ try {
 
 ### 依次操作
 
-1. 从[主导航](../usage.md#页面导航)第二组进入 **scheduler**。目录只有两张 Map，不包含 Bot 文件。选 **出行准备核对（人工示例）**（`trip-readiness.json`），在常驻依赖图中核对 A → C、B → C 和独立的 D。逐项选择节点，对照上表的 ID、输入和依赖。图可选中节点，不能拖动节点改定义或创建连线。
-2. 从外侧 **bot** 入口选择 `destination-weather`。按任意顺序阅读 `when`、`description`、`input_rule`、`output_rule`，在 `json` 查看原始定义。它们是说明，不是工作结果。回到 **scheduler** 打开另一张 Map，核对 E 仍引用同一个 ID。在隔离 `capabilities` 目录改天气 Bot 的文件名，回到 **scheduler** 点 **刷新全部**，核对关联不变。
-3. 在 **bot** 里修改天气 Bot 的 `description` 并显式保存。已有 ID 只读，内容 JSON 不含顶层 `id`。A、B、E 仍引用同一份定义。Bot 页 **refresh** 重读 Bot；Map 页 **刷新全部** 重读目录、当前 Map 与 Bot，并保留仍存在的节点选择。
+1. 从[主导航](../usage.md#页面导航)第二组进入 **scheduler**。目录只有两张 Map，不包含 Behavior 文件。选 **出行准备核对（人工示例）**（`trip-readiness.json`），在常驻依赖图中核对 A → C、B → C 和独立的 D。逐项选择节点，对照上表的 ID、输入和依赖。图可选中节点，不能拖动节点改定义或创建连线。
+2. 从外侧 **behavior** 入口选择 `destination-weather`。按任意顺序阅读 `when`、`description`、`input_rule`、`output_rule`，在 `json` 查看原始定义。它们是说明，不是工作结果。回到 **scheduler** 打开另一张 Map，核对 E 仍引用同一个 ID。在隔离 `capabilities` 目录改天气 Behavior 的文件名，回到 **scheduler** 点 **刷新全部**，核对关联不变。
+3. 在 **behavior** 里修改天气 Behavior 的 `description` 并显式保存。已有 ID 只读，内容 JSON 不含顶层 `id`。A、B、E 仍引用同一份定义。Behavior 页 **refresh** 重读 Behavior；Map 页 **刷新全部** 重读目录、当前 Map 与 Behavior，并保留仍存在的节点选择。
 4. 回到 `trip-readiness.json`，选 **新增 node**，在独立 ID 控件填 `manual-node`。设为固定 Dock `example/travel`，在独立的成果批准设置选自动，保持自动关闭和结束节点未勾选。切到 **JSON 编辑**，填入下面的内容并保存。再次打开节点，核对设置和文字；A、B、C、D 的定义和依赖不变，也不应启动 Agent。
 
    ```json
-   {"title":"人工新增核对","bot_id":"destination-weather","input_message":"城市：杭州；业务说明：人工核对。","blocked_by":[]}
+   {"title":"人工新增核对","behavior_id":"destination-weather","input_message":"城市：杭州；业务说明：人工核对。","blocked_by":[]}
    ```
 
 5. 从 **scheduler** 打开 **server**，再用 **返回** 回到原页面。
 
 ### 默认目录及错误对照
 
-目录基准与默认值见 [scheduler 目录配置](../../meta-data/docs/scheduler.md#目录与定义管理)。要观察正常空态，在新隔离目录中删去 `[scheduler]` 配置段且不复制示例。Map 与 Bot 页应显示空态，不会安装样例。文件错误不是空态；排查见[共享 Bot 问题](../../meta-data/docs/scheduler.md#共享-bot-问题排查)。
+目录基准与默认值见 [scheduler 目录配置](../../meta-data/docs/scheduler.md#目录与定义管理)。要观察正常空态，在新隔离目录中删去 `[scheduler]` 配置段且不复制示例。Map 与 Behavior 页应显示空态，不会安装样例。文件错误不是空态；排查见[共享 Behavior 问题](../../meta-data/docs/scheduler.md#共享-behavior-问题排查)。
 
 ## 本例使用的格式子集
 
-A、B、D、E 使用自动成果批准，C 使用人工成果批准。浏览预览不会批准成果、提交报告或执行节点。三份 Bot 的 `task_id` 均为 `null`；页面不补默认执行目标或 Dock 登记。完整格式见 [scheduler 参考](../../meta-data/docs/scheduler.md#定义职责与唯一格式)，运行时的批准与报告见[运行说明](../../meta-data/docs/workflow-runtime.md#节点报告与独立通知)。
+A、B、D、E 使用自动成果批准，C 使用人工成果批准。浏览预览不会批准成果、提交报告或执行节点。三份 Behavior 的 `task_id` 均为 `null`；页面不补默认执行目标或 Dock 登记。完整格式见 [scheduler 参考](../../meta-data/docs/scheduler.md#定义职责与唯一格式)，运行时的批准与报告见[运行说明](../../meta-data/docs/workflow-runtime.md#节点报告与独立通知)。
 
 ## 体验材料与保留项（P33）
 
-在桌面和约 390 × 844 的窄屏窗口分别按上面的教程操作。核对并行、汇合及独立节点布局、标题与 ID、输入与 Bot 指南的可读性，以及进入详情和返回的导航。用 Tab、Shift+Tab、Enter、Space 核对键盘可达性，检查窄屏能否滚动到输入、错误、保存与返回。自动结果和截图不能代替用户对清晰度与可用性的判断。
+在桌面和约 390 × 844 的窄屏窗口分别按上面的教程操作。核对并行、汇合及独立节点布局、标题与 ID、输入与 Behavior 指南的可读性，以及进入详情和返回的导航。用 Tab、Shift+Tab、Enter、Space 核对键盘可达性，检查窄屏能否滚动到输入、错误、保存与返回。自动结果和截图不能代替用户对清晰度与可用性的判断。
 
 ## 定义管理体验验收（P36）
 
@@ -107,7 +107,7 @@ A、B、D、E 使用自动成果批准，C 使用人工成果批准。浏览预�
 
 1. 编辑 `manual-node`，输入无效 JSON 后保存。错误应可读，ID 和原始草稿应保留。改回合法草稿，尝试离开或刷新，取消放弃后继续编辑；再次操作并确认后才离开。
 2. 保留一份合法草稿，在隔离的 `plans` 目录单独修改该 Map 的 `description`。外部编辑结束后再保存页面草稿。旧草稿应因版本冲突保留，原文件不应被覆盖。先复制要留的草稿，再放弃并重新加载，不自动合并。
-3. 在 **bot** 里新建自己的无绑定 Bot，保存后核对列表与预览，确认未改其他定义。在隔离 `capabilities` 中添加一个损坏 JSON，再点 **refresh**。错误应标明文件，其他健康 Bot 仍可查看。移除该故障文件后重新读取。
-4. 尝试删除天气 Bot 和 A，分别核对跨 Map 引用与 C 的依赖使删除失败。只删除本轮新增且无引用的对象，先取消、确认未删，再显式确认删除；不级联修改其他定义。
+3. 在 **behavior** 里新建自己的无绑定 Behavior，保存后核对列表与预览，确认未改其他定义。在隔离 `capabilities` 中添加一个损坏 JSON，再点 **refresh**。错误应标明文件，其他健康 Behavior 仍可查看。移除该故障文件后重新读取。
+4. 尝试删除天气 Behavior 和 A，分别核对跨 Map 引用与 C 的依赖使删除失败。只删除本轮新增且无引用的对象，先取消、确认未删，再显式确认删除；不级联修改其他定义。
 
 测试入口与通用安全规则见[测试指引](../agents/testing.md)。分别记录自动事实、用户体验判断和未检查项。用户反馈应注明视口、步骤、实际提示及预期；不能以一次抽检或截图替代用户确认。

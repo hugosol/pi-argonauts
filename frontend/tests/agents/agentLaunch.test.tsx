@@ -24,7 +24,7 @@ type RecordedCall = { url: string; method: string; body: string | null }
 
 function mockFetch(
   reply: (url: string, method: string, body: string | null) => Promise<Response> | Response,
-  loadBots: () => Promise<Response> | Response = () => jsonResponse(200, { bots: [] }),
+  loadBehaviors: () => Promise<Response> | Response = () => jsonResponse(200, { behaviors: [] }),
   activeAgents: readonly unknown[] = [],
 ) {
   const calls: RecordedCall[] = []
@@ -34,7 +34,7 @@ function mockFetch(
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, method, body })
     if (url === '/api/agents/console' && method === 'GET') return jsonResponse(200, { agents: activeAgents })
-    return url === '/api/scheduler/bots' ? loadBots() : reply(url, method, body)
+    return url === '/api/scheduler/behaviors' ? loadBehaviors() : reply(url, method, body)
   })
   vi.stubGlobal('fetch', fetchMock)
   return { calls, fetchMock }
@@ -380,7 +380,7 @@ it.each(['normal', 'chief'] as const)('Cutover allows one-off pi-durable %s choi
   expect(calls.filter(call => call.url === '/api/tasks' && call.method !== 'GET')).toEqual([])
 })
 
-describe('chief 委派 Task 型 Bot', () => {
+describe('chief 委派 Task 型 Behavior', () => {
   function openReview(baseOptions = RERUN_OPTIONS) {
     const task: Task = { ...TASK, prompt: '固定检查范围', suite: 'audit', defaultDock: 'test/other' }
     const options: TaskOptions = {
@@ -403,7 +403,7 @@ describe('chief 委派 Task 型 Bot', () => {
     })
     const review = {
       delegation: {
-        kind: 'task' as const, taskId: task.id, taskName: task.name, botId: 'audit-bot', botName: '审查员',
+        kind: 'task' as const, taskId: task.id, taskName: task.name, behaviorId: 'audit-behavior', behaviorName: '审查员',
         dockId: 'test/alpha', dockSource: 'chief' as const, cwd: 'C:/alpha', userInput: '检查变更',
         materials: [{ id: 'brief', dockId: 'test/alpha', path: 'brief.txt' }],
         files: [{ id: 'brief', dockId: 'test/alpha', path: 'C:/alpha/brief.txt' }], outputRule: [{ id: 'summary' }],
@@ -545,7 +545,7 @@ describe('chief 委派 Task 型 Bot', () => {
   })
 })
 
-it('Task 候选按关联 Bot 聚合可见性，不按 Bot 名称或顺序判断', async () => {
+it('Task 候选按关联 Behavior 聚合可见性，不按 Behavior 名称或顺序判断', async () => {
   const cases = [
     { id: 'hidden', flags: [false] },
     { id: 'unbound', flags: [] },
@@ -555,13 +555,13 @@ it('Task 候选按关联 Bot 聚合可见性，不按 Bot 名称或顺序判断'
     { id: 'all-hidden', flags: [false, false] },
   ]
   const tasks = cases.map(({ id }) => ({ ...TASK, id, name: id }))
-  const bots = cases.flatMap(({ id, flags }) => flags.map((visible, index) => ({
+  const behaviors = cases.flatMap(({ id, flags }) => flags.map((visible, index) => ({
     id: id + index, name: 'unbound', task_id: id, visible,
     when: '', description: '', input_rule: '', output_rule: '',
   })))
   mockFetch(url => url === '/api/tasks'
     ? jsonResponse(200, { tasks, options: RERUN_OPTIONS })
-    : jsonResponse(200, { docks: [] }), () => jsonResponse(200, { bots }))
+    : jsonResponse(200, { docks: [] }), () => jsonResponse(200, { behaviors }))
   render(<AgentLaunchDialog onClose={() => {}} />)
   expect(screen.queryByRole('button', { name: '派发并自动完成' })).not.toBeInTheDocument()
   const select = screen.getByRole('combobox', { name: 'Task' })
@@ -575,7 +575,7 @@ it('Task 候选按关联 Bot 聚合可见性，不按 Bot 名称或顺序判断'
 it('普通发起入口不选中隐藏的默认 Task', async () => {
   mockFetch(url => url === '/api/tasks'
     ? jsonResponse(200, { tasks: [{ ...TASK, taskType: 'normal' }], options: RERUN_OPTIONS })
-    : jsonResponse(200, { docks: [] }), () => jsonResponse(200, { bots: [{
+    : jsonResponse(200, { docks: [] }), () => jsonResponse(200, { behaviors: [{
       id: 'hidden', name: 'hidden', task_id: TASK.id, visible: false,
       when: '', description: '', input_rule: '', output_rule: '',
     }] }))
@@ -588,12 +588,12 @@ it('普通发起入口不选中隐藏的默认 Task', async () => {
   expect(screen.getByTestId('agent-launch-submit')).toBeDisabled()
 })
 
-it('Bot 目录失败不会把 Task 当作无关联 Bot 放行', async () => {
+it('Behavior 目录失败不会把 Task 当作无关联 Behavior 放行', async () => {
   mockFetch(url => url === '/api/tasks'
     ? jsonResponse(200, { tasks: [TASK], options: RERUN_OPTIONS })
-    : jsonResponse(200, { docks: [] }), () => jsonResponse(503, { message: 'Bot 目录读取失败' }))
+    : jsonResponse(200, { docks: [] }), () => jsonResponse(503, { message: 'Behavior 目录读取失败' }))
   render(<AgentLaunchDialog onClose={() => {}} />)
-  expect(await screen.findByTestId('agent-load-error')).toHaveTextContent('Bot 目录读取失败')
+  expect(await screen.findByTestId('agent-load-error')).toHaveTextContent('Behavior 目录读取失败')
   expect(screen.getByRole('combobox', { name: 'Task' })).toBeDisabled()
   expect(screen.getByRole('combobox', { name: 'Task' })).toHaveValue('')
   expect(screen.getByTestId('agent-launch-submit')).toBeDisabled()

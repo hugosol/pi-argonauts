@@ -337,22 +337,6 @@ impl FileAccess {
         }.map_err(&map_io)?;
         Ok(())
     }
-    pub fn copy_if_absent(&self, source: impl AsRef<Path>, target: impl AsRef<Path>) -> io::Result<bool> {
-        self.authorize(source.as_ref(), false)?;
-        self.authorize(target.as_ref(), false)?;
-        let mut cleanup = Temporary { path: target.as_ref().to_path_buf(), owned: false };
-        let mut target_file = match OpenOptions::new().create_new(true).write(true).open(target.as_ref()) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
-            Err(error) => return Err(error),
-        };
-        cleanup.owned = true;
-        let mut source = File::open(source)?;
-        io::copy(&mut source, &mut target_file)?;
-        target_file.sync_all()?;
-        cleanup.owned = false;
-        Ok(true)
-    }
     /// Read, modify, encode and publish under the same scope, preserving caller policies.
     pub fn update_json<T, R, E>(&self, path: impl AsRef<Path>,
         load: impl FnOnce(&Self) -> Result<T, E>, update: impl FnOnce(&mut T) -> Result<R, E>,

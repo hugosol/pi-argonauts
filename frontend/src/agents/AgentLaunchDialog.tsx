@@ -15,10 +15,10 @@ import {
   type NativeRecordSelector,
 } from '../controllers/agentController'
 import { isAdmitted, LaunchStages } from './LaunchStages'
-import { botTaskUse, listBots } from '../controllers/botController'
+import { behaviorTaskUse, listBehaviors } from '../controllers/behaviorController'
 import { fetchTasks, missingTaskReason, type Task, type TaskOptions, type TaskSelection } from '../controllers/taskController'
 import { modelCompatibility } from '../tasks/TaskModelControls'
-import { indexBotsByTask, isTaskVisible } from '../tasks/taskVisibility'
+import { indexBehaviorsByTask, isTaskVisible } from '../tasks/taskVisibility'
 import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompatibility } from '../tasks/TaskSelectionControls'
 import { fetchDocks, type DockRegistration } from '../controllers/dockController'
 import { NierButton } from '../app/NierButton'
@@ -223,14 +223,14 @@ export function AgentLaunchDialog({
       setTasks(null)
       setLoadError(null)
     }
-    void Promise.all([fetchTasks(), reviewing ? null : listBots()]).then(([result, catalog]) => {
+    void Promise.all([fetchTasks(), reviewing ? null : listBehaviors()]).then(([result, catalog]) => {
       if (cancelled) return
       if (result.kind === 'ok') {
         setOptions(result.options)
         setOverride(current => current ?? launchOverride(result.options.cutover, history))
         if (!catalog) {
           const task = result.tasks.find(task => task.id === startingTaskId)
-          if (!task || botTaskUse(task) !== 'worker') {
+          if (!task || behaviorTaskUse(task) !== 'worker') {
             setTasks([])
             setLoadError(task ? '只能委派 Pi 或 OMP 的普通 Task。'
               : missingTaskReason(result, startingTaskId) ?? `委派的 Task「${startingTaskId}」不存在。`)
@@ -242,12 +242,12 @@ export function AgentLaunchDialog({
           setTasks([task])
           return
         }
-        const botsByTask = indexBotsByTask(catalog.bots)
+        const behaviorsByTask = indexBehaviorsByTask(catalog.behaviors)
         const available = result.tasks.filter(task =>
           (chief
             ? task.taskType === 'chief' && task.harness === 'pi-durable'
             : task.taskType === 'normal' && (task.harness === 'pi-durable' ? allowConsole : !consoleOnly)) &&
-          (chief || isTaskVisible(botsByTask.get(task.id))),
+          (chief || isTaskVisible(behaviorsByTask.get(task.id))),
         )
         setTasks(available)
         setTaskId(current => {
@@ -267,7 +267,7 @@ export function AgentLaunchDialog({
     }).catch((error: unknown) => {
       if (cancelled) return
       setTasks(null)
-      setLoadError(error instanceof Error ? error.message : '无法读取 Bot 目录。')
+      setLoadError(error instanceof Error ? error.message : '无法读取 Behavior 目录。')
     })
     return () => {
       cancelled = true
@@ -509,7 +509,7 @@ export function AgentLaunchDialog({
     }
   }
 
-  const reviewTitle = original && `确认委派 · ${original.botName}`
+  const reviewTitle = original && `确认委派 · ${original.behaviorName}`
   const titleField = <input aria-label="快捷标题" data-testid="agent-quick-title" className="agent-quick-title" type="text"
     value={title} placeholder="快捷标题（可选）" disabled={disabled}
     onChange={event => setTitle(event.target.value)} onBlur={() => setTitle(title.trim())}
@@ -550,7 +550,7 @@ export function AgentLaunchDialog({
           <div className="agent-dialog__body" ref={fields}>
             {original && <>
               <dl className="agent-result" aria-label="委派目标">
-                <div><dt>Bot</dt><dd>{original.botName} · {original.botId}</dd></div>
+                <div><dt>Behavior</dt><dd>{original.behaviorName} · {original.behaviorId}</dd></div>
                 <div><dt>Task</dt><dd>{selectedTask?.name ?? original.taskName} · {taskId}</dd></div>
               </dl>
               {tasks === null && !loadError && <p role="status">正在读取委派的 Task……</p>}

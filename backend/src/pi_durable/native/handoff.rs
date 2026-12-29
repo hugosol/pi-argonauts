@@ -5,7 +5,7 @@ use std::path::Path;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use crate::runs::preflight::check_input_path;
-use crate::scheduler::{self, bots::script_host::publish_material, maps::{MapVariable, VariableDefault, WorkflowMap}};
+use crate::scheduler::{self, behaviors::script_host::publish_material, maps::{MapVariable, VariableDefault, WorkflowMap}};
 use super::{Agent, AppState, Binding, NodeReply, OutputRule, Target, WireError, identity, script};
 
 pub(crate) fn map_definition(map: WorkflowMap, docks: &BTreeMap<String, String>) -> Value {
@@ -25,7 +25,7 @@ pub(crate) fn map_definition(map: WorkflowMap, docks: &BTreeMap<String, String>)
             .map(|(key, value)| (key.clone(), value.clone())).into_iter().collect();
         let script_policy = (node.auto_approved && !node.auto_close && !node.end_node && node.manager_task_id.is_none())
             .then(|| script::Policy { output_rule: node.outputs.keys().map(|id| OutputRule { id: id.clone() }).collect() });
-        let target = Target { bot_id: node.bot_id, title: node.title, dock: node.dock, dock_bindings,
+        let target = Target { behavior_id: node.behavior_id, title: node.title, dock: node.dock, dock_bindings,
             end_node: node.end_node, skill_args: node.skill_args, manager_task_id: node.manager_task_id, script_policy };
         let approval = if node.auto_approved { "auto" } else { "manual" };
         let mut definition = json!({

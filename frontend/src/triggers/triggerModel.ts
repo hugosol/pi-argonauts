@@ -1,4 +1,4 @@
-import { botKind, botTaskUse, listBots, type Bot, type BotKind } from '../controllers/botController'
+import { behaviorKind, behaviorTaskUse, listBehaviors, type Behavior, type BehaviorKind } from '../controllers/behaviorController'
 import { listMaps, type MapCatalog } from '../controllers/schedulerController'
 import { fetchTasks, type Task, type TaskOptions } from '../controllers/taskController'
 import type { TriggerItem } from '../controllers/triggerController'
@@ -17,10 +17,10 @@ type Inputs = { dock_id: string; input: string; file_inputs: TriggerFile[] }
 export type TaskSnapshot = Inputs & { type: 'task'; task_id: string; launch: TaskLaunchSnapshot }
 export type MapSnapshot = Inputs & { type: 'map'; map_file: string; manager_task_id: string; parameters?: MapTextInputs }
 export type Snapshot = TaskSnapshot | MapSnapshot | (Inputs & { type: 'script'; script: string })
-export type CallBot = { type: 'call_bot'; bot_id: string; snapshot: Snapshot }
-export type TriggerAction = CallBot | { type: 'send_message'; input: string }
-export type DraftAction = TriggerAction | { type: 'call_bot'; kind: BotKind | ''; bot_id: ''; snapshot: null }
-export const emptyAction: DraftAction = { type: 'call_bot', kind: '', bot_id: '', snapshot: null }
+export type CallBehavior = { type: 'call_behavior'; behavior_id: string; snapshot: Snapshot }
+export type TriggerAction = CallBehavior | { type: 'send_message'; input: string }
+export type DraftAction = TriggerAction | { type: 'call_behavior'; kind: BehaviorKind | ''; behavior_id: ''; snapshot: null }
+export const emptyAction: DraftAction = { type: 'call_behavior', kind: '', behavior_id: '', snapshot: null }
 
 export type Trigger = {
   index: number
@@ -56,7 +56,7 @@ function isAction(value: unknown): value is TriggerAction {
   if (!object(value)) return false
   if (value.type === 'send_message') return !('target' in value) && typeof value.input === 'string'
   const s = value.snapshot
-  if (value.type !== 'call_bot' || typeof value.bot_id !== 'string' || !object(s) ||
+  if (value.type !== 'call_behavior' || typeof value.behavior_id !== 'string' || !object(s) ||
     typeof s.dock_id !== 'string' || typeof s.input !== 'string' || !Array.isArray(s.file_inputs) ||
     !s.file_inputs.every(f => object(f) && typeof f.id === 'string' && typeof f.dock_id === 'string' && typeof f.path === 'string')) return false
   switch (s.type) {
@@ -83,7 +83,7 @@ export function readTrigger({ index, definition, error }: TriggerItem): Trigger 
 }
 
 export type TriggerMetadata = {
-  bots: ReadonlyMap<string, Bot>
+  behaviors: ReadonlyMap<string, Behavior>
   tasks: ReadonlyMap<string, Task>
   maps: MapCatalog | null
   taskOptions: TaskOptions | null
@@ -93,16 +93,16 @@ export type TriggerMetadata = {
 
 export async function readTriggerMetadata(snapshot: Snapshot | null, editing: boolean, signal: AbortSignal): Promise<TriggerMetadata | null> {
   const errors: string[] = []
-  const bots = new Map<string, Bot>()
+  const behaviors = new Map<string, Behavior>()
   const tasks = new Map<string, Task>()
   try {
-    for (const bot of (await listBots(signal)).bots) bots.set(bot.id, bot)
+    for (const behavior of (await listBehaviors(signal)).behaviors) behaviors.set(behavior.id, behavior)
   } catch (error) {
-    errors.push(error instanceof Error ? error.message : '共享 Bot 目录读取失败。')
+    errors.push(error instanceof Error ? error.message : '共享 Behavior 目录读取失败。')
   }
   if (signal.aborted) return null
-  // A Bot can have been rebound since the snapshot was saved.
-  const kinds = new Set(editing ? Array.from(bots.values(), botKind) : [])
+  // A Behavior can have been rebound since the snapshot was saved.
+  const kinds = new Set(editing ? Array.from(behaviors.values(), behaviorKind) : [])
   if (snapshot) kinds.add(snapshot.type)
   const [taskResult, maps, docks] = await Promise.all([
     kinds.has('task') || kinds.has('map') ? fetchTasks() : null,
@@ -116,35 +116,35 @@ export async function readTriggerMetadata(snapshot: Snapshot | null, editing: bo
     for (const task of taskResult.tasks) tasks.set(task.id, task)
   } else if (taskResult) errors.push(taskResult.kind === 'rejected' ? taskResult.message : 'Task 列表读取失败。')
   if (docks && docks.kind !== 'ok') errors.push(docks.kind === 'rejected' ? docks.message : '无法读取已登记 Dock。')
-  return { bots, tasks, maps, taskOptions: taskResult?.kind === 'ok' ? taskResult.options : null,
+  return { behaviors, tasks, maps, taskOptions: taskResult?.kind === 'ok' ? taskResult.options : null,
     docks: docks?.kind === 'ok' ? docks.docks : null, errors }
 }
 
-export function eligibleBot(bot: Bot, metadata: TriggerMetadata, kind: BotKind): boolean {
-  if (botKind(bot) !== kind) return false
+export function eligibleBehavior(behavior: Behavior, metadata: TriggerMetadata, kind: BehaviorKind): boolean {
+  if (behaviorKind(behavior) !== kind) return false
   switch (kind) {
-    case 'task': return botTaskUse(metadata.tasks.get(bot.task_id ?? '')) !== null
-    case 'map': return metadata.maps?.files.includes(bot.map_file ?? '') ?? false
+    case 'task': return behaviorTaskUse(metadata.tasks.get(behavior.task_id ?? '')) !== null
+    case 'map': return metadata.maps?.files.includes(behavior.map_file ?? '') ?? false
     case 'script': return true
   }
 }
 
 // Only a deliberate selection initializes defaults. Reading a rule never rebuilds its snapshot.
-export function selectBot(bot: Bot, metadata: TriggerMetadata): CallBot {
+export function selectBehavior(behavior: Behavior, metadata: TriggerMetadata): CallBehavior {
   const common: Inputs = { dock_id: '', input: '', file_inputs: [] }
   let snapshot: Snapshot
-  if (bot.task_id) {
-    const task = metadata.tasks.get(bot.task_id)!
+  if (behavior.task_id) {
+    const task = metadata.tasks.get(behavior.task_id)!
     const { harness, suite, skill, model, thinking } = agentTaskSelection(task)
     const fields = { model, thinking, prompt: task.prompt }
     snapshot = { ...common, type: 'task', task_id: task.id, dock_id: task.defaultDock ?? '',
       launch: harness === 'pi-durable' ? { ...fields, harness } : { ...fields, harness, suite, skill } }
-  } else if (bot.map_file) {
-    snapshot = { ...common, type: 'map', map_file: bot.map_file, manager_task_id: '' }
+  } else if (behavior.map_file) {
+    snapshot = { ...common, type: 'map', map_file: behavior.map_file, manager_task_id: '' }
   } else {
-    snapshot = { ...common, type: 'script', script: bot.script! }
+    snapshot = { ...common, type: 'script', script: behavior.script! }
   }
-  return { type: 'call_bot', bot_id: bot.id, snapshot }
+  return { type: 'call_behavior', behavior_id: behavior.id, snapshot }
 }
 
 export function taskName(id: string, metadata: TriggerMetadata | null) {

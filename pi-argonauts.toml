@@ -66,13 +66,13 @@ create_parent_directory = '${core.roots.dock_parent}'
 # 普通 UI 读取不续期；到期不自行轮询；手动刷新、文件事件与 Git 操作可提前更新。
 # status_cache_ttl_seconds = 10
 
-# 服务级 Map / 共享 Bot 目录，可独立指定，普通相对路径均相对本配置文件目录。
+# 服务级 Map / 共享 Behavior 目录，可独立指定，普通相对路径均相对本配置文件目录。
 # 修改配置需重启；Map 内容变化在 scheduler 点击“刷新 Map 列表”。
 # 首次读取自动创建两个目录及父目录，保留已有内容，不安装样例；链接/目录联接不被跟随。
-# 共享 Bot 按 JSON id 关联；发起 Run 需完整角色 Task，编排模块随产品交付。样例见 docs/example/README.md。
+# 共享 Behavior 按 JSON id 关联；发起 Run 需完整角色 Task，编排模块随产品交付。样例见 docs/example/README.md。
 [scheduler]
 map_directory = '${core.roots.meta_data}/workflow-maps'
-bot_directory = '${core.roots.meta_data}/bots'
+behavior_directory = '${core.roots.meta_data}/behaviors'
 # collect 后端等待上限，默认 90 分钟，正整数秒；与 connect-argo 的短上报预算独立。
 # 角色调用方的公共 HTTP timeoutMs 必须大于此值 × 1000（默认建议 5460000ms）。
 # collect_wait_seconds = 5400

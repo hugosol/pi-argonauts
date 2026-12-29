@@ -22,18 +22,18 @@ async function checkLayout(graph: Locator) {
 
 test('static handoffs preserve direct branches, nested scopes and each reading position', async ({ page }, info) => {
   server = await startServer({ separateCwd: true, herdr: {} })
-  const maps = path.join(server.cwd, 'meta-data/workflow-maps'), bots = path.join(server.cwd, 'meta-data/bots')
-  fs.mkdirSync(maps, { recursive: true }); fs.mkdirSync(bots, { recursive: true })
+  const maps = path.join(server.cwd, 'meta-data/workflow-maps'), behaviors = path.join(server.cwd, 'meta-data/behaviors')
+  fs.mkdirSync(maps, { recursive: true }); fs.mkdirSync(behaviors, { recursive: true })
   const samples = path.resolve(import.meta.dirname, '../../../../meta-data/workflow-maps')
   const parents = [
     { file: 'create-task-v2.json', title: '创建task-V2', type: 'task', identity: 'created_task', producer: 'create_task' },
     { file: 'create-task-script-type.json', title: '创建task-script type', type: 'script', identity: 'created_script', producer: 'create_script' },
   ]
-  for (const name of ['plan_workflow.json', 'create-bot-v2.json', ...parents.map(parent => parent.file)]) {
+  for (const name of ['plan_workflow.json', 'create-behavior-v2.json', ...parents.map(parent => parent.file)]) {
     fs.copyFileSync(path.join(samples, name), path.join(maps, name))
   }
-  for (const [id, map_file] of Object.entries({ 'bot-map-create-bot-v2': 'create-bot-v2.json', prepare: 'prepare.json', publish: 'publish.json' })) {
-    fs.writeFileSync(path.join(bots, `${id}.json`), JSON.stringify({ id, name: id, when: '', description: '', input_rule: '', output_rule: '', map_file }))
+  for (const [id, map_file] of Object.entries({ 'bot-map-create-bot-v2': 'create-behavior-v2.json', prepare: 'prepare.json', publish: 'publish.json' })) {
+    fs.writeFileSync(path.join(behaviors, `${id}.json`), JSON.stringify({ id, name: id, when: '', description: '', input_rule: '', output_rule: '', map_file }))
   }
   // Keep the inspector scrollable even when the compact reading view hides configuration.
   const planPath = path.join(maps, 'plan_workflow.json')
@@ -41,14 +41,14 @@ test('static handoffs preserve direct branches, nested scopes and each reading p
   plan.nodes.outline.input_message = '先核对原始材料和交付范围。\n'.repeat(50)
   fs.writeFileSync(planPath, JSON.stringify(plan))
   const base = { dock: 'local', input_message: '', blocked_by: [] }
-  const call = (title: string, bot_id: string) => ({ ...base, title, bot_id, inputs: { source: 'brief' } })
+  const call = (title: string, behavior_id: string) => ({ ...base, title, behavior_id, inputs: { source: 'brief' } })
   const input = { source: { variable: 'document', mode: 'file', required: true } }
   const root = { title: '并行审阅', description: '', variables: [{ id: 'brief', description: '客户要求' }], inputs: { source: { ...input.source, variable: 'brief' } },
     nodes: { first: call('准备材料', 'prepare'), second: call('发布审阅', 'publish') } }
   const child = { title: '检查材料', description: '', variables: [{ id: 'document' }, { id: 'notes' }], inputs: input, outputs: { findings: 'notes' },
-    nodes: { review: { ...base, title: '核对文件', bot_id: 'review', inputs: { draft: 'document' }, outputs: { findings: 'notes' } } } }
-  const nested = { ...child, title: '准备审阅', nodes: { inside: { ...child.nodes.review, title: '复核内容', bot_id: 'publish', inputs: { source: 'document' } } } }
-  const reviews = Object.fromEntries(Array.from({ length: 18 }, (_, i) => [`task_${i}`, { ...base, title: `审核 ${i}`, bot_id: 'review' }]))
+    nodes: { review: { ...base, title: '核对文件', behavior_id: 'review', inputs: { draft: 'document' }, outputs: { findings: 'notes' } } } }
+  const nested = { ...child, title: '准备审阅', nodes: { inside: { ...child.nodes.review, title: '复核内容', behavior_id: 'publish', inputs: { source: 'document' } } } }
+  const reviews = Object.fromEntries(Array.from({ length: 18 }, (_, i) => [`task_${i}`, { ...base, title: `审核 ${i}`, behavior_id: 'review' }]))
   const long = { ...root, title: '长列表', nodes: { ...root.nodes, ...reviews },
     variables: [...root.variables, ...Array.from({ length: 28 }, (_, i) => ({ id: `note_${i}`, description: '材料说明。'.repeat(200) }))] }
   for (const [name, map] of Object.entries({ root, publish: child, prepare: nested, long })) fs.writeFileSync(path.join(maps, `${name}.json`), JSON.stringify(map))
@@ -184,19 +184,19 @@ test('static handoffs preserve direct branches, nested scopes and each reading p
     expect(parent.variables).toContainEqual(expect.objectContaining({ id: 'target_type', default: { text: type } }))
     expect(parent.variables).not.toContainEqual(expect.objectContaining({ id: 'request' }))
     expect(parent.nodes[producer].outputs).toEqual({ [identity]: identity })
-    expect(parent.nodes.create_bot_v2.inputs).toEqual({ target_type: 'target_type', target_ref: identity })
-    expect(parent.outputs).toEqual({ [identity]: identity, created_bot: 'created_bot' })
+    expect(parent.nodes.create_behavior_v2.inputs).toEqual({ target_type: 'target_type', target_ref: identity })
+    expect(parent.outputs).toEqual({ [identity]: identity, created_behavior: 'created_behavior' })
 
     await button(title).click()
-    await expect(graph.getByRole('button', { name: /^进入 调用创建bot-V2/ })).toBeEnabled()
+    await expect(graph.getByRole('button', { name: /^进入 调用创建Behavior-V2/ })).toBeEnabled()
     await button('适应画布').click()
     await expect(button('文件 request')).toHaveCount(0)
     await expect(button('文件 target_ref')).toHaveCount(0)
     await expect(button(`文件 ${identity}`)).toContainText('流程交付')
     await button(`文件 ${identity}`).click()
     await expect(details).toContainText(`父级变量 ${identity} → 流程输入 target_ref（必需 · 文本）`)
-    await expect(details).toContainText('对齐 Bot 需求（输入名：target_ref）')
-    await expect(details).toContainText('整体分层设计并创建 Bot（输入名：target_ref）')
+    await expect(details).toContainText('对齐 Behavior 需求（输入名：target_ref）')
+    await expect(details).toContainText('整体分层设计并创建 Behavior（输入名：target_ref）')
     await checkLayout(graph); await capture(`04-child-${type}`)
     await button('文件 target_type').click()
     await expect(details).toContainText(`独立默认文本："${type}"`)

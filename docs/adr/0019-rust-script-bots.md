@@ -8,7 +8,7 @@
 
 ## 两个发布脚本与迁移范围
 
-只把创建流程的空白创建与四字段合并保存交给脚本，不把通用 `replace-text` 从修订流程移走，也不为两例构建通用替换引擎。保留稳定 Bot 引用和命名交接，不重写历史 Chat。迁移做法见[脚本空白 Bot 创建](../../meta-data/docs/usage.md#脚本空白-bot-创建)。[V1 业务材料契约](../../meta-data/docs/business-materials.md#创建分支-v1可校验表示与空白创建)维护严格命名输入、真实基线、目标与 revision 检查和写后完整读回。V1 不把人类批准凭据嵌入业务材料；通用成果批准仍是独立执行事实。此约束不改写 V2 的专用契约，也不要求任意脚本提交指南或 handoff。
+只把创建流程的空白创建与四字段合并保存交给脚本，不把通用 `replace-text` 从修订流程移走，也不为两例构建通用替换引擎。保留稳定 Bot 引用和命名交接，不重写历史 Chat。迁移做法见[脚本空白 Bot 创建](https://github.com/hugosol/pi-argonauts/blob/177df0330cce6c869f1d8fe1213e4d9cd3076626/meta-data/docs/usage.md#脚本空白-bot-创建)。[V1 业务材料契约](https://github.com/hugosol/pi-argonauts/blob/177df0330cce6c869f1d8fe1213e4d9cd3076626/meta-data/docs/business-materials.md#创建分支-v1可校验表示与空白创建)维护严格命名输入、真实基线、目标与 revision 检查和写后完整读回。V1 不把人类批准凭据嵌入业务材料；通用成果批准仍是独立执行事实。此约束不改写 V2 的专用契约，也不要求任意脚本提交指南或 handoff。
 
 ## 验收边界
 

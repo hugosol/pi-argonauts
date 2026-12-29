@@ -15,10 +15,10 @@ test('P10 P11 unordered Map keeps stable dependency layers in list and graph wit
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
   fs.mkdirSync(maps, { recursive: true })
   fs.writeFileSync(path.join(maps, 'parallel.json'), JSON.stringify({ title: '并行与汇合', description: '独立预期：A → C，B → C；D 无连接。', variables: [], nodes: {
-    C: { title: '汇合', bot_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: ['A', 'B'] },
-    B: { title: '准备乙', bot_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [], auto_approved: false, auto_close: true },
-    A: { title: '准备甲', bot_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
-    D: { title: '独立工作', bot_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
+    C: { title: '汇合', behavior_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: ['A', 'B'] },
+    B: { title: '准备乙', behavior_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [], auto_approved: false, auto_close: true },
+    A: { title: '准备甲', behavior_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
+    D: { title: '独立工作', behavior_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
   } }))
   await page.goto(server.baseURL)
   await clickMainTab(page, 'scheduler')
@@ -93,25 +93,25 @@ test('P10 P11 unordered Map keeps stable dependency layers in list and graph wit
   await page.screenshot({ path: testInfo.outputPath('parallel-join-independent.png'), fullPage: true })
 })
 
-// S1; P13/P17 source is the literal JSON below, not bot inputs. A plausible
-// violation is merging bot inputs/defaults, validating dock/Bot resources,
+// S1; P13/P17 source is the literal JSON below, not behavior inputs. A plausible
+// violation is merging behavior inputs/defaults, validating dock/Behavior resources,
 // or retaining A's parameters/dependencies after selecting B, then C and A again.
 // Real files and HTTP stay in path; only the external Herdr is record-only.
-test('P13 P17 same-bot nodes show only current direct JSON parameters and prerequisites safely', async ({ page }, testInfo) => {
+test('P13 P17 same-behavior nodes show only current direct JSON parameters and prerequisites safely', async ({ page }, testInfo) => {
   server = await startServer({ herdr: {} })
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
-  const bots = path.join(server.cwd, 'meta-data', 'bots')
+  const behaviors = path.join(server.cwd, 'meta-data', 'behaviors')
   fs.mkdirSync(maps, { recursive: true })
-  fs.mkdirSync(bots, { recursive: true })
+  fs.mkdirSync(behaviors, { recursive: true })
   const outsidePath = path.join(server.cwd, 'must-not-read.txt')
   fs.writeFileSync(outsidePath, 'OUTSIDE_SECRET_MUST_NOT_APPEAR')
-  const botBytes = JSON.stringify({ id: 'shared', name: '共享业务能力', when: '测试复用', description: '不是 node 参数', input_rule: JSON.stringify({ inputs: { target: 'TEMPLATE_DEFAULT_MUST_NOT_APPEAR', template_only: '不可补入参数' }, outputs: {} }), output_rule: '' })
+  const behaviorBytes = JSON.stringify({ id: 'shared', name: '共享业务能力', when: '测试复用', description: '不是 node 参数', input_rule: JSON.stringify({ inputs: { target: 'TEMPLATE_DEFAULT_MUST_NOT_APPEAR', template_only: '不可补入参数' }, outputs: {} }), output_rule: '' })
   const mapBytes = JSON.stringify({ title: '<script>window.mapExecuted = true</script>', description: '<img src=x onerror="window.mapExecuted = true">', variables: [], nodes: {
-    A: { title: '第一项', bot_id: 'shared', input_message: ['alpha-only', 'dock-does-not-exist', 'bot-does-not-exist', 'extra_undeclared', '<svg onload="window.mapExecuted = true">', outsidePath, 'false 7 null'].join('\n'), dock: 'unregistered-dock', blocked_by: [] },
-    B: { title: '第二项', bot_id: 'shared', input_message: JSON.stringify({ target: 'beta-only', list: ['two', 2] }), dock: 'unregistered-dock', blocked_by: ['A'] },
-    C: { title: '第三项', bot_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: ['B'] },
+    A: { title: '第一项', behavior_id: 'shared', input_message: ['alpha-only', 'dock-does-not-exist', 'behavior-does-not-exist', 'extra_undeclared', '<svg onload="window.mapExecuted = true">', outsidePath, 'false 7 null'].join('\n'), dock: 'unregistered-dock', blocked_by: [] },
+    B: { title: '第二项', behavior_id: 'shared', input_message: JSON.stringify({ target: 'beta-only', list: ['two', 2] }), dock: 'unregistered-dock', blocked_by: ['A'] },
+    C: { title: '第三项', behavior_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: ['B'] },
   } })
-  fs.writeFileSync(path.join(bots, 'not-the-id.json'), botBytes)
+  fs.writeFileSync(path.join(behaviors, 'not-the-id.json'), behaviorBytes)
   fs.writeFileSync(path.join(maps, 'parameters.json'), mapBytes)
   const callsBefore = server.herdrCalls()
   const tabsBefore = server.herdrTabs()
@@ -129,7 +129,7 @@ test('P13 P17 same-bot nodes show only current direct JSON parameters and prereq
   await expect(details.getByText('共享业务能力', { exact: true })).toBeVisible()
   await expect(details.getByText('无前置依赖。')).toBeHidden()
   await expect(details.getByRole('region', { name: /^(inputs|outputs)$/ })).toHaveCount(0)
-  for (const text of ['alpha-only', 'dock-does-not-exist', 'bot-does-not-exist', 'extra_undeclared', outsidePath, 'false', '7', 'null']) {
+  for (const text of ['alpha-only', 'dock-does-not-exist', 'behavior-does-not-exist', 'extra_undeclared', outsidePath, 'false', '7', 'null']) {
     await expect(parameters).toContainText(text)
   }
   await expect(parameters.getByTestId('node-input')).toContainText('extra_undeclared')
@@ -161,6 +161,6 @@ test('P13 P17 same-bot nodes show only current direct JSON parameters and prereq
   expect(server.herdrCalls()).toEqual(callsBefore)
   expect(server.herdrTabs()).toEqual(tabsBefore)
   expect(fs.readFileSync(path.join(maps, 'parameters.json'), 'utf8')).toBe(mapBytes)
-  expect(fs.readFileSync(path.join(bots, 'not-the-id.json'), 'utf8')).toBe(botBytes)
+  expect(fs.readFileSync(path.join(behaviors, 'not-the-id.json'), 'utf8')).toBe(behaviorBytes)
   await page.screenshot({ path: testInfo.outputPath('current-node-parameters.png'), fullPage: true })
 })

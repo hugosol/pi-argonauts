@@ -145,9 +145,9 @@ async fn scheduler_checks_delivered_maps_with_bundled_tasks_and_transitive_input
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("meta-data");
     let mut config = config_with_tasks(&dir.path().join("tasks.json"));
     config.scheduler.map_directory = dir.path().join("workflow-maps");
-    config.scheduler.bot_directory = dir.path().join("bots");
+    config.scheduler.behavior_directory = dir.path().join("behaviors");
     fs::copy(source.join("tasks.json"), &config.tasks.storage_file).unwrap();
-    for folder in ["bots", "workflow-maps"] {
+    for folder in ["behaviors", "workflow-maps"] {
         let target = dir.path().join(folder);
         fs::create_dir_all(&target).unwrap();
         for entry in fs::read_dir(source.join(folder)).unwrap() {
@@ -166,9 +166,9 @@ async fn scheduler_checks_delivered_maps_with_bundled_tasks_and_transitive_input
             fs::copy(suite.path().join(file), target.join(file)).unwrap();
         }
     }
-    common::install_bot_scripts(&config.scheduler.bot_directory);
+    common::install_behavior_scripts(&config.scheduler.behavior_directory);
     let server = TestServer::start(&config).await;
-    for name in ["create-bot-v2", "create-task-v2", "create-task-script-type", "plan_workflow", "github-repository-exploration"] {
+    for name in ["create-behavior-v2", "create-task-v2", "create-task-script-type", "plan_workflow", "github-repository-exploration"] {
         let route = format!("/api/scheduler/maps/{name}.json/check");
         let report = ok_body(&post_json_over_tcp(server.addr(), &route, "{}").await);
         assert_eq!(report["valid"], true, "{name}: {report}");
@@ -189,18 +189,18 @@ async fn scheduler_saves_incomplete_bindings_but_checks_the_latest_revision_on_d
     let dir = TempDir::new("map edits and diagnostics");
     let mut config = config_with_tasks(&dir.path().join("tasks.json"));
     config.scheduler.map_directory = dir.path().join("maps");
-    config.scheduler.bot_directory = dir.path().join("bots");
+    config.scheduler.behavior_directory = dir.path().join("behaviors");
     std::fs::create_dir_all(&config.scheduler.map_directory).unwrap();
-    std::fs::create_dir_all(&config.scheduler.bot_directory).unwrap();
+    std::fs::create_dir_all(&config.scheduler.behavior_directory).unwrap();
     let path = config.scheduler.map_directory.join("review.json");
     let map = json!({"title":"Review","description":"","variables":[],"nodes":{
-        "read":{"title":"Read","bot_id":"reader","input_message":"","dock":"work","blocked_by":[]}
+        "read":{"title":"Read","behavior_id":"reader","input_message":"","dock":"work","blocked_by":[]}
     }});
     std::fs::write(&path, map.to_string()).unwrap();
     let server = TestServer::start(&config).await;
     let task = tasks_of(&post_json_over_tcp(server.addr(), "/api/tasks", r#"{"name":"Reader","harness":"pi"}"#).await);
-    let bot = json!({"id":"reader","name":"Reader","when":"","description":"","input_rule":"","output_rule":"","task_id":task[0]["id"]});
-    std::fs::write(config.scheduler.bot_directory.join("reader.json"), bot.to_string()).unwrap();
+    let behavior = json!({"id":"reader","name":"Reader","when":"","description":"","input_rule":"","output_rule":"","task_id":task[0]["id"]});
+    std::fs::write(config.scheduler.behavior_directory.join("reader.json"), behavior.to_string()).unwrap();
     let edit = "/api/scheduler/maps/review.json/inputs";
     let check = "/api/scheduler/maps/review.json/check";
     let mut draft = ok_body(&get_over_tcp(server.addr(), edit).await);
@@ -226,21 +226,21 @@ async fn scheduler_groups_persist_catalog_clear_and_preserve_editor_revisions() 
     let dir = TempDir::new("scheduler groups HTTP");
     let mut config = config_with_tasks(&dir.path().join("tasks.json"));
     config.scheduler.map_directory = dir.path().join("maps");
-    config.scheduler.bot_directory = dir.path().join("bots");
+    config.scheduler.behavior_directory = dir.path().join("behaviors");
     std::fs::create_dir_all(&config.scheduler.map_directory).unwrap();
-    std::fs::create_dir_all(&config.scheduler.bot_directory).unwrap();
+    std::fs::create_dir_all(&config.scheduler.behavior_directory).unwrap();
     let map_path = config.scheduler.map_directory.join("work.json");
     std::fs::write(&map_path, json!({"title":"Work", "description":"Keep description", "variables":[], "nodes":{}}).to_string()).unwrap();
     let server = TestServer::start(&config).await;
-    let bot_content = json!({"name":"Worker", "when":"Keep when", "description":"Keep plan","input_rule":"Keep node","output_rule":"", "task_id":"stable-task"});
-    let saved = post_json_over_tcp(server.addr(), "/api/scheduler/bots/save", &json!({"id":"worker", "content":bot_content.to_string(), "revision":null}).to_string()).await;
+    let behavior_content = json!({"name":"Worker", "when":"Keep when", "description":"Keep plan","input_rule":"Keep node","output_rule":"", "task_id":"stable-task"});
+    let saved = post_json_over_tcp(server.addr(), "/api/scheduler/behaviors/save", &json!({"id":"worker", "content":behavior_content.to_string(), "revision":null}).to_string()).await;
     assert_eq!(saved.status, 200, "{}", saved.body);
     assert!(serde_json::from_str::<Value>(&saved.body).unwrap().get("group").is_none());
-    let bot_route = "/api/scheduler/bots/worker/group";
+    let behavior_route = "/api/scheduler/behaviors/worker/group";
     let map_route = "/api/scheduler/maps/work.json/group";
     for name in ["Operations", "operations", "研发 / arbitrary"] {
         let mut revisions = Vec::new();
-        for route in [bot_route, map_route] {
+        for route in [behavior_route, map_route] {
             let response = common::request_json_over_tcp(server.addr(), "PATCH", route, Some(&json!({"group":name}).to_string())).await;
             assert_eq!(response.status, 200, "{}", response.body);
             let value: Value = serde_json::from_str(&response.body).unwrap();
@@ -250,7 +250,7 @@ async fn scheduler_groups_persist_catalog_clear_and_preserve_editor_revisions() 
             revisions.push(value["revision"].clone());
         }
         // A narrow membership write refreshes revisions without replacing unsaved editor fields.
-        let response = post_json_over_tcp(server.addr(), "/api/scheduler/bots/save", &json!({"id":"worker", "content":bot_content.to_string(), "revision":revisions[0]}).to_string()).await;
+        let response = post_json_over_tcp(server.addr(), "/api/scheduler/behaviors/save", &json!({"id":"worker", "content":behavior_content.to_string(), "revision":revisions[0]}).to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
         assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["group"], name);
         let response = post_json_over_tcp(server.addr(), "/api/scheduler/maps/work.json/inputs", &json!({
@@ -263,33 +263,33 @@ async fn scheduler_groups_persist_catalog_clear_and_preserve_editor_revisions() 
         let maps: Value = serde_json::from_str(&get_over_tcp(server.addr(), "/api/scheduler/maps").await.body).unwrap();
         assert_eq!(maps["groups"]["work.json"], name);
         assert_eq!(maps["titles"]["work.json"], "Work");
-        let bots: Value = serde_json::from_str(&get_over_tcp(server.addr(), "/api/scheduler/bots").await.body).unwrap();
-        assert_eq!(bots["bots"][0]["group"], name);
-        assert_eq!(bots["bots"][0]["task_id"], "stable-task");
+        let behaviors: Value = serde_json::from_str(&get_over_tcp(server.addr(), "/api/scheduler/behaviors").await.body).unwrap();
+        assert_eq!(behaviors["behaviors"][0]["group"], name);
+        assert_eq!(behaviors["behaviors"][0]["task_id"], "stable-task");
     }
     for invalid in ["", " ", " leading", "trailing ", "\nname"] {
-        for route in [bot_route, map_route] {
+        for route in [behavior_route, map_route] {
             let rejected = common::request_json_over_tcp(server.addr(), "PATCH", route, Some(&json!({"group":invalid}).to_string())).await;
             assert_eq!(rejected.status, 400, "{}", rejected.body);
             assert!(rejected.body.contains("group-invalid"));
         }
-        let mut content = bot_content.clone();
+        let mut content = behavior_content.clone();
         content["group"] = json!(invalid);
-        let edit = post_json_over_tcp(server.addr(), "/api/scheduler/bots/edit", "{\"id\":\"worker\"}").await;
+        let edit = post_json_over_tcp(server.addr(), "/api/scheduler/behaviors/edit", "{\"id\":\"worker\"}").await;
         let edit: Value = serde_json::from_str(&edit.body).unwrap();
-        let rejected = post_json_over_tcp(server.addr(), "/api/scheduler/bots/save", &json!({"id":"worker", "content":content.to_string(), "revision":edit["revision"]}).to_string()).await;
+        let rejected = post_json_over_tcp(server.addr(), "/api/scheduler/behaviors/save", &json!({"id":"worker", "content":content.to_string(), "revision":edit["revision"]}).to_string()).await;
         assert!(rejected.status >= 400, "{}", rejected.body);
     }
-    let edit = post_json_over_tcp(server.addr(), "/api/scheduler/bots/edit", "{\"id\":\"worker\"}").await;
+    let edit = post_json_over_tcp(server.addr(), "/api/scheduler/behaviors/edit", "{\"id\":\"worker\"}").await;
     let edit: Value = serde_json::from_str(&edit.body).unwrap();
-    let mut clear_content = bot_content.clone();
+    let mut clear_content = behavior_content.clone();
     clear_content["group"] = Value::Null;
-    let cleared = post_json_over_tcp(server.addr(), "/api/scheduler/bots/save", &json!({"id":"worker", "content":clear_content.to_string(), "revision":edit["revision"]}).to_string()).await;
+    let cleared = post_json_over_tcp(server.addr(), "/api/scheduler/behaviors/save", &json!({"id":"worker", "content":clear_content.to_string(), "revision":edit["revision"]}).to_string()).await;
     assert_eq!(cleared.status, 200, "{}", cleared.body);
     assert!(serde_json::from_str::<Value>(&cleared.body).unwrap().get("group").is_none());
-    let regrouped = common::request_json_over_tcp(server.addr(), "PATCH", bot_route, Some("{\"group\":\"Again\"}")).await;
+    let regrouped = common::request_json_over_tcp(server.addr(), "PATCH", behavior_route, Some("{\"group\":\"Again\"}")).await;
     assert_eq!(regrouped.status, 200, "{}", regrouped.body);
-    for route in [bot_route, map_route] {
+    for route in [behavior_route, map_route] {
         let cleared = common::request_json_over_tcp(server.addr(), "PATCH", route, Some("{\"group\":null}")).await;
         assert_eq!(cleared.status, 200, "{}", cleared.body);
         assert!(serde_json::from_str::<Value>(&cleared.body).unwrap().get("group").is_none());

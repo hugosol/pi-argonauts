@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 
 import { TaskCard, TaskCardPreview, cardStyles, defaultCardStyle } from './TaskCard'
 import { CutoverDialog } from './CutoverDialog'
-import { indexBotsByTask, isTaskVisible } from './taskVisibility'
+import { indexBehaviorsByTask, isTaskVisible } from './taskVisibility'
 import { modelCompatibility } from './TaskModelControls'
 import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompatibility } from './TaskSelectionControls'
 import { AgentLaunchDialog } from '../agents/AgentLaunchDialog'
@@ -26,12 +26,12 @@ import {
     type TaskResult,
 } from '../controllers/taskController'
 import { fetchDocks, type DockRegistration } from '../controllers/dockController'
-import { listBots, type Bot } from '../controllers/botController'
+import { listBehaviors, type Behavior } from '../controllers/behaviorController'
 import { EntityGroups, GroupButton } from '../app/entityGroups'
 import { EntityLinkLabel } from '../app/EntityLinkLabel'
 import { suiteOption } from '../controllers/suiteController'
 import { useSuiteRefresh } from '../suites/useSuiteRefresh'
-import { type SchedulerNavigation, createBotLaunch } from '../scheduler/navigation'
+import { type SchedulerNavigation, createBehaviorLaunch } from '../scheduler/navigation'
 
 const cardFaces = [
   { id: 'front', label: '正面' },
@@ -158,10 +158,10 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   const [query, setQuery] = useState('')
   const [harnessFilter, setHarnessFilter] = useState('all')
   const [visibleOnly, setVisibleOnly] = useState(true)
-  const [bots, setBots] = useState<Bot[] | null>(null)
-  const [botFailure, setBotFailure] = useState<string | null>(null)
-  const [botRefresh, setBotRefresh] = useState(0)
-  const botsByTask = useMemo(() => indexBotsByTask(bots ?? []), [bots])
+  const [behaviors, setBehaviors] = useState<Behavior[] | null>(null)
+  const [behaviorFailure, setBehaviorFailure] = useState<string | null>(null)
+  const [behaviorRefresh, setBehaviorRefresh] = useState(0)
+  const behaviorsByTask = useMemo(() => indexBehaviorsByTask(behaviors ?? []), [behaviors])
   const [view, setView] = useState<'cards' | 'list'>('cards')
   const [detailId, setDetailId] = useState<string | null>(null)
   const cards = view === 'cards' && detailId === null
@@ -186,15 +186,15 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   useEffect(() => {
     if (!active) return
     const controller = new AbortController()
-    setBots(null)
-    setBotFailure(null)
-    void listBots(controller.signal).then(catalog => {
-      if (!controller.signal.aborted) setBots(catalog.bots)
+    setBehaviors(null)
+    setBehaviorFailure(null)
+    void listBehaviors(controller.signal).then(catalog => {
+      if (!controller.signal.aborted) setBehaviors(catalog.behaviors)
     }).catch(error => {
-      if (!controller.signal.aborted) setBotFailure(error instanceof Error ? error.message : '共享 Bot 目录读取失败。')
+      if (!controller.signal.aborted) setBehaviorFailure(error instanceof Error ? error.message : '共享 Behavior 目录读取失败。')
     })
     return () => controller.abort()
-  }, [active, botRefresh])
+  }, [active, behaviorRefresh])
 
   useEffect(() => {
     if (active) setVisibleOnly(true)
@@ -241,7 +241,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     if (group instanceof HTMLDetailsElement) group.open = true
     element.querySelector('summary')?.focus({ preventScroll: true })
     element.scrollIntoView?.({ block: 'nearest' })
-  }, [active, data, detailId, bots])
+  }, [active, data, detailId, behaviors])
 
   function discardDraft() {
     editorRequest.current += 1
@@ -447,7 +447,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   const cutoverError = cutover?.enabled && cutover.error
   const normalizedQuery = query.trim().toLocaleLowerCase()
   const visibleTasks = (data?.tasks ?? []).filter(task =>
-    (!visibleOnly || (bots !== null && isTaskVisible(botsByTask.get(task.id)))) &&
+    (!visibleOnly || (behaviors !== null && isTaskVisible(behaviorsByTask.get(task.id)))) &&
     (harnessFilter === 'all' || task.harness === harnessFilter) &&
     (!normalizedQuery || [task.name, task.harness, task.taskType, task.model, task.skill ?? '', task.suite ?? '',
       data?.options.suites?.find(suite => suite.id === task.suite)?.name ?? '']
@@ -517,8 +517,8 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
         </p>
       )}
 
-      {botFailure !== null && <p className="dock-error" role="alert" data-testid="task-bot-error">
-        无法读取关联 Bot：{botFailure} <button type="button" className="dock-dialog__cancel" onClick={() => setBotRefresh(value => value + 1)}>重试</button>
+      {behaviorFailure !== null && <p className="dock-error" role="alert" data-testid="task-behavior-error">
+        无法读取关联 Behavior：{behaviorFailure} <button type="button" className="dock-dialog__cancel" onClick={() => setBehaviorRefresh(value => value + 1)}>重试</button>
       </p>}
 
       {listFailure !== null && (
@@ -534,11 +534,11 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
           </p>
         ) : (
           <div data-testid="task-list">
-            {visibleOnly && bots === null && botFailure === null && <p role="status">正在读取关联 Bot……</p>}
-            {visibleTasks.length === 0 && (!visibleOnly || bots !== null) && <p className="tasks__empty">没有匹配的 Task。试试其他关键词，或清除筛选。</p>}
+            {visibleOnly && behaviors === null && behaviorFailure === null && <p role="status">正在读取关联 Behavior……</p>}
+            {visibleTasks.length === 0 && (!visibleOnly || behaviors !== null) && <p className="tasks__empty">没有匹配的 Task。试试其他关键词，或清除筛选。</p>}
             <EntityGroups items={visibleTasks} groupOf={task => task.group} summaryClass="work-option" listClass={cards ? 'task-cards' : 'task-list'}>{task => {
-              const linked = botsByTask.get(task.id)
-              const canLaunch = bots !== null && task.taskType === 'normal' && isTaskVisible(linked)
+              const linked = behaviorsByTask.get(task.id)
+              const canLaunch = behaviors !== null && task.taskType === 'normal' && isTaskVisible(linked)
               const launch = () => setLaunchTaskId(task.id)
               const actions = <>
                 <GroupButton name={task.name} group={task.group} names={groups} disabled={busy} onSave={group => changeGroup(task, group)} />
@@ -584,15 +584,15 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                   <div className="work-actions task-item__actions">
                     {(() => {
                       const unique = linked?.length === 1 ? linked[0] : null
-                      const label = botFailure ? 'Bot 读取失败' : bots === null ? '正在读取 Bot…' : linked && linked.length > 1 ? '关联冲突' : unique ? unique.name : '无关联 Bot'
+                      const label = behaviorFailure ? 'Behavior 读取失败' : behaviors === null ? '正在读取 Behavior…' : linked && linked.length > 1 ? '关联冲突' : unique ? unique.name : '无关联 Behavior'
                       const create = canLaunch && !linked?.length
-                      const action = unique ? `打开 Bot：${unique.name}` : label
-                      return <NierButton className="task-item__bot" data-testid="task-linked-bot" title={create ? '为此 Task 创建 Bot' : action} aria-label={action}
+                      const action = unique ? `打开 Behavior：${unique.name}` : label
+                      return <NierButton className="task-item__behavior" data-testid="task-linked-behavior" title={create ? '为此 Task 创建 Behavior' : action} aria-label={action}
                         disabled={busy || !onNavigate || (!unique && !create)}
                         onClick={() => {
                           discardDraft()
-                          onNavigate?.(unique ? { kind: 'bot', id: unique.id } : createBotLaunch('task', task.id))
-                        }}><EntityLinkLabel kind="bot" name={label} /></NierButton>
+                          onNavigate?.(unique ? { kind: 'behavior', id: unique.id } : createBehaviorLaunch('task', task.id))
+                        }}><EntityLinkLabel kind="behavior" name={label} /></NierButton>
                     })()}
                     {canLaunch && <NierButton className="task-item__launch" data-testid="task-launch-agent"
                       disabled={busy} onClick={launch}>发起 Agent</NierButton>}
@@ -750,7 +750,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                     <option value="manager" disabled={draft.harness !== 'pi-durable'}>流程管理者（manager）</option>
                     <option value="chief" disabled={draft.harness !== 'pi-durable'}>需求分流者（chief）</option>
                   </select>
-                  <p className="task-hint">{durable ? 'pi-durable 的 chief 用于人工确认后的 Bot 委派，manager 用于 Map 内部管理会话；普通 Task 用于独立对话。' : '普通 Task 支持独立启动和 Bot 节点绑定；pi/omp 仅保留 normal，chief 与 manager 仅由 pi-durable（chief 入口／Map 管理者）使用。节点角色仅在实际流程执行时加载。'}</p>
+                  <p className="task-hint">{durable ? 'pi-durable 的 chief 用于人工确认后的 Behavior 委派，manager 用于 Map 内部管理会话；普通 Task 用于独立对话。' : '普通 Task 支持独立启动和 Behavior 节点绑定；pi/omp 仅保留 normal，chief 与 manager 仅由 pi-durable（chief 入口／Map 管理者）使用。节点角色仅在实际流程执行时加载。'}</p>
                 </div>
               </div>
 

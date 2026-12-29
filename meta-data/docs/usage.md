@@ -15,13 +15,13 @@
 
 提示词词典已合并为提示词配置引用，不再使用独立文件。服务启动时合并 `pi-argonauts.toml` 与 `local_file` 指定的本机 TOML，程序和提示词共用这份已加载配置。项目路径直接引用 `${core.roots.project}`，仅供提示词使用的参考文字可写在本机文件的 `[core.values]`。`${core.values.api_url}` 由服务按实际监听地址和端口提供，不要手填。提示词引用不设置 Dock 执行目录，也不修改 Toolkit 扩展的连接配置。不要写入不应暴露给 agent 的密钥。
 
-- Task 固定 prompt、Bot 的 `when`、`description`、`input_rule`、`output_rule`、Map 的 `description` 和 node 的 `input_message` 保存 `${key}` 原文。引用已加载配置中的标量键，仅替换一次，不递归解释替换值。`$${key}` 输出字面量 `${key}`；临时输入、Run 本次要求、报告和 agent 产物不替换。修改配置后须重启。
-- agent 直接读定义仍会看到标签。只有替换前的 Task 固定 prompt 含未转义、完整闭合的 `${key}` 时，系统发起的 Agent（含流程派发）才收到配置读取说明，通过 `GET /api/config` 查询已加载值，不重新读取磁盘文件来猜测生效值。其他消息段、替换值、转义或未闭合标签不触发说明。系统不会改写原定义或自动注入 Bot 能力摘要。
+- Task 固定 prompt、Behavior 的 `when`、`description`、`input_rule`、`output_rule`、Map 的 `description` 和 node 的 `input_message` 保存 `${key}` 原文。引用已加载配置中的标量键，仅替换一次，不递归解释替换值。`$${key}` 输出字面量 `${key}`；临时输入、Run 本次要求、报告和 agent 产物不替换。修改配置后须重启。
+- agent 直接读定义仍会看到标签。只有替换前的 Task 固定 prompt 含未转义、完整闭合的 `${key}` 时，系统发起的 Agent（含流程派发）才收到配置读取说明，通过 `GET /api/config` 查询已加载值，不重新读取磁盘文件来猜测生效值。其他消息段、替换值、转义或未闭合标签不触发说明。系统不会改写原定义或自动注入 Behavior 能力摘要。
 - 引用暂缺键时允许保存定义。发送时遇到未知标签、不可引用的表或数组会报告字段和标签并停止发送，不猜值。首次启动缺少本机文件时，服务按声明补缺。未填写的对话目录不影响无关功能。
 
 ## 定义数据与运行数据
 
-Task、Bot、Map、[Suite 包](#suite-管理与权威定义)和 [Feature Brick](#brick-定义) 是可复用的定义。页面与手工编辑都写入这些定义，可按需纳入 Git；系统不自动提交。本机路径、固定指令和业务内容未必适合公开。以下为默认值，路径以服务配置文件目录为基准；交付配置用命名根表达同一布局，修改配置后重启。
+Task、Behavior、Map、[Suite 包](#suite-管理与权威定义)和 [Feature Brick](#brick-定义) 是可复用的定义。页面与手工编辑都写入这些定义，可按需纳入 Git；系统不自动提交。本机路径、固定指令和业务内容未必适合公开。以下为默认值，路径以服务配置文件目录为基准；交付配置用命名根表达同一布局，修改配置后重启。
 
 ```toml
 [tasks]
@@ -30,7 +30,7 @@ metadata_file = 'meta-data/task-options.toml'
 
 [scheduler]
 map_directory = 'meta-data/workflow-maps'
-bot_directory = 'meta-data/bots'
+behavior_directory = 'meta-data/behaviors'
 ```
 
 Run、Agent 历史和 Dock 登记是本机运行数据，默认在 `.data`。Map 保存[稳定 Dock ID 与默认文件路径](#跨-server-使用-dock-与定义)，由执行 server 的本机登记解析。程序路径与提示词引用共用配置，Dock 绑定独立保存；共享定义不意味着同步文件或迁移历史。
@@ -39,9 +39,9 @@ Run、Agent 历史和 Dock 登记是本机运行数据，默认在 `.data`。Map
 
 用 Task 发起 Pi 或 OMP 会话时，名称为 `[Task 名称] Dock ID 末段 · 显示编号`。例如 `myhub/pi-argonauts` 对应 `[审查] pi-argonauts · a7f3c2`，与登记目录无关。
 
-Console 新对话按用途命名。普通对话为 `Agent · a7f3c2`，chief 为 `Chief · 1ec9ca`，独立发起的 Map 管理者使用 Map 名称，例如 `创建bot-V2 · 8b2d41`。会话树中的节点和子 Map 沿用原名。
+Console 新对话按用途命名。普通对话为 `Agent · a7f3c2`，chief 为 `Chief · 1ec9ca`，独立发起的 Map 管理者使用 Map 名称，例如 `创建Behavior-V2 · 8b2d41`。会话树中的节点和子 Map 沿用原名。
 
-手动发起普通对话、chief 或直接发起 Map 时，快捷标题只替换末尾的编号。例如 `创建bot-V2 · 登录模块`。在 **Console** 历史中可按快捷标题搜索。恢复会话或修改 Map 名称不会改变已有的发起名称。chief 委派 Map 和自动发起不设快捷标题。六位小写十六进制显示编号不保证递增或全局唯一，不用于查询、关联或消息投递。
+手动发起普通对话、chief 或直接发起 Map 时，快捷标题只替换末尾的编号。例如 `创建Behavior-V2 · 登录模块`。在 **Console** 历史中可按快捷标题搜索。恢复会话或修改 Map 名称不会改变已有的发起名称。chief 委派 Map 和自动发起不设快捷标题。六位小写十六进制显示编号不保证递增或全局唯一，不用于查询、关联或消息投递。
 
 通过 `POST /api/agents` 发起时，将预览返回的 `agentNo` 原样提交，确保显示名称与预览一致。`POST /api/agents` 和 `GET /api/agents/{launchId}` 的响应都用 `launchId` 标识本次发起。用它查询进度，不要把它当作 `agentId`。`agentId` 标识持久的 Agent，供历史、chief 和 Run 关联使用。Resume 和消息投递仍针对具体 Session。
 
@@ -116,32 +116,32 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 
 ## Trigger 页面
 
-在主界面第二组打开 **Trigger**。每条规则只有一个触发条件和一个动作。服务启动时只能调用 Bot；定时或单次触发时也可以[向当前 chief 发送消息](#trigger-消息动作)。新安装没有预设规则。
+在主界面第二组打开 **Trigger**。每条规则只有一个触发条件和一个动作。服务启动时只能调用 Behavior；定时或单次触发时也可以[向当前 chief 发送消息](#trigger-消息动作)。新安装没有预设规则。
 
 列表按服务启动、定时触发、单次触发、配置无效分组，包括停用项。未命名的规则显示规则 ID。点击规则查看条件和动作，复制规则 ID，或直接切换启停状态。开关立即保存，失败时保留原状态。单次触发的「已过期」只表示指定时刻已过，不代表执行过。
 
-详情优先用自然语言说明周期并显示时区，无法翻译时显示 Cron 原文。调用 Bot 时，先核对 **Bot 名称、类型和实际执行目标**，再展开 **详细发起配置** 查看参数和文件绑定。长文本可以展开、复制。详情不显示执行结果，执行情况见[后端日志和会话](#查看执行结果)。无效规则只标记「配置无效」，不展示原因或原始 JSON，可删除后重建。
+详情优先用自然语言说明周期并显示时区，无法翻译时显示 Cron 原文。调用 Behavior 时，先核对 **Behavior 名称、类型和实际执行目标**，再展开 **详细发起配置** 查看参数和文件绑定。长文本可以展开、复制。详情不显示执行结果，执行情况见[后端日志和会话](#查看执行结果)。无效规则只标记「配置无效」，不展示原因或原始 JSON，可删除后重建。
 
 ### 新增和编辑规则
 
 1. 点击 **新增 Trigger** 或打开已有规则并点击 **编辑规则**。按需填写名称，例如“启动 Chief”。新规则自动生成 ID，默认停用；改名不改变 ID。
 2. 选择触发条件。启动时无需填写时间。定时触发可用自然语言选项设置周期，如每天 09:00，也可以手动输入[五字段 Cron 表达式](#trigger-定时规则)。新建时预填浏览器时区，请核对。单次触发用日期和时间选择器指定时刻。
-3. 选择动作。发消息只填正文。调用 Bot 时先选类型，再从分组列表选择 Bot，在同一表单填写下列配置。
+3. 选择动作。发消息只填正文。调用 Behavior 时先选类型，再从分组列表选择 Behavior，在同一表单填写下列配置。
 4. 核对启停状态，点击 **保存规则**。后端一次校验并保存整条规则，更新调度但不立即执行。无需单独确认发起配置。校验失败时保留草稿并提示错误。若其他页面或外部程序已修改文件，需刷新后重新编辑。取消编辑会丢弃草稿。
 
-| Bot 类型 | 常用配置 | 高级配置 |
+| Behavior 类型 | 常用配置 | 高级配置 |
 | --- | --- | --- |
 | [Task](#启动时发起普通对话) | 核对目标和 Harness，选择 Dock、**启动并发送** 或 **仅启动**，填写初始输入 | Harness、模型、思考级别、固定指示；Pi 和 OMP 还可选 Suite 和初始 Skill |
 | [Map](#trigger-发起-map-run) | 本次要求、公开文件和文本输入 | 管理者 Task、管理者 Dock |
 | [脚本](#trigger-调用脚本) | 核对脚本路径，选择 Dock，填写输入和文件绑定 | 无 |
 
-**更换 Bot 不必先重置。** 直接换选 Bot 会按新目标重新预填，切换类型会清空原选择和配置。要为同一个 Bot 重新取默认值，点击 **重置动作**，再选择该 Bot。原有输入和文件绑定也会被清除，保存前请重新核对。
+**更换 Behavior 不必先重置。** 直接换选 Behavior 会按新目标重新预填，切换类型会清空原选择和配置。要为同一个 Behavior 重新取默认值，点击 **重置动作**，再选择该 Behavior。原有输入和文件绑定也会被清除，保存前请重新核对。
 
 ### 规则保存的内容
 
-调用 Bot 的规则保留 Bot ID，并把实际执行目标和发起参数（包括输入）一起保存为发起配置快照。再次编辑时回填保存值。改名、修改触发时间或切换启停不会更新快照。关联的 Bot 必须存在，[仍被引用的 Bot 不能删除](scheduler.md#安全删除与并发)，停用规则也不解除引用。
+调用 Behavior 的规则保留 Behavior ID，并把实际执行目标和发起参数（包括输入）一起保存为发起配置快照。再次编辑时回填保存值。改名、修改触发时间或切换启停不会更新快照。关联的 Behavior 必须存在，[仍被引用的 Behavior 不能删除](scheduler.md#安全删除与并发)，停用规则也不解除引用。
 
-例如，规则原来用 Bot 调用 Task A。即使后来把该 Bot 改绑到 Task B 或改为脚本，规则仍调用 A，使用原先保存的 Dock、模型和输入。仅在 [Cutover](#cutover-全局模型切换) 开启时，本次执行的模型与思考级别由 Cutover 指定，编辑规则时仍显示快照值。要改用新目标，重置动作、重选 Bot 并保存。快照只固定引用和发起参数，不复制 Task、Map、Suite、脚本、Dock 目录或文件的内容。执行时仍要读取对应资源；资源缺失时不会改用 Bot 的新目标或默认 Dock。
+例如，规则原来用 Behavior 调用 Task A。即使后来把该 Behavior 改绑到 Task B 或改为脚本，规则仍调用 A，使用原先保存的 Dock、模型和输入。仅在 [Cutover](#cutover-全局模型切换) 开启时，本次执行的模型与思考级别由 Cutover 指定，编辑规则时仍显示快照值。要改用新目标，重置动作、重选 Behavior 并保存。快照只固定引用和发起参数，不复制 Task、Map、Suite、脚本、Dock 目录或文件的内容。执行时仍要读取对应资源；资源缺失时不会改用 Behavior 的新目标或默认 Dock。
 
 要删除规则，打开详情，点击**删除规则**。核对名称和 ID 后确认。删除成功后，后端不再调度该规则，已经发起的执行会继续。若其余规则未通过校验，后端不会删除规则。
 
@@ -149,15 +149,15 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 
 ## 后端启动 Trigger
 
-后端每次正常初始化时，对每条已启用的 `startup` 规则调用一次 Bot，不需要浏览器。重启后重新发起，不恢复旧 Agent。若不希望下次启动时执行，先停用规则。所有触发条件都只尝试一次；失败或结果未知时不重试、不改用其他动作，也不阻止其他规则或下一次触发。
+后端每次正常初始化时，对每条已启用的 `startup` 规则调用一次 Behavior，不需要浏览器。重启后重新发起，不恢复旧 Agent。若不希望下次启动时执行，先停用规则。所有触发条件都只尝试一次；失败或结果未知时不重试、不改用其他动作，也不阻止其他规则或下一次触发。
 
 在服务 TOML 所在目录的 `meta-data/triggers.json` 中保存 JSON 数组。文件不存在时没有规则。每条规则必须包含 `id`、`enabled`、`condition` 和 `action`。可选字段 `name` 是显示名称，类型为字符串。不接受其他字段。`id` 必须唯一，只用 ASCII 字母、数字、`.`、`_` 或 `-`。非法规则不执行，后端在标准错误中报告原因。旧规则的处理见[升级并保留数据](../../docs/GETTING-STARTED.md#升级并保留数据)。
 
-`call_bot` 动作只含 `type`、`bot_id` 和 `snapshot`。`bot_id` 填 Bot ID，不填 Task ID。每份 `snapshot` 必须包含类型 `type`、已登记的工作位置 `dock_id`、字符串 `input`、文件列表 `file_inputs`，以及该类型的专有字段。无输入时分别写 `""` 和 `[]`。每个文件使用唯一的 `id`（字符规则与规则 ID 相同）、`dock_id` 和相对路径 `path`。不能省略快照让后端按当前 Bot 或 Task 补全。
+`call_behavior` 动作只含 `type`、`behavior_id` 和 `snapshot`。`behavior_id` 填 Behavior ID，不填 Task ID。每份 `snapshot` 必须包含类型 `type`、已登记的工作位置 `dock_id`、字符串 `input`、文件列表 `file_inputs`，以及该类型的专有字段。无输入时分别写 `""` 和 `[]`。每个文件使用唯一的 `id`（字符规则与规则 ID 相同）、`dock_id` 和相对路径 `path`。不能省略快照让后端按当前 Behavior 或 Task 补全。
 
 ### 启动时发起普通对话
 
-先准备一个 Task 型 Bot。例如，下面的 `meta-data/bots/review-worker.json` 引用自带的普通 Task `pi-durable-test`：
+先准备一个 Task 型 Behavior。例如，下面的 `meta-data/behaviors/review-worker.json` 引用自带的普通 Task `pi-durable-test`：
 
 ```json
 {
@@ -181,8 +181,8 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 		"enabled": true,
 		"condition": { "type": "startup" },
 		"action": {
-			"type": "call_bot",
-			"bot_id": "review-worker",
+			"type": "call_behavior",
+			"behavior_id": "review-worker",
 			"snapshot": {
 				"type": "task",
 				"task_id": "pi-durable-test",
@@ -209,11 +209,11 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 
 ### 启动时发起 chief 对话
 
-将 Bot 的 `task_id` 设为 pi-durable chief Task 的 ID，例如 `durable-chief-bot`，再在 Trigger 中选择该 Bot。手写时也要把上例的 `snapshot.task_id` 设为这个 ID，并填写对应的 `launch`。服务还需要[原生 workflow 模块](../../docs/usage.md#console-中的-chief-与-map-编排)。仅启动的 chief 也占用[当前 chief](#当前-chief-的后端权威)身份。已有当前 chief，或 chief 正在发起或恢复时，后端拒绝本次发起，不替换现有 chief，也不向它转发本次输入。
+将 Behavior 的 `task_id` 设为 pi-durable chief Task 的 ID，例如 `durable-chief-bot`，再在 Trigger 中选择该 Behavior。手写时也要把上例的 `snapshot.task_id` 设为这个 ID，并填写对应的 `launch`。服务还需要[原生 workflow 模块](../../docs/usage.md#console-中的-chief-与-map-编排)。仅启动的 chief 也占用[当前 chief](#当前-chief-的后端权威)身份。已有当前 chief，或 chief 正在发起或恢复时，后端拒绝本次发起，不替换现有 chief，也不向它转发本次输入。
 
 ### Task 类型与发起配置快照
 
-`task` 快照必填 `task_id` 和 `launch`。后端按快照指向的 Task 的 `taskType` 判断用途。pi-durable 支持普通（`normal`）和需求分流者（`chief`）两种 Task。Pi 和 OMP 只支持普通 Task。流程管理者（`manager`）只通过 [Map 型 Bot](#trigger-发起-map-run)发起。
+`task` 快照必填 `task_id` 和 `launch`。后端按快照指向的 Task 的 `taskType` 判断用途。pi-durable 支持普通（`normal`）和需求分流者（`chief`）两种 Task。Pi 和 OMP 只支持普通 Task。流程管理者（`manager`）只通过 [Map 型 Behavior](#trigger-发起-map-run)发起。
 
 `launch` 包含 `harness`、`model`、`thinking`、`prompt` 和可选布尔值 `sendInitialMessage`。Pi 和 OMP 另填 `suite` 和 `skill`，不选时填 `null`。pi-durable 不填这两项。角色和 Herdr 展示位置不写入 `launch`。这些选项不改写来源 Task。
 
@@ -229,8 +229,8 @@ Pi 和 OMP 的 `launch` 是发起 ID，用 `GET /api/agents/{launchId}` 查看�
 
 ```json
 {
-  "type": "call_bot",
-  "bot_id": "review-flow",
+  "type": "call_behavior",
+  "behavior_id": "review-flow",
   "snapshot": {
     "type": "map",
     "map_file": "review.json",
@@ -251,12 +251,12 @@ Pi 和 OMP 的 `launch` 是发起 ID，用 `GET /api/agents/{launchId}` 查看�
 
 ## Trigger 调用脚本
 
-`script` 快照的 `script` 必填，使用相对于脚本目录的 `.ts` 路径，不写绝对路径。例如，准备好只检查工作目录、无需输入的 `meta-data/scripts/check-worktree.ts` 和对应 Bot 后，使用以下动作：
+`script` 快照的 `script` 必填，使用相对于脚本目录的 `.ts` 路径，不写绝对路径。例如，准备好只检查工作目录、无需输入的 `meta-data/scripts/check-worktree.ts` 和对应 Behavior 后，使用以下动作：
 
 ```json
 {
-  "type": "call_bot",
-  "bot_id": "check-worktree",
+  "type": "call_behavior",
+  "behavior_id": "check-worktree",
   "snapshot": {
     "type": "script",
     "script": "check-worktree.ts",
@@ -271,7 +271,7 @@ Pi 和 OMP 的 `launch` 是发起 ID，用 `GET /api/agents/{launchId}` 查看�
 
 ## Trigger 定时规则
 
-把 `condition` 换成以下任一形式。动作可以是上述任一种 Bot 调用，也可以是[消息动作](#trigger-消息动作)：
+把 `condition` 换成以下任一形式。动作可以是上述任一种 Behavior 调用，也可以是[消息动作](#trigger-消息动作)：
 
 ```json
 { "type": "once", "at": "2030-06-03T09:30:00+08:00" }
@@ -283,7 +283,7 @@ Pi 和 OMP 的 `launch` 是发起 ID，用 `GET /api/agents/{launchId}` 查看�
 
 一次性规则的 `at` 使用带 UTC `Z` 或数字偏移的 RFC 3339 时间，只安排未来的绝对时刻；启动时已经过期的规则不会执行。定时规则由后端运行，不需要连接浏览器。cron 使用 [Croner](https://github.com/Hexagon/croner-rust) 的五字段语法，字段按「分钟 小时 日 月 星期」排列，分钟精度，不接受秒字段、年字段或 `@daily` 等简写。可使用 `*`、逗号列表、连字符范围和 `/` 步长；月份与星期接受英文三字母缩写。星期日可写成 `0` 或 `7`；同时限制日期与星期时，默认任一匹配即可（Croner 的其他五字段扩展见其文档）。
 
-时区必须显式填写 IANA 名称，例如 `Asia/Shanghai` 或 `UTC`；不使用系统默认时区，也不接受 `+08:00` 这类固定偏移代替时区名。例如 `0 9 * * *` 配合 `Asia/Shanghai` 表示当地每天 09:00，即当天 01:00 UTC。错过的时刻不补跑，同一规则不会因重复观察或时钟回拨再次发出同一绝对时刻的信号。前一轮 Bot 尚未结束时，下一个独立到期点仍会调用 Bot；Bot 自身仍可拒绝重叠，Trigger 不自动重试。定时动作诊断的 `scheduled_for` 是计划的 UTC 时刻。普通定时器唤醒可能有延迟；不保证零延迟，也不提供自定义迟到窗口或夏令时专项保证。
+时区必须显式填写 IANA 名称，例如 `Asia/Shanghai` 或 `UTC`；不使用系统默认时区，也不接受 `+08:00` 这类固定偏移代替时区名。例如 `0 9 * * *` 配合 `Asia/Shanghai` 表示当地每天 09:00，即当天 01:00 UTC。错过的时刻不补跑，同一规则不会因重复观察或时钟回拨再次发出同一绝对时刻的信号。前一轮 Behavior 尚未结束时，下一个独立到期点仍会调用 Behavior；Behavior 自身仍可拒绝重叠，Trigger 不自动重试。定时动作诊断的 `scheduled_for` 是计划的 UTC 时刻。普通定时器唤醒可能有延迟；不保证零延迟，也不提供自定义迟到窗口或夏令时专项保证。
 
 ## Trigger 消息动作
 
@@ -300,11 +300,11 @@ Pi 和 OMP 的 `launch` 是发起 ID，用 `GET /api/agents/{launchId}` 查看�
 
 接收者是**触发时的当前 chief**，不是保存规则时的会话。后端通过 pi-durable 提交 `input` 原文，保留首尾空白与换行，不拼接 Task 指示。确认接纳不代表已读或业务完成，结果不确定也不表示未投递。
 
-后端重启会清空当前 chief 身份。若触发时还没有当前 chief，发送失败，不创建或恢复会话，不转发给其他 Agent，也不在 chief 就绪后补发。若要在启动时新建对话，使用[调用 Bot](#启动时发起-chief-对话)。
+后端重启会清空当前 chief 身份。若触发时还没有当前 chief，发送失败，不创建或恢复会话，不转发给其他 Agent，也不在 chief 就绪后补发。若要在启动时新建对话，使用[调用 Behavior](#启动时发起-chief-对话)。
 
 ## 动态 TypeScript 脚本
 
-脚本型 Bot 使用 `core.bun` 指定的 Bun，默认从服务的 PATH 查找。服务不下载、不安装、不捆绑运行时。脚本放在配置 Bot 目录的同级 scripts 目录，默认是 meta-data/scripts。用户手工编辑文件和 Bot 的 script 字段，不新增脚本管理 UI。
+脚本型 Behavior 使用 `core.bun` 指定的 Bun，默认从服务的 PATH 查找。服务不下载、不安装、不捆绑运行时。脚本放在配置 Behavior 目录的同级 scripts 目录，默认是 meta-data/scripts。用户手工编辑文件和 Behavior 的 script 字段，不新增脚本管理 UI。
 
 例如，把下面的脚本保存为 `meta-data/scripts/export-result.ts`。它按节点本地名打开输入文件，把检查结果写到本次执行的材料目录，不覆盖原稿：
 
@@ -321,7 +321,7 @@ export default async function (context) {
 }
 ```
 
-Bot 绑定 `"script":"export-result.ts"`。Map 声明 `document` 和 `inspection` 两个变量。公开文件输入为 `document` 提供原稿。节点设置 `"inputs":{"draft":"document"}` 和 `"outputs":{"result":"inspection"}`。脚本只接触本地形参名，不需要变量名或来源节点。
+Behavior 绑定 `"script":"export-result.ts"`。Map 声明 `document` 和 `inspection` 两个变量。公开文件输入为 `document` 提供原稿。节点设置 `"inputs":{"draft":"document"}` 和 `"outputs":{"result":"inspection"}`。脚本只接触本地形参名，不需要变量名或来源节点。
 
 默认导出函数可同步或异步返回。最小结果为 `{status:"success"}` 或 `{status:"failure"}`。有成果时返回 `outputs:[{id,path}]`，地址为本机绝对路径。宿主检查脚本正常退出、结果格式、名称无重复且均已声明、文件可读。成功必须交齐所有约定文件，缺交按 `missing-output` 处理，不追问或自动重跑。失败记录不代表撤销了业务写入。合法成功成果也只是候选，要等管理者 `complete` 后才可供下游使用。
 
@@ -335,17 +335,20 @@ context 提供 runId、executionId、Dock（节点工作目录）、input（节�
 
 脚本是可信代码，不是沙箱：可以使用 Bun 的文件、网络和进程能力，拥有后端账户权限；外部程序和 npm 依赖需预先准备，执行时禁止 Bun 自动安装包。console 日志与结果协议分离。修改 Pi-Argonauts 系统定义应通过 context.host，而不是直接覆盖内部 JSON。
 
-两个发布业务脚本通过 host(operation,args) 复用宿主持久化：read_json({path})／parse_json({text}) 严格拒绝重复 JSON key，read_text({path}) 严格读取 UTF-8，target(唯一 Task／Map 定位) 读取完整目标，bot_read({id}) 返回 bot 与 revision，bot_save({id,content,revision}) 执行唯一绑定、活动定义保护和 revision 检查，material({id,document}) 安全新建并完整读回 JSON 材料。此处 content 不含顶层 id，revision 创建时为 null、修改时使用真实读回值。宿主操作失败会抛出带 code/message 的错误；它不是权限限制，也不是通用脚本的必经步骤。
+脚本可以调用 `context.host(operation, args)` 访问宿主。调用失败会抛出带 `code` 和 `message` 的错误。
+
+- `read_json({path})` 和 `parse_json({text})` 拒绝重复 JSON 键。`read_text({path})` 严格读取 UTF-8。
+- `target` 按唯一的 Task 或 Map 定位读取完整目标。默认生成的 Behavior ID 分别以 `behavior-` 和 `behavior-map-` 开头。
+- `behavior_read({id})` 返回 `behavior` 和 `revision`。`behavior_save({id,content,revision})` 检查唯一绑定、活动定义保护和版本。`content` 不含顶层 `id`。创建时 `revision` 为 `null`，修改时使用真实读回值。
+- `material({id,document})` 新建 JSON 材料并完整读回。
 
 脚本节点只允许 `auto_approved:true`，`auto_close` 只能为 false，不能指定管理者 Task。宿主在成功校验后记录批准并报告，不创建 Task、Agent、Session 或人工确认。失败不批准，不继承旧尝试的候选文件或批准。
 
 批准与报告不自动完成节点、派发下游或结束 Run，仍需 manager 显式 complete。报告保存或通知失败不撤销真实业务效果及已保存的执行事实，也不自动重投。不要在脚本返回后继续后台写入，返回值应代表本次业务已结束。
 
-## 脚本空白 Bot 创建
+## 创建 Behavior
 
-脚本 `create-blank-bot.ts` 接收本地输入 `request` 和可选 `materials`，交付 `baseline` 与 `handoff`。`input_message` 可为空，不用它补齐业务参数。请求文件的 JSON 格式、普通 Task 与 Map 目标范围见[业务材料](business-materials.md#request-与共同-baseline)。脚本成功会实际创建 Bot。用隔离目录验证，不要在在线定义上试跑。
-
-旧包装图已退役。`save-bot-guides.ts` 只接收[创建 V1 的五项命名输入](business-materials.md#四字段正文可选业务说明与-saved)，不消费字段 handoff 或批准凭据。当前随附的创建流程使用 [V2 材料契约](../workflow-maps/create-bot-v2/materials.md)。
+使用[创建 Behavior V2](../workflow-maps/create-behavior-v2/materials.md) 为已有 Task、Map 或 TypeScript 脚本创建 Behavior。提供 `target_type` 和 `target_ref`，从 `created_behavior` 身份文件读取 `behavior_id`。
 
 ## Chief 报告保存与通知
 
@@ -406,20 +409,20 @@ Map 管理者显式 `finish` 时交齐已绑定的公开文件，由原生工作
 
 独立的 Task 委派 HTTP 调用约定如下：
 
-1. 当前有效 chief 调用 `POST /api/chief/delegations/preview`，明确提供 `agentId`、`botId`、`dockId`、本次业务 `input`，以及 `materials: [{id, dockId, path}]`；可提供本次文件要求 `outputRule: [{id}]`（工具参数为 `output_rule`）。输出 ID 必须非空且唯一，空规则省略，不是 Bot 的文字 `output_rule` 或 Task 的静态接口。材料的 `path` 为对应已登记 Dock 内的相对文件路径；即使与执行 Dock 相同，也要显式指定。空业务输入、重复材料 ID、不可读／越界材料、冲突 Bot、没有 Task 目标或目标非普通 Task 均拒绝。
-2. 返回 `previewId`、`expiresAt: null` 与完整 `facts`。等待批准没有时间限制。另以 `facts.businessInputs` 提供本次业务输入。原生确认框显示 Bot 名称、Task 型、Dock 与实际目录，以及 `businessInputs` 中的 `userInput` 原文、普通材料的原始位置和本次输出要求。业务字段使用英文字段名，嵌套对象缩进、数组逐项、多行文本保留原文。不展示完整定义、固定指示、拼装后的 prompt、内部身份或 HTTP JSON。HTTP 预览不是批准，也不会创建 Herdr Tab。取消或拒绝时不提交启动。
-3. 只在批准后调用 `POST /api/chief/delegations`，请求仅含 `{agentId, previewId}`。预览单次消费，不能附带替换业务输入或 `outputRule`。批准的 `outputRule` 随原请求持久保存在委派的 `facts.request`，并给到实际执行 Agent。提交时重新核对 chief 权威及 Bot／Task、Dock／材料绑定、提示词词典产生的完整文本和模型／扩展选择；批准期间含义发生变化则拒绝并要求重新预览确认，不会执行旧目标或替代工作。预览仅在本次后端进程内有效，重启后须重新确认。
+1. 当前有效 chief 调用 `POST /api/chief/delegations/preview`，明确提供 `agentId`、`behaviorId`、`dockId`、本次业务 `input`，以及 `materials: [{id, dockId, path}]`；可提供本次文件要求 `outputRule: [{id}]`（工具参数为 `output_rule`）。输出 ID 必须非空且唯一，空规则省略，不是 Behavior 的文字 `output_rule` 或 Task 的静态接口。材料的 `path` 为对应已登记 Dock 内的相对文件路径；即使与执行 Dock 相同，也要显式指定。空业务输入、重复材料 ID、不可读／越界材料、冲突 Behavior、没有 Task 目标或目标非普通 Task 均拒绝。
+2. 返回 `previewId`、`expiresAt: null` 与完整 `facts`。等待批准没有时间限制。另以 `facts.businessInputs` 提供本次业务输入。原生确认框显示 Behavior 名称、Task 型、Dock 与实际目录，以及 `businessInputs` 中的 `userInput` 原文、普通材料的原始位置和本次输出要求。业务字段使用英文字段名，嵌套对象缩进、数组逐项、多行文本保留原文。不展示完整定义、固定指示、拼装后的 prompt、内部身份或 HTTP JSON。HTTP 预览不是批准，也不会创建 Herdr Tab。取消或拒绝时不提交启动。
+3. 只在批准后调用 `POST /api/chief/delegations`，请求仅含 `{agentId, previewId}`。预览单次消费，不能附带替换业务输入或 `outputRule`。批准的 `outputRule` 随原请求持久保存在委派的 `facts.request`，并给到实际执行 Agent。提交时重新核对 chief 权威及 Behavior／Task、Dock／材料绑定、提示词词典产生的完整文本和模型／扩展选择；批准期间含义发生变化则拒绝并要求重新预览确认，不会执行旧目标或替代工作。预览仅在本次后端进程内有效，重启后须重新确认。
 4. `202` 回执和普通发起一样返回 `launchId`，通过 `GET /api/agents/{launchId}` 观察启动。只有 Herdr 就绪、真实原生身份及来源历史／委派关联保存、批准文本投递已确认后才是 `succeeded`；它只表示发起成功，**不表示业务完成**，不等待模型完成业务。失败保留现有阶段、类别、Tab／Pane／agent 与投递结果不确定说明，不自动清理或重试。
 
-`GET /api/chief/delegations/{id}` 读取独立于 chief 上下文保存的委派事实、实际 `agentId` 和`launch` 中最后观察到的发起状态；`GET /api/chief/delegations?agentId=<Agent 身份>` 精确查询发送方关联。委派记录保存在运行目录下的 `session-history.delegations.json` 文件，经过统一文件持久化边界。业务完成情况不由启动回执判断；后端意外中断时最后记录的 `starting` 也不是确定未启动，须核查外部现场，不要重新派发冒充恢复。来源 chief、Bot、Task、cwd、业务输入、材料及执行 Agent 不依靠 Task 名称推断，不产生父 Run／node／execution。材料只绑定地址，不复制或冻结文件内容；之后更改内容由实际执行者观察。
+`GET /api/chief/delegations/{id}` 读取独立于 chief 上下文保存的委派事实、实际 `agentId` 和`launch` 中最后观察到的发起状态；`GET /api/chief/delegations?agentId=<Agent 身份>` 精确查询发送方关联。委派记录保存在运行目录下的 `session-history.delegations.json` 文件，经过统一文件持久化边界。业务完成情况不由启动回执判断；后端意外中断时最后记录的 `starting` 也不是确定未启动，须核查外部现场，不要重新派发冒充恢复。来源 chief、Behavior、Task、cwd、业务输入、材料及执行 Agent 不依靠 Task 名称推断，不产生父 Run／node／execution。材料只绑定地址，不复制或冻结文件内容；之后更改内容由实际执行者观察。
 
 委派按所选宿主装配 Task 环境；App 不要求 TUI 专用状态扩展。业务输入不预填到启动参数，须等所选终端就绪、实际原生身份与批准目录核对、历史与委派关联保存后才提交。`Resume` 原 Agent 继续使用原关联与既有来源 Task 环境恢复规则，不重放初始业务输入。其他使用相同 Task 发起的 Agent 不获得该关联。当前 chief 已更替时，旧进程即使还在线或握有旧预览，也不能再委派；已经提交外部的输入则不能声称被物理撤回。
 
-### chief 按 Bot 委派 Map Run
+### chief 按 Behavior 委派 Map Run
 
-使用 pi-durable 原生 chief 委派，不再通过旧的 HTTP Map 委派接口发起。让 chief 先核实向它开放的 Bot、目标 Map 的公开输入和交付要求。给出本次要求和管理者 Dock。按公开名分别提供已有文件或文本，不能把多个字段合成一个对象。例如[仓库探索](workflow-runtime.md#github-仓库探索启动输入)分别提供 `github_url` 和 `parent_directory`。
+使用 pi-durable 原生 chief 委派，不再通过旧的 HTTP Map 委派接口发起。让 chief 先核实向它开放的 Behavior、目标 Map 的公开输入和交付要求。给出本次要求和管理者 Dock。按公开名分别提供已有文件或文本，不能把多个字段合成一个对象。例如[仓库探索](workflow-runtime.md#github-仓库探索启动输入)分别提供 `github_url` 和 `parent_directory`。
 
-在 **发起 Map** 中核对委派的 Bot、目标 Map 和交付要求。可修改管理者 Task、管理者 Dock、本次要求和公开输入。点击 **确认发起** 时检查本次采用的定义和输入，批准后保留原始委派和实际配置。结果不明时先核实原请求。管理者可按公开名为缺少的输入补交文件，不能改绑已提供的值。
+在 **发起 Map** 中核对委派的 Behavior、目标 Map 和交付要求。可修改管理者 Task、管理者 Dock、本次要求和公开输入。点击 **确认发起** 时检查本次采用的定义和输入，批准后保留原始委派和实际配置。结果不明时先核实原请求。管理者可按公开名为缺少的输入补交文件，不能改绑已提供的值。
 
 在 Console 的会话树中打开管理者，查看各节点的输入、报告、批准和交接。`finish` 才交付 Map 已绑定的公开输出。启动成功、管理者空闲或收到报告都不表示已完成。参见[原生编排](../../docs/usage.md#console-中的-chief-与-map-编排)。
 
@@ -431,25 +434,25 @@ Map 管理者显式 `finish` 时交齐已绑定的公开文件，由原生工作
 
 正常模式下，**Task** 页只在最近一次读取发现 **Task 定义问题** 时，在列表上方的通知区显示提示。`GET /api/tasks` 返回可用的 Task 和选项，`issues` 列出损坏或不可读的文件，以及重复 ID 的每个来源、名称和数组下标。损坏文件整份跳过，不能用新建操作覆盖损坏的根文件。重复 ID 的所有定义都不可用，按 ID 操作会收到 `task-id-conflict`。修复文件后重新读取即可，无需重启。
 
-### Task、Bot 与 Map 分组
+### Task、Behavior 与 Map 分组
 
 三类定义各自使用可选 `group` 字符串归类，没有独立 Group 文件或 ID。同类型对象的分组名称相同即属于同组；名称区分大小写，不允许空字符串或首尾空白。省略 `group` 或使用 `null` 表示未分组。新建对象默认未分组；分组不改变用途、引用、执行或权限，也不会随 Map 引用自动更新。
 
-Task 和 Map 管理列表按组名排列为可折叠区块，“未分组”最后，组内保留原有顺序。Task、Bot、Map 选择控件对符合原有筛选条件的候选项按组排列。要修改 Bot 或 Map 的归组，先打开对象明细，再点 **group**；列表中的分组控件只筛选。Task 可用自身的 **group** 操作。选择同类型已有组、输入新组名或移回“未分组”，保存后更新展示；选择对象的控件不编辑归属。没有成员的组自然消失，不提供独立分组管理界面。归属专用接口为 `PATCH /api/tasks/{id}/group`、`PATCH /api/scheduler/bots/{id}/group`、`PATCH /api/scheduler/maps/{filename}/group`，请求必须包含 `{ "group": "组名" }` 或 `{ "group": null }`，只修改最新定义的归属。Task 接口返回最新 Task 列表，Bot／Map 接口返回定义字段及最新 revision。普通 Task 更新和 Bot 保存省略 `group` 时保留原归属，显式 `null` 才清除；node／Map 文件输入编辑保留 Map 归属。直接编辑定义文件或让 Agent 修改 `group` 也可归类；改名须同步修改相关成员，拼写不同会形成不同组。
+Task 和 Map 管理列表按组名排列为可折叠区块，“未分组”最后，组内保留原有顺序。Task、Behavior、Map 选择控件对符合原有筛选条件的候选项按组排列。要修改 Behavior 或 Map 的归组，先打开对象明细，再点 **group**；列表中的分组控件只筛选。Task 可用自身的 **group** 操作。选择同类型已有组、输入新组名或移回“未分组”，保存后更新展示；选择对象的控件不编辑归属。没有成员的组自然消失，不提供独立分组管理界面。归属专用接口为 `PATCH /api/tasks/{id}/group`、`PATCH /api/scheduler/behaviors/{id}/group`、`PATCH /api/scheduler/maps/{filename}/group`，请求必须包含 `{ "group": "组名" }` 或 `{ "group": null }`，只修改最新定义的归属。Task 接口返回最新 Task 列表，Behavior／Map 接口返回定义字段及最新 revision。普通 Task 更新和 Behavior 保存省略 `group` 时保留原归属，显式 `null` 才清除；node／Map 文件输入编辑保留 Map 归属。直接编辑定义文件或让 Agent 修改 `group` 也可归类；改名须同步修改相关成员，拼写不同会形成不同组。
 
-自举组 `meta-map`、`meta-bot`、`meta-task` 从创建 Task、Bot 和 Map 的图出发，递归纳入节点使用的 Bot、这些 Bot 的 Map 或 Task 目标，以及节点显式引用的 manager Task。共享定义只归类一次，不纳入反向调用者。这些标签不表示初始化包，不包含 Suite、技能、Dock 或本机依赖。
+自举组 `meta-map`、`meta-behavior`、`meta-task` 从创建 Task、Behavior 和 Map 的图出发，递归纳入节点使用的 Behavior、这些 Behavior 的 Map 或 Task 目标，以及节点显式引用的 manager Task。共享定义只归类一次，不纳入反向调用者。这些标签不表示初始化包，不包含 Suite、技能、Dock 或本机依赖。
 
-Bot 详情页的 **visible** 方块显示当前开放状态，蓝色为 `true`，灰色为 `false`；点击即保存切换，不必进入 edit。它控制 chief 是否能发现并直接委派该 Bot，默认开启。保存失败时保留原显示并提示错误。编辑页也使用 **visible** 标签。关闭后，取消列表的 **visible** 筛选即可找到该 Bot，继续编辑或重新开放。发起 Agent 的 Task 下拉列表只显示没有关联 Bot、或至少一个关联 Bot 的 `visible` 为 `true` 的 Task；关联按 Bot 的 `task_id` 判断，省略 `visible` 默认开启。关联 Bot 全部关闭时，该 Task 不出现在候选列表中。Task 页使用相同可见性规则：每次进入时默认按下 **visible**，只显示可见 Task；取消按下则显示全部，仍叠加搜索和 Harness 筛选。不可见 Task 不显示“发起 Agent”按钮，但仍可编辑、分组和删除。“清除筛选”清空搜索并取消所有筛选；从 Bot 跳转到 Task 时也取消筛选并展开目标详情。这不限制规划者选用、Map 内部执行、Trigger 或历史 Agent 恢复，也不增加后端调用权限限制。可以只开放上层 Map 的 Bot，关闭内部步骤 Bot。chief 在预览后、提交前遇到开放状态关闭时拒绝本次委派，不撤销已经接受的执行。字段规则见[Bot 定义](scheduler.md#定义职责与唯一格式)。
+Behavior 详情页的 **visible** 方块显示当前开放状态，蓝色为 `true`，灰色为 `false`；点击即保存切换，不必进入 edit。它控制 chief 是否能发现并直接委派该 Behavior，默认开启。保存失败时保留原显示并提示错误。编辑页也使用 **visible** 标签。关闭后，取消列表的 **visible** 筛选即可找到该 Behavior，继续编辑或重新开放。发起 Agent 的 Task 下拉列表只显示没有关联 Behavior、或至少一个关联 Behavior 的 `visible` 为 `true` 的 Task；关联按 Behavior 的 `task_id` 判断，省略 `visible` 默认开启。关联 Behavior 全部关闭时，该 Task 不出现在候选列表中。Task 页使用相同可见性规则：每次进入时默认按下 **visible**，只显示可见 Task；取消按下则显示全部，仍叠加搜索和 Harness 筛选。不可见 Task 不显示“发起 Agent”按钮，但仍可编辑、分组和删除。“清除筛选”清空搜索并取消所有筛选；从 Behavior 跳转到 Task 时也取消筛选并展开目标详情。这不限制规划者选用、Map 内部执行、Trigger 或历史 Agent 恢复，也不增加后端调用权限限制。可以只开放上层 Map 的 Behavior，关闭内部步骤 Behavior。chief 在预览后、提交前遇到开放状态关闭时拒绝本次委派，不撤销已经接受的执行。字段规则见[Behavior 定义](scheduler.md#定义职责与唯一格式)。
 
-Bot 列表默认勾选 **visible**，只显示向 chief 开放的 Bot，按执行目标依次列出 **Task**、**Map**、**Script** 和 **未绑定**。各区只列名称，标题显示匹配数量，点击可折叠或展开；没有匹配项的分区不显示。搜索匹配名称、ID 或组名。分组筛选可多选（含“未分组”），**仅显示** 保留所选组的成员，**排除** 隐藏所选组的成员；不勾选时不限制分组。搜索、分组和 **visible** 同时生效。切换页面保留筛选和折叠状态；点 **清除筛选** 可展开全部分区并显示所有 Bot，刷新浏览器则恢复默认的 **visible** 筛选。
+Behavior 列表默认勾选 **visible**，只显示向 chief 开放的 Behavior，按执行目标依次列出 **Task**、**Map**、**Script** 和 **未绑定**。各区只列名称，标题显示匹配数量，点击可折叠或展开；没有匹配项的分区不显示。搜索匹配名称、ID 或组名。分组筛选可多选（含“未分组”），**仅显示** 保留所选组的成员，**排除** 隐藏所选组的成员；不勾选时不限制分组。搜索、分组和 **visible** 同时生效。切换页面保留筛选和折叠状态；点 **清除筛选** 可展开全部分区并显示所有 Behavior，刷新浏览器则恢复默认的 **visible** 筛选。
 
-点击名称打开右侧详情，可直接选择其他 Bot。左列显示 when、input_rule 和 output_rule，右列显示 description；点 **查看 JSON** 可切换到原始定义。新增、编辑共用详情区域，未保存时切换或关闭需确认。窄屏以全屏单列显示，点击关闭按钮返回列表。
+点击名称打开右侧详情，可直接选择其他 Behavior。左列显示 when、input_rule 和 output_rule，右列显示 description；点 **查看 JSON** 可切换到原始定义。新增、编辑共用详情区域，未保存时切换或关闭需确认。窄屏以全屏单列显示，点击关闭按钮返回列表。
 
-在 scheduler 切换 Map 时仅加载所选 Map，保留目录、筛选与已读取的共享 Bot 目录；加载提示只出现在 Map 内容区。外部修改共享定义后，点击“刷新全部”重新读取 Map 与 Bot 目录。
+在 scheduler 切换 Map 时仅加载所选 Map，保留目录、筛选与已读取的共享 Behavior 目录；加载提示只出现在 Map 内容区。外部修改共享定义后，点击“刷新全部”重新读取 Map 与 Behavior 目录。
 
 ### 删除 Map
 
-在 scheduler 打开 Map，点击“删除 Map”并核对文件名后确认。只删除静态定义；关联 Run 及其冻结图仍可在 workflow 查看。不停止 Agent、不删除对话或工作文件。Bot 仍引用该 Map 或无法可靠核实引用时拒绝，不自动解绑。详见[删除 Map 与历史 Run](scheduler.md#删除-map-与历史-run)。
+在 scheduler 打开 Map，点击“删除 Map”并核对文件名后确认。只删除静态定义；关联 Run 及其冻结图仍可在 workflow 查看。不停止 Agent、不删除对话或工作文件。Behavior 仍引用该 Map 或无法可靠核实引用时拒绝，不自动解绑。详见[删除 Map 与历史 Run](scheduler.md#删除-map-与历史-run)。
 
 ### 预启动后修改本次 Map
 
@@ -633,11 +636,11 @@ Cutover 不改写 Task、Trigger 快照或历史。卡片和编辑器仍显示�
 
 进入 **task** 默认按组显示卡片。点击卡片打开 **发起 Agent**，确认后才启动。鼠标悬停或在触屏上点右上角的翻转按钮，可查看模型和思考强度，调整分组、编辑或删除 Task。暗色且没有流光的卡片不能发起 Agent，仍可翻转和管理。
 
-点 **列表视图** 可查看完整配置、提示词和关联 Bot，点 **卡片视图** 返回。切换视图保留筛选和分组展开状态。切换页签后保留手动选择，刷新页面后恢复卡片视图。从 Bot 跳转查看 Task 详情时临时使用列表。
+点 **列表视图** 可查看完整配置、提示词和关联 Behavior，点 **卡片视图** 返回。切换视图保留筛选和分组展开状态。切换页签后保留手动选择，刷新页面后恢复卡片视图。从 Behavior 跳转查看 Task 详情时临时使用列表。
 
 新增、编辑、删除、重命名或调整分组成功后，页面底部会显示 2 秒的提示。删除失败或找不到目标 Task 时，提示保留 5 秒。鼠标悬停可暂停计时，也可点 **关闭提示**。新提示替换上一条，切换页签后清除。保存、重命名或分组失败时，在对应表单或名称旁查看原因。
 
-在列表中点普通 Task 的 **无关联 Bot**，打开 `create-bot-v2.json` 的 **发起 Map**。`target_type` 预填 `task`，`target_ref` 预填当前 Task ID。两项都可修改。核对配置后点 **确认发起**，在 **Console** 查看管理者会话。点击入口时若无法读取创建流程，页面会显示错误。卡片仍用于发起 Agent。
+在列表中点普通 Task 的 **无关联 Behavior**，打开 `create-behavior-v2.json` 的 **发起 Map**。`target_type` 预填 `task`，`target_ref` 预填当前 Task ID。两项都可修改。核对配置后点 **确认发起**，在 **Console** 查看管理者会话。点击入口时若无法读取创建流程，页面会显示错误。卡片仍用于发起 Agent。
 
 新增或编辑 Task 时，在第一步分别选择 **正面样式** 和 **背面样式**。预览显示正在选择的一面，不能发起 Agent。正反面都可以选择默认（浅色流光边框）、星空或浮光，也可以两面用同一种样式。不能发起 Agent 的卡片仍用灰色正面和浮光背面，不清除已选样式。系统启用减少动态效果时，卡面保持静止。
 
@@ -647,7 +650,7 @@ Cutover 不改写 Task、Trigger 快照或历史。卡片和编辑器仍显示�
 
 Task 编辑第一步的 **默认 Dock** 可选择当前已登记的 Dock，也可清空为“未配置”。配置保存为可选的 `defaultDock`，值是 `hugosol/pi-argonauts` 这样的 Dock ID，不是目录路径；省略或 `null` 表示未配置。
 
-从 task 入口的卡片或列表发起 Agent，或在 [Trigger](#新增和编辑规则) 中选择 Task 型 Bot 时，会预填已登记的默认 Dock。未配置或 ID 不在当前登记列表中时，静默保持未选择，不清除 Task 中的配置。编辑 Task 的其他字段也会保留失效 ID，只有用户显式更换或清空才修改它。
+从 task 入口的卡片或列表发起 Agent，或在 [Trigger](#新增和编辑规则) 中选择 Task 型 Behavior 时，会预填已登记的默认 Dock。未配置或 ID 不在当前登记列表中时，静默保持未选择，不清除 Task 中的配置。编辑 Task 的其他字段也会保留失效 ID，只有用户显式更换或清空才修改它。
 
 在手动发起弹窗中，默认值只应用一次。打开后可更换或清空 Dock，切换 Task 不再次覆盖选择。Trigger 执行时只用规则保存的 Dock，不读取 Task 默认 Dock。dock 入口、chief、Retro、会话恢复与 workflow 不使用该默认值，后端不会据此补全发起请求的 Dock。
 
@@ -659,7 +662,7 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 - 保存 Task 和发起 Agent 时检查所选包及宿主是否匹配，不以本机依赖是否齐备为条件。新进程 Resume 优先使用 Agent 发起选项里的 ID 选择已加载的 Suite，不跟随 Task 改选。只有未记录发起选项的旧 Agent 才按[历史恢复规则](#历史-agent-resume)查找来源 Task。
 - Suite 不替换 Task 的初始 Skill、固定 prompt、模型或思考级别。修改定义不会主动重配已运行的 Agent。
 - 删除前核对清单。包内所有 Task 都随包移除，包括未选择该 Suite 的定义。包外选择该 Suite 的 Task 保持原样，使用时会报告缺失。清单保留每处重号定义，并标出无法读取的来源。取消不写入。
-- 确认后即使有 Task 或 Bot 引用也会删除 `suite.json`、`mcp.json`、`lsp.json`、`dap.json` 和 `tasks.json`。目录为空才移除。引用的 Brick、其他文件、本机配置、工具、缓存和历史记录不变。需要时恢复原包或手动修正引用。
+- 确认后即使有 Task 或 Behavior 引用也会删除 `suite.json`、`mcp.json`、`lsp.json`、`dap.json` 和 `tasks.json`。目录为空才移除。引用的 Brick、其他文件、本机配置、工具、缓存和历史记录不变。需要时恢复原包或手动修正引用。
 - 确认时重新检查包文件和关联清单。若已变化，返回 `409 suite-conflict`，须重新预览。多个文件不保证事务或失败回滚。
 
 `GET /api/tasks` 的 `options.suites` 只列有效包。每项包含 `id`、`suiteType: "feature"` 和本层组合结果，适用的路径数组始终存在。没有 `options.mcp`。Task 的 `suite` 字段仍是单个 ID。引用无效时保存返回 `400 task-suite-invalid`。读取已有 Task 仍保留失效引用，便于修正。
@@ -755,7 +758,7 @@ Task 页以紧凑清单展示名称、用途、Harness、模型／思考级别�
 
 将普通 Task 的 `harness` 设为 `pi-durable`，或使用交付的 `pi-durable-test`。从 Task、Dock 或顶层 `Console` 入口点击「发起 Agent」，选择已登记的 Dock 和明确的模型；可调整本次的标题、补充说明、模型和思考级别，固定指示只读，不改写 Task。确认初始化后才新增并自动选中该 Agent 的 tab；初始输入投递未确认时会提示，不会自动重发。
 
-Console 中的普通裸连 Agent 当前使用 pi-durable，不使用 Herdr，不兼容 Pi Suite、可选扩展或初始 Skill；普通裸连 Agent 不承担 chief 或 Map 管理职责。也可通过 [Trigger 调用 Task 型 Bot](#启动时发起普通对话)发起。已有的不兼容选择需显式移除。`Console` 位于第二组。`agent` 列表不展示 Console Agent。chief 与 Map 的发起方式见[chief bot 入口](#chief-bot-入口)及 [scheduler 使用与参考](scheduler.md#从选中-map-校验启动配置)。
+Console 中的普通裸连 Agent 当前使用 pi-durable，不使用 Herdr，不兼容 Pi Suite、可选扩展或初始 Skill；普通裸连 Agent 不承担 chief 或 Map 管理职责。也可通过 [Trigger 调用 Task 型 Behavior](#启动时发起普通对话)发起。已有的不兼容选择需显式移除。`Console` 位于第二组。`agent` 列表不展示 Console Agent。chief 与 Map 的发起方式见[chief 入口](#chief-入口)及 [scheduler 使用与参考](scheduler.md#从选中-map-校验启动配置)。
 
 对话标题下显示该 Agent 的模型（provider/model）和思考强度；切换、刷新或 Resume 后仍对应所选 Agent，不跟随 Task 后续修改。
 
@@ -823,9 +826,9 @@ Pi 和 OMP 从准备环境到投递初始指示共用 30 秒。遇到临时上�
 
 App 的已保留启动归属用于核实当前定位目标；它不再作为 Resume 的进程存活门禁。Agent 的 connect-argo 登记尚未清除时拒绝 Resume，清除后允许恢复，不推断旧进程一定退出。原目标核验失败仍不能伪称定位成功，不删除 Agent 历史。
 
-## chief bot 入口
+## chief 入口
 
-Console 中的 `chief bot` 按钮每次点击都读取后端当前 chief，不使用浏览器本地选择。有当前 chief 时，通过 `POST /api/chief/locate` 只定位当前登记的原生目标，不自动恢复；需要恢复时进入该 Agent 历史并选择具体记录。仍在启动、结果不确定或查询失败时显示反馈，不另建 Agent。
+Console 中的 `chief` 按钮每次点击都读取后端当前 chief，不使用浏览器本地选择。有当前 chief 时，通过 `POST /api/chief/locate` 只定位当前登记的原生目标，不自动恢复；需要恢复时进入该 Agent 历史并选择具体记录。仍在启动、结果不确定或查询失败时显示反馈，不另建 Agent。
 
 后端没有当前 chief 时，打开既有 Agent 发起窗口，只列出 `harness=pi-durable` 的 chief Task。初始选择为 `durable-chief-bot`、`default/bot-playground`，预览名称为 `Chief · 显示编号`，填写快捷标题后为 `Chief · 快捷标题`。可以改选其他 pi-durable chief Task、已登记 Dock、模型、思考级别及本次名称，修改仅用于本次启动，不保存 Task。pi/omp chief Task 不再可选。
 
@@ -839,7 +842,7 @@ chief 先呈现已核实的复用方案。用户拒绝复用时，由用户决�
 
 ## 当前 chief 的后端权威
 
-pi-durable chief Task 经 `POST /api/agents/console`（`purpose=chief`）发起，通过 `POST /api/chief/locate` 定位，并经 Console 历史显式选择记录恢复；所有入口共享同一占位，不按浏览器、Dock 或 Task 分区。pi/omp 的 generic `/api/agents` chief 入口已退役。手动发起和 Trigger 调用 Bot 都须先取得本次服务的占位，再启动 pi-durable；chief 启动须在提交初始输入前确认真实原生身份并保存来源。普通会话的名称、客户端声明角色或同名 Task 不授予 chief 资格。
+pi-durable chief Task 经 `POST /api/agents/console`（`purpose=chief`）发起，通过 `POST /api/chief/locate` 定位，并经 Console 历史显式选择记录恢复；所有入口共享同一占位，不按浏览器、Dock 或 Task 分区。pi/omp 的 generic `/api/agents` chief 入口已退役。手动发起和 Trigger 调用 Behavior 都须先取得本次服务的占位，再启动 pi-durable；chief 启动须在提交初始输入前确认真实原生身份并保存来源。普通会话的名称、客户端声明角色或同名 Task 不授予 chief 资格。
 
 - `GET /api/chief` 返回 `{current: null}` 或 `{current: {claimId, launchId?, agentId?, phase}}`。`claimId` 是本次授权身份，不是密码；`launchId` 标识本次发起，`agentId` 仅在原生身份已确认或用户明确恢复该历史 Agent 时出现。
 - `phase` 为 `starting`（新发起）、`resuming`（恢复占位）、`awaiting-registration`（身份已确认，等待登记）、`registered`（Agent 的角色已确认，不代表在线）或 `uncertain`（已尝试的外部效果未确认）。不能把无 `agentId` 的占位或 `uncertain` 当作“没有 chief”再次发起。
@@ -855,9 +858,9 @@ pi-durable chief Task 经 `POST /api/agents/console`（`purpose=chief`）发起�
 
 ## Task 类型与固定角色扩展
 
-在 task 入口新增或编辑 Task 时，pi/omp 只允许普通（`normal`）Task；流程管理者（`manager`）和需求分流者（`chief`）只允许 `pi-durable`。普通 Task 可从 Dock 或 task 入口独立发起 Agent。Pi 和 OMP 普通 Task 也可用于节点执行。pi-durable manager 只通过 Map 发起。pi-durable chief 可从 `chief bot` 入口发起。[Trigger 调用 Task 型 Bot](#task-类型与发起配置快照)可发起普通 Agent 或 pi-durable chief。
+在 task 入口新增或编辑 Task 时，pi/omp 只允许普通（`normal`）Task；流程管理者（`manager`）和需求分流者（`chief`）只允许 `pi-durable`。普通 Task 可从 Dock 或 task 入口独立发起 Agent。Pi 和 OMP 普通 Task 也可用于节点执行。pi-durable manager 只通过 Map 发起。pi-durable chief 可从 `chief` 入口发起。[Trigger 调用 Task 型 Behavior](#task-类型与发起配置快照)可发起普通 Agent 或 pi-durable chief。
 
-随仓 `meta-data/tasks.json` 提供默认预设：稳定 ID 与初始名称均为 `durable-chief-bot`，`taskType: "chief"`、`harness: "pi-durable"`，默认 GPT-6.1-Sol / medium，不选择 Suite 或初始 Skill，固定 prompt 为空。通过既有 `GET /api/tasks`、`GET /api/tasks/{id}`、`POST /api/tasks` 和 `PUT /api/tasks/{id}` 管理，沿用当前模型、思考级别、Suite 与持久化校验。编辑名称不改变其 ID 或用途。该预设是可编辑的定义数据，不是在发起 Agent 时生成的新 Task；自定义或空的存储文件也不会被运行时隐式补入默认预设。定义保存成功不表示 chief 原生扩展、唯一会话权威或模型职责已验收。
+随仓 `meta-data/tasks.json` 提供默认预设：稳定 ID 为 `durable-chief-bot`，初始名称为 `chief-bot`，`taskType: "chief"`、`harness: "pi-durable"`，默认 GPT-6.1-Sol / medium，不选择 Suite 或初始 Skill，固定 prompt 为空。通过既有 `GET /api/tasks`、`GET /api/tasks/{id}`、`POST /api/tasks` 和 `PUT /api/tasks/{id}` 管理，沿用当前模型、思考级别、Suite 与持久化校验。编辑名称不改变其 ID 或用途。该预设是可编辑的定义数据，不是在发起 Agent 时生成的新 Task；自定义或空的存储文件也不会被运行时隐式补入默认预设。定义保存成功不表示 chief 原生扩展、唯一会话权威或模型职责已验收。
 
 角色扩展的适用规则由代码固定：pi/omp 只保留 node-agent 与 chief-report；pi-durable chief/manager 由原生模块装配。workflow 派发普通工作节点时强制加载对应宿主的 node-agent；显式结束节点例外，启动和恢复均使用普通 Agent 环境，不加载 node-agent。角色扩展不能勾选、取消或混装；Task 编辑器不展示节点角色固定项。其余固定项由 System 和 Common 提供。Task 不再接受、保存或运行旧 `extensions` 选择，空数组同样被拒绝。
 
@@ -898,9 +901,9 @@ Task 配置分为两组：
 
 仅修改既有 Task.prompt 时，使用调用方明确提供的配置服务，结合本文“Task 类型与固定角色扩展”“Task 单 Suite 选择与删除影响”核实：
 
-1. `GET /api/tasks/{URL编码ID}` 取得完整 `task`，与本次修改前的完整配置比较。查询 Bot 目录核实全部绑定及共享影响；目录问题妨碍判断则阻塞，新增共享影响须确认。目标身份不得从名称或 cwd 推断。
-2. 按 `meta-data/docs/workflow-runtime.md` 的“公开接口与持久字段参考”检查真实执行关联及运行使用：目标不是执行者或本流程执行者的 Task，不受 running/paused Run 的配置不变约束。覆盖管理者 Task、保存的执行 taskId 和关联 Map/Bot 的 Task 引用；记录或定义不可读则阻塞。暂停、未接管、节点完成或 Agent 空闲不解除禁写，不操作运行状态绕过。
-3. 核实本次仅改 prompt 的保存授权，保存前重读完整配置、绑定与运行使用，变化则停止。Task 接口不提供 Bot 式 revision；使用原配置比较，不自造版本号或宣称跨进程锁。
+1. `GET /api/tasks/{URL编码ID}` 取得完整 `task`，与本次修改前的完整配置比较。查询 Behavior 目录核实全部绑定及共享影响；目录问题妨碍判断则阻塞，新增共享影响须确认。目标身份不得从名称或 cwd 推断。
+2. 按 `meta-data/docs/workflow-runtime.md` 的“公开接口与持久字段参考”检查真实执行关联及运行使用：目标不是执行者或本流程执行者的 Task，不受 running/paused Run 的配置不变约束。覆盖管理者 Task、保存的执行 taskId 和关联 Map/Behavior 的 Task 引用；记录或定义不可读则阻塞。暂停、未接管、节点完成或 Agent 空闲不解除禁写，不操作运行状态绕过。
+3. 核实本次仅改 prompt 的保存授权，保存前重读完整配置、绑定与运行使用，变化则停止。Task 接口不提供 Behavior 式 revision；使用原配置比较，不自造版本号或宣称跨进程锁。
 4. `PUT /api/tasks/{URL编码ID}` 完整提交 name、harness、taskType、model、thinking、skill、prompt、suite，仅替换 prompt。ID 只用于 URL，suite 原样保留稳定 ID 或 null；不发送已退役 extensions。请求／响应以当前契约为准，不明时核实 `backend/src/tasks/mod.rs` 的 TaskInput 和 `backend/src/lib.rs` 路由；字段不能无损保留则停止。PUT 返回 tasks/options 列表。
 5. 再次 GET，核对 prompt 与已确认的目标文本逐字一致、全部非目标字段及绑定不变。失败或效果不明时先查询实际效果，保留错误和部分生效事实，不盲重试或回滚。按本次交付要求提供完整读回配置与核对结论。
 

@@ -6,7 +6,7 @@ export function emptyTaskCatalog(input: RequestInfo | URL, init?: RequestInit): 
       return Response.json({ suites: [], bricks: [] })
     case '/api/tasks':
       return Response.json({ tasks: [], options: { harnesses: ['omp'], models: ['default'], thinking: { omp: { default: [] } }, skills: [], suites: [] } })
-    case '/api/scheduler/bots':
-      return Response.json({ bots: [] })
+    case '/api/scheduler/behaviors':
+      return Response.json({ behaviors: [] })
   }
 }

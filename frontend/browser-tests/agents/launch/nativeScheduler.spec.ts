@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { expect, test, type TestInfo } from '@playwright/test'
 import { fixtureAgentId, postWorkflowFixture, startLoopbackHttpServer, startServer, writeSuite, type E2EServer } from '../../support/support'
 import { clickMainTab, jsonPost } from '../../support/ui'
-import { installCreateBot, mapFile, release, stages } from '../../scheduler/bots/createBot'
+import { installCreateBehavior, mapFile, release, stages } from '../../scheduler/behaviors/createBehavior'
 
 const rootMap = 'scheduler-root.json'
 const childMap = 'scheduler-child.json'
@@ -100,9 +100,9 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     fs.mkdirSync(dock)
     const definitions = path.join(server.cwd, 'meta-data')
     const maps = path.join(definitions, 'workflow-maps')
-    const bots = path.join(definitions, 'bots')
+    const behaviors = path.join(definitions, 'behaviors')
     fs.mkdirSync(maps, { recursive: true })
-    fs.mkdirSync(bots, { recursive: true })
+    fs.mkdirSync(behaviors, { recursive: true })
     const suite = 'scheduler-' + harness
     const entrypoint = path.join(definitions, 'scheduler-suite.ts')
     fs.writeFileSync(entrypoint, "throw new Error('Controlled Herdr must not execute Suite extensions')\n")
@@ -136,16 +136,16 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
       skill: 'code-review', prompt: 'Keep the external leaf Task prompt.', suite })
     const manager = await createTask({ name: 'Native scheduler manager', taskType: 'manager', harness: 'pi-durable', model: 'scheduler-model',
       thinking: 'low', skill: null, prompt: managerPrompt })
-    function writeBot(id: string, target: object) {
-      fs.writeFileSync(path.join(bots, id + '.json'), JSON.stringify({ id, name: id, when: '', description: '', input_rule: '', output_rule: '', ...target }))
+    function writeBehavior(id: string, target: object) {
+      fs.writeFileSync(path.join(behaviors, id + '.json'), JSON.stringify({ id, name: id, when: '', description: '', input_rule: '', output_rule: '', ...target }))
     }
-    function writeMap(file: string, title: string, nodeId: string, nodeTitle: string, botId: string, input: string, managerTaskId?: string) {
+    function writeMap(file: string, title: string, nodeId: string, nodeTitle: string, behaviorId: string, input: string, managerTaskId?: string) {
       fs.writeFileSync(path.join(maps, file), JSON.stringify({ title, description: '', variables: [{ id: 'delivery' }], outputs: { result: 'delivery' },
-        nodes: { [nodeId]: { title: nodeTitle, bot_id: botId, input_message: input, dock: 'scheduler-dock', blocked_by: [],
+        nodes: { [nodeId]: { title: nodeTitle, behavior_id: behaviorId, input_message: input, dock: 'scheduler-dock', blocked_by: [],
           auto_approved: true, outputs: { result: 'delivery' }, ...(managerTaskId ? { manager_task_id: managerTaskId } : {}) } } }))
     }
-    writeBot('scheduler-nested', { map_file: childMap })
-    writeBot('scheduler-external', { task_id: leaf })
+    writeBehavior('scheduler-nested', { map_file: childMap })
+    writeBehavior('scheduler-external', { task_id: leaf })
     writeMap(rootMap, mapTitle, 'nested', 'Gather results', 'scheduler-nested', '', manager)
     writeMap(childMap, 'Native scheduler child', 'worker', 'Prepare file', 'scheduler-external', 'External scheduler leaf input.')
 
@@ -453,9 +453,9 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     await expect(page.getByText('尚无打开的 Console Agent。', { exact: true })).toBeVisible()
   }))
 
-test('无关联 Bot previews and commits edited Map parameters to the native scheduler',
+test('无关联 Behavior previews and commits edited Map parameters to the native scheduler',
   async ({ page }, info) => withNativeScheduler('pi', info, async ({ server, requests }) => {
-    const maps = installCreateBot(server)
+    const maps = installCreateBehavior(server)
     const source = 'create-task-v2.json'
     const replacement = 'create-task-script-type.json'
     for (const file of [source, replacement]) fs.copyFileSync(path.join(release, 'workflow-maps', file), path.join(maps, file))
@@ -475,11 +475,11 @@ test('无关联 Bot previews and commits edited Map parameters to the native sch
     await page.goto(endpoint)
     await clickMainTab(page, 'scheduler')
     await page.getByRole('button', { name: '创建task-V2', exact: true }).click()
-    await page.getByRole('region', { name: 'Map 预览', exact: true }).getByRole('button', { name: '无关联 Bot', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: '发起 Map · 创建bot-V2', exact: true })
+    await page.getByRole('region', { name: 'Map 预览', exact: true }).getByRole('button', { name: '无关联 Behavior', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '发起 Map · 创建Behavior-V2', exact: true })
     const title = dialog.getByRole('textbox', { name: '快捷标题' })
     const quickTitle = '脚本类型审查'
-    const name = `创建bot-V2 · ${quickTitle}`
+    const name = `创建Behavior-V2 · ${quickTitle}`
     await title.fill(`  ${quickTitle}  `)
     await expect(dialog.getByText(name, { exact: true })).toBeVisible()
     await title.press('Enter')

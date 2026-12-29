@@ -95,7 +95,7 @@ impl Inspection {
         vars.finish(&mut issues);
         for mut issue in issues {
             if let Some(id) = &issue.node_id {
-                issue.bot_id = Some(map.nodes[id].0.bot_id.clone());
+                issue.behavior_id = Some(map.nodes[id].0.behavior_id.clone());
             }
             self.issues.push(call.locate(issue));
         }
