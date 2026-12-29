@@ -359,6 +359,7 @@ export type ConsoleWorkflow = {
       status: 'pending' | 'planning' | 'accepted' | 'launched' | 'succeeded' | 'failed' | 'unknown' | 'waiting-child' | 'completed'
       attemptId?: string
       execution?: ConsoleNodeExecution
+      inputFailure?: { message: string }
       approved?: 'auto' | 'manual' | null
       collected?: boolean
       files?: WorkflowFiles
@@ -504,6 +505,8 @@ function isConsoleWorkflow(value: unknown): value is ConsoleWorkflow {
       (node.request === undefined || isString(node.request)) &&
       isString(node.status) && nodeStatuses.includes(node.status) && isNullableString(node.attemptId) &&
       (node.execution === undefined || isNodeExecution(node.execution)) &&
+      (node.inputFailure === undefined || (node.inputFailure && typeof node.inputFailure === 'object' &&
+        'message' in node.inputFailure && isString(node.inputFailure.message))) &&
       (node.approved == null || node.approved === 'auto' || node.approved === 'manual') &&
       (node.collected === undefined || typeof node.collected === 'boolean') &&
       isOptionalWorkflowFiles(node.files) && isOptionalWorkflowFiles(node.outputs) &&

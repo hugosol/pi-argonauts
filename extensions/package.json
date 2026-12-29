@@ -8,7 +8,7 @@
     "build": "node build.mjs",
     "test": "node --test distribution.test.mjs"
   },
-  "piBabelCommit": "5f57ce5e6fd9f0a9e6946799bcad326b0ef176f2",
+  "piBabelCommit": "84bc084cb87e6c8a59d4a80acb13829ebebb68a9",
   "devDependencies": {
     "@earendil-works/chord": "1.7.0",
     "esbuild": "0.28.2",

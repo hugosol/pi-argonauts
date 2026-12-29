@@ -63,6 +63,17 @@ test('only the current script attempt’s negative receipt is a failure, not an 
   assert.equal((await project(snapshot)).calls[0].nodes[0].status, 'succeeded');
 });
 
+test('only an unfinished end node exposes an input failure in Console', async () => {
+  const call = activeCall('root', 7);
+  const inputFailure = { message: 'Not submitted' };
+  for (const [id, kind, decision] of [['work', 'external', 'pending'], ['end', 'end', 'pending'], ['done', 'end', 'completed']]) {
+    call.definition.nodes[id] = {};
+    call.nodes[id] = { attemptId: id, execution: { kind, agentId: id }, decision, inputFailure };
+  }
+  const { calls } = await project({ calls: { root: call }, roles: {}, approvals: {} });
+  assert.deepEqual(calls[0].nodes.map(node => node.inputFailure), [undefined, inputFailure, undefined]);
+});
+
 test('classifies pi.live run state into one of the six tree phases', () => {
   assert.equal(projectConversationPhase(undefined), 'idle');
   assert.equal(projectConversationPhase({}), 'idle');

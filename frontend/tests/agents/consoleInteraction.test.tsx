@@ -1504,6 +1504,18 @@ it('shows all nine node states in frozen Map order, including undispatched nodes
   expect(pending).not.toHaveTextContent(/技术详情|批准|收集|派发输入|候选成果|节点成果/)
 })
 
+it('end input: shows the failure without offering another submission', async () => {
+  const user = openApp()
+  await launch(user, 'Alpha')
+  const node = { nodeId: 'finish', attemptId: 'dispatch:8', status: 'launched', execution: { kind: 'end', agentId: 'end-agent' } }
+  const call = { callId: 'finish-call', mapTitle: '交付流程', conversationId: 1, status: 'active' }
+  for (const message of ['初始消息未提交。', '未确认初始消息是否已提交。']) {
+    emitSnapshot(alpha, { working: false, workflow: { calls: [{ ...call, nodes: [{ ...node, inputFailure: { message } }] }] } })
+    expect(screen.getByText(message)).toBeVisible()
+    expect(screen.queryByRole('button', { name: '重新投递初始消息' })).toBeNull()
+  }
+})
+
 it('operates conversation branches and focus by keyboard and exposes node facts in one disclosure', async () => {
   const focusCalls: Record<string, unknown>[] = []
   const user = openApp((url, init) => {
