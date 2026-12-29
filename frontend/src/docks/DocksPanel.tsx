@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 
 import { AgentLaunchDialog } from '../agents/AgentLaunchDialog'
 import type { ConsoleAgent } from '../controllers/agentController'
+import { GroupButton, announceGroupChange } from '../app/entityGroups'
+import { dockOrder, dockSections, type DockMove } from './dockGroups'
+import { readRecent, writeRecent } from './recent'
 import { InspectorHeading } from '../app/InspectorHeading'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
@@ -14,6 +17,7 @@ import { useDockCatalog } from './useDockCatalog'
 import { useDockWatch } from './useDockWatch'
 import {
   describeDockFailure,
+  saveDockGroup,
   saveDockOrder,
   type DockList,
   type DockRegistration,
@@ -25,6 +29,13 @@ import {
   describeWatchProblem,
   type DockWatchFeed,
 } from './dockWatch'
+
+const collapseKey = 'dock-group-collapse'
+
+function initialCollapsed() {
+  const saved = readRecent(collapseKey, 'groups')
+  return new Set<string>(Array.isArray(saved) ? saved.filter(value => typeof value === 'string') : [])
+}
 
 type Feedback = {
   kind: 'success' | 'error'
@@ -61,6 +72,7 @@ export function DocksPanel({
   const [ordering, setOrdering] = useState(false)
   const [dialog, setDialog] = useState<DockAction | null>(null)
   const [query, setQuery] = useState('')
+  const [collapsed, setCollapsed] = useState(initialCollapsed)
   const [agentDock, setAgentDock] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const [location, setLocation] = useState<Location | null>(null)
@@ -120,6 +132,8 @@ export function DocksPanel({
     setFeedback({ kind: 'success', text: message })
     if (locateId) {
       setQuery('')
+      const group = current.docks.find(dock => dock.id === locateId)?.group ?? ''
+      if (collapsed.has(group)) toggleGroup(group)
       setLocation({ id: locateId, focus: 'open' })
     } else if (dialog?.kind === 'source') {
       setLocation({ id: dialog.target.id, focus: 'source' })
@@ -128,23 +142,41 @@ export function DocksPanel({
   }
 
   const normalizedQuery = query.trim().toLocaleLowerCase()
-  async function move(from: number, to: number) {
-    if (!canOrder || !docks || normalizedQuery || from === to || to < 0 || to >= docks.length) return
-    const ids = docks.map(dock => dock.id)
-    const id = ids[from]
-    ids.splice(from, 1)
-    ids.splice(to, 0, id)
+  function toggleGroup(name: string) {
+    const next = new Set(collapsed)
+    if (!next.delete(name)) next.add(name)
+    setCollapsed(next)
+    writeRecent(collapseKey, 'groups', [...next], 1)
+  }
+
+  async function changeGroup(id: string, group: string | null) {
+    const result = await saveDockGroup({ id, group })
+    if (result.kind !== 'ok') throw new Error(describeDockFailure(result, '分组'))
+    setFeedback({ kind: 'success', text: group ? `已将 ${id} 移至组：${group}` : `已将 ${id} 移回未分组。` })
+    void refresh(result)
+  }
+
+  async function move(move: DockMove) {
+    if (!canOrder || !docks || normalizedQuery) return
+    const order = dockOrder(docks, move)
+    if (!order) return
     setOrdering(true)
     setLocation(null)
     setFeedback(null)
-    const result = await saveDockOrder(ids)
+    const result = await saveDockOrder(order.ids, order.change)
     setOrdering(false)
-    if (result.kind === 'ok') {
-      setList(result)
-      setLocation({ id, focus: 'handle' })
-      setFeedback({ kind: 'success', text: `已调整顺序：${id} 移至第 ${to + 1} 位。` })
-    } else {
+    if (result.kind !== 'ok') {
       setFeedback({ kind: 'error', text: describeDockFailure(result, '排序') })
+      return
+    }
+    setList(result)
+    announceGroupChange()
+    if (move.kind === 'group') {
+      setFeedback({ kind: 'success', text: `已调整分组顺序：${move.name}` })
+    } else {
+      const { id } = move
+      if (!order.change || !collapsed.has(order.change.group ?? '')) setLocation({ id, focus: 'handle' })
+      setFeedback({ kind: 'success', text: `已调整顺序：${id} 移至第 ${order.ids.indexOf(id) + 1} 位。` })
     }
   }
 
@@ -182,7 +214,12 @@ export function DocksPanel({
   }
 
   // 列表上的监听问题只针对当前登记项：取消登记后残留的旧健康状态不应继续困扰页面。
-  const registeredPaths = new Set((docks ?? []).map((registration) => registration.path))
+  const registeredPaths = new Set<string>()
+  const groupNames: string[] = []
+  for (const dock of docks ?? []) {
+    registeredPaths.add(dock.path)
+    if (dock.group && dock.group !== groupNames.at(-1)) groupNames.push(dock.group)
+  }
   const failedWatch =
     watch.docks.find(
       (entry) => entry.health === 'error' && registeredPaths.has(entry.dock),
@@ -247,6 +284,105 @@ export function DocksPanel({
     visibleDocks.push({ registration, summary })
   }
   const parent = creation?.available ? creation.parentDirectory : undefined
+  const grouped = groupNames.length > 0
+  const sections = grouped ? dockSections(visibleDocks, item => item.registration.group) : []
+
+  function renderDock({ registration, summary }: { registration: DockRegistration; summary: DockSummary }) {
+    const { id, path } = registration
+    const linked = summary.linkedWorktree === true
+    const sourceDockId = linked ? summary.sourceDockId : undefined
+    const labels = linked ? worktreeLabels(sourceDockId, summary.merge) : null
+    const removeLabel = linked ? '删除 Worktree' : '取消登记'
+    const highlighted = location?.id === id
+    return (
+      <li
+        key={id}
+        ref={highlighted ? locatedRow : undefined}
+        className="dock-item"
+        data-testid="dock-item"
+        data-dock-path={path}
+        data-dock-id={id}
+        data-linked-worktree={linked || undefined}
+        data-highlighted={highlighted || undefined}
+      >
+        {!normalizedQuery && (
+          <DockOrderHandle kind="dock" id={id} disabled={!active || !canOrder || (docks?.length ?? 0) < 2} onMove={move} />
+        )}
+        <div className="dock-item__body">
+          <button
+            type="button"
+            className="dock-item__open"
+            aria-label={`浏览 ${path}`}
+            aria-description={linked ? `Worktree · ${summary.branch ?? 'HEAD（已分离）'}` : undefined}
+            title={path}
+            data-testid="open-dock"
+            disabled={ordering}
+            onClick={() => { listScroll.current = window.scrollY; setOpenDock(registration) }}
+          >
+            <span className="dock-item__identity">
+              {linked && (
+                <strong className="dock-item__branch">
+                  <span className="dock-item__tag">WT</span>
+                  {summary.branch ?? 'HEAD（已分离）'}
+                </strong>
+              )}
+              <span className="dock-item__name">{dockDisplayName(id)}</span>
+              <code>{id}</code>
+              <span className="dock-item__path">{path}</span>
+            </span>
+            <span className="dock-item__status">{badgeFor(summary)}</span>
+          </button>
+          {linked && labels && (
+            <div className="dock-item__comparison">
+              <button
+                type="button"
+                className="dock-item__source"
+                title={sourceDockId}
+                aria-haspopup="dialog"
+                disabled={busy}
+                onClick={() => openDialog({ kind: 'source', target: { id, path, sourceDockId }, candidates: summary.sourceCandidates })}
+              >
+                {labels.source}
+              </button>
+              {labels.status && <span className="dock-item__merge" data-kind={summary.merge.kind}>{labels.status}</span>}
+            </div>
+          )}
+        </div>
+        <div className="dock-item__actions">
+          <GroupButton name={id} group={registration.group} names={groupNames} disabled={busy}
+            onSave={group => changeGroup(id, group)} />
+          <NierButton
+            data-testid="dock-launch-agent"
+            aria-label={`从 ${path} 发起 Agent`}
+            title={`从 ${path} 发起 Agent`}
+            disabled={ordering}
+            onClick={() => setAgentDock(id)}
+          >
+            发起 Agent
+          </NierButton>
+          {summary.repository && (
+            <NierButton
+              aria-label={`创建 Worktree ${path}`}
+              title={parent ? `从 ${id} 的当前 HEAD 创建 Worktree` : '请先配置 core.roots.dock_parent'}
+              disabled={busy || !parent}
+              onClick={() => parent && openDialog({ kind: 'worktree', source: registration, parent })}
+            >
+              创建 Worktree
+            </NierButton>
+          )}
+          <NierButton
+            variant="danger"
+            aria-label={`${removeLabel} ${path}`}
+            title={`${removeLabel} ${path}`}
+            disabled={busy}
+            onClick={() => openDialog({ kind: 'remove', target: registration, linked })}
+          >
+            {removeLabel}
+          </NierButton>
+        </div>
+      </li>
+    )
+  }
 
   return (
     <section className="docks docks--register nier-form" data-testid="file-list" aria-labelledby="dock-title">
@@ -334,100 +470,25 @@ export function DocksPanel({
           ) : (visibleDocks.length > 0 || (normalizedQuery && progress.kind === 'ready')) && (
             <ul className="dock-list" data-testid="dock-list" aria-busy={busy}>
               {visibleDocks.length === 0 && <li className="docks__message">没有匹配的目录。<NierButton onClick={() => setQuery('')}>清除搜索</NierButton></li>}
-              {visibleDocks.map(({ registration, summary }, index) => {
-                const { id, path } = registration
-                const linked = summary.linkedWorktree === true
-                const sourceDockId = linked ? summary.sourceDockId : undefined
-                const labels = linked ? worktreeLabels(sourceDockId, summary.merge) : null
-                const removeLabel = linked ? '删除 Worktree' : '取消登记'
-                const highlighted = location?.id === id
+              {grouped ? sections.map(({ group, items }) => {
+                const key = group ?? ''
+                const expanded = Boolean(normalizedQuery) || !collapsed.has(key)
                 return (
-                  <li
-                    key={id}
-                    ref={highlighted ? locatedRow : undefined}
-                    className="dock-item"
-                    data-testid="dock-item"
-                    data-dock-path={path}
-                    data-dock-id={id}
-                    data-linked-worktree={linked || undefined}
-                    data-highlighted={highlighted || undefined}
-                  >
-                    {!normalizedQuery && (
-                      <DockOrderHandle id={id} index={index} disabled={!active || !canOrder || docks.length < 2} onMove={move} />
-                    )}
-                    <div className="dock-item__body">
-                      <button
-                        type="button"
-                        className="dock-item__open"
-                        aria-label={`浏览 ${path}`}
-                        aria-description={linked ? `Worktree · ${summary.branch ?? 'HEAD（已分离）'}` : undefined}
-                        title={path}
-                        data-testid="open-dock"
-                        disabled={ordering}
-                        onClick={() => { listScroll.current = window.scrollY; setOpenDock(registration) }}
-                      >
-                        <span className="dock-item__identity">
-                          {linked && (
-                            <strong className="dock-item__branch">
-                              <span className="dock-item__tag">WT</span>
-                              {summary.branch ?? 'HEAD（已分离）'}
-                            </strong>
-                          )}
-                          <span className="dock-item__name">{dockDisplayName(id)}</span>
-                          <code>{id}</code>
-                          <span className="dock-item__path">{path}</span>
-                        </span>
-                        <span className="dock-item__status">{badgeFor(summary)}</span>
+                  <li className="dock-group" key={key} data-group-name={group}>
+                    <div className="dock-group__heading" data-group-end={items.at(-1)!.registration.id}>
+                      {group && !normalizedQuery && (
+                        <DockOrderHandle kind="group" id={group} disabled={!active || !canOrder || groupNames.length < 2} onMove={move} />
+                      )}
+                      <button type="button" className="dock-group__toggle" aria-expanded={expanded}
+                        disabled={ordering || Boolean(normalizedQuery)} onClick={() => toggleGroup(key)}>
+                        {group ? `组：${group}` : '未分组'}
+                        <span className="docks__count">{items.length}</span>
                       </button>
-                      {linked && labels && (
-                        <div className="dock-item__comparison">
-                          <button
-                            type="button"
-                            className="dock-item__source"
-                            title={sourceDockId}
-                            aria-haspopup="dialog"
-                            disabled={busy}
-                            onClick={() => openDialog({ kind: 'source', target: { id, path, sourceDockId }, candidates: summary.sourceCandidates })}
-                          >
-                            {labels.source}
-                          </button>
-                          {labels.status && <span className="dock-item__merge" data-kind={summary.merge.kind}>{labels.status}</span>}
-                        </div>
-                      )}
                     </div>
-                    <div className="dock-item__actions">
-                      <NierButton
-                        data-testid="dock-launch-agent"
-                        aria-label={`从 ${path} 发起 Agent`}
-                        title={`从 ${path} 发起 Agent`}
-                        disabled={ordering}
-                        onClick={() => setAgentDock(id)}
-                      >
-                        发起 Agent
-                      </NierButton>
-                      {summary.repository && (
-                        <NierButton
-                          aria-label={`创建 Worktree ${path}`}
-                          title={parent ? `从 ${id} 的当前 HEAD 创建 Worktree` : '请先配置 core.roots.dock_parent'}
-                          disabled={busy || !parent}
-                          onClick={() => parent && openDialog({ kind: 'worktree', source: registration, parent })}
-                        >
-                          创建 Worktree
-                        </NierButton>
-                      )}
-                      <NierButton
-                        variant="danger"
-                        aria-label={`${removeLabel} ${path}`}
-                        title={`${removeLabel} ${path}`}
-                        disabled={busy}
-                        onClick={() => openDialog({ kind: 'remove', target: registration, linked })}
-                      >
-                        {removeLabel}
-                      </NierButton>
-                    </div>
+                    {expanded && <ul className="dock-group__members">{items.map(renderDock)}</ul>}
                   </li>
                 )
-              })}
+              }) : visibleDocks.map(renderDock)}
             </ul>
           ))}
         {loading && (

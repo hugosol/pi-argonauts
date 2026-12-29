@@ -132,6 +132,37 @@ async fn creates_from_each_sources_head_and_inserts_newest_first_after_that_dock
 }
 
 #[tokio::test]
+async fn worktrees_inherit_the_current_group_once_and_source_changes_keep_their_group() {
+    let dir = TempDir::new("dock worktree groups");
+    let main = repository(&dir);
+    let server = start(&dir, Some(dir.path())).await;
+    change(&server, "POST", DOCKS, json!({"id":"main", "path":main, "group":"Team"})).await;
+    change(&server, "POST", WORKTREE, json!({"id":"main", "branch":"first"})).await;
+    let list = change(&server, "POST", WORKTREE, json!({"id":"main", "branch":"second"})).await;
+    let first = dir.path().join("main-first");
+    let second = dir.path().join("main-second");
+    assert_bindings(&list, &[("main", &main), ("main-second", &second), ("main-first", &first)]);
+    assert!(list["docks"].as_array().unwrap().iter().all(|dock| dock["group"] == "Team"));
+
+    change(&server, "PUT", "/api/docks/group", json!({"id":"main", "group":"Next"})).await;
+    let list = change(&server, "POST", WORKTREE, json!({"id":"main", "branch":"third"})).await;
+    let third = dir.path().join("main-third");
+    let expected: [(&str, &Path); 4] = [("main-second", &second), ("main-first", &first), ("main", &main), ("main-third", &third)];
+    assert_bindings(&list, &expected);
+    assert_eq!(list["docks"][0]["group"], "Team");
+    assert_eq!(list["docks"][1]["group"], "Team");
+    assert_eq!(list["docks"][1]["sourceDockId"], "main");
+    assert_eq!(list["docks"][3]["group"], "Next");
+    for source in [Some("main-first"), None] {
+        let input = json!({"id":"main-third", "sourceDockId":source});
+        let list = change(&server, "PUT", SOURCE, input).await;
+        assert_bindings(&list, &expected);
+        assert_eq!(list["docks"][3]["group"], "Next");
+        assert_eq!(list["docks"][3]["sourceDockId"], json!(source));
+    }
+}
+
+#[tokio::test]
 async fn manual_worktree_source_survives_restart_and_reregistration_until_cleared() {
     let dir = TempDir::new("dock worktree source");
     let main = repository(&dir);

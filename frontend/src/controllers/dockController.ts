@@ -9,6 +9,7 @@ export type DockRegistration = {
   id: string
   path: string
   sourceDockId?: string
+  group?: string
 }
 
 /** 后端配置是否允许新建 Dock，以及创建父目录的展示值。 */
@@ -42,7 +43,8 @@ function isDockRegistration(value: unknown): value is DockRegistration {
     typeof value.id === 'string' &&
     'path' in value &&
     typeof value.path === 'string' &&
-    (!('sourceDockId' in value) || typeof value.sourceDockId === 'string')
+    (!('sourceDockId' in value) || typeof value.sourceDockId === 'string') &&
+    (!('group' in value) || (typeof value.group === 'string' && value.group.length > 0 && value.group.trim() === value.group))
   )
 }
 
@@ -143,12 +145,12 @@ function changeDocks(url: string, method: 'POST' | 'DELETE' | 'PUT', body: objec
   })
 }
 
-export function registerDock(id: string, path: string): Promise<DockResult> {
-  return changeDocks('/api/docks', 'POST', { id, path })
+export function registerDock(id: string, path: string, group?: string): Promise<DockResult> {
+  return changeDocks('/api/docks', 'POST', { id, path, group })
 }
 
-export function createDock(id: string, name: string): Promise<DockResult> {
-  return changeDocks('/api/docks/create', 'POST', { id, name })
+export function createDock(id: string, name: string, group?: string): Promise<DockResult> {
+  return changeDocks('/api/docks/create', 'POST', { id, name, group })
 }
 
 export function unregisterDock(id: string): Promise<DockResult> {
@@ -167,6 +169,12 @@ export function deleteWorktree({ id, path }: DockRegistration): Promise<DockResu
   return changeDocks('/api/docks/worktree', 'DELETE', { id, path })
 }
 
-export function saveDockOrder(ids: string[]): Promise<DockResult> {
-  return changeDocks('/api/docks/order', 'PUT', { ids })
+type DockMembership = { id: string; group: string | null }
+
+export function saveDockGroup(change: DockMembership): Promise<DockResult> {
+  return changeDocks('/api/docks/group', 'PUT', change)
+}
+
+export function saveDockOrder(ids: string[], move?: DockMembership): Promise<DockResult> {
+  return changeDocks('/api/docks/order', 'PUT', { ids, move })
 }

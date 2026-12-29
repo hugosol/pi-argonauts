@@ -20,6 +20,7 @@ impl IntoResponse for HttpError<DockError> {
             StatusCode::INTERNAL_SERVER_ERROR
         }
         DockError::IdRequired
+        | DockError::InvalidGroup
         | DockError::Required
         | DockError::NotAbsolute
         | DockError::NotFound

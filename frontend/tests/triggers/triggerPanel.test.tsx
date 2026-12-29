@@ -376,7 +376,9 @@ describe('Trigger panel', () => {
 
   it('saves a Script snapshot with separate input and per-file Dock bindings', async () => {
     const save = vi.fn(saved)
-    mockReads(() => json({ revision: 'original', items: [] }), {}, { '/api/triggers/save': save })
+    mockReads(() => json({ revision: 'original', items: [] }), {
+      '/api/docks': () => json({ docks: [{ id: 'work', path: 'C:/work', group: '未分组' }, { id: 'materials', path: 'C:/materials' }] }),
+    }, { '/api/triggers/save': save })
     const user = userEvent.setup()
     render(<TriggerPanel active />)
     await screen.findByText('没有配置 Trigger。')
@@ -388,6 +390,11 @@ describe('Trigger panel', () => {
     await user.type(screen.getByLabelText('初始输入'), '  audit  ')
     await user.click(button('添加文件'))
     await user.type(screen.getByLabelText('名称'), 'brief')
+    for (const label of ['Dock', '文件 Dock']) {
+      const select = within(screen.getByLabelText(label))
+      expect(select.getByRole('option', { name: 'work' }).closest('optgroup')).toHaveAttribute('label', '组：未分组')
+      expect(select.getByRole('option', { name: 'materials' }).closest('optgroup')).toHaveAttribute('label', '未分组')
+    }
     await user.selectOptions(screen.getByLabelText('文件 Dock'), 'materials')
     await user.type(screen.getByLabelText('相对路径'), 'docs/brief.md')
     await user.click(button('保存规则'))

@@ -1,4 +1,5 @@
 import { useEffect, useImperativeHandle, useState, type Ref } from 'react'
+import { DockOptions } from '../../app/DockOptions'
 import { GroupOptions } from '../../app/entityGroups'
 import type { BehaviorRevision } from '../../controllers/behaviorController'
 import { useRunLaunchCatalog } from '../../workflow/launch/RunLaunchFields'
@@ -76,7 +77,7 @@ export function MapRulesEditor({ file, onClose, onSaved, draftState }: {
       <label>默认发起 Dock<select value={dock} onChange={event => setText({ ...text, dock: event.target.value })}>
         <option value="">无默认发起 Dock</option>
         {dock && !catalog.docks.some(item => item.id === dock) && <option value={dock} disabled>{dock}（不可用）</option>}
-        {catalog.docks.map(item => <option key={item.id} value={item.id}>{item.id} · {item.path}</option>)}
+        <DockOptions docks={catalog.docks} showPath />
       </select></label>
     </fieldset>
     {catalog.error && <p role="alert">{catalog.error}</p>}

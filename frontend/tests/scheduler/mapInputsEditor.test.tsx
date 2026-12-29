@@ -45,7 +45,7 @@ it('loads unavailable defaults and saves selected or cleared values', async () =
     switch (String(request)) {
       case '/api/tasks': return Response.json({ tasks: [{ id: 'task-next', name: 'Coordinator', taskType: 'manager', harness: 'pi-durable',
         model: 'default', thinking: 'default', skill: null, prompt: '' }], options: { harnesses: ['pi-durable'], models: ['default'], thinking: {}, skills: [], suites: [] } })
-      case '/api/docks': return Response.json({ docks: [{ id: 'test/available', path: 'C:/docks/available' }] })
+      case '/api/docks': return Response.json({ docks: [{ id: 'test/available', path: 'C:/docks/available', group: 'Work' }] })
       case '/api/scheduler/maps/map.json/inputs': return Response.json(init?.method === 'POST'
         ? { ...bindings, title: 'Map', description: '', nodes: {} } : { ...previous, revision })
       default: throw new Error(`Unexpected request ${request}`)
@@ -59,6 +59,7 @@ it('loads unavailable defaults and saves selected or cleared values', async () =
   await waitFor(() => expect(manager).not.toBeDisabled())
   expect(manager).toHaveValue('task-retired')
   expect(dock).toHaveValue('test/retired')
+  expect(screen.getByRole('option', { name: 'test/available · C:/docks/available' }).closest('optgroup')).toHaveAttribute('label', '组：Work')
   expect(screen.getByRole('option', { name: 'task-retired（不可用）' })).toBeDisabled()
   expect(screen.getByRole('option', { name: 'test/retired（不可用）' })).toBeDisabled()
   fireEvent.change(manager, { target: { value: 'task-next' } })

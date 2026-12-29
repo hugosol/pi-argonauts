@@ -27,6 +27,7 @@ import {
 } from '../controllers/taskController'
 import { fetchDocks, type DockRegistration } from '../controllers/dockController'
 import { listBehaviors, type Behavior } from '../controllers/behaviorController'
+import { DockOptions } from '../app/DockOptions'
 import { EntityGroups, GroupButton } from '../app/entityGroups'
 import { EntityLinkLabel } from '../app/EntityLinkLabel'
 import { suiteOption } from '../controllers/suiteController'
@@ -736,7 +737,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                     <option value="">未配置</option>
                     {draft.defaultDock && !docks?.some(dock => dock.id === draft.defaultDock) &&
                       <option value={draft.defaultDock}>{draft.defaultDock}{docks !== null ? '（未登记）' : ''}</option>}
-                    {(docks ?? []).map(dock => <option key={dock.id} value={dock.id}>{dock.id} · {dock.path}</option>)}
+                    <DockOptions docks={docks} showPath />
                   </select>
                   <p className="task-hint">仅从 Task 列表发起 Agent 时预选，可在弹窗中更改。未登记的默认 Dock 不会被自动清除。</p>
                   {docks === null && dockError === null && <p role="status">正在读取已登记 Dock……</p>}

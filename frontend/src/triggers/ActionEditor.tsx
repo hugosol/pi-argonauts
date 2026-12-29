@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useState } from 'react'
+import { DockOptions } from '../app/DockOptions'
 import { NierButton } from '../app/NierButton'
 import { GroupOptions } from '../app/entityGroups'
 import { AgentInputField, AgentDockField } from '../agents/AgentLaunchFields'
@@ -21,7 +22,7 @@ function FileDock({ label, value, metadata, onChange }: Omit<Fields<string>, 'bu
   return <label>{label}<select value={value} required onChange={event => onChange(event.target.value)}>
     <option value="">请选择已登记 Dock</option>
     {value && !docks.some(dock => dock.id === value) && <option value={value} disabled>{value}（不可用）</option>}
-    {docks.map(dock => <option key={dock.id} value={dock.id}>{dock.id}</option>)}
+    <DockOptions docks={docks} />
   </select></label>
 }
 

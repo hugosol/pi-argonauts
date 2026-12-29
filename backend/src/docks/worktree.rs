@@ -56,7 +56,7 @@ pub(crate) async fn apply(state: &AppState, id: String, action: Action) -> Resul
                     git::add_worktree(&dock.path, std::path::Path::new(&path), &branch, command, &state.git_scheduler)
                         .map_err(Error::Git)?;
                     state.sync_state.invalidate(&git::WorktreeKey::registered(&path));
-                    registry.insert(id, &path, Some(docks.swap_remove(index))).map_err(|error| Error::Registration { path, error })
+                    registry.insert(id, &path, super::Placement::AfterSource(docks.swap_remove(index))).map_err(|error| Error::Registration { path, error })
                 }
                 Action::SetSource { source_dock_id } => {
                     let source = source_dock_id.as_deref().map(|id| {
@@ -69,8 +69,8 @@ pub(crate) async fn apply(state: &AppState, id: String, action: Action) -> Resul
                         if let Some(source) = source {
                             super::checked_source_index(entries, &dock.id, source)?;
                         }
-                        let target = entries.iter_mut().find(|entry| *entry == dock).ok_or(DockError::NotRegistered)?;
-                        target.source_dock_id = source_dock_id;
+                        let index = super::binding_index(entries, dock)?;
+                        entries[index].source_dock_id = source_dock_id;
                         Ok(())
                     }).map_err(Error::Registry)
                 }

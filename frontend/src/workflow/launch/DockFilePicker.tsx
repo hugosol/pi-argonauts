@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { DockOptions } from '../../app/DockOptions'
 import { fetchDirectory, type BrowseResult, type DirectoryListing } from '../../controllers/dockBrowserController'
 import type { DockRegistration } from '../../controllers/dockController'
 
@@ -24,7 +25,7 @@ export function DockFilePicker({ id, docks, dockId, relative, onSelect }: Props)
   return <div role="group" aria-label={`选择文件 ${id}`}>
     {!relative && <label>浏览 Dock<select value={selected} onChange={event => { setSelected(event.target.value); setFolder('') }}>
       <option value="">请选择已登记 Dock</option>
-      {docks.map(dock => <option key={dock.id} value={dock.id}>{dock.id} · {dock.path}</option>)}
+      <DockOptions docks={docks} showPath />
     </select></label>}
     <button type="button" onClick={() => setFolder(null)}>取消选择</button>
     {folder && <button type="button" onClick={() => setFolder(folder.substring(0, folder.lastIndexOf('/')))}>上级目录</button>}

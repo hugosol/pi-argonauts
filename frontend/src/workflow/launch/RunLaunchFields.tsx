@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { DockOptions } from '../../app/DockOptions'
 import { GroupOptions, useGroupRefresh } from '../../app/entityGroups'
 import type { MapFileInput } from '../../controllers/schedulerController'
 import { fetchTasks, type Task, type TaskOptions } from '../../controllers/taskController'
@@ -49,7 +50,7 @@ export function LaunchEnvironment({ input, onChange, tasks, docks, loading, busy
     <label>管理者 Dock<select aria-label="管理者 Dock" id={invalid && `${idPrefix}run-dock`} aria-invalid={invalid?.has('run-dock')} required={!!invalid} value={input.dock} disabled={loading || busy} onChange={event => onChange({ dock: event.target.value })}>
       <option value="">请选择已登记 Dock</option>
       {input.dock && !docks.some(dock => dock.id === input.dock) && <option value={input.dock} disabled>{input.dock}（不可用）</option>}
-      {docks.map(dock => <option key={dock.id} value={dock.id}>{dock.id} · {dock.path}</option>)}
+      <DockOptions docks={docks} showPath />
     </select></label>
     {!loading && docks.length === 0 && <p>尚未登记 Dock。{manageDocks && <button type="button" onClick={manageDocks}>管理 Dock 登记</button>}</p>}
   </>
