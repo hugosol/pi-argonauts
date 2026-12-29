@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { seedConsoleHistory } from '../../support/history'
 import { registerAgent, retireAgent, startServer, writeSuite, type AgentConnection, type E2EServer } from '../../support/support'
-import { clickMainTab, selectAgentOption } from '../../support/ui'
+import { clickMainTab, expectLaunchViewer, selectAgentOption } from '../../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -53,7 +53,7 @@ test('Console Retro sends the selected manager to OMP even without transcript fi
   const launch = page.waitForResponse(r => r.url().endsWith('/api/agents') && r.request().method() === 'POST')
   await dialog.getByTestId('agent-launch-submit').click()
   expect((await launch).request().postDataJSON().retro).toEqual({ agentId: records[2].agentId, conversationId: 1 })
-  await expect(dialog.getByTestId('agent-launch-success')).toHaveText('发起成功，初始指示已提交')
+  await expectLaunchViewer(page, { harness: 'omp', receiver: server })
   const inputs = server.herdrCalls().filter(call => call.kind === 'connect_input').map(call => call.input)
   expect(inputs).toEqual([{ name: 'retro', args: '', instructions: expect.stringContaining(task.prompt) }])
   const { instructions } = inputs[0] as { instructions: string }
@@ -124,7 +124,7 @@ for (const [harness, width] of [['pi', 1280], ['omp', 390]] as const) {
     await dialog.getByTestId('agent-launch-submit').click()
     const accepted = await launch
     expect(accepted.request().postDataJSON().retro).toEqual({ agentId: connection.agentId, sessionId: id, harness })
-    await expect(dialog.getByTestId('agent-launch-success')).toHaveText('发起成功，初始指示已提交', { timeout: 15_000 })
+    await expectLaunchViewer(page, { harness: 'omp', receiver: server }, 15_000)
     const prompts = server.herdrCalls().filter(call => call.kind === 'connect_input').map(call => call.input)
     expect(prompts).toEqual([expect.stringContaining('用户确认的要求')])
     expect(prompts[0]).toContain(id)
@@ -140,7 +140,7 @@ for (const [harness, width] of [['pi', 1280], ['omp', 390]] as const) {
     expect(server.herdrTabs()).toHaveLength(1)
     expect((await server.getTasks()).tasks).toEqual(definitions)
 
-    await dialog.getByTestId('agent-launch-close').click()
+    await clickMainTab(page, 'agent')
     await retireAgent(server, branch)
     server.setHerdrBehavior({ native_session: { source: `herdr:${harness}`, agent: harness, kind: 'path', value: forkFile } })
     const resume = records.getByRole('listitem').filter({ has: page.getByText(fork, { exact: true }) })

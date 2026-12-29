@@ -113,6 +113,44 @@ async fn waiting_to_retry(f: &LaunchFixture) {
     }).await.expect("no retry status for an explicitly transient refusal");
 }
 
+#[tokio::test]
+async fn viewer_can_reply_before_the_first_file_but_not_after_its_removal() {
+    for (harness, with_path) in [("pi", true), ("omp", false)] {
+        let mut f = LaunchFixture::start(false, harness, json!({})).await;
+        let path = f._storage.path().join("first.jsonl");
+        if with_path { f.report["data"]["sessionFile"] = json!(path); }
+        let mut receiver = input_receiver::Receiver::start().await;
+        let agent = f.ready(receiver.port()).await;
+        assert_eq!(receiver.next().await.accept(&agent)["input"], INPUT);
+        let launch = f.stage("succeeded").await;
+        let addr = f.server.addr();
+        let url = format!("/api/sessions/conversation?harness={harness}&sessionId={SESSION}");
+        let page = get_over_tcp(addr, &url).await;
+        assert_eq!(page.status, 200, "{}", page.body);
+        assert_eq!(serde_json::from_str::<Value>(&page.body).unwrap(),
+            json!({"cwd": f.report["data"]["cwd"], "messages": [], "hasMore": false}));
+        let mut reply = launch["session"].clone();
+        reply["text"] = json!("first reply");
+        let payload = reply.to_string();
+        let send = || post_json_over_tcp(addr, "/api/sessions/conversation", &payload);
+        let (response, packet) = tokio::join!(send(), async { receiver.next().await.accept(&agent) });
+        assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["status"], "submitted");
+        assert_eq!(packet["sessionId"], SESSION);
+        assert_eq!(packet["input"], "first reply");
+        assert!(!path.exists());
+        if with_path {
+            fs::write(&path, format!("{}\n", json!({"type":"session","version":3,"id":SESSION,"cwd":f.report["data"]["cwd"]}))).unwrap();
+            assert_eq!(get_over_tcp(addr, &url).await.status, 200);
+            fs::remove_file(&path).unwrap();
+        } else {
+            assert_eq!(agent.event(addr, "unregister", None).await.status, 200);
+        }
+        assert_eq!(get_over_tcp(addr, &url).await.status, 404);
+        assert_eq!(serde_json::from_str::<Value>(&send().await.body).unwrap()["status"], "unavailable");
+        receiver.assert_empty();
+    }
+}
+
 const BUSY: &[u8] = br#"{"status":"rejected","reason":"not ready","retryable":true}"#;
 
 #[tokio::test]
@@ -144,6 +182,7 @@ async fn startup_and_input_share_one_deadline_then_resend_is_a_separate_action()
     let failed = wait_stage_within(&f.server, &f.id, "failed", Duration::from_secs(2)).await;
     assert_eq!(failed["inputOutcome"], "rejected");
     assert_eq!(failed["canResend"], true);
+    assert_eq!(failed["session"], json!({"harness":"pi", "sessionId":SESSION}));
     assert!(!failed.to_string().contains(INPUT));
     receiver.assert_empty();
     let path = format!("/api/agents/{}/resend", f.id);
@@ -151,7 +190,9 @@ async fn startup_and_input_share_one_deadline_then_resend_is_a_separate_action()
     assert_eq!(sent, original);
     assert_eq!(result.status, 200);
     assert_eq!(serde_json::from_str::<Value>(&result.body).unwrap()["status"], "submitted");
-    assert_eq!(launch_view(&f.server, &f.id).await["stage"], "failed");
+    let after = launch_view(&f.server, &f.id).await;
+    assert_eq!(after["stage"], "failed");
+    assert_eq!(after["session"], failed["session"]);
     assert_ne!(common::post_over_tcp(f.server.addr(), &path).await.status, 200);
     receiver.assert_empty();
     f.assert_one_launch();

@@ -4,7 +4,7 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { expect, test, type Page } from '@playwright/test'
 import { startServer, type E2EServer } from '../support/support'
-import { clickMainTab, openAgentOptions, dockRowFor } from '../support/ui'
+import { clickMainTab, expectLaunchViewer, openAgentOptions, dockRowFor } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -74,13 +74,8 @@ test('两宿主固定集合准确显式启动，固定项不可取消，发起�
       }
       await form.getByTestId('agent-input').fill('本次输入')
       await form.getByTestId('agent-launch-submit').click()
-      await expect(page.getByTestId('agent-launch-success')).toBeVisible()
-      await expect(page.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
-      const launch = form.getByTestId('agent-result')
-      await expect(launch.getByText('harness 已启动', { exact: true })).toBeVisible()
-      await expect(launch.getByText('Agent 已接入', { exact: true })).toBeVisible()
-      await expect(launch.getByText('初始指示已提交', { exact: true })).toBeVisible()
-      await page.getByTestId('agent-launch-close').click()
+      const reader = await expectLaunchViewer(page, { harness: 'omp', receiver: server! })
+      await expect(reader.locator('.session-reader-heading')).toContainText('已接入')
     } else {
       await finish(await launchAgent(dock, saved.id))
     }
@@ -154,7 +149,7 @@ for (const entry of ['omp-model-cost']) {
     const form = await dialog(page, dock)
     await form.getByTestId('agent-input').fill('本次输入')
     await form.getByTestId('agent-launch-submit').click()
-    await expect(page.getByTestId('agent-launch-success')).toBeVisible()
+    await expectLaunchViewer(page, { harness: 'omp', receiver: server! })
     const start = server!.herdrCalls().find(call => call.kind === 'agent_start')!
     expect(start.args).toContain(directory)
     expect(server!.herdrCalls().filter(call => call.kind === 'connect_input')).toHaveLength(1)

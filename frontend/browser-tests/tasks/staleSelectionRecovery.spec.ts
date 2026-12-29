@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { startServer, type E2EServer, type TaskView } from '../support/support'
-import { clickMainTab, switchToTaskList, dockRowFor } from '../support/ui'
+import { clickMainTab, expectLaunchViewer, switchToTaskList, dockRowFor } from '../support/ui'
 
 test.use({ trace: 'on' })
 let server: E2EServer
@@ -163,7 +163,7 @@ for (const scenario of [
     await expect(page.getByTestId('task-feedback')).toHaveCount(0)
     await creator.getByTestId('agent-launch-submit').click()
     await expect(creator.getByTestId('agent-request-error')).toContainText(scenario.reason)
-    await expect(creator.getByTestId('agent-launch-success')).toHaveCount(0)
+    await expect(creator.getByTestId('agent-launch-dialog')).toBeVisible()
     expect((await request('/api/tasks', PRESET)).status).toBe(400)
     expect((await request(`/api/tasks/${saved.id}`, PRESET, 'PUT')).status).toBe(400)
     expect((await launchAgent(dock, saved.id, preview.body.agentNo)).status).toBe(400)
@@ -255,7 +255,7 @@ for (const fault of ['损坏', '移走']) {
     await creator.getByTestId('agent-launch-submit').click()
     await expect(creator.getByTestId('agent-request-error')).toContainText(server.metadataFile)
     await expect(creator.getByTestId('agent-request-error')).toContainText(reason)
-    await expect(creator.getByTestId('agent-launch-success')).toHaveCount(0)
+    await expect(creator.getByTestId('agent-launch-dialog')).toBeVisible()
     expect(server.herdrCalls()).toEqual([])
     expect(server.herdrTabs()).toEqual([])
     expect(fs.readFileSync(server.storageFile, 'utf8')).toBe(originalStorage)
@@ -292,7 +292,7 @@ for (const fault of ['损坏', '移走']) {
     await dockRowFor(creator, dock).getByTestId('dock-launch-agent').click()
     await expect(creator.getByTestId('agent-name-preview')).toHaveAttribute('data-state', 'ready')
     await creator.getByTestId('agent-launch-submit').click()
-    await expect(creator.getByTestId('agent-launch-success')).toBeVisible()
+    await expectLaunchViewer(creator, { harness: 'omp', receiver: server })
     await succeeded(await launchAgent(dock, saved.id))
     const starts = server.herdrCalls().filter(call => call.kind === 'agent_start')
     expect(starts).toHaveLength(2)

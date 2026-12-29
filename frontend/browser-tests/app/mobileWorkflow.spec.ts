@@ -11,6 +11,7 @@ import {
   clickMainTab,
   expectDialogInsideViewport,
   expectDraftAfterDoubleEscape,
+  expectLaunchViewer,
   expectNoHorizontalOverflow,
   jsonPost,
   saveTask,
@@ -287,7 +288,10 @@ for (const profile of PROFILES) {
     test(`${profile.label}浏览器完成 Task 管理与从 Dock 发起 Agent`, { tag: '@time-contract' }, async ({ page }, info) => {
       server = await startServer({
         herdr: {
-          behavior: { agent_start_delay_ms: 2_000, prompt_delay_ms: 1_500 },
+          behavior: {
+            agent_start_delay_ms: 2_000, prompt_delay_ms: 1_500,
+            native_session: { agent: 'omp', source: 'herdr:omp', kind: 'id', value: 'mobile-launch-native' },
+          },
         },
       })
       const { dock, cwd } = await prepareDock(server.baseURL)
@@ -432,19 +436,13 @@ for (const profile of PROFILES) {
       await page.waitForTimeout(300)
       expect(server.herdrCalls().filter((call) => call.kind === 'connect_input')).toHaveLength(0)
 
-      // 就绪后才进入“正在提交初始指示”；提交确认前没有成功文案。
-      await expect(progress).toContainText('正在提交初始指示', {
-        timeout: 10_000,
-      })
-      await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
-
-      await expect(dialog.getByTestId('agent-launch-success')).toHaveText(
-        '发起成功，初始指示已提交',
-        { timeout: 10_000 },
-      )
-      await expect(dialog.getByTestId('agent-result-name')).toHaveText(previewName)
-      await expect(dialog.getByTestId('agent-result-dock')).toHaveText(cwd)
+      // 提交确认前仍可查看进度，成功后直接打开本次会话。
+      await expect(progress).toContainText('正在提交初始指示', { timeout: 10_000 })
       await expect(progress).toBeInViewport({ ratio: 1 })
+      const reader = await expectLaunchViewer(page, { harness: 'omp', sessionId: 'mobile-launch-native' }, 10_000)
+      await expect(reader.getByRole('heading', { level: 1 })).toHaveText(previewName)
+      await expect(reader).toBeInViewport()
+      await expectNoHorizontalOverflow(page)
       await page.screenshot({ path: info.outputPath('launch-complete.png') })
 
       // 外部记录独立证明名称、目录与一次多行投递。
@@ -452,23 +450,14 @@ for (const profile of PROFILES) {
       expect(tabs).toHaveLength(1)
       expect(tabs[0].label).toBe(previewName)
       expect(tabs[0].cwd).toBe(cwd)
-      await expect(dialog).not.toContainText(String(tabs[0].tab_id))
-      await expect(dialog).not.toContainText(String(tabs[0].pane_id))
+      await expect(reader).not.toContainText(String(tabs[0].tab_id))
+      await expect(reader).not.toContainText(String(tabs[0].pane_id))
       const prompts = server.herdrCalls().filter((call) => call.kind === 'connect_input')
       expect(prompts).toHaveLength(1)
       // 空固定 prompt、无 Skill 或词典引用时，逐字提交临时输入，不追加空段或指引。
       expect(prompts[0].input).toBe(MULTILINE_INPUT)
 
-      // 结果变长后弹窗仍在视口内；用户自己滚到操作区并关闭，页面停留在文件列表。
-      await expectDialogInsideViewport(dialog)
-      const close = dialog.getByTestId('agent-launch-close')
-      await scrollToDialogAction(dialog, close)
-      await activate(close, profile.hasTouch)
-      await expect(page.getByTestId('agent-launch-dialog')).toHaveCount(0)
-      await expect(dockRow.getByTestId('dock-launch-agent')).toBeFocused()
-      await expect(page.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
-
-      // 关闭弹窗不等于取消后端已接受的创建：外部没有额外创建或重发。
+      // 自动关闭弹窗并切换到 viewer 不会额外创建或重发。
       await page.waitForTimeout(300)
       expect(server.herdrTabs()).toHaveLength(1)
       expect(server.herdrCalls().filter((call) => call.kind === 'connect_input')).toHaveLength(1)
@@ -506,7 +495,7 @@ test.describe('移动尺寸失败结果', () => {
     const failure = dialog.getByTestId('agent-launch-failure')
     await expect(failure).toBeVisible({ timeout: 20_000 })
     await expect(progress).toContainText('初始指示被拒绝')
-    await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
+    await expect(page.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
     await expect(failure.getByText(/Agent 已接入.*提交初始指示/)).toBeInViewport()
     await expect(dialog.getByRole('heading')).toBeInViewport({ ratio: 1 })
     await expect(dialog.getByTestId('agent-launch-close')).toBeInViewport({ ratio: 1 })

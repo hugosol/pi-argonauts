@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import path from 'node:path'
-import { clickMainTab, selectAgentOption } from '../../support/ui'
+import { clickMainTab, expectLaunchViewer, selectAgentOption } from '../../support/ui'
 import { registerAgent, startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
@@ -72,7 +72,8 @@ test('AH19 Rerun preserves recorded launch settings after Task edits and creates
   expect(submitted.agentNo).not.toBe(preview.agentNo)
   expect(submitted).not.toHaveProperty('role')
   expect(submitted).not.toHaveProperty('workspaceTarget')
-  await expect(dialog.getByTestId('agent-launch-success')).toHaveText('发起成功，初始指示已提交')
+  const reader = await expectLaunchViewer(page, { harness: 'omp', receiver: server })
+  await expect(reader.getByRole('heading', { level: 1 })).toHaveText(launchName)
   expect(server.herdrCalls().filter(call => call.kind === 'connect_input').map(call => call.input)).toEqual([
     `${taskInput.prompt}\n\nOriginal user input`,
     `${taskInput.prompt}\n\nEdited rerun input`,

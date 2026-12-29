@@ -318,6 +318,7 @@ async fn manual_harness_and_suite_overrides_survive_switch_and_restart() {
         assert_eq!(args.contains(&json!(pi_extension)), suite.is_some());
         let agent = herdr.agent_registration(session);
         assert_eq!(done["agentId"], agent.agent_id);
+        assert_eq!(done["session"], json!({"harness":"pi", "sessionId":session}));
         let rows = common::history_snapshot(&data_directory);
         let row = rows["sessions"].as_array().unwrap().iter().find(|row| row["agentId"] == agent.agent_id).unwrap();
         assert_eq!(row["sourceTaskId"], source);

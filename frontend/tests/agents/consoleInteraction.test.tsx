@@ -275,8 +275,9 @@ it('console:history_retro opens a manual launch for the chosen conversation with
     if (url === '/api/agents') {
       launches.push(JSON.parse(String(init?.body)))
       return Response.json({ launchId: 'review', name: 'Retro · a7f3c2', dock: 'dock', taskId: alternateTask.id,
-        stage: 'succeeded', inputSubmitted: true }, { status: 202 })
+        stage: 'succeeded', inputSubmitted: true, session: { harness: 'omp', sessionId: 'retro-native' } }, { status: 202 })
     }
+    if (url.startsWith('/api/sessions/conversation?')) return Response.json({ cwd: 'C:\\owned', messages: [], hasMore: false })
     if (url.startsWith(base + '/history/') || url.endsWith('/resume') || (url === base && init?.method === 'POST')) requests.push(url)
   })
   await user.click(screen.getByRole('tab', { name: '历史' }))
@@ -304,7 +305,12 @@ it('console:history_retro opens a manual launch for the chosen conversation with
   await user.type(dialog.getByRole('textbox', { name: '补充复盘要求（可为空）' }), 'review this turn')
   await vi.waitFor(() => expect(submit).toBeEnabled())
   await user.click(submit)
-  expect(await dialog.findByTestId('agent-launch-success')).toBeVisible()
+  const viewer = await screen.findByRole('tabpanel', { name: 'viewer' })
+  expect(screen.queryByTestId('agent-launch-dialog')).toBeNull()
+  expect(within(viewer).getByRole('heading', { name: 'Retro · a7f3c2' })).toBeVisible()
+  const reader = viewer.querySelector('.session-reader')
+  expect(reader).toHaveAttribute('data-harness', 'omp')
+  expect(reader).toHaveAttribute('data-session-id', 'retro-native')
   expect(launches).toEqual([expect.objectContaining({ taskId: 'review', dock: 'dock', harness: 'omp',
     input: 'review this turn', model: 'fixture/model', skill: 'teach', retro: { agentId: 'beta', conversationId: 37 } })])
   expect(requests).toEqual([])

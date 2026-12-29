@@ -289,7 +289,7 @@ async fn register(
             agent_id: agent_id.clone(), token: token.clone(), registration, business, input_port,
             pending_input: None, initial_input_warning: None, host_control_warning: None,
             session_id, cwd: native.cwd, session_name, launch_title, harness: native.harness,
-            session_file: native.session_file, model: native.model, pid: native.pid,
+            session_file: native.session_file, awaiting_file: false, model: native.model, pid: native.pid,
             last_seen: now, online: true, registered_at: now, stamp,
         };
         let view = row.view(now, state.sessions.policy);
@@ -359,6 +359,7 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
             let saved = state.history.record(native.registration(&session_id), Vec::new(), Entry::Register).await
                 .map_err(|_| SessionEventError::HistorySaveFailed)?.ok_or(SessionEventError::Ungrouped)?;
             changed |= row.cwd != native.cwd || row.session_name != saved.session_name || row.model != native.model;
+            if row.pid != native.pid || row.session_file != native.session_file { row.awaiting_file = false; }
             if row.pid != native.pid {
                 row.stamp.native_revision += 1;
                 row.pending_input = None;

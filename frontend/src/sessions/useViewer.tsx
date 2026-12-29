@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { createContext, useState } from 'react'
 import { NierButton } from '../app/NierButton'
 import type { SessionTarget } from '../controllers/agentController'
 
@@ -8,13 +8,17 @@ export function findSession<T extends { harness?: string; sessionId: string }>(s
   return sessions.find(item => item.harness === target.harness && item.sessionId === target.sessionId)
 }
 
-export function useViewer() {
+export function useViewer(): Viewer {
   const [view, setView] = useState<Selection>({ sessions: [], selected: null })
 
-  function open(target: SessionTarget) {
-    setView(({ sessions }) => {
-      const existing = findSession(sessions, target)
-      return existing ? { sessions, selected: existing } : { sessions: [target, ...sessions], selected: target }
+  const open: Viewer['open'] = (target, mode = 'foreground') => {
+    setView(current => {
+      const existing = findSession(current.sessions, target)
+      if (existing) return mode === 'background' || current.selected === existing ? current : { ...current, selected: existing }
+      return {
+        sessions: [target, ...current.sessions],
+        selected: mode === 'background' && current.selected ? current.selected : target,
+      }
     })
   }
 
@@ -32,10 +36,11 @@ export function useViewer() {
 }
 
 export type Viewer = Selection & {
-  open: (target: SessionTarget) => void
+  open: (target: SessionTarget, mode?: 'foreground' | 'background') => void
   remove: (target: SessionTarget) => void
 }
 export type ViewActions = { viewer: Viewer; onView: () => void }
+export const LaunchView = createContext<ViewActions | null>(null)
 
 export function ViewButton({ view, target }: { view: ViewActions; target: SessionTarget }) {
   const viewed = !!findSession(view.viewer.sessions, target)

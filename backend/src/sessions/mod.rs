@@ -197,6 +197,7 @@ struct SessionRow {
     launch_title: Option<String>,
     harness: String,
     session_file: Option<String>,
+    awaiting_file: bool,
     model: Option<String>,
     pid: Option<u32>,
     last_seen: Instant,
@@ -508,6 +509,13 @@ impl SessionsState {
         if !row.business { return Err(SessionEventError::InvalidCredentials); }
         if !self.policy.is_online(row.last_seen, now) { return Err(SessionEventError::Offline); }
         Ok(AgentAuth { agent_id: row.agent_id.clone(), stamp: row.stamp })
+    }
+
+    pub(crate) async fn await_first_file(&self, stamp: AgentStamp) {
+        let mut inner = self.inner.lock().await;
+        if let Some(row) = inner.rows.get_mut(&stamp.generation).filter(|row| row.stamp == stamp) {
+            row.awaiting_file = true;
+        }
     }
 
     pub(crate) async fn warn_host_control(&self, stamp: AgentStamp, message: &'static str) {

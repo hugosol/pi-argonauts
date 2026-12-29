@@ -309,7 +309,6 @@
   color: var(--nier-info);
   background: var(--nier-info-bg);
 }
-.agent-stage[data-kind='success'] { color: var(--nier-positive); background: var(--nier-positive-bg); }
 .agent-stage progress { width: 100%; height: 6px; accent-color: currentColor; }
 .agent-dialog__body > div > .agent-result { margin: 0; }
 .agent-result + .agent-progress { border-top: var(--nier-panel-edge); }

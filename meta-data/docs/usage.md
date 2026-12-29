@@ -834,6 +834,8 @@ Dock 行与 Task 行的“发起 Agent”打开同一个弹窗，Dock 与 Task �
 
 Pi 和 OMP 从准备环境到投递初始指示共用 30 秒。遇到临时上报故障、输入连接未建立或接收端明确表示尚未提交且可以重试时，系统等待 500 毫秒再试。重试不重启进程，也不延长时限。发起窗口显示当前阶段的重试次数和最近原因。超过时限后，本次结果不再改变。
 
+手动发起 Pi 或 OMP 成功后，页面会[打开本次原生会话](../../docs/usage.md#阅读和回复原生会话)。发起成功或可重新投递时，发起结果中的 `session.harness` 和 `session.sessionId` 标识本次会话，不能用同组其他会话替代。
+
 初始指示投递失败时，可在本次发起窗口向原会话手动重新投递。若投递结果未知，请先检查原生终端，避免重复执行。手动投递不改变原发起结果。关闭窗口或刷新页面不会补发，历史记录也不提供补发入口。
 
 排查发起耗时可在后端标准错误中按 `launchId` 查找 `event` 为 `agent_launch` 的 JSON 行。`ms` 中的各项是从本次发起开始算起的毫秒数，不能相加。`prepare`、`hostLaunch`、`nativeIdentity`、`registration`、`admission` 和 `inputReady` 分别记录准备完成、宿主返回、原生身份确认、登记、接入确认和输入就绪。`submissionStart` 到 `submission` 是提交耗时，`total` 是本次发起总耗时，不含模型作答。未观察到或跳过的事件为 `null`。`failedAt` 指出失败的步骤，`inputOutcome` 区分未提交、被拒绝和结果未知。`reportRetries` 和 `inputRetries` 分别记录上报和投递的重试次数。`lastReportError` 和 `lastInputError` 只记录已知错误类别。上报从未到达时，后端无法取得扩展侧的错误原因。

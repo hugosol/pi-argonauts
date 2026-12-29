@@ -12,7 +12,7 @@ import { SuitesPanel } from '../suites/SuitesPanel'
 import { DocksPanel } from '../docks/DocksPanel'
 import { AgentPanel, selectedHistoryAgentId } from '../agents/AgentPanel'
 import { SessionReader } from '../sessions/SessionReader'
-import { useViewer } from '../sessions/useViewer'
+import { LaunchView, useViewer } from '../sessions/useViewer'
 import { ChiefEntry } from '../agents/ChiefEntry'
 import { AgentLaunchDialog } from '../agents/AgentLaunchDialog'
 import { ConsoleAgentWorkspace } from '../agents/ConsoleAgentWorkspace'
@@ -78,6 +78,7 @@ export default function App({
 } = {}) {
   const [historyAgentId, setHistoryAgentId] = useState(selectedHistoryAgentId)
   const viewer = useViewer()
+  const view = { viewer, onView: () => selectTab('viewer') }
   const [initialReader] = useState(selectedReaderLocation)
   const initialTab: TabKey = initialReader ? 'files' : historyAgentId !== null ? 'agent' : TAB_GROUPS[0][0]
   const [tab, setTab] = useState<TabKey>(initialTab)
@@ -357,6 +358,7 @@ export default function App({
             {TAB_GROUPS.map((_, index) => <span key={index} aria-current={group === index ? 'page' : undefined} />)}
           </div>}
         </nav>
+        <LaunchView value={view}>
         <main inert={drawerOpen} className={tab === 'console' && consoleView === 'conversation' ? 'panel panel--console layout-content' : (tab === 'files' || tab === 'tasks' || tab === 'service' || tab === 'config' || (tab === 'console' && consoleView === 'history')) ? 'panel panel--wide layout-content' : 'panel layout-content'}>
 
       <div id="panel-console" role="tabpanel" aria-labelledby="tab-console" className="tabpanel" hidden={tab !== 'console'}>
@@ -405,7 +407,7 @@ export default function App({
         data-testid="panel-agent"
         hidden={tab !== 'agent'}
       >
-        <AgentPanel feed={sessionFeed} viewer={viewer} onView={() => selectTab('viewer')} historyAgentId={historyAgentId ?? undefined} onCloseHistoryLink={() => { window.location.hash = '' }} />
+        <AgentPanel feed={sessionFeed} {...view} historyAgentId={historyAgentId ?? undefined} onCloseHistoryLink={() => { window.location.hash = '' }} />
       </div>
 
       <div id="panel-viewer" role="tabpanel" aria-labelledby="tab-viewer" className="tabpanel" hidden={tab !== 'viewer'}>
@@ -480,6 +482,7 @@ export default function App({
         onTakeoverChange={setShutdownTakeover}
       />
         </main>
+        </LaunchView>
       </div>
     </div>
   )

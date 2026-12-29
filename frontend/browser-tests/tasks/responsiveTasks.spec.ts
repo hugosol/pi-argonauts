@@ -161,7 +161,7 @@ for (const profile of [
       await expect(page.getByTestId('agent-request-error')).toContainText(missing)
       await expect(page.getByTestId('agent-request-error')).toContainText('不存在')
       await expect(page.getByTestId('agent-request-error')).toContainText('未创建 Herdr Tab、未启动 harness、未提交输入')
-      await expect(page.getByTestId('agent-launch-success')).toHaveCount(0)
+      await expect(page.getByTestId('agent-launch-dialog')).toBeVisible()
       await page.getByTestId('agent-request-error').scrollIntoViewIfNeeded()
       await capture('dependency-error', 'agent-launch-dialog')
       await scrollToDialogAction(page.getByTestId('agent-launch-dialog'), page.getByTestId('agent-launch-close'))

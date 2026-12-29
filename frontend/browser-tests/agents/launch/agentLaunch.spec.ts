@@ -8,7 +8,7 @@ import type { Page } from '@playwright/test'
 
 import { confirmAgentAdmission, fixtureAgentConnection, registerAgent, startServer, writeSuite, type E2EServer } from '../../support/support'
 import { historySnapshot } from '../../support/history'
-import { clickMainTab, reloadSuiteDefinitions, openAgentOptions, selectAgentOption, switchToTaskList, dockRowFor } from '../../support/ui'
+import { clickMainTab, expectLaunchViewer, reloadSuiteDefinitions, openAgentOptions, selectAgentOption, switchToTaskList, dockRowFor } from '../../support/ui'
 
 const TASK = {
   name: '审查',
@@ -264,13 +264,11 @@ for (const [choice, expected] of [
     await expect(skill).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath('initial-skill.png'), fullPage: true })
     await dialog.getByTestId('agent-launch-submit').click()
-    await expect(dialog.getByTestId('agent-launch-success')).toHaveText('发起成功，初始指示已提交')
-    await expect(skill).toBeDisabled()
+    await expectLaunchViewer(page, { harness: 'omp', receiver: server })
     const prompts = callsOfKind('connect_input')
     expect(prompts).toHaveLength(1)
     expect(prompts[0].input).toEqual(expected)
     expect((await server.getTasks()).tasks.find(saved => saved.id === task.id)?.skill).toBe('teach')
-    await dialog.getByTestId('agent-launch-close').click()
     dialog = await openAgentDialog(page, docks.normal)
     await selectAgentOption(dialog.getByTestId('task'), task.id)
     await openAgentOptions(dialog)
@@ -328,8 +326,8 @@ test('AH19 Agent 单次切换 harness 和 Suite 后保存实际启动选项，�
   const input = '  本次发起\n\n保留末尾\t '
   await dialog.getByTestId('agent-input').fill(input)
   await dialog.getByTestId('agent-launch-submit').click()
-  await expect(dialog.getByTestId('agent-launch-success')).toHaveText('发起成功，初始指示已提交')
-  await expect(dialog.getByTestId('agent-result-name')).toHaveText(name)
+  const reader = await expectLaunchViewer(page, { harness: 'pi', sessionId: 'override-native' })
+  await expect(reader.getByRole('heading', { level: 1 })).toHaveText(name)
   expect(callsOfKind('agent_start')).toEqual([expect.objectContaining({
     agent_kind: 'pi', args: expect.arrayContaining(['openai-codex/gpt-6.3-astra', 'minimal', entrypoint]),
   })])
@@ -394,12 +392,12 @@ test('AH07 App 发起使用默认 Space 并等待原生 ready', async ({ page },
   await expect(progress).toContainText('提交初始指示待提交')
   expect(callsOfKind('connect_input')).toHaveLength(0)
   await confirmAgentAdmission(server, connection)
-  await expect(dialog.getByTestId('agent-launch-success')).toHaveText('发起成功，初始指示已提交')
+  const reader = await expectLaunchViewer(page, { harness: 'omp', sessionId: 'browser-app-native' })
   expect(callsOfKind('core_send')).toHaveLength(0)
   expect(callsOfKind('connect_input')).toEqual([expect.objectContaining({
     sessionId: 'browser-app-native', agentId: connection.agentId, input: 'App placement business input',
   })])
-  await expect(dialog).not.toContainText('space-default')
+  await expect(reader).not.toContainText('space-default')
   await page.screenshot({ path: testInfo.outputPath('app-space-fallback.png'), fullPage: true })
 })
 
@@ -475,14 +473,10 @@ test('从普通目录与 Git 工作树对应的 Dock 行发起 Agent：预览名
   await expect(progress).toContainText('正在提交初始指示', {
     timeout: 10_000,
   })
-  await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
-
-  await expect(dialog.getByTestId('agent-launch-success')).toHaveText(
-    '发起成功，初始指示已提交',
-    { timeout: 10_000 },
-  )
-  await expect(dialog.getByTestId('agent-result-name')).toHaveText(previewName)
-  await expect(dialog.getByTestId('agent-result-dock')).toHaveText(docks.normalPath)
+  await expect(dialog).toBeVisible()
+  const reader = await expectLaunchViewer(page, { harness: 'omp', sessionId: 'browser-owned-native' }, 10_000)
+  await expect(reader.getByRole('heading', { level: 1 })).toHaveText(previewName)
+  await page.screenshot({ path: info.outputPath('launch-viewer.png') })
 
   // 外部记录：Tab 名与预览一致；位置只由宿主掌握。
   const tabs = server.herdrTabs()
@@ -490,18 +484,12 @@ test('从普通目录与 Git 工作树对应的 Dock 行发起 Agent：预览名
   expect(tabs[0].label).toBe(previewName)
   expect(tabs[0].cwd).toBe(docks.normalPath)
   expect(tabs[0].workspace).toBe('w-target')
-  await expect(dialog.getByTestId('agent-result-tab')).toHaveCount(0)
-  await expect(dialog.getByTestId('agent-result-pane')).toHaveCount(0)
+  await expect(reader).not.toContainText(String(tabs[0].tab_id))
+  await expect(reader).not.toContainText(String(tabs[0].pane_id))
 
   const prompts = callsOfKind('connect_input')
   expect(prompts).toHaveLength(1)
   expect(prompts[0].input).toBe('普通任务：检查登录逻辑')
-
-  // 结果留在弹窗；没有自动切换到会话列表。
-  await expect(page.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
-  await expect(dialog).toBeVisible()
-  await dialog.getByTestId('agent-launch-close').click()
-  await expect(page.getByTestId('agent-launch-dialog')).toHaveCount(0)
 })
 
 test('AH07 手动重新投递保留原始失败，刷新不重发', async ({ page }, info) => {
@@ -535,12 +523,13 @@ test('AH07 手动重新投递保留原始失败，刷新不重发', async ({ pag
   backend.setHerdrBehavior({ native_session: native })
   const launchURL = `${backend.baseURL}/api/agents/${launchId}`
   const resend = page.getByRole('button', { name: '重新投递初始指示' })
-  await dialog.getByRole('button', { name: '重新投递初始指示' }).click()
-  await expect(dialog.getByRole('status')).toContainText('重新投递：初始指示已提交')
-  await expect(failure).toContainText('原接收端已拒绝')
-  await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
+  await expect(page.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
+  await resend.click()
+  const session = { harness: 'omp', sessionId: native.value } as const
+  await expectLaunchViewer(page, session)
   expect(await (await page.request.get(launchURL)).json()).toMatchObject({
-    stage: 'failed', inputSubmitted: false, inputOutcome: 'rejected',
+    stage: 'failed', inputSubmitted: false, inputOutcome: 'rejected', session,
+    failure: { message: expect.stringContaining('原接收端已拒绝') },
   })
   await page.screenshot({ path: info.outputPath('launch-resent.png') })
   await page.reload()
@@ -582,7 +571,7 @@ for (const rejected of [true, false]) {
     await expect(failure).toContainText(reason)
     await expect(failure).toContainText('不会自动重发')
     await expect(failure).not.toContainText(rejected ? '可能已发送' : '初始指示未提交')
-    await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
+    await expect(page.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
     const facts = dialog.getByTestId('agent-result')
     await expect(facts).toContainText('harness 已启动')
     await expect(facts).toContainText('Agent 已接入')
@@ -642,7 +631,7 @@ test('目标 Workspace 不存在时失败留在弹窗，不假报成功也不自
     '发起失败：找不到名为「review-room」的 Herdr TUI Workspace。请先创建该 Workspace，或修改默认 Workspace 配置后重试。',
   )
   await expect(dialog).not.toContainText(/准备终端|无法确认本机展示位置|请检查宿主配置与终端状态|不会自动重发/)
-  await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
+  await expect(dialog).toBeVisible()
   await expect(dialog.getByTestId('agent-result')).toContainText('harness 未启动')
   await expect(input).toHaveValue('仅在主动重试后提交')
   await expect(submit).toBeEnabled()
@@ -654,13 +643,9 @@ test('目标 Workspace 不存在时失败留在弹窗，不假报成功也不自
     { workspace_id: 'w-review', label: 'review-room' },
   ]))
   await submit.click()
-  await expect(dialog.getByTestId('agent-launch-success')).toHaveText('发起成功，初始指示已提交')
-  await expect(failure).toHaveCount(0)
+  await expectLaunchViewer(page, { harness: 'omp', receiver: server })
   expect(server.herdrTabs()).toMatchObject([{ workspace: 'w-review' }])
   expect(callsOfKind('connect_input')).toMatchObject([{ input: '仅在主动重试后提交' }])
-
-  await dialog.getByTestId('agent-launch-close').click()
-  await expect(page.getByTestId('agent-launch-dialog')).toHaveCount(0)
 })
 
 test('AH07 Skill、固定 prompt 与本次 input 经真实页面合成一次原生 Skill 提交', async ({ page }) => {
@@ -685,10 +670,7 @@ test('AH07 Skill、固定 prompt 与本次 input 经真实页面合成一次原�
   await dialog.getByTestId('agent-input').fill(input)
   await dialog.getByTestId('agent-launch-submit').click()
 
-  await expect(dialog.getByTestId('agent-launch-success')).toHaveText(
-    '发起成功，初始指示已提交',
-    { timeout: 10_000 },
-  )
+  await expectLaunchViewer(page, { harness: 'omp', receiver: server }, 10_000)
   const prompts = callsOfKind('connect_input')
   expect(prompts).toHaveLength(1)
   expect(prompts[0].input).toEqual({ name: 'code-review', args: '', instructions: expect.stringMatching(expected) })

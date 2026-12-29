@@ -125,8 +125,8 @@ impl StartedTask {
         self.launch.require_admission(&self.agent_id).await
     }
 
-    pub(crate) async fn ready(&self) -> Result<(), HostError> {
-        self.launch.ready(&self.agent_id, self.deadline).await
+    pub(crate) async fn ready(&self, manual: bool) -> Result<Option<String>, HostError> {
+        self.launch.ready(&self.agent_id, self.deadline, manual).await
     }
 
     pub(crate) fn initial_input(&self) -> &str { self.launch.options().input.as_deref().unwrap_or_default() }

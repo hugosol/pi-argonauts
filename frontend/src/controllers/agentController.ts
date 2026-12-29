@@ -37,7 +37,6 @@ export type AgentLaunch = {
   name: string
   dock: string
   taskId: string
-  stage: AgentLaunchStage
   progress?: {
     nativeIdentity: boolean
     registered: boolean
@@ -47,13 +46,16 @@ export type AgentLaunch = {
     retryCount?: number
     lastError?: string
   }
-  canResend?: boolean
   harnessStartOutcome?: HarnessStartOutcome
   admissionTimedOut?: boolean
   inputSubmitted: boolean
   inputOutcome?: 'not-submitted' | 'rejected' | 'unknown'
   failure?: AgentLaunchFailure
-}
+} & (
+  | { stage: 'succeeded'; session: SessionIdentity; canResend?: false }
+  | { stage: 'failed'; session: SessionIdentity; canResend: true }
+  | { stage: Exclude<AgentLaunchStage, 'succeeded'>; session?: SessionIdentity; canResend?: false }
+)
 
 /**
  * 一次 Agent 请求在页面一侧的可能归宿。
@@ -99,6 +101,12 @@ const FAILURE_STAGES: AgentFailureStage[] = ['workspace', 'tab', 'start', 'submi
 export function isAgentLaunch(value: unknown): value is AgentLaunch {
   if (typeof value !== 'object' || value === null) return false
   const launch = value as Record<string, unknown>
+  const session = launch.session
+  if (session === undefined) {
+    if (launch.stage === 'succeeded' || launch.canResend) return false
+  } else if (!session || typeof session !== 'object' || !('harness' in session) ||
+    (session.harness !== 'pi' && session.harness !== 'omp') ||
+    !('sessionId' in session) || !isString(session.sessionId) || !session.sessionId.trim()) return false
   const progress = launch.progress as Record<string, unknown> | undefined
   if (progress !== undefined && (typeof progress !== 'object' || progress === null ||
     typeof progress.nativeIdentity !== 'boolean' || typeof progress.registered !== 'boolean' ||
@@ -125,7 +133,7 @@ export function isAgentLaunch(value: unknown): value is AgentLaunch {
     STAGES.includes(launch.stage as AgentLaunchStage) &&
     (launch.harnessStartOutcome === undefined || launch.harnessStartOutcome === 'started' || launch.harnessStartOutcome === 'not_started' || launch.harnessStartOutcome === 'unknown') &&
     (launch.admissionTimedOut === undefined || typeof launch.admissionTimedOut === 'boolean') &&
-    (launch.canResend === undefined || typeof launch.canResend === 'boolean') &&
+    (launch.canResend === undefined || launch.canResend === false || (launch.stage === 'failed' && launch.canResend === true)) &&
     typeof launch.inputSubmitted === 'boolean' &&
     (launch.inputOutcome === undefined || launch.inputOutcome === 'not-submitted' || launch.inputOutcome === 'rejected' || launch.inputOutcome === 'unknown') &&
     failureShape
@@ -817,7 +825,7 @@ export async function resendInitialInput(launchId: string): Promise<ResendStatus
 
 export type NativeRecordSelector = { agentId: string; sessionId: string; harness: 'omp' | 'pi' }
 
-type SessionIdentity = Pick<NativeRecordSelector, 'harness' | 'sessionId'>
+export type SessionIdentity = Pick<NativeRecordSelector, 'harness' | 'sessionId'>
 export type SessionTarget = SessionIdentity & { displayName: string }
 export type SessionMessage = ConversationContent & {
   id: string

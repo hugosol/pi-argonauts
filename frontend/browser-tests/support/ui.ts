@@ -6,6 +6,24 @@
 
 import { expect } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
+import type { E2EServer } from './support'
+
+/** Use the controlled receiver's exact native ID when the host assigned it during launch. */
+export async function expectLaunchViewer(
+  page: Page,
+  target: { harness: 'pi' | 'omp' } & ({ sessionId: string } | { receiver: E2EServer }),
+  timeout?: number,
+) {
+  await expect(page.getByTestId('agent-launch-dialog')).toHaveCount(0, { timeout })
+  const reader = page.getByRole('tabpanel', { name: 'viewer', exact: true }).locator('.session-reader')
+  await expect(reader).toBeVisible()
+  const sessionId = 'sessionId' in target ? target.sessionId
+    : target.receiver.herdrCalls().findLast(call => call.kind === 'connect_input')?.sessionId
+  if (typeof sessionId !== 'string' || !sessionId) throw new Error('Missing native session ID for the launched Agent')
+  await expect(reader).toHaveAttribute('data-harness', target.harness)
+  await expect(reader).toHaveAttribute('data-session-id', sessionId)
+  return reader
+}
 
 export async function expectDraftAfterDoubleEscape(field: Locator, value: string) {
   const { keyboard } = field.page()

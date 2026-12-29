@@ -156,7 +156,7 @@ for (const failure of ['missing', 'wrong-harness', 'unreadable-header'] as const
     // Rejected reports cannot end a launch or substitute for valid admission.
     await expect(failed).toContainText('Agent 接入超时', { timeout: 35_000 })
     await expect(failed).toContainText('初始指示尚未提交；不会自动重发')
-    await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
+    await expect(dialog).toBeVisible()
     await expect(dialog).not.toContainText(/历史收录|历史保存|identity-timeout|save-failed/)
     const terminal = await readLaunch(server, launchId)
     expect(terminal).toMatchObject({ launchId, stage: 'failed', inputSubmitted: false, failure: {
@@ -201,7 +201,7 @@ test('OMP history save failure leaves current state intact and does not admit th
   try {
     await report('launch_ready')
     await report.expectHistoryWriteFailure()
-    await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
+    await expect(dialog).toBeVisible()
     expect(historySnapshot(server)).toEqual(original)
   } finally { restoreWrites() }
   const calls = server.herdrCalls().filter(c => c.kind === 'agent_get').length
