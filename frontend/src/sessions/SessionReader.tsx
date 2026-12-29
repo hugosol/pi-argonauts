@@ -46,13 +46,13 @@ export function SessionReader({ feed, viewer, active }: ReaderProps) {
   const [positions] = useState(() => new Map<SessionTarget, Bookmark>())
   const [drafts, setDrafts] = useState(() => new Map<SessionTarget, Draft>())
   const [collapsed, setCollapsed] = useState(false)
-  const annotate = useCallback<QuestionActions['annotate']>((id, { label, offset }, text) => {
+  const annotate = useCallback<QuestionActions['annotate']>((id, question, text) => {
     const target = viewer.selected!
     setDrafts(current => {
       const draft = current.get(target) ?? EMPTY_DRAFT
       const answers = new Map(draft.annotations.get(id))
-      if (text.trim()) answers.set(offset, { label, text })
-      else answers.delete(offset)
+      if (text.trim()) answers.set(question.offset, { ...question, text })
+      else answers.delete(question.offset)
       const annotations = new Map(draft.annotations)
       if (answers.size) annotations.set(id, answers)
       else annotations.delete(id)
@@ -195,8 +195,8 @@ function Conversation({ positions, feed, target, draft, annotate, edit, send }: 
   const finish = useCallback(() => {
     setEditing(null)
     const button = summary.current!
-    if (button.disabled) reply.current?.focus()
-    else button.focus()
+    const destination = button.disabled ? reply.current : button
+    destination?.focus({ preventScroll: true })
   }, [])
   const reply = useRef<HTMLTextAreaElement>(null)
   const pending = useRef<AbortController | null>(null)

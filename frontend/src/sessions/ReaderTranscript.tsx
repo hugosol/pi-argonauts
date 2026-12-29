@@ -2,7 +2,7 @@ import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ConversationBody } from '../agents/ConversationBody'
 import { NierButton } from '../app/NierButton'
 import type { SessionConversation, SessionMessage } from '../controllers/agentController'
-import { MessageNotes, ReaderProse, type Annotations, type Editing, type QuestionActions } from './ReaderQuestion'
+import { MessageNotes, ReaderAnswer, ReaderProse, type Annotations, type Editing, type QuestionActions } from './ReaderQuestion'
 
 export type Bookmark = {
   limit: number
@@ -120,6 +120,12 @@ type MessageProps = SessionMessage & MessageNotes & { cwd: string }
 
 const Message = memo(function Message({ answers, editing, navigate, annotate, finish, ...message }: MessageProps) {
   const { id, role, timestamp } = message
+  const ends = useMemo(() => {
+    if (!answers) return
+    const result = new Map<number, number>()
+    for (const [offset, answer] of answers) result.set(answer.end, offset)
+    return result
+  }, [answers])
   const date = timestamp == null ? null : new Date(timestamp)
   const label = role === 'user' ? '用户' : '助手'
   return <article className="console-message" data-role={role} data-message-id={id} aria-label={label}>
@@ -127,8 +133,9 @@ const Message = memo(function Message({ answers, editing, navigate, annotate, fi
       <strong>{label}</strong>
       {date && Number.isFinite(date.getTime()) && <time dateTime={date.toISOString()}>{date.toLocaleString('zh-CN')}</time>}
     </header>
-    <MessageNotes value={{ id, answers, editing, navigate, annotate, finish }}>
+    <MessageNotes value={{ id, answers, ends, editing, navigate, annotate, finish }}>
       <ConversationBody {...message} prose={ReaderProse} />
+      {role === 'assistant' && <ReaderAnswer />}
     </MessageNotes>
   </article>
 })

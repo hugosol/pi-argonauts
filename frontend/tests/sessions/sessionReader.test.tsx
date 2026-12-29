@@ -195,6 +195,29 @@ it('recognizes only assistant question blocks and collects by source position ra
   expect(posts).toEqual([])
 })
 
+it('keeps editing and saved answers after the recommendation and before the next top-level boundary', async () => {
+  const text = ['Q1：是否启用？', '> ---', '```text\n---\n```', '建议启用。', '---', '题间说明',
+    '### Q2 - 重试', '最多重试两次。', 'Q3：是否记录？', '建议记录。', '以上可直接回复。'].join('\n\n')
+  mount(() => Response.json({ cwd: pi.cwd, messages: [{ ...answer, text }], hasMore: false }))
+  const last = await reader().findByText('以上可直接回复。')
+  const rule = reader().getAllByRole('separator').at(-1)!
+  fireEvent.click(button('Q1 批注'))
+  expect(reader().getByText('建议启用。')).toAppearBefore(note())
+  expect(note()).toAppearBefore(rule)
+  fireEvent.change(note(), { target: { value: '同意启用' } })
+  fireEvent.keyDown(note(), { key: 'Tab' })
+  const saved = reader().getByText('同意启用')
+  expect(reader().getByText('建议启用。')).toAppearBefore(saved)
+  expect(saved).toAppearBefore(rule)
+  expect(reader().getByText('最多重试两次。')).toAppearBefore(note())
+  expect(note()).toAppearBefore(button('Q3 批注'))
+  fireEvent.click(button('下一题'))
+  expect(last).toAppearBefore(note())
+  fireEvent.change(note(), { target: { value: '同意记录' } })
+  fireEvent.click(button('完成'))
+  expect(last).toAppearBefore(reader().getByText('同意记录'))
+})
+
 it('starts midway, protects IME and multiline editing, saves on upward navigation and skips empty answers', async () => {
   const text = 'Q1：最早\n\nQ2：中间\n\nQ3：最后'
   const { posts } = mount(() => Response.json({ cwd: pi.cwd, messages: [{ ...answer, text }], hasMore: false }))
@@ -232,6 +255,8 @@ it('keeps repeated question numbers on either side of an image independent', asy
   mount(() => Response.json({ cwd: pi.cwd, messages: [message], hasMore: false }))
   await reader().findByText('Q1：图片之后')
   fireEvent.click(reader().getAllByRole('button', { name: 'Q1 批注' })[0])
+  expect(reader().getByRole('img', { name: '会话图片' })).toAppearBefore(note())
+  expect(note()).toAppearBefore(reader().getByText('Q1：图片之后'))
   fireEvent.keyDown(note(), { key: 'Tab' })
   fireEvent.change(note(), { target: { value: '后一个' } })
   fireEvent.keyDown(note(), { key: 'Escape' })

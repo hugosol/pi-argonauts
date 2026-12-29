@@ -136,14 +136,17 @@
   font-size: 13px;
   color: var(--nier-info);
 }
-.reader-question { margin-bottom: 16px; scroll-margin-block: 12px; }
+/* Keep the navigation controls available without putting them between the two inputs. */
+.session-reader-messages:has(.reader-question-editor) + .session-reader-navigation { order: 1; }
+.reader-question-title { margin-bottom: 16px; }
 .reader-question-title, .reader-question-editor, .reader-question-answer {
   display: flex;
   align-items: flex-start;
   gap: 8px;
 }
 .reader-question-title > :first-child { flex: 1; min-width: 0; margin: 0; }
-.reader-question .nier-button { flex: none; }
+.reader-question-title .nier-button, .reader-question-editor .nier-button { flex: none; }
+:is(.reader-question-editor, .reader-question-answer) + .reader-question-title { margin-top: 16px; }
 .reader-question-editor, .reader-question-answer {
   background: color-mix(in srgb, var(--nier-detail-label) 8%, var(--nier-raised));
   border-left: 3px solid var(--nier-detail-label);
@@ -229,7 +232,7 @@
   .session-reader-messages { scrollbar-gutter: auto; }
   .session-reader-list { padding-block: 12px; }
   .session-reader-list article + article { margin-top: 18px; }
-  .reader-question .nier-button, .session-reader-list .console-block-bar button,
+  :is(.reader-question-title, .reader-question-editor) .nier-button, .session-reader-list .console-block-bar button,
   .session-reader-composer .nier-button, .session-reader-navigation button { min-height: 44px; }
   .session-reader-navigation { padding-block: 0; }
   .session-reader-reply p { font-size: 12px; }

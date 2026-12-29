@@ -190,7 +190,7 @@ const components: Components = {
   },
 }
 
-export type ProseRenderer = ComponentType<{ source: string; offset: number; children: ReactNode }>
+export type ProseRenderer = ComponentType<{ source: string; offset: number; separator?: boolean; children: ReactNode }>
 
 type MarkdownProps = { text: string; cwd?: string; prose?: ProseRenderer; offset?: number }
 
@@ -207,7 +207,15 @@ export const ConsoleMarkdown = memo(function ConsoleMarkdown({ text, cwd, prose:
       if (!source || start === undefined) return content
       return <Prose source={source.slice(start, node?.position?.end.offset)} offset={offset + start}>{content}</Prose>
     }
-    return { ...components, p: Paragraph, h1: Paragraph, h2: Paragraph, h3: Paragraph, h4: Paragraph, h5: Paragraph, h6: Paragraph }
+    const Rule: Components['hr'] = ({ node, ...props }) => {
+      const source = useContext(Source)
+      const start = node?.position?.start.offset
+      if (!source || start === undefined) return <hr {...props} />
+      return <Prose separator source={source.slice(start, node?.position?.end.offset)} offset={offset + start}>
+        <hr {...props} data-offset={offset + start} />
+      </Prose>
+    }
+    return { ...components, hr: Rule, p: Paragraph, h1: Paragraph, h2: Paragraph, h3: Paragraph, h4: Paragraph, h5: Paragraph, h6: Paragraph }
   }, [Prose, offset])
   return <div className="console-markdown dock-syntax">
     <PictureDirectory value={cwd}>
