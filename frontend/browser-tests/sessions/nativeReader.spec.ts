@@ -314,13 +314,33 @@ test('a delayed submission cannot change another draft, erase newer text, or dup
   expect(inputs()).toHaveLength(1)
 })
 
-test('user text stays literal and assistant previews are isolated on the native page', async ({page}) => {
+test('saved images stay between literal input blocks and an image-only answer remains visible', async ({page}) => {
+  const picture = { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }
+  const question = [{ type: 'text', text: '看图𠮷' }, picture, { type: 'text', text: '**原文**' }]
+  await join('pi', JSON.stringify({ type: 'message', id: 'q', parentId: null, message: { role: 'user', content: question } }) + '\n' +
+    JSON.stringify({ type: 'message', id: 'a', parentId: 'q', message: { role: 'assistant', content: [picture] } }) + '\n')
+  await open(page)
+  const body = page.getByRole('region', { name: '对话正文' })
+  for (const name of ['用户', '助手']) {
+    const image = body.getByRole('article', { name }).getByRole('img')
+    await expect(image).toBeVisible()
+    await expect(image).toHaveJSProperty('naturalWidth', 1)
+  }
+  const input = body.getByRole('article', { name: '用户' })
+  await expect(input.locator('p')).toHaveText(['看图𠮷', '**原文**'])
+  await expect(input.locator('p + img + p')).toHaveText('**原文**')
+})
+
+test('user text stays literal and assistant previews are isolated on the native page', async ({page}, info) => {
   await withPreviewSample(page, async (text, verify) => {
     await join('pi', entry('user', null, text, 'user') + entry('answer', 'user', text))
     await open(page)
     const user = page.locator('article[data-message-id=user]')
     await expect(user).toContainText('## 预览核对')
     await expect(user.locator('iframe, img, a, h2')).toHaveCount(0)
-    await verify(page.locator('article[data-message-id=answer]'))
+    const answer = page.locator('article[data-message-id=answer]')
+    await verify(answer)
+    await answer.getByTitle('SVG 预览').last().screenshot({ path: info.outputPath('svg.png') })
+    await answer.getByTitle('Mermaid 预览').screenshot({ path: info.outputPath('mermaid.png') })
   })
 })

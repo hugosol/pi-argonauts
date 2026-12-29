@@ -75,6 +75,43 @@ async fn reads_only_known_exact_native_files_even_ungrouped_and_after_restart() 
 }
 
 #[tokio::test]
+async fn native_images_keep_block_order_and_image_only_messages_count_for_paging() {
+    let root = TempDir::new("reader-images");
+    let server = TestServer::start(&common::config(root.path())).await;
+    let addr = server.addr();
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let gif = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+    let photo = json!({"type":"image","mimeType":"image/png","data":png});
+    let icon = json!({"type":"image","mimeType":"image/gif","data":gif});
+    let question = json!({"type":"message","id":"q","parentId":null,"message":{"role":"user","content":[photo]}});
+    let tool = json!({"type":"message","id":"tool","parentId":"q","message":{"role":"toolResult","content":[icon]}});
+    let reply = json!({"type":"message","id":"a","parentId":"tool","message":{"role":"assistant","content":[
+        {"type":"text","text":"看\u{1d11e}"}, icon, photo, {"type":"thinking","thinking":"private"},
+        {"type":"text","text":"右"}, icon, {"type":"text","text":"尾"}
+    ]}});
+    for harness in ["pi", "omp"] {
+        let file = root.path().join(format!("{harness}.jsonl"));
+        fs::write(&file, format!("{}{question}\n{tool}\n{reply}\n", header(harness))).unwrap();
+        AgentCredentials::register(addr, harness, json!({"harness":harness,"cwd":"C:/work","sessionFile":file})).await;
+        let query = format!("harness={harness}&sessionId={harness}");
+        let latest = body(read(addr, &format!("{query}&limit=1")).await, 200);
+        assert_eq!(latest["hasMore"], true);
+        let page = body(read(addr, &query).await, 200);
+        assert_eq!(page["messages"], json!([
+            {"id":"q","role":"user","text":"","timestamp":null,"images":[
+                {"offset":0,"src":format!("data:image/png;base64,{png}")}
+            ]},
+            {"id":"a","role":"assistant","text":"看\u{1d11e}右尾","timestamp":null,"images":[
+                {"offset":3,"src":format!("data:image/gif;base64,{gif}")},
+                {"offset":3,"src":format!("data:image/png;base64,{png}")},
+                {"offset":4,"src":format!("data:image/gif;base64,{gif}")}
+            ]}
+        ]));
+        assert_eq!(latest["messages"], json!([page["messages"][1]]));
+    }
+}
+
+#[tokio::test]
 async fn replaces_open_pages_on_branch_change_and_rejects_broken_files_as_a_whole() {
     let root = TempDir::new("reader-branch");
     let server = TestServer::start(&common::config(root.path())).await;

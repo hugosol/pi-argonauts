@@ -82,6 +82,14 @@ it('reads just the selected Session, preserves repeated input and replaces the e
   expect(screen.getByRole('heading', { name: '当前会话' })).toBeVisible()
 })
 
+it('rejects a non-embedded native image without opening a network resource', async () => {
+  mount(() => Response.json({ messages: [{ ...prompt, images: [{ offset: 0, src: 'https://example.org/private' }] }], hasMore: false }))
+  expect(await reader().findByRole('alert')).toBeVisible()
+  expect(reader().queryByRole('article')).toBeNull()
+  change('仍不可投递')
+  expect(button('发送')).toBeDisabled()
+})
+
 it('copies a multiline code block without the Clipboard API while the page outside the reader is inert', async () => {
   const code = 'if (a < b) {\n  print("&");\n}'
   mount(() => Response.json({ messages: [{ ...answer, text: '```js\n' + code + '\n```' }], hasMore: false }))

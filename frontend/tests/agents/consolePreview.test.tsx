@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it } from 'vitest'
 import { ConsoleMarkdown } from '../../src/agents/ConsoleMarkdown'
@@ -50,6 +50,47 @@ it('keeps Markdown link activation and image descriptions without loading images
   expect(container).toHaveTextContent('封面')
   expect(container).toHaveTextContent('本机')
   expect(container.querySelector('img, link')).toBeNull()
+})
+
+it('shows embedded pictures but never treats file paths or data links as images to fetch', () => {
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  const { container } = render(<ConsoleMarkdown text={[
+    `![内嵌图](${png})`, `<img src="${png}" alt="原图" onload="bad()">`,
+    `![不可用](file:///secret.png) ![目录](/api/docks/reader/private) [下载](${png})`,
+  ].join('\n\n')} />)
+  expect(screen.getByRole('img', { name: '内嵌图' })).toHaveAttribute('src', png)
+  expect(screen.getByRole('img', { name: '原图' })).toHaveAttribute('src', png)
+  expect(container.querySelector('[onload], a[href^="data:"]')).toBeNull()
+  expect(screen.queryByRole('button')).toBeNull()
+  expect(container).toHaveTextContent('不可用')
+  expect(container).toHaveTextContent('目录')
+})
+
+it('does not carry permission to another image on a refreshed reply', async () => {
+  const user = userEvent.setup()
+  const { rerender } = render(<ConsoleMarkdown text="![说明](https://example.org/one.png)" />)
+  await user.click(screen.getByRole('button', { name: /加载图片.*example.org/ }))
+  const picture = screen.getByRole('img', { name: '说明' })
+  expect(picture).toHaveAttribute('src', 'https://example.org/one.png')
+  expect(picture).toHaveAttribute('referrerpolicy', 'no-referrer')
+  fireEvent.error(picture)
+  expect(screen.getByRole('status')).toHaveTextContent('图片加载失败')
+  await user.click(screen.getByRole('button', { name: /重新加载/ }))
+  expect(screen.getByRole('img', { name: '说明' })).toHaveAttribute('src', 'https://example.org/one.png')
+  rerender(<ConsoleMarkdown text="![说明](https://example.org/two.png)" />)
+  expect(screen.queryByRole('img')).toBeNull()
+  expect(screen.getByRole('button', { name: /加载图片/ })).toBeVisible()
+})
+
+it('keeps invalid Mermaid readable and copyable beside a valid diagram', async () => {
+  const user = userEvent.setup()
+  const invalid = 'not-a-diagram <script>bad()</script>'
+  render(<ConsoleMarkdown text={`~~~mermaid\n${invalid}\n~~~\n\n~~~Mermaid\nsequenceDiagram\n Alice->>Bob: Hello\n~~~`} />)
+  await screen.findByTitle('Mermaid 预览', {}, { timeout: 5000 })
+  expect(preview('Mermaid 预览').querySelector('svg')?.textContent).toContain('Hello')
+  expect(await screen.findByText(/无法渲染 Mermaid/)).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '复制代码' }))
+  expect(await navigator.clipboard.readText()).toBe(invalid)
 })
 
 it('retains local CSS and SVG gradients without requesting CSS resources', () => {

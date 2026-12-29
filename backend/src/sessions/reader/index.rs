@@ -7,7 +7,8 @@ use std::{
     time::SystemTime,
 };
 use same_file::Handle;
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{Value, value::RawValue};
 use super::{Page, ReadError, visible};
 use ReadError::{Branch, Invalid};
 
@@ -19,6 +20,26 @@ pub(super) struct Snapshot {
 struct Record {
     parent: Option<usize>,
     message: Option<Range<u64>>,
+}
+
+// Borrow the body, which can contain large images. Only message records need a role.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Entry<'a> {
+    #[serde(rename = "type")]
+    kind: String,
+    id: Option<Value>,
+    #[serde(default, deserialize_with = "crate::agents::present_value")]
+    parent_id: Option<Value>,
+    #[serde(default, deserialize_with = "crate::agents::present_value")]
+    active_leaf_id: Option<Value>,
+    #[serde(borrow)]
+    message: Option<&'a RawValue>,
+}
+
+#[derive(Deserialize)]
+struct MessageRole {
+    role: String,
 }
 
 #[derive(PartialEq)]
@@ -129,18 +150,24 @@ impl Index {
             let start = self.end;
             self.end += length as u64;
             if bytes.iter().all(u8::is_ascii_whitespace) { continue; }
-            let mut entry: Value = serde_json::from_slice(&bytes).map_err(|_| Invalid)?;
-            let message = match nonempty(entry.get("type")).ok_or(Invalid)? {
+            let entry: Entry = serde_json::from_slice(&bytes).map_err(|_| Invalid)?;
+            let message = match entry.kind.as_str() {
                 "session" | "title" => return Err(Invalid),
                 "custom_message" => Some(start..self.end),
-                "message" => match nonempty(entry["message"].get("role")).ok_or(Invalid)? {
-                    "user" | "assistant" | "custom" => Some(start..self.end),
-                    _ => None,
-                },
+                "message" => {
+                    let body = entry.message.ok_or(Invalid)?;
+                    let MessageRole { role } = serde_json::from_str(body.get()).map_err(|_| Invalid)?;
+                    match role.as_str() {
+                        "user" | "assistant" | "custom" => Some(start..self.end),
+                        _ if role.trim().is_empty() => return Err(Invalid),
+                        _ => None,
+                    }
+                }
+                kind if kind.trim().is_empty() => return Err(Invalid),
                 _ => None,
             };
             let n = self.records.len();
-            let id = entry.get_mut("id").map(Value::take);
+            let id = entry.id;
             let unindexed = nonempty(id.as_ref()).is_none();
             if n == 0 {
                 // V1 has no tree. OMP also accepts an entirely unindexed newer journal.
@@ -153,7 +180,7 @@ impl Index {
             } else {
                 let Some(Value::String(id)) = id else { return Err(Invalid); };
                 if unindexed { return Err(Invalid); }
-                let parent = match entry.get_mut("parentId").map(Value::take) {
+                let parent = match entry.parent_id {
                     Some(Value::Null) => None,
                     Some(Value::String(key)) => self.by_id.get(&key).copied().or_else(|| {
                         forward.push((n, key));
@@ -165,7 +192,7 @@ impl Index {
             };
             // OMP late usage can preserve another branch, or explicitly clear it.
             captured = None;
-            self.leaf = match entry.get_mut("activeLeafId").filter(|_| harness == "omp").map(Value::take) {
+            self.leaf = match entry.active_leaf_id.filter(|_| harness == "omp") {
                 Some(Value::Null) => None,
                 Some(Value::String(key)) if key != id => {
                     captured = Some(key);

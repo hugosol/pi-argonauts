@@ -62,14 +62,44 @@ function previewDocument(source: string) {
   const aspectRatio = box?.length === 4 && box.every(Number.isFinite) && box[2] > 0 && box[3] > 0
     ? `${box[2]} / ${box[3]}` : undefined
   const srcDoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}">` +
-    '<style>body > svg:only-child { display:block; max-width:100%; max-height:calc(100vh - 16px); margin:auto }</style>' +
-    `<body>${template.innerHTML}</body>`
+    `<style>${previewStyles}</style><body>${template.innerHTML}</body>`
   return { srcDoc, aspectRatio }
 }
 
-export function ConsolePreview({ language, content }: { language: 'html' | 'svg'; content: string }) {
+const previewStyles = `
+  :where(:root) {
+    --fg: #1e293b;
+    --muted: #475569;
+    --border: #64748b;
+    --surface: #fff;
+    --accent: #1d4ed8;
+    --success: #047857;
+    --warning: #b45309;
+    --error: #b91c1c;
+    --c1: #bfdbfe;
+    --c2: #a7f3d0;
+    --c3: #fde68a;
+    --c4: #fecdd3;
+    --c5: #ddd6fe;
+    --c6: #a5f3fc;
+    color-scheme: light;
+    color: var(--fg);
+    fill: currentColor;
+  }
+  :where(svg text:not([fill], [stroke], [stroke-width], [paint-order], [style], [fill] *, [stroke] *)) {
+    paint-order: stroke fill;
+    stroke: var(--surface);
+    stroke-width: 0.16em;
+    stroke-linejoin: round;
+  }
+  body > svg:only-child { display:block; max-width:100%; max-height:calc(100vh - 16px); margin:auto }
+`
+
+const previewTitles = { html: 'HTML 预览', svg: 'SVG 预览', mermaid: 'Mermaid 预览' }
+
+export function ConsolePreview({ language, content }: { language: keyof typeof previewTitles; content: string }) {
   const { srcDoc, aspectRatio } = previewDocument(content)
-  return <iframe className="console-preview" title={`${language.toUpperCase()} 预览`} sandbox=""
-    style={language === 'svg' && aspectRatio ? { aspectRatio, height: 'auto' } : undefined}
+  return <iframe className="console-preview" title={previewTitles[language]} sandbox=""
+    style={language !== 'html' && aspectRatio ? { aspectRatio, height: 'auto' } : undefined}
     referrerPolicy="no-referrer" srcDoc={srcDoc} />
 }

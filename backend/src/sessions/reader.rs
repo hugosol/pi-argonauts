@@ -14,7 +14,16 @@ pub(crate) struct Message {
     pub id: String,
     pub role: &'static str,
     pub text: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<Image>,
     pub timestamp: Option<Value>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Image {
+    // JavaScript slices the projected text in UTF-16 code units.
+    pub offset: usize,
+    pub src: String,
 }
 
 #[derive(Debug, Serialize)]

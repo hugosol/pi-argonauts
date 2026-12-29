@@ -23,6 +23,7 @@
     "test:browser:manual": "playwright test --config playwright.manual.config.ts"
   },
   "dependencies": {
+    "mermaid": "13.0.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "react-markdown": "^10.1.0",
