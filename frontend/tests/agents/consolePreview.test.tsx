@@ -8,16 +8,24 @@ function preview(title: string) {
   return new DOMParser().parseFromString(frame.srcdoc, 'text/html')
 }
 
-it('shows HTML layout and styles without opening the source or bringing markup into the page', () => {
+it('shows copyable HTML source until the user opens its isolated preview', async () => {
+  const user = userEvent.setup()
   const html = `<!doctype html><html><head><style>strong { color: red }</style></head>
     <body><section style="display:grid"><strong>排版示例</strong></section></body></html>`
-  render(<ConsoleMarkdown text={`~~~HTML\n${html}\n~~~`} />)
+  const { container } = render(<ConsoleMarkdown text={`~~~HTML\n${html}\n~~~`} />)
+  expect(container.querySelector('pre')?.textContent).toBe(html)
+  expect(screen.queryByTitle('HTML 预览')).toBeNull()
+  await user.click(screen.getByRole('button', { name: '复制代码' }))
+  expect(await navigator.clipboard.readText()).toBe(html)
+  fireEvent.click(screen.getByRole('button', { name: '预览' }))
   const doc = preview('HTML 预览')
   expect(doc.querySelector('section')?.style.display).toBe('grid')
   expect(doc.querySelector('strong')?.textContent).toBe('排版示例')
   expect(doc.documentElement.textContent).toContain('strong { color: red }')
   expect(screen.queryByText('排版示例')).toBeNull()
-  expect(screen.queryByRole('button')).toBeNull()
+  await user.click(screen.getByRole('button', { name: '查看源码' }))
+  expect(screen.queryByTitle('HTML 预览')).toBeNull()
+  expect(container.querySelector('pre')?.textContent).toBe(html)
 })
 
 it.each([
@@ -44,22 +52,52 @@ it('keeps XML code copyable and leaves arbitrary HTML, inline and incomplete SVG
   expect(await navigator.clipboard.readText()).toBe(xml)
 })
 
-it('keeps Markdown link activation and image descriptions without loading images', () => {
-  const { container } = render(<ConsoleMarkdown text={'[资料](https://example.org) ![封面](https://example.org/a) ![本机](/api/docks/reader/test)'} />)
+it('resolves local Markdown and HTML pictures without navigating to paths or loading remote content', () => {
+  const cwd = 'E:\\项目 A'
+  const { container } = render(<ConsoleMarkdown cwd={cwd} text={[
+    '<img src=".test-artifacts/native-session-reader/media/mermaid.png" alt="图示">',
+    '![运行结果](out/截图%20%26%20结果.png)',
+    '![绝对路径](D:/images/chart.svg)',
+    '注释 <img src="D:\\照片\\原图.png" alt="原图" onerror="bad()">',
+    '![本机](file:///C:/Temp/a%20b.bmp)',
+    '![其他接口](/api/docks/reader/secret)',
+    '[资料](https://example.org) ![封面](https://example.org/a)',
+  ].join('\n\n')} />)
   expect(screen.getByRole('link', { name: '资料' })).toHaveAttribute('href', 'https://example.org')
   expect(container).toHaveTextContent('封面')
-  expect(container).toHaveTextContent('本机')
-  expect(container.querySelector('img, link')).toBeNull()
+  expect(container.querySelector('[onerror], link')).toBeNull()
+  const urls = screen.getAllByRole<HTMLImageElement>('img').map(img => new URL(img.src))
+  expect(urls.map(url => url.searchParams.get('src'))).toEqual([
+    '.test-artifacts/native-session-reader/media/mermaid.png', 'out/截图 & 结果.png',
+    'D:/images/chart.svg', 'D:\\照片\\原图.png', 'file:///C:/Temp/a%20b.bmp', '/api/docks/reader/secret',
+  ])
+  for (const url of urls) expect(url.origin + url.pathname).toBe(location.origin + '/api/conversation-images')
+  for (const url of urls.slice(0, 2)) expect(url.searchParams.get('cwd')).toBe(cwd)
 })
 
-it('shows embedded pictures but never treats file paths or data links as images to fetch', () => {
+it('keeps adjacent image tags in order and ignores image examples in code', () => {
+  const example = '<img src="a.png"\n     alt="示例一">\n\n<img src="b.png"\n     alt="示例二">'
+  const { container } = render(<ConsoleMarkdown cwd="D:/work" text={[
+    '<img src="1.png" alt="一">\n<img src="2.png" alt="二">',
+    '`<img src="3.png" alt="示例">`',
+    '```text\n![示例](4.png)\n```',
+    '```html\n' + example + '\n```',
+  ].join('\n\n')} />)
+  expect(screen.getAllByRole('img').map(image => image.getAttribute('alt'))).toEqual(['一', '二'])
+  expect(container.querySelector('iframe')).toBeNull()
+  expect(Array.from(container.querySelectorAll('pre'), block => block.textContent)).toContain(example)
+})
+
+it('shows embedded pictures without opening arbitrary schemes, network shares or data links', () => {
   const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
   const { container } = render(<ConsoleMarkdown text={[
     `![内嵌图](${png})`, `<img src="${png}" alt="原图" onload="bad()">`,
-    `![不可用](file:///secret.png) ![目录](/api/docks/reader/private) [下载](${png})`,
+    `![不可用](javascript:bad) ![目录](file://nas/shared/private.png) [下载](${png})`,
+    '![共享](//nas/share/a.png) ![未知](data:text/plain;base64,YQ==)',
   ].join('\n\n')} />)
   expect(screen.getByRole('img', { name: '内嵌图' })).toHaveAttribute('src', png)
   expect(screen.getByRole('img', { name: '原图' })).toHaveAttribute('src', png)
+  expect(screen.getAllByRole('img')).toHaveLength(2)
   expect(container.querySelector('[onload], a[href^="data:"]')).toBeNull()
   expect(screen.queryByRole('button')).toBeNull()
   expect(container).toHaveTextContent('不可用')
@@ -98,6 +136,7 @@ it('retains local CSS and SVG gradients without requesting CSS resources', () =>
     <div style="color:red; background-image:url(outside.gif)">内容</div>
     <svg><path fill="url(#local)" stroke="url(outside.svg#paint)" /></svg>`
   render(<ConsoleMarkdown text={`~~~html\n${html}\n~~~`} />)
+  fireEvent.click(screen.getByRole('button', { name: '预览' }))
   const doc = preview('HTML 预览')
   expect(doc.querySelector('div')?.style.color).toBe('red')
   expect(doc.querySelector('path')?.getAttribute('fill')).toBe('url(#local)')
@@ -114,6 +153,7 @@ it('removes active content, navigation and resource references from both HTML an
       <animate attributeName="href" to="payload"/><foreignObject><embed src="payload"></foreignObject>
       <path d="M0 0 H20"/></svg>`
   render(<ConsoleMarkdown text={`\`\`\`html\n${untrusted}\n\`\`\``} />)
+  fireEvent.click(screen.getByRole('button', { name: '预览' }))
   const doc = preview('HTML 预览')
   expect(doc.querySelector('path')?.getAttribute('d')).toBe('M0 0 H20')
   expect(doc.querySelector('script, iframe, embed, form, button, animate, foreignObject, base, link, [onclick], [onload]')).toBeNull()

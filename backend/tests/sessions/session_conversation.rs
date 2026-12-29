@@ -84,14 +84,23 @@ async fn native_images_keep_block_order_and_image_only_messages_count_for_paging
     let photo = json!({"type":"image","mimeType":"image/png","data":png});
     let icon = json!({"type":"image","mimeType":"image/gif","data":gif});
     let question = json!({"type":"message","id":"q","parentId":null,"message":{"role":"user","content":[photo]}});
-    let tool = json!({"type":"message","id":"tool","parentId":"q","message":{"role":"toolResult","content":[icon]}});
+    let call = json!({"type":"message","id":"call","parentId":"q","message":{"role":"assistant","content":[
+        {"type":"toolCall","id":"id1","name":"read","arguments":{"path":"private"}}
+    ]}});
+    let tool = json!({"type":"message","id":"tool","parentId":"call","message":{
+        "role":"toolResult","toolName":"read","toolCallId":"id1","isError":false,"timestamp":1770000000000u64,
+        "details":{"path":"private","image":photo},"content":[
+            {"type":"text","text":"private"},icon,photo,
+            {"type":"image","mimeType":"image/png","data":png,"hidden":true},icon
+        ]
+    }});
     let reply = json!({"type":"message","id":"a","parentId":"tool","message":{"role":"assistant","content":[
         {"type":"text","text":"看\u{1d11e}"}, icon, photo, {"type":"thinking","thinking":"private"},
         {"type":"text","text":"右"}, icon, {"type":"text","text":"尾"}
     ]}});
     for harness in ["pi", "omp"] {
         let file = root.path().join(format!("{harness}.jsonl"));
-        fs::write(&file, format!("{}{question}\n{tool}\n{reply}\n", header(harness))).unwrap();
+        fs::write(&file, format!("{}{question}\n{call}\n{tool}\n{reply}\n", header(harness))).unwrap();
         AgentCredentials::register(addr, harness, json!({"harness":harness,"cwd":"C:/work","sessionFile":file})).await;
         let query = format!("harness={harness}&sessionId={harness}");
         let latest = body(read(addr, &format!("{query}&limit=1")).await, 200);
@@ -108,7 +117,67 @@ async fn native_images_keep_block_order_and_image_only_messages_count_for_paging
             ]}
         ]));
         assert_eq!(latest["messages"], json!([page["messages"][1]]));
+        let two = body(read(addr, &format!("{query}&limit=2")).await, 200);
+        assert_eq!(two["hasMore"], false);
+        assert_eq!(two["messages"], page["messages"]);
     }
+}
+
+#[tokio::test]
+async fn native_user_images_keep_utf16_offsets_among_visible_text_only() {
+    let root = TempDir::new("reader-user-images");
+    let server = TestServer::start(&common::config(root.path())).await;
+    let addr = server.addr();
+    let svg = "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiPjxwYXRoIGQ9Ik0wIDBIMVYxSDBaIi8+PC9zdmc+";
+    let chart = json!({"type":"image","mimeType":"image/svg+xml","data":svg});
+    let user = json!({"type":"message","id":"u","parentId":null,"message":{"role":"user","content":[
+        {"type":"text","text":"\u{1d11e}"}, chart, {"type":"text","text":"private","display":false},
+        {"type":"text","text":"图"}, chart
+    ]}});
+    for harness in ["pi", "omp"] {
+        let file = root.path().join(format!("{harness}.jsonl"));
+        fs::write(&file, format!("{}{user}\n", header(harness))).unwrap();
+        AgentCredentials::register(addr, harness, json!({"harness":harness,"cwd":"C:/work","sessionFile":file})).await;
+        let page = body(read(addr, &format!("harness={harness}&sessionId={harness}")).await, 200);
+        assert_eq!(page["messages"][0]["text"], "\u{1d11e}图");
+        assert_eq!(page["messages"][0]["images"], json!([
+            {"offset":2,"src":format!("data:image/svg+xml;base64,{svg}")},
+            {"offset":3,"src":format!("data:image/svg+xml;base64,{svg}")}
+        ]));
+    }
+}
+
+#[tokio::test]
+async fn omp_blob_sources_follow_the_native_store_even_when_the_blob_is_missing() {
+    let root = TempDir::new("reader-omp-blob");
+    let server = TestServer::start(&common::config(root.path())).await;
+    let addr = server.addr();
+    let agent = root.path().join("profile").join("agent");
+    let bucket = agent.join("sessions").join("--C--work--");
+    fs::create_dir_all(&bucket).unwrap();
+    let file = bucket.join("2026-01-02T03-04-05-000Z_shared.jsonl");
+    let digest = "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460";
+    let photo = json!({"type":"image","mimeType":"image/png","data":format!("blob:sha256:{digest}")});
+    let user = json!({"type":"message","id":"u","parentId":null,"message":{"role":"user","content":[
+        {"type":"text","text":"看图"}, photo,
+        {"type":"image","mimeType":"image/png","data":format!("blob:sha256:{digest}.png")}, photo
+    ]}});
+    let tool = json!({"type":"message","id":"t","parentId":"u","message":{
+        "role":"toolResult","toolCallId":"id1","toolName":"read","isError":false,"content":[
+            {"type":"text","text":"private"}, photo
+        ]
+    }});
+    let reply = json!({"type":"message","id":"a","parentId":"t","message":{"role":"assistant","content":[
+        {"type":"image","data":photo["data"]},{"type":"text","text":"![图](result.png)"}
+    ]}});
+    fs::write(&file, format!("{{\"type\":\"title\",\"title\":\"OMP\"}}\n{}{user}\n{tool}\n{reply}\n", header("shared"))).unwrap();
+    AgentCredentials::register(addr, "shared", json!({"harness":"omp","cwd":"C:/resumed","sessionFile":file})).await;
+    let page = body(read(addr, "harness=omp&sessionId=shared").await, 200);
+    let src = agent.join("blobs").join(digest);
+    assert_eq!(page["messages"], json!([
+        {"id":"u","role":"user","text":"看图","timestamp":null,"images":[{"offset":2,"src":src},{"offset":2,"src":src}]},
+        {"id":"a","role":"assistant","text":"![图](result.png)","timestamp":null,"images":[{"offset":0,"src":src}]}
+    ]));
 }
 
 #[tokio::test]
@@ -163,7 +232,7 @@ async fn distinguishes_missing_unlocated_unreadable_and_verified_empty_files() {
     assert_eq!(body(read(addr, "harness=pi&sessionId=directory").await, 422)["code"], "unreadable");
     assert_eq!(body(read(addr, SELECT).await, 404)["code"], "pending");
     fs::write(&file, header("shared")).unwrap();
-    assert_eq!(body(read(addr, SELECT).await, 200), json!({"messages":[],"hasMore":false}));
+    assert_eq!(body(read(addr, SELECT).await, 200), json!({"cwd":"C:/work","messages":[],"hasMore":false}));
 }
 
 #[tokio::test]
@@ -216,12 +285,16 @@ async fn retained_offline_registration_cannot_receive_even_without_an_expiry_sca
     let mut peer = Receiver::start().await;
     let path = root.path().join("session.jsonl");
     fs::write(&path, header("shared") + &message("u", None, "user", "仍可阅读")).unwrap();
-    let agent = register(addr, &path, peer.port()).await;
+    let agent = AgentCredentials::register(addr, "shared", json!({
+        "harness":"pi","cwd":"C:/resumed","sessionFile":path,"inputPort":peer.port()
+    })).await;
+    assert_eq!(body(read(addr, SELECT).await, 200)["cwd"], "C:/resumed");
     clock.advance(Duration::from_secs(11));
     let payload = json!({"harness":"pi","sessionId":"shared","text":"追问"}).to_string();
     assert_eq!(body(post_json_over_tcp(addr, URL, &payload).await, 200)["status"], "unavailable");
     peer.assert_empty();
     assert_eq!(texts(addr, SELECT).await, ["仍可阅读"]);
+    assert_eq!(body(read(addr, SELECT).await, 200)["cwd"], "C:/work");
     assert_eq!(agent.event(addr, "heartbeat", None).await.status, 200);
     let (response, packet) = tokio::join!(post_json_over_tcp(addr, URL, &payload), async { peer.next().await.accept(&agent) });
     assert_eq!(packet["input"], "追问");

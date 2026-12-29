@@ -7,8 +7,11 @@ import { copy } from '../app/copy'
 import { NierButton } from '../app/NierButton'
 import { HighlightedCode } from '../docks/browser/CodePreview'
 import { ConsolePreview } from './ConsolePreview'
+import { ConversationPicture } from './ConversationPicture'
+import { LocalPicture } from './LocalPicture'
 
 const Source = createContext('')
+const PictureDirectory = createContext<string | undefined>(undefined)
 
 function CopyBlock({ label, read }: { label: string; read: () => string }) {
   const [result, setResult] = useState('')
@@ -29,7 +32,9 @@ function CopyBlock({ label, read }: { label: string; read: () => string }) {
   </NierButton>
 }
 
-function Block({ node, children, code, language }: ExtraProps & { children: ReactNode; code?: string; language?: string }) {
+function Block({ node, children, code, language, action }: ExtraProps & {
+  children: ReactNode; code?: string; language?: string; action?: ReactNode
+}) {
   const source = useContext(Source)
   const start = node?.position?.start.offset
   const end = node?.position?.end.offset
@@ -38,6 +43,7 @@ function Block({ node, children, code, language }: ExtraProps & { children: Reac
   return <div className="console-block" data-kind={node?.tagName}>
     <div className="console-block-bar">
       {code !== undefined && <span>{language || 'text'}</span>}
+      {action}
       {outer && <CopyBlock label={code === undefined ? '复制 Markdown' : '复制代码'}
         read={() => code ?? source.slice(start, end)} />}
     </div>
@@ -45,9 +51,41 @@ function Block({ node, children, code, language }: ExtraProps & { children: Reac
   </div>
 }
 
+function HtmlBlock({ node, language, content }: ExtraProps & { language: string; content: string }) {
+  const [preview, setPreview] = useState(false)
+  const toggle = <NierButton variant="quiet" onClick={() => setPreview(!preview)}>
+    {preview ? '查看源码' : '预览'}
+  </NierButton>
+  return <Block node={node} code={content} language={language} action={toggle}>
+    {preview ? <ConsolePreview language="html" content={content} /> : <HighlightedCode language={language} content={content} />}
+  </Block>
+}
+
+type BlockNode = {
+  type: string
+  position?: NonNullable<ExtraProps['node']>['position']
+  children?: BlockNode[]
+  value?: string
+}
+
+// Convert only the image itself, never HTML attributes such as srcset or event handlers.
+function htmlPictures(children: BlockNode[]) {
+  for (const [index, node] of children.entries()) {
+    if (node.children) htmlPictures(node.children)
+    if (node.type !== 'html' || !node.value || !/^<img\s/i.test(node.value)) continue
+    const template = document.createElement('template')
+    template.innerHTML = node.value.trim()
+    const images = [...template.content.children]
+    if (template.content.textContent?.trim() || !images.every(element => element instanceof HTMLImageElement)) continue
+    const graphics = images.map(image => ({
+      type: 'image', url: image.getAttribute('src') ?? '', alt: image.alt, position: node.position,
+    }))
+    children.splice(index, 1, ...graphics)
+  }
+}
+
 // CommonMark 把独立 SVG 解析为段落或 HTML 块，遇到空行还会拆块。只合并边界完整的顶层图形。
 function standaloneMedia() {
-  type BlockNode = { type: string; position?: NonNullable<ExtraProps['node']>['position'] }
   return ({ children }: { children: BlockNode[] }, file: { toString(): string }) => {
     const source = file.toString()
     let first = -1
@@ -58,17 +96,6 @@ function standaloneMedia() {
         continue
       }
       const block = source.slice(position.start.offset, position.end.offset).trim()
-      if (first < 0 && type === 'html' && /^<img\s/i.test(block)) {
-        const template = document.createElement('template')
-        template.innerHTML = block
-        const image = template.content.firstChild
-        if (image instanceof HTMLImageElement && !image.nextSibling) {
-          const url = image.getAttribute('src') ?? ''
-          const graphic = { type: 'image', url, alt: image.alt, position }
-          children[index] = graphic
-        }
-        continue
-      }
       if (/^<svg[\s>]/i.test(block)) first = index
       if (first < 0 || !/<\/svg\s*>/i.test(block)) continue
       if (/<\/svg\s*>$/i.test(block)) {
@@ -80,13 +107,13 @@ function standaloneMedia() {
       }
       first = -1
     }
+    htmlPictures(children)
   }
 }
 
 function RemotePicture({ url, alt }: { url: URL; alt: string }) {
   const [state, setState] = useState<'blocked' | 'shown' | 'failed'>('blocked')
-  if (state === 'shown') return <img className="console-picture" src={url.href} alt={alt}
-    referrerPolicy="no-referrer" onError={() => setState('failed')} />
+  if (state === 'shown') return <ConversationPicture remote src={url.href} alt={alt} onFailure={() => setState('failed')} />
   return <span className="console-picture-prompt">
     {alt}
     {state === 'failed' && <span role="status">图片加载失败</span>}
@@ -112,14 +139,31 @@ function Mermaid({ content, children }: { content: string; children: ReactNode }
   return <ConsolePreview language="mermaid" content={svg} />
 }
 
-const components: Components = {
-  img: ({ src, alt }) => {
-    if (typeof src !== 'string') return alt || null
-    if (/^data:/i.test(src)) return <img className="console-picture" loading="lazy" src={src} alt={alt || '内嵌图片'} />
-    const url = /^(?:https?:)?\/\//i.test(src) ? URL.parse(src, location.href) : null
-    if (!url || url.origin === location.origin || url.username || url.password) return alt || '图片不可用'
+function MarkdownPicture({ src, alt }: { src?: string | Blob; alt?: string }) {
+  const cwd = useContext(PictureDirectory)
+  const unavailable = alt || '图片不可用'
+  if (!src || typeof src !== 'string') return unavailable
+  if (/^data:/i.test(src)) return isEmbeddedImage(src)
+    ? <ConversationPicture src={src} alt={alt || '内嵌图片'} /> : unavailable
+  if (/^https?:\/\//i.test(src)) {
+    const url = URL.parse(src)
+    if (!url || url.origin === location.origin || url.username || url.password) return unavailable
     return <RemotePicture key={url.href} url={url} alt={alt || ''} />
-  },
+  }
+  // Markdown percent-encodes destinations. A file URI is decoded by the server instead.
+  let path = src
+  if (/^file:/i.test(src)) {
+    const url = URL.parse(src)
+    if (!url || url.host || /^\/{2}/.test(url.pathname)) return unavailable
+  } else {
+    try { path = decodeURIComponent(src) } catch { return unavailable }
+    if (/^[\\/]{2}/.test(path) || (/^[a-z][a-z\d+.-]*:/i.test(path) && !/^[a-z]:[\\/]/i.test(path))) return unavailable
+  }
+  return <LocalPicture path={path} cwd={cwd} alt={alt || '会话图片'} />
+}
+
+const components: Components = {
+  img: MarkdownPicture,
   h1: 'h3', h2: 'h3',
   a: ({ node, href, ...props }) => /^(?:https?:)?\/\//i.test(href ?? '')
     ? <a {...props} href={href} target="_blank" rel="noopener noreferrer" />
@@ -137,7 +181,8 @@ const components: Components = {
     const language = String(code.properties.className ?? '').replace(/^language-/, '')
     const content = text?.type === 'text' ? text.value.replace(/\n$/, '') : ''
     const format = language.toLowerCase()
-    if (format === 'html' || format === 'svg') return <ConsolePreview language={format} content={content} />
+    if (format === 'html') return <HtmlBlock key={content} node={node} language={language} content={content} />
+    if (format === 'svg') return <ConsolePreview language="svg" content={content} />
     const source = <Block node={node} code={content} language={language}>
       <HighlightedCode language={language} content={content} />
     </Block>
@@ -145,16 +190,17 @@ const components: Components = {
   },
 }
 
-export const ConsoleMarkdown = memo(function ConsoleMarkdown({ text }: { text: string }) {
+export const ConsoleMarkdown = memo(function ConsoleMarkdown({ text, cwd }: { text: string; cwd?: string }) {
   const id = useId()
   return <div className="console-markdown dock-syntax">
-    <Source value={text}>
-      <Markdown skipHtml remarkPlugins={[remarkGfm, standaloneMedia]} components={components}
-        urlTransform={(url, key, node) => key === 'src' && node.tagName === 'img' && isEmbeddedImage(url)
-          ? url : defaultUrlTransform(url)}
-        remarkRehypeOptions={{ clobberPrefix: `${id}-`, footnoteLabel: '脚注', footnoteBackLabel: '返回正文' }}>
-        {text}
-      </Markdown>
-    </Source>
+    <PictureDirectory value={cwd}>
+      <Source value={text}>
+        <Markdown skipHtml remarkPlugins={[remarkGfm, standaloneMedia]} components={components}
+          urlTransform={(url, key, node) => key === 'src' && node.tagName === 'img' ? url : defaultUrlTransform(url)}
+          remarkRehypeOptions={{ clobberPrefix: `${id}-`, footnoteLabel: '脚注', footnoteBackLabel: '返回正文' }}>
+          {text}
+        </Markdown>
+      </Source>
+    </PictureDirectory>
   </div>
 })

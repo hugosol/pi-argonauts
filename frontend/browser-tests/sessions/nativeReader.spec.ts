@@ -1,5 +1,7 @@
 import { chromium, test, expect, type Page } from '@playwright/test'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
+import { pathToFileURL } from 'node:url'
 import path from 'node:path'
 import { withPreviewSample } from '../agents/previewSample'
 import { launchReceiver } from '../support/launchReceiver'
@@ -91,6 +93,52 @@ test('offline Agent history selects individual forks and ungrouped records witho
 
 for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', () => {
   test.use(touch ? { hasTouch: true, isMobile: true, viewport: {width: 390, height: 844} } : {})
+  test('local pictures zoom, save and reload the current file without running SVG content', async ({page}, info) => {
+    const picture = path.join(host.cwd, 'diagram.svg')
+    const svg = (width: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="136">
+      <script>window.top.document.title='unsafe'</script>
+      <rect width="100%" height="100%" fill="#284b63"/><circle cx="64" cy="68" r="36" fill="#96dcc8"/>
+      <text x="120" y="80" font-size="26" fill="white">会话截图</text></svg>`
+    fs.writeFileSync(picture, svg(320))
+    await join('pi', entry('shot', null, '## 页面效果\n\n![示意图](diagram.svg)'))
+    await open(page, touch)
+    const inline = page.getByRole('img', { name: '示意图' })
+    await expect(inline).toHaveJSProperty('naturalWidth', 320)
+    await expect(inline).toHaveAttribute('loading', 'lazy')
+    await expect(page).not.toHaveTitle('unsafe')
+    await activate(inline, touch)
+    const viewer = page.getByRole('dialog', { name: '图片预览' })
+    const large = viewer.getByRole('img')
+    await expect(large).toHaveJSProperty('naturalWidth', 320)
+    const before = (await large.boundingBox())!
+    await activate(viewer.getByRole('button', { name: '放大' }), touch)
+    await expect.poll(async () => (await large.boundingBox())!.width).toBeGreaterThan(before.width)
+    if (!touch) {
+      const zoomed = (await large.boundingBox())!
+      await large.hover()
+      await page.mouse.down()
+      await page.mouse.move(zoomed.x + zoomed.width / 2 + 45, zoomed.y + zoomed.height / 2)
+      await page.mouse.up()
+      await expect.poll(async () => (await large.boundingBox())!.x).toBeGreaterThan(zoomed.x + 30)
+    }
+    await page.screenshot({ path: info.outputPath(touch ? 'mobile-viewer.png' : 'desktop-viewer.png') })
+    const download = page.waitForEvent('download')
+    await activate(viewer.getByText('保存原图'), touch)
+    expect(fs.readFileSync(await (await download).path(), 'utf8')).toBe(svg(320))
+    if (touch) await viewer.getByRole('button', { name: '关闭' }).tap()
+    else await page.keyboard.press('Escape')
+    await expect(viewer).toBeHidden()
+    fs.writeFileSync(picture, svg(240))
+    await activate(button(page, '刷新'), touch)
+    await expect(inline).toHaveJSProperty('naturalWidth', 240)
+    fs.unlinkSync(picture)
+    await activate(button(page, '刷新'), touch)
+    await expect(page.getByText(/图片加载失败/)).toBeVisible()
+    fs.writeFileSync(picture, svg(280))
+    await activate(button(page, '重新加载'), touch)
+    await expect(inline).toHaveJSProperty('naturalWidth', 280)
+  })
+
   test('read long answers, switch same-id sessions, edit multiline text and submit only by button', async ({page}, info) => {
     const intro = Array.from({length: 85}, (_, i) => entry(`m${i}`, i ? `m${i-1}` : null, `第 ${i} 条 · 核对本次发布的原生会话记录。`, i % 2 ? 'assistant' : 'user')).join('')
     const sample = `## 发布检查\n\n| 环境 | 检查项 | 说明 | 结果 |\n|---|---|---|---|\n| Windows | NativeSessionReader | 保存原始问答并核对所选分支 | 通过 |\n\n\`\`\`html\n<div style="background:#e7eadb;color:#233823;padding:16px;border-left:4px solid #73974f">已保存完整分支 · 允许继续阅读</div>\n\`\`\`\n\n\`\`\`svg\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 60"><path d="M20 30H340" stroke="#647260"/><circle cx="20" cy="30" r="9" fill="#457952"/><circle cx="340" cy="30" r="9" fill="#457952"/><text x="130" y="20">分支核验完成</text></svg>\n\`\`\``
@@ -312,6 +360,55 @@ test('a delayed submission cannot change another draft, erase newer text, or dup
   } finally { await independent.close() }
   await expect(draft).toHaveValue('已经修改')
   expect(inputs()).toHaveLength(1)
+})
+
+test('local raster pictures decode in the browser, including animated PNG and icons', async ({page}) => {
+  // Independent 3×2 Pillow images, also used to check the bytes at the HTTP boundary.
+  const samples: Record<string, string> = JSON.parse(fs.readFileSync(
+    new URL('../../../backend/tests/sessions/conversation-pictures.json', import.meta.url), 'utf8'))
+  const formats = ['png', 'apng', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'ico']
+  for (const format of formats) fs.writeFileSync(path.join(host.cwd, `shot.${format}`), Buffer.from(samples[format], 'base64'))
+  await join('pi', entry('images', null, formats.map(format => `![${format}](shot.${format})`).join('\n\n')))
+  await open(page)
+  for (const format of formats) {
+    const picture = page.getByRole('img', { name: format, exact: true })
+    await expect(picture).toHaveJSProperty('naturalWidth', 3)
+    await expect(picture).toHaveJSProperty('naturalHeight', 2)
+  }
+})
+
+test('OMP history hides read images and shows only screenshots referenced by the reply', async ({page}) => {
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const hash = createHash('sha256').update(bytes).digest('hex')
+  const sessionFile = path.join(host.cwd, 'sessions', '--work--', 'screens.jsonl')
+  const blob = path.join(host.cwd, 'blobs', hash)
+  const shot = path.join(host.cwd, '.test-artifacts', '本地 图片.png')
+  for (const file of [sessionFile, blob, shot]) fs.mkdirSync(path.dirname(file), { recursive: true })
+  for (const file of [blob, shot]) fs.writeFileSync(file, bytes)
+  const tool = JSON.stringify({ type: 'message', id: 'tool', parentId: null, message: {
+    role: 'toolResult', toolName: 'read', content: [
+      { type: 'text', text: '隐藏的工具输出' }, { type: 'image', mimeType: 'image/png', data: `blob:sha256:${hash}` },
+    ],
+  } })
+  const example = '<img src="one.png"\n     alt="示例一">\n\n<img src="two.png"\n     alt="示例二">'
+  const answer = ['```html\n' + example + '\n```', '<img src=".test-artifacts/本地 图片.png" alt="本地截图">',
+    `![原图](${pathToFileURL(shot).href})`, `<img src="${shot}" alt="绝对路径">`].join('\n\n')
+  fs.writeFileSync(sessionFile, header('screens') + tool + '\n' + entry('reply', 'tool', answer))
+  const agent = await registerAgent(host, 'screens', { harness: 'omp', sessionFile, cwd: host.cwd, sessionName: '截图记录' })
+  await retireAgent(host, agent)
+  await page.goto(host.baseURL)
+  await clickMainTab(page, 'agent')
+  await button(page, '查看 Agent 历史').click()
+  const record = page.getByRole('listitem').filter({ has: page.getByText('截图记录', {exact: true}) })
+  await record.getByRole('button', { name: '对话' }).click()
+  const body = page.getByRole('region', { name: '对话正文' })
+  await expect(body.getByRole('article', {name: '助手'}).locator('pre')).toHaveText(example)
+  await expect(body.getByTitle('HTML 预览')).toHaveCount(0)
+  await expect(body.getByRole('article', {name: '工具'})).toHaveCount(0)
+  await expect(body).not.toContainText('隐藏的工具输出')
+  const images = body.getByRole('img')
+  await expect(images).toHaveCount(3)
+  for (const image of await images.all()) await expect(image).toHaveJSProperty('naturalWidth', 1)
 })
 
 test('saved images stay between literal input blocks and an image-only answer remains visible', async ({page}) => {

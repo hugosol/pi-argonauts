@@ -13,7 +13,7 @@ const shutdown = { phase: 'none', serverTime: 1700000000000, monitoredAgentIds: 
 const url = '/api/sessions/conversation'
 const prompt = { id: 'question', role: 'user', text: '# 原文\n  继续', timestamp: '2026-01-03T00:00:00Z' }
 const answer = { id: 'answer', role: 'assistant', text: '# 旧回答', timestamp: 1700000000000 }
-const page = () => Response.json({ messages: [prompt, answer], hasMore: false })
+const page = () => Response.json({ cwd: 'D:/work', messages: [prompt, answer], hasMore: false })
 
 function mount(read: (query: URLSearchParams, signal: AbortSignal) => Response | Promise<Response>, reply?: () => Response | Promise<Response>) {
   const source = new FakeSessionEventSource('/api/sessions/events')
@@ -54,9 +54,9 @@ it('reads just the selected Session, preserves repeated input and replaces the e
   const before = window.location.href
   const older = { ...prompt, id: 'prior', timestamp: null }
   const responses = [
-    Response.json({ messages: [prompt, answer], hasMore: true }),
-    Response.json({ messages: [older, prompt, answer], hasMore: false }),
-    Response.json({ messages: [older, prompt, { id: 'new', role: 'assistant', text: '# 新回答' }], hasMore: false }),
+    Response.json({ cwd: 'D:/work', messages: [prompt, answer], hasMore: true }),
+    Response.json({ cwd: 'D:/work', messages: [older, prompt, answer], hasMore: false }),
+    Response.json({ cwd: 'D:/work', messages: [older, prompt, { id: 'new', role: 'assistant', text: '# 新回答' }], hasMore: false }),
   ]
   const { reads } = mount(() => responses.shift()!)
   expect(await reader().findByRole('heading', { name: '旧回答' })).toBeVisible()
@@ -82,8 +82,25 @@ it('reads just the selected Session, preserves repeated input and replaces the e
   expect(screen.getByRole('heading', { name: '当前会话' })).toBeVisible()
 })
 
-it('rejects a non-embedded native image without opening a network resource', async () => {
-  mount(() => Response.json({ messages: [{ ...prompt, images: [{ offset: 0, src: 'https://example.org/private' }] }], hasMore: false }))
+it('keeps repeated user pictures in place and resolves the reply again when the runtime directory changes', async () => {
+  const blob = 'C:\\agent\\blobs\\' + 'a'.repeat(64)
+  const question = { ...prompt, images: [{ offset: 0, src: blob }, { offset: 0, src: blob }] }
+  let cwd = pi.cwd
+  const { source } = mount(() => Response.json({ cwd, messages: [question, { ...answer, text: '![截图](image.png)' }], hasMore: false }))
+  const picture = await reader().findByRole<HTMLImageElement>('img', { name: '截图' })
+  const rows = reader().getAllByRole('article')
+  expect(rows.map(row => row.getAttribute('aria-label'))).toEqual(['用户', '助手'])
+  const images = within(rows[0]).getAllByRole<HTMLImageElement>('img')
+  expect(images.map(img => new URL(img.src).searchParams.get('src'))).toEqual([blob, blob])
+  expect(new URL(picture.src).searchParams.get('cwd')).toBe('D:/work')
+  cwd = 'D:/resumed'
+  await act(async () => source.emit('upsert', { session: { ...pi, cwd } }))
+  const next = reader().getByRole<HTMLImageElement>('img', { name: '截图' })
+  expect(new URL(next.src).searchParams.get('cwd')).toBe('D:/resumed')
+})
+
+it('rejects network URLs in native image blocks without opening a network resource', async () => {
+  mount(() => Response.json({ cwd: 'D:/work', messages: [{ ...prompt, images: [{ offset: 0, src: 'https://example.org/private' }] }], hasMore: false }))
   expect(await reader().findByRole('alert')).toBeVisible()
   expect(reader().queryByRole('article')).toBeNull()
   change('仍不可投递')
@@ -92,7 +109,7 @@ it('rejects a non-embedded native image without opening a network resource', asy
 
 it('copies a multiline code block without the Clipboard API while the page outside the reader is inert', async () => {
   const code = 'if (a < b) {\n  print("&");\n}'
-  mount(() => Response.json({ messages: [{ ...answer, text: '```js\n' + code + '\n```' }], hasMore: false }))
+  mount(() => Response.json({ cwd: 'D:/work', messages: [{ ...answer, text: '```js\n' + code + '\n```' }], hasMore: false }))
   const copy = await reader().findByRole('button', { name: '复制代码' })
   const original = Object.getOwnPropertyDescriptor(document, 'execCommand')
   let clipboard = ''
@@ -164,7 +181,7 @@ it('cancels old reads and keeps drafts and delayed receipts with their own Sessi
   const slow = Promise.withResolvers<Response>()
   let old: AbortSignal | undefined
   const { posts } = mount((query, signal) => {
-    if (query.get('harness') === 'omp') return Response.json({ messages: [{ ...answer, text: '乙的对话' }], hasMore: false })
+    if (query.get('harness') === 'omp') return Response.json({ cwd: 'D:/work', messages: [{ ...answer, text: '乙的对话' }], hasMore: false })
     if (query.has('from') && !old) { old = signal; return slow.promise }
     return page()
   }, () => pending.promise)
@@ -221,7 +238,7 @@ it('does not replace verified text with a superseded failure or refresh a Sessio
 
 it('distinguishes empty history from failed verification and revokes sending after a later failure', async () => {
   const error = (message: string) => Response.json({ code: 'branch', message }, { status: 409 })
-  const responses = [error('原生会话尚未落盘。'), Response.json({ messages: [], hasMore: false }), error('原生会话父链断裂。'), Response.json({ messages: [{ role: 'tool' }], hasMore: false }), page()]
+  const responses = [error('原生会话尚未落盘。'), Response.json({ cwd: 'D:/work', messages: [], hasMore: false }), error('原生会话父链断裂。'), Response.json({ cwd: 'D:/work', messages: [{ role: 'tool' }], hasMore: false }), page()]
   mount(() => responses.shift()!)
   expect(await reader().findByText('原生会话尚未落盘。')).toBeVisible()
   expect(button('发送')).toBeDisabled()

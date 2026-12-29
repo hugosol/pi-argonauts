@@ -50,6 +50,7 @@ test('console:tools displays compact real tool calls with expandable parameters 
     ['edit', { path: 'right/same.txt', edits: [{ oldText: OLD, newText: NEW }] }],
     ['bash', { command: COMMAND, timeout: 10 }],
     ['read', { path: 'missing.txt' }],
+    ['read', { path: 'tool-picture.png' }],
   ] as const
   let requests = 0
   const provider = await startLoopbackHttpServer(async (request, response) => {
@@ -76,6 +77,8 @@ test('console:tools displays compact real tool calls with expandable parameters 
       for (const side of ['left', 'right']) fs.mkdirSync(path.join(dock, side), { recursive: true })
       fs.writeFileSync(path.join(dock, 'source.txt'), `skip\n${READ}\nstop\n`)
       fs.writeFileSync(path.join(dock, 'right/same.txt'), `keep\n${OLD}\n`)
+      fs.writeFileSync(path.join(dock, 'tool-picture.png'), Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'))
       fs.writeFileSync(path.join(dock, 'stdout.txt'), STDOUT)
       fs.writeFileSync(path.join(dock, 'stderr.txt'), STDERR)
       fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: FIXTURE_KEY } }))
@@ -126,7 +129,7 @@ test('console:tools displays compact real tool calls with expandable parameters 
       fs.writeFileSync(path.join(dock, 'gate'), 'go')
       await expect(transcript.getByText('Controlled browser turn finished.')).toBeVisible()
       await expect(bash.getByText('done', { exact: true })).toBeVisible()
-      await expect(transcript.getByText('done', { exact: true })).toHaveCount(5)
+      await expect(transcript.getByText('done', { exact: true })).toHaveCount(calls.length)
       const read = transcript.getByRole('listitem').filter({ has: page.getByText('source.txt', { exact: true }) })
       await read.locator('summary').click()
       await expect(read.getByRole('region', { name: '参数', exact: true })).toContainText('"offset":2,"limit":1')
@@ -180,6 +183,9 @@ test('console:tools displays compact real tool calls with expandable parameters 
       await panel.getByRole('button', { name: '隐藏工具详情', exact: true }).click()
       await expect(showTools).toBeVisible()
       await expect(bash).toBeHidden()
+      const toolPicture = transcript.getByRole('listitem', { name: '工具', exact: true })
+      await expect(toolPicture).toContainText('read')
+      await expect(toolPicture.getByRole('img')).toHaveJSProperty('naturalWidth', 1)
       await expect(transcript.getByText('Controlled browser turn finished.')).toBeVisible()
     } finally {
       try { await server.stop() }

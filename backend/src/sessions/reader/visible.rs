@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, env, path::{Path, PathBuf}};
 
 use serde_json::Value;
 
@@ -8,7 +8,7 @@ fn hidden(value: &Value) -> bool {
     value["synthetic"] == true || value["display"] == false || value["hidden"] == true
 }
 
-pub(super) fn message(entry: &Value, harness: &str) -> Option<Message> {
+pub(super) fn message(entry: &Value, harness: &str, file: &Path) -> Option<Message> {
     let (body, role) = match entry["type"].as_str()? {
         "message" => {
             let body = &entry["message"];
@@ -21,16 +21,17 @@ pub(super) fn message(entry: &Value, harness: &str) -> Option<Message> {
         return None;
     }
 
+    let omp_file = (harness == "omp").then_some(file);
     let mut images = Vec::new();
     let (role, text) = match role {
-        "assistant" => ("assistant", content_text(&body["content"], &mut images)?),
+        "assistant" => ("assistant", content_text(body, &mut images, omp_file)?),
         "user" => {
             if !body["parentIrc"].is_null()
                 || (!body["attribution"].is_null() && body["attribution"] != "user")
             {
                 return None;
             }
-            let raw = content_text(&body["content"], &mut images)?;
+            let raw = content_text(body, &mut images, omp_file)?;
             let text = match harness {
                 "pi" => pi_skill(&raw, &mut images).map(Cow::Owned).unwrap_or(raw),
                 _ => raw,
@@ -40,7 +41,7 @@ pub(super) fn message(entry: &Value, harness: &str) -> Option<Message> {
         "custom" if harness == "omp" && body["attribution"] == "user" => {
             let text = match body["customType"].as_str()? {
                 "skill-prompt" => omp_skill(&body["details"])?,
-                "collab-prompt" => content_text(&body["content"], &mut images)?,
+                "collab-prompt" => content_text(body, &mut images, omp_file)?,
                 _ => return None,
             };
             ("user", text)
@@ -63,7 +64,8 @@ pub(super) fn message(entry: &Value, harness: &str) -> Option<Message> {
     })
 }
 
-fn content_text<'a>(content: &'a Value, images: &mut Vec<Image>) -> Option<Cow<'a, str>> {
+fn content_text<'a>(body: &'a Value, images: &mut Vec<Image>, omp_file: Option<&Path>) -> Option<Cow<'a, str>> {
+    let content = &body["content"];
     if let Some(text) = content.as_str() {
         return Some(Cow::Borrowed(text));
     }
@@ -78,7 +80,7 @@ fn content_text<'a>(content: &'a Value, images: &mut Vec<Image>) -> Option<Cow<'
                 else { text.to_mut().push_str(next); }
             }
             Some("image") => {
-                let Some(src) = image_src(part) else { continue; };
+                let Some(src) = image_src(part, omp_file) else { continue; };
                 offset += text[counted..].encode_utf16().count();
                 counted = text.len();
                 images.push(Image { offset, src });
@@ -89,12 +91,49 @@ fn content_text<'a>(content: &'a Value, images: &mut Vec<Image>) -> Option<Cow<'
     Some(text)
 }
 
-fn image_src(part: &Value) -> Option<String> {
+// OMP's sessions/<cwd bucket>/ and extensionless blobs/<sha256> share
+// one data root, even under a named profile. A custom journal outside
+// sessions/ still uses OMP's configured store, never the project cwd.
+fn omp_data_dir(file: &Path) -> Option<PathBuf> {
+    if let Some(sessions) = file.ancestors().find(|p| p.file_name().is_some_and(|s| s.eq_ignore_ascii_case("sessions"))) {
+        return sessions.parent().map(Path::to_owned);
+    }
+    let profile = env::var("OMP_PROFILE").or_else(|_| env::var("PI_PROFILE")).ok();
+    let profile = profile.as_deref().map(str::trim).filter(|name| !name.is_empty() && *name != "default");
+    if profile.is_none()
+        && let Some(dir) = env::var_os("OMP_CODING_AGENT_DIR").or_else(|| env::var_os("PI_CODING_AGENT_DIR"))
+        && Path::new(&dir).is_absolute()
+    {
+        return Some(dir.into());
+    }
+    let mut dir = env::home_dir()?;
+    dir.push(env::var_os("OMP_CONFIG_DIR").or_else(|| env::var_os("PI_CONFIG_DIR")).unwrap_or_else(|| ".omp".into()));
+    if let Some(name) = profile {
+        dir.push("profiles");
+        dir.push(name);
+    }
+    dir.push("agent");
+    Some(dir)
+}
+
+fn image_src(part: &Value, omp_file: Option<&Path>) -> Option<String> {
+    let data = part["data"].as_str()?;
+    if let Some(hash) = data.strip_prefix("blob:sha256:") {
+        if hash.len() != 64 || !hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            return None;
+        }
+        let mut path = omp_data_dir(omp_file?)?;
+        path.push("blobs");
+        path.push(hash);
+        return path.into_os_string().into_string().ok();
+    }
     let mime = part["mimeType"].as_str()?;
-    if !matches!(mime, "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif") {
+    if !matches!(mime,
+        "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif" | "image/apng" |
+        "image/svg+xml" | "image/bmp" | "image/x-icon" | "image/vnd.microsoft.icon"
+    ) {
         return None;
     }
-    let data = part["data"].as_str()?;
     let payload = data.trim_end_matches('=');
     if payload.is_empty() || data.len() - payload.len() > 2 || !data.len().is_multiple_of(4)
         || !payload.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
@@ -149,8 +188,11 @@ fn omp_skill(details: &Value) -> Option<Cow<'_, str>> {
 
 #[cfg(test)]
 mod tests {
-    use super::message;
     use serde_json::{Value, json};
+
+    fn message(entry: &Value, harness: &str) -> Option<super::Message> {
+        super::message(entry, harness, std::path::Path::new("sessions/test/s.jsonl"))
+    }
 
     fn entry(body: Value) -> Value {
         json!({"type": "message", "id": "m1", "message": body})
@@ -195,16 +237,18 @@ mod tests {
     }
 
     #[test]
-    fn only_visible_native_raster_blocks_can_supply_images() {
+    fn only_visible_native_image_blocks_can_supply_images() {
         let image = json!({"type":"image", "mimeType":"image/png", "data":"AQID"});
         for harness in ["pi", "omp"] {
-            for mime in ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"] {
+            for mime in ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/apng",
+                "image/svg+xml", "image/bmp", "image/x-icon", "image/vnd.microsoft.icon"] {
                 let input = entry(json!({"role":"assistant", "content":[{"type":"image", "mimeType":mime, "data":"AQID"}]}));
                 let reply = message(&input, harness).unwrap();
                 assert_eq!(reply.text, "");
                 assert_eq!(reply.images[0].src, format!("data:{mime};base64,AQID"));
             }
             for body in [
+                json!({"role":"toolResult", "toolName":"read", "content":[image]}),
                 json!({"role":"user", "synthetic":true, "content":[image]}),
                 json!({"role":"assistant", "display":false, "content":[image]}),
                 json!({"role":"user", "attribution":"agent", "content":[image]}),
@@ -212,7 +256,7 @@ mod tests {
                 json!({"role":"assistant", "content":[
                     {"type":"thinking", "mimeType":"image/png", "data":"AQID"},
                     {"type":"toolCall", "arguments":image},
-                    {"type":"image", "mimeType":"image/svg+xml", "data":"AQID"},
+                    {"type":"image", "mimeType":"text/html", "data":"AQID"},
                     {"type":"image", "mimeType":"image/png", "src":"file:///photo.png"},
                     {"type":"image", "mimeType":"image/jpeg", "data":"https://example.invalid/a"},
                     {"type":"image", "mimeType":"image/png", "data":""},

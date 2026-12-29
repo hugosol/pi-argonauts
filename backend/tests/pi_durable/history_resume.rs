@@ -217,6 +217,53 @@ async fn history_filters_literal_names_before_paging_and_breaks_time_ties_by_age
 }
 
 #[tokio::test]
+async fn conversation_images_replay_mixed_blocks_in_the_saved_conversation_directory() {
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    let (provider, mut requests) = answer_provider().await;
+    fixture.configure_model(&format!("http://{}/v1", provider.addr()));
+    let server = TestServer::start(&Config::load(&source).unwrap()).await;
+    let agent = body(fixture.launch(&server).await, 201);
+    let id = agent["agentId"].as_str().unwrap();
+    let process = OwnedNode::open(&agent);
+    send(&server, &agent, "picture", QUESTION).await;
+    timeout(WAIT, requests.recv()).await.unwrap().unwrap();
+    committed(&server, id, "picture").await;
+    body(operate(&server, &agent, "release").await, 200);
+    process.assert_exited().await;
+
+    // Console input is text-only. Supply multimodal history in the released fixture,
+    // including a conversation cwd different from the launch catalog's directory.
+    let directory = fixture.path("other-worktree");
+    let image = json!({"type":"image", "mimeType":"image/gif", "data":"R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="});
+    let database = fixture.durable_root().join(id).join("conversation.sqlite");
+    let db = rusqlite::Connection::open_with_flags(database, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap();
+    for (kind, blocks) in [
+        ("pi.user", json!([image])),
+        ("pi.assistant", json!([{"type":"thinking", "thinking":"not visible"}, {"type":"text", "text":"𠀀图"},
+            image, image, {"type":"text", "text":"后"}, image])),
+    ] {
+        db.execute("UPDATE entries SET record = json_set(record, '$.model[0].content', json(?1))
+            WHERE json_extract(record, '$.kind') = ?2", [blocks.to_string(), kind.to_owned()]).unwrap();
+    }
+    db.execute("UPDATE document_revisions SET content = json_set(content, '$.cwd', ?1)
+        WHERE kind = 'base' AND document_id IN (SELECT id FROM documents WHERE kind = 'pi.agent')",
+        [directory.to_str().unwrap()]).unwrap();
+    drop(db);
+
+    let history = body(get_over_tcp(server.addr(), &format!("{HISTORY}/{id}")).await, 200);
+    assert_eq!(history["cwd"], json!(directory));
+    assert_eq!(transcript(&history), [("user", ""), ("assistant", "𠀀图后")]);
+    let src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+    assert_eq!(history["messages"][0]["images"], json!([{"offset":0,"src":src}]));
+    assert_eq!(history["messages"][1]["images"], json!([
+        {"offset":3,"src":src}, {"offset":3,"src":src}, {"offset":4,"src":src},
+    ]));
+    drop((server, provider));
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn reads_committed_sqlite_without_a_writer_after_release_and_restart() {
     let fixture = Fixture::new();
     let project = fixture.path("deployment");

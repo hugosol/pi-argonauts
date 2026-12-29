@@ -238,7 +238,16 @@ export async function launchConsoleAgent(input: {
   return { kind: 'unreachable' }
 }
 
-type ConsoleMessage = { entryId: number; role: 'user' | 'assistant'; text: string; timestamp?: number }
+type ConversationContent = {
+  role: 'user' | 'assistant'
+  text: string
+  images?: { offset: number; src: string }[]
+}
+
+type ConsoleMessage = ConversationContent & {
+  entryId: number
+  timestamp?: number
+}
 
 const CONSOLE_STATUSES = ['ready', 'aborting', 'releasing', 'released', 'release-unconfirmed', 'failed'] as const
 
@@ -379,6 +388,7 @@ export type ConsoleContextInfo = {
 }
 
 export type ConsoleSnapshot = {
+  cwd?: string
   contextInfo?: ConsoleContextInfo
   workflow?: ConsoleWorkflow
   phases?: ConsoleConversationPhase[]
@@ -466,9 +476,10 @@ function isContextInfo(value: unknown): value is ConsoleContextInfo {
 function isTranscript(value: unknown): value is ConsoleTranscript {
   if (typeof value !== 'object' || value === null) return false
   const view = value as Record<string, unknown>
-  return (view.contextInfo === undefined || isContextInfo(view.contextInfo)) &&
+  return isNullableString(view.cwd) && (view.contextInfo === undefined || isContextInfo(view.contextInfo)) &&
     Array.isArray(view.messages) && view.messages.every(message => message && Number.isSafeInteger(message.entryId) &&
-    (message.role === 'user' || message.role === 'assistant') && isString(message.text) &&
+    isString(message.text) && validImages(message.images, message.text) &&
+    (message.role === 'user' || message.role === 'assistant') &&
     (message.timestamp === undefined || (Number.isSafeInteger(message.timestamp) && Math.abs(message.timestamp) <= 8.64e15))) &&
     (view.tools === undefined || (Array.isArray(view.tools) && view.tools.every(isConsoleTool)))
 }
@@ -585,7 +596,7 @@ export type ConsoleHistoryItem = ConsoleHistoryMetadata & {
   thinking: string
 }
 export type ConsoleHistoryQuery = { page: number; q: string; purpose?: ConsoleHistoryItem['purpose'] | 'normal' }
-export type ConsoleTranscript = Pick<ConsoleSnapshot, 'messages' | 'tools' | 'contextInfo'>
+export type ConsoleTranscript = Pick<ConsoleSnapshot, 'messages' | 'tools' | 'contextInfo' | 'cwd'>
 export type ConsoleHistoryTranscript = ConsoleHistoryMetadata & ConsoleTranscript & { transcriptConversationId?: number }
 
 function isHistoryItem(value: unknown): value is Omit<ConsoleHistoryMetadata, 'dockId'> {
@@ -808,19 +819,16 @@ export type NativeRecordSelector = { agentId: string; sessionId: string; harness
 
 type SessionIdentity = Pick<NativeRecordSelector, 'harness' | 'sessionId'>
 export type SessionTarget = SessionIdentity & { displayName: string }
-export type SessionMessage = {
+export type SessionMessage = ConversationContent & {
   id: string
-  role: 'user' | 'assistant'
-  text: string
-  images?: { offset: number; src: string }[]
   timestamp?: string | number | null
 }
-export type SessionConversation = { messages: SessionMessage[]; hasMore: boolean }
+export type SessionConversation = { messages: SessionMessage[]; hasMore: boolean; cwd: string }
 
 const conversationUrl = '/api/sessions/conversation'
 
 export function isEmbeddedImage(src: unknown): src is string {
-  return isString(src) && /^data:image\/(?:png|jpeg|gif|webp|avif);base64,[a-z0-9+/]+=*$/i.test(src)
+  return isString(src) && /^data:image\/(?:png|apng|jpeg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon|svg\+xml);base64,[a-z0-9+/]+=*$/i.test(src)
 }
 
 function validImages(images: unknown, text: string) {
@@ -828,7 +836,8 @@ function validImages(images: unknown, text: string) {
   if (!Array.isArray(images)) return false
   let previous = 0
   for (const image of images) {
-    if (!image || !isEmbeddedImage(image.src) || !Number.isSafeInteger(image.offset) ||
+    if (!image || !isString(image.src) || (!isEmbeddedImage(image.src) && !/^(?:[a-z]:[\\/]|\/(?![\\/]))/i.test(image.src)) ||
+        !Number.isSafeInteger(image.offset) ||
         image.offset < previous || image.offset > text.length) return false
     previous = image.offset
   }
@@ -837,7 +846,7 @@ function validImages(images: unknown, text: string) {
 
 function isSessionConversation(value: unknown): value is SessionConversation {
   if (typeof value !== 'object' || value === null || !('messages' in value) || !Array.isArray(value.messages) ||
-      !('hasMore' in value) || typeof value.hasMore !== 'boolean') return false
+      !('hasMore' in value) || typeof value.hasMore !== 'boolean' || !('cwd' in value) || !isString(value.cwd)) return false
   return value.messages.every(message => message && isString(message.id) && message.id !== '' &&
     (message.role === 'user' || message.role === 'assistant') && isString(message.text) &&
     validImages(message.images, message.text) &&

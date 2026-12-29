@@ -217,11 +217,12 @@
 .console-block-bar { display: flex; align-items: center; gap: 8px; color: var(--nier-muted); font-size: 13px; }
 .console-block[data-kind="pre"] .console-block-bar { background: var(--nier-surface); padding: 4px 6px 4px 16px; border-bottom: 1px solid var(--nier-line); font-family: var(--nier-code-font); }
 .console-block[data-kind="pre"] pre { box-sizing: border-box; }
-#panel-console .console-block-copy { flex: none; width: auto; margin: 0 0 0 auto; padding: 4px 8px; min-height: 30px; font-size: 13px; color: var(--nier-info); }
+#panel-console .console-block-bar > button { flex: none; width: auto; margin: 0; padding: 4px 8px; min-height: 30px; font-size: 13px; color: var(--nier-info); }
+#panel-console .console-block-bar > .console-block-copy { margin-left: auto; }
 @media (hover: hover) and (pointer: fine) {
   :where([data-viewport="desktop"]) .console-block:not(:hover, :focus-within) > .console-block-bar .console-block-copy { opacity: 0; }
 }
-:where([data-viewport="mobile"]) #panel-console .console-block-copy { min-height: 44px; }
+:where([data-viewport="mobile"]) #panel-console .console-block-bar > button { min-height: 44px; }
 .console-table-scroll { overflow-x: auto; }
 .console-markdown table { width: 100%; border-collapse: collapse; font-size: 15px; text-align: left; }
 .console-markdown :is(th, td) { border: 1px solid var(--nier-line); min-width: 6ch; padding: 8px 12px; vertical-align: top; }

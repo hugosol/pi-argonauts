@@ -28,7 +28,8 @@ use crate::{AppState, Config, agents, tasks::{Harness, TaskType, TriggerConfig},
 // Readiness includes cold Node module loading, model setup, and opening SQLite.
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const EXIT_TIMEOUT: Duration = Duration::from_secs(3);
-const MAX_FRAME: u64 = 4 * 1024 * 1024;
+// A single SDK read result can carry 4.5 MiB of base64, plus the frame envelope.
+const MAX_FRAME: u64 = 8 * 1024 * 1024;
 const INPUT_TIMEOUT: Duration = Duration::from_secs(5);
 const MESSAGE_WINDOW: usize = 100;
 pub(crate) const MAX_INPUT: usize = 64 * 1024;
@@ -318,6 +319,8 @@ struct View {
     #[serde(skip_serializing_if = "Option::is_none")]
     focused_conversation_id: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    cwd: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     context_info: Option<ContextInfo>,
     #[serde(skip_serializing)]
     anchor_conversation_id: Option<u64>,
@@ -400,9 +403,14 @@ struct Message {
     entry_id: u64,
     role: Role,
     text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    images: Vec<MessageImage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     timestamp: Option<u64>,
 }
+
+#[derive(Deserialize, Serialize)]
+struct MessageImage { offset: usize, src: String }
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -602,12 +610,12 @@ struct Frame {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum RuntimeEvent {
-    Ready { conversation_id: u64, manager_conversation_id: Option<u64>, pid: u32, context_info: Option<ContextInfo> },
+    Ready { conversation_id: u64, manager_conversation_id: Option<u64>, pid: u32, context_info: Option<ContextInfo>, cwd: Option<String> },
     MapLaunchResult { command_id: u64, launch_id: String, receipt: Option<MapReceipt> },
-    HistoryEnd { conversation_id: u64, context_info: Option<ContextInfo> },
+    HistoryEnd { conversation_id: u64, context_info: Option<ContextInfo>, cwd: Option<String> },
     Conversation {
         conversation_id: Option<u64>, messages: Vec<Message>, tools: Vec<ToolSummary>,
-        streaming_text: String, working: bool, context_info: Option<ContextInfo>,
+        streaming_text: String, working: bool, context_info: Option<ContextInfo>, cwd: Option<String>,
     },
     Operation { operation_id: String, conversation_id: u64, operation: serde_json::Value },
     NativeProjection { calls: Vec<serde_json::Value>, confirmations: Vec<serde_json::Value>, #[serde(default)] phases: Vec<serde_json::Value> },
@@ -1352,7 +1360,7 @@ impl Agent {
         let run_id = crate::agent_host::secure_id()?;
         let initial = View {
             agent_id: id.clone(), run_id: run_id.clone(), conversation_id: resume_conversation.map(|_| conversation_id),
-            focused_conversation_id: resume_conversation.map(|_| conversation_id), context_info: None,
+            focused_conversation_id: resume_conversation.map(|_| conversation_id), context_info: None, cwd: None,
             anchor_conversation_id: resume_conversation,
             name: launch.name.clone(), dock_id: launch.dock_id.clone(), status: Status::Starting,
             model: launch.model.clone(), thinking: launch.thinking,
@@ -1501,7 +1509,7 @@ impl Agent {
         if frame.agent_id != self.id { return Err(FailureCode::InvalidProtocol.failure()); }
         if frame.run_id != self.run_id { return Ok(()); }
         match frame.event {
-            RuntimeEvent::Ready { conversation_id, manager_conversation_id, pid, context_info } if conversation_id != 0 && pid != 0 => {
+            RuntimeEvent::Ready { conversation_id, manager_conversation_id, pid, context_info, cwd } if conversation_id != 0 && pid != 0 => {
                 let visible = match (self.purpose, manager_conversation_id) {
                     (Some(Purpose::Manager), Some(manager)) if manager != 0 && manager != conversation_id => manager,
                     (Some(Purpose::Manager), _) | (_, Some(_)) => return Err(FailureCode::InvalidProtocol.failure()),
@@ -1543,6 +1551,7 @@ impl Agent {
                 self.status.send_modify(|view| {
                     view.conversation_id = Some(visible);
                     view.focused_conversation_id = Some(visible);
+                    view.cwd = cwd;
                     view.context_info = context_info;
                     view.anchor_conversation_id = Some(conversation_id);
                     view.pid = Some(pid);
@@ -1585,6 +1594,7 @@ impl Agent {
                 let accepted = applied && self.status.send_if_modified(|view| {
                     if !matches!(view.status, Status::Ready | Status::Aborting) { return false; }
                     view.focused_conversation_id = Some(target);
+                    view.cwd = None;
                     view.context_info = None;
                     view.messages.clear();
                     view.tools.clear();
@@ -1630,7 +1640,7 @@ impl Agent {
                 tokio::spawn(native::handle(state, self.clone(), operation_id, conversation_id, operation));
                 Ok(())
             }
-            RuntimeEvent::Conversation { conversation_id, messages, tools, streaming_text, working, context_info } => {
+            RuntimeEvent::Conversation { conversation_id, messages, tools, streaming_text, working, context_info, cwd } => {
                 self.status.send_if_modified(|view| {
                     let restoring = self.resume_conversation.is_some() && view.status == Status::Starting;
                     let source = conversation_id.or(view.conversation_id);
@@ -1639,6 +1649,7 @@ impl Agent {
                     if !content && !visible { return false; }
                     if !restoring && !matches!(view.status, Status::Ready | Status::Aborting) { return false; }
                     if content {
+                        if cwd.is_some() { view.cwd = cwd; }
                         if context_info.is_some() { view.context_info = context_info; }
                         for message in messages {
                             if let Some(existing) = view.messages.iter_mut().find(|existing| existing.entry_id == message.entry_id) {

@@ -3,7 +3,7 @@ import { startServer } from '../support/support'
 import { clickMainTab } from '../support/ui'
 import { withPreviewSample } from './previewSample'
 
-test('Console shows static HTML and SVG without loading resources and copies only ordinary code', async ({ page }) => {
+test('Console previews HTML on demand, renders SVG without loading resources and copies code', async ({ page }) => {
   const server = await startServer()
   try {
     await withPreviewSample(page, async (text, verify) => {

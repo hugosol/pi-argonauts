@@ -657,7 +657,7 @@ fn has_windows_prefix(path: &Path) -> bool {
 }
 
 /// Windows 设备名（CON、NUL、COM1…）不能被当作普通文件打开。
-fn is_windows_device_name(name: &str) -> bool {
+pub(crate) fn is_windows_device_name(name: &str) -> bool {
     let base = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
     matches!(
         base.as_str(),

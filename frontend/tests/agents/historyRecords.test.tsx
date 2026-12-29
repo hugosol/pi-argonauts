@@ -517,7 +517,7 @@ it('opens each historical Session without Resume and returns to the same history
     if (url === '/api/agents/history?page=1') return Response.json(page)
     requests.push(url)
     const query = new URL(url, location.href).searchParams
-    return Response.json({ messages: [{ id: 'input', role: 'user', text: `${query.get('harness')} / ${query.get('sessionId')}` }], hasMore: false })
+    return Response.json({ cwd: 'D:/work', messages: [{ id: 'input', role: 'user', text: `${query.get('harness')} / ${query.get('sessionId')}` }], hasMore: false })
   })
   render(<App />)
   await openHistory()

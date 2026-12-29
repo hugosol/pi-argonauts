@@ -671,6 +671,33 @@ it('combines purpose with name search without fetching transcripts or resuming o
   expect(calls.some(url => url.includes(base + '/history/') || url.endsWith('/resume'))).toBe(false)
 })
 
+it('console:images keeps history and live pictures in order when tool details are hidden or shown', async () => {
+  const src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
+  const tool = { conversationId: 1, entryId: 2, callId: 'open', name: 'read', path: 'private.gif', status: 'done', isError: false }
+  const user = openApp(url => {
+    if (url === base + '/history/alpha') return Response.json({ ...alpha, dockId: 'dock', cwd: 'C:\\original', tools: [tool],
+      messages: [{ entryId: 1, role: 'user', text: 'see this', images: [{ offset: 4, src }] }] })
+  })
+  await launch(user, 'Alpha')
+  emitSnapshot(alpha, { working: false, tools: [tool], messages: [
+    { entryId: 4, role: 'assistant', text: '![result](result.gif)' }] })
+  act(() => agentSource(alpha).open())
+  const body = within(screen.getByRole('list', { name: '对话正文' }))
+  const question = await body.findByRole('listitem', { name: '用户' })
+  expect(question).toHaveTextContent('see this')
+  const pictures = () => body.getAllByRole('img').map(image => image.getAttribute('src'))
+  const ordered = [src, '/api/conversation-images?src=result.gif&cwd=C%3A%5Coriginal']
+  expect(pictures()).toEqual(ordered)
+  expect(body.queryByText('read')).not.toBeInTheDocument()
+  expect(body.queryByText('private.gif')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '显示工具详情' }))
+  expect(body.getByText('private.gif')).toBeVisible()
+  expect(body.getAllByRole('listitem')[1]).toHaveTextContent('private.gif')
+  expect(pictures()).toEqual(ordered)
+  await user.click(screen.getByRole('button', { name: '隐藏工具详情' }))
+  expect(pictures()).toEqual(ordered)
+})
+
 it('console:tools updates the original row through all native states and restores history without duplicates', async () => {
   // S1 view fixture only (P28/P30), not evidence of tool execution. A view
   // appending snapshots, keying by state/callId alone, or translating native

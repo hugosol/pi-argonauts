@@ -4,6 +4,7 @@ use std::{
     hash::{DefaultHasher, Hasher},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     ops::Range,
+    path::Path,
     time::SystemTime,
 };
 use same_file::Handle;
@@ -44,6 +45,7 @@ struct MessageRole {
 
 #[derive(PartialEq)]
 struct Header {
+    cwd: String,
     end: u64,
     version: Option<u64>,
 }
@@ -82,9 +84,9 @@ fn header(file: &mut impl Read, harness: &str, session_id: &str) -> Result<Heade
             Some("session") => {
                 let id = nonempty(value.get("id")).ok_or(Invalid)?;
                 if id != session_id { return Err(ReadError::Identity); }
-                nonempty(value.get("cwd")).ok_or(Invalid)?;
+                let cwd = nonempty(value.get("cwd")).ok_or(Invalid)?.to_owned();
                 let version = value.get("version").map(|v| v.as_u64().ok_or(Invalid)).transpose()?;
-                return Ok(Header { end, version });
+                return Ok(Header { cwd, end, version });
             }
             _ => return Err(Invalid),
         }
@@ -238,7 +240,7 @@ impl Index {
     }
 
     pub(super) fn page(
-        &self, file: &mut (impl Read + Seek), harness: &str, limit: usize, from: Option<&str>,
+        &self, file: &mut (impl Read + Seek), harness: &str, path: &Path, limit: usize, from: Option<&str>,
     ) -> Result<Page, ReadError> {
         let mut messages = Vec::new();
         let mut has_more = false;
@@ -257,14 +259,14 @@ impl Index {
                 if self.linear { entry["id"] = Value::String(legacy_id(span.start)); }
                 let id = nonempty(entry.get("id")).ok_or(Invalid)?;
                 if self.by_id.get(id) != Some(&i) { return Err(Branch); }
-                if let Some(message) = visible::message(&entry, harness) {
+                if let Some(message) = visible::message(&entry, harness, path) {
                     if !include { has_more = true; break; }
                     messages.push(message);
                 }
             }
             messages.reverse();
         }
-        Ok(Page { messages, has_more })
+        Ok(Page { cwd: self.header.cwd.clone(), messages, has_more })
     }
 }
 

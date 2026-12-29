@@ -29,6 +29,7 @@ pub(crate) struct Image {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Page {
+    pub cwd: String,
     pub messages: Vec<Message>,
     pub has_more: bool,
 }
@@ -77,7 +78,7 @@ impl Reader {
             let file = tests::Meter { file, bytes: &reader.bytes_read };
             let mut source = file;
             let index = index::Index::open(previous, &handle, &metadata, &mut source, &harness, &session_id)?;
-            let page = index.page(&mut source, &harness, limit, from.as_deref())?;
+            let page = index.page(&mut source, &harness, &path, limit, from.as_deref())?;
             let current = same_file::Handle::from_path(&path)?;
             let after = current.as_file().metadata()?;
             if current != handle || after.len() < metadata.len()

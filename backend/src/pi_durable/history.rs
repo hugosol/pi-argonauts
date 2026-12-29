@@ -281,8 +281,11 @@ pub(super) async fn read(State(state): State<AppState>, AgentPath(id): AgentPath
         check_cli(cli)?;
         let transcript_conversation_id = query.conversation_id.unwrap_or(metadata.conversation_id);
         let models_path = query.context_only.then(|| config.auth_file.with_file_name("models.json"));
-        let transcript = transcript(&executable, cli, &storage, &metadata, transcript_conversation_id, models_path.as_deref())?;
-        let item = HistoryItem { status: status(&runtime, &storage, &id), metadata };
+        let (transcript, cwd) = transcript(&executable, cli, &storage, &metadata, transcript_conversation_id, models_path.as_deref())?;
+        // Match the live execution environment: use the selected agent's cwd when set,
+        // otherwise the launch directory. The catalog itself remains unchanged.
+        let mut item = HistoryItem { status: status(&runtime, &storage, &id), metadata };
+        if let Some(cwd) = cwd { item.metadata.cwd = cwd; }
         Ok(Json(HistoryView { item, transcript_conversation_id, transcript, working: false }).into_response())
     }).await {
         Ok(Ok(response)) => response,
@@ -293,7 +296,7 @@ pub(super) async fn read(State(state): State<AppState>, AgentPath(id): AgentPath
 
 fn transcript(
     executable: &Path, cli: &Path, storage: &Path, agent: &StoredAgent, conversation_id: u64, models_path: Option<&Path>,
-) -> Result<Transcript, Failure> {
+) -> Result<(Transcript, Option<String>), Failure> {
     let mut reader = WindowsOwnedRuntime::spawn(executable, storage, &[cli.as_os_str(), OsStr::new("--history")])
         .map_err(|error| FailureCode::NodeStartFailed.io(error))?;
     let result = read_transcript(&mut reader, storage, agent, conversation_id, models_path);
@@ -307,7 +310,7 @@ fn transcript(
 
 fn read_transcript(
     reader: &mut WindowsOwnedRuntime, storage: &Path, agent: &StoredAgent, conversation_id: u64, models_path: Option<&Path>,
-) -> Result<Transcript, Failure> {
+) -> Result<(Transcript, Option<String>), Failure> {
     let mut stderr = reader.stderr.take().unwrap();
     tokio::task::spawn_blocking(move || io::copy(&mut stderr, &mut io::sink()));
     let run_id = crate::agent_host::secure_id().map_err(|_| FailureCode::ObservationFailed.failure())?;
@@ -333,8 +336,8 @@ fn read_transcript(
             return Err(FailureCode::InvalidProtocol.failure());
         }
         match frame.event {
-            RuntimeEvent::HistoryEnd { conversation_id: ended, context_info } if ended == conversation_id => {
-                return Ok(Transcript { messages, tools, context_info });
+            RuntimeEvent::HistoryEnd { conversation_id: ended, context_info, cwd } if ended == conversation_id => {
+                return Ok((Transcript { messages, tools, context_info }, cwd));
             }
             RuntimeEvent::Conversation { messages: entries, tools: summaries, .. } if models_path.is_none() => {
                 messages.extend(entries);

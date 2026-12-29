@@ -1,4 +1,5 @@
 pub(crate) mod sessions_controller;
+pub(crate) mod conversation_images_controller;
 pub(crate) mod suites_controller;
 pub(crate) mod runs_controller;
 pub(crate) mod behaviors_controller;

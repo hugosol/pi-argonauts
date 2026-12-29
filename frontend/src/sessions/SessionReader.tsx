@@ -1,5 +1,6 @@
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ConsoleMarkdown } from '../agents/ConsoleMarkdown'
+import { ConversationBody } from '../agents/ConversationBody'
+import { PictureRevision } from '../agents/LocalPicture'
 import { NierButton } from '../app/NierButton'
 import { observeVisualViewport, useIsMobile } from '../app/viewport'
 import {
@@ -163,6 +164,7 @@ type ConversationProps = {
 function Conversation({ sessionKey, positions, feed, target, draft, edit, send }: ConversationProps) {
   const [bookmark] = useState<Bookmark>(() => positions.get(sessionKey) ?? { limit: PAGE_SIZE })
   const [reading, setReading] = useState<Reading>({ kind: 'loading' })
+  const [pictureRevision, setPictureRevision] = useState(0)
   const pending = useRef<AbortController | null>(null)
   const snapshot = useSessionFeedSnapshot(feed)
   const selected = registration(snapshot.sessions, target)
@@ -199,7 +201,7 @@ function Conversation({ sessionKey, positions, feed, target, draft, edit, send }
       if (next.connection !== 'live') return
       const last = registration(before.sessions, target)
       const current = registration(next.sessions, target)
-      if (before.connection === 'live' && current?.online === last?.online && current?.state === last?.state &&
+      if (before.connection === 'live' && current?.cwd === last?.cwd && current?.online === last?.online && current?.state === last?.state &&
           current?.roundSequence === last?.roundSequence && current?.deliverable === last?.deliverable) return
       void read()
       window.clearTimeout(delayed)
@@ -231,12 +233,17 @@ function Conversation({ sessionKey, positions, feed, target, draft, edit, send }
         bookmark.limit = Math.max(bookmark.limit, page.messages.length) + PAGE_SIZE
         void read()
       }}>加载更早消息</NierButton>}
-      <NierButton variant="quiet" onClick={() => void read()}>刷新</NierButton>
+      <NierButton variant="quiet" onClick={() => {
+        setPictureRevision(value => value + 1)
+        void read()
+      }}>刷新</NierButton>
     </div>
     {reading.kind === 'failed' && <div className="session-reader-error" role="alert">
       <span>{reading.message}</span>{page && <span>下方为上次读取的内容。</span>}
     </div>}
-    <Transcript page={page} bookmark={bookmark} loading={reading.kind === 'loading'} />
+    <PictureRevision value={pictureRevision}>
+      <Transcript page={page} bookmark={bookmark} loading={reading.kind === 'loading'} />
+    </PictureRevision>
     <div className="session-reader-reply nier-form">
       <textarea aria-label="回复" readOnly={!!reason} rows={2} placeholder={reason ?? '输入回复，回车换行'}
         value={draft.text} onChange={event => edit(event.target.value)} />
@@ -296,35 +303,19 @@ const Transcript = memo(function Transcript({ page, bookmark, loading }: {
   }, [bookmark, page])
   return <div className="session-reader-messages" tabIndex={0} role="region" aria-label="对话正文" aria-busy={loading} ref={viewport}>
     <div className="session-reader-list" ref={content}>
-      {page?.messages.map(message => <Message key={message.id} {...message} />)}
+      {page?.messages.map(message => <Message key={message.id} {...message} cwd={page.cwd} />)}
     </div>
     {page?.messages.length === 0 && <p className="console-transcript-empty">暂无对话消息。</p>}
     {!page && loading && <p className="console-transcript-empty">正在读取对话…</p>}
   </div>
 })
 
-function messageBody({ role, text, images }: SessionMessage) {
-  const renderText = (value: string, key: number) => role === 'user'
-    ? <p key={key} className="console-user-text">{value}</p>
-    : <ConsoleMarkdown key={key} text={value} />
-  if (!images?.length) return renderText(text, 0)
-  const parts = []
-  let start = 0
-  for (const { offset, src } of images) {
-    if (offset > start) parts.push(renderText(text.slice(start, offset), parts.length))
-    parts.push(<img key={parts.length} className="console-picture" loading="lazy" src={src} alt="会话图片" />)
-    start = offset
-  }
-  if (start < text.length) parts.push(renderText(text.slice(start), parts.length))
-  return parts
-}
-
-const Message = memo(function Message(message: SessionMessage) {
+const Message = memo(function Message(message: SessionMessage & { cwd: string }) {
   const { id, role, timestamp } = message
   const date = timestamp == null ? null : new Date(timestamp)
   const label = role === 'user' ? '用户' : '助手'
   return <article className="console-message" data-role={role} data-message-id={id} aria-label={label}>
     <header>{label}{date && Number.isFinite(date.getTime()) && <time dateTime={date.toISOString()}>{date.toLocaleString('zh-CN')}</time>}</header>
-    {messageBody(message)}
+    <ConversationBody {...message} />
   </article>
 })

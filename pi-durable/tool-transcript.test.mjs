@@ -34,6 +34,33 @@ test('live and replay messages keep only their own valid Unix millisecond timest
   }
 });
 
+test('live and replay messages keep user and assistant images but exclude tool calls and results', () => {
+  const entries = [
+    { id: 1, kind: 'pi.user', model: [{ role: 'user', content: [
+      { type: 'image', mimeType: 'image/png', data: 'AQ==' },
+    ] }] },
+    { id: 2, kind: 'pi.assistant', model: [{ role: 'assistant', content: [
+      { type: 'text', text: 'Chart' },
+      { type: 'image', mimeType: 'image/gif', data: 'Ag==' },
+      { type: 'toolCall', id: 'r', name: 'read', arguments: { path: 'chart.gif' } },
+    ] }] },
+    { id: 3, kind: 'pi.tool-result', model: [{ role: 'toolResult', toolCallId: 'r', toolName: 'read', isError: false, content: [
+      { type: 'text', text: 'Read chart.gif' },
+      { type: 'image', mimeType: 'image/gif', data: 'Aw==' },
+    ] }] },
+  ];
+  const expected = [
+    { entryId: 1, role: 'user', text: '', images: [{ offset: 0, src: 'data:image/png;base64,AQ==' }] },
+    { entryId: 2, role: 'assistant', text: 'Chart', images: [{ offset: 5, src: 'data:image/gif;base64,Ag==' }] },
+  ];
+  const live = toolTranscript(42);
+  assert.deepEqual(entries.flatMap(entry => live([entry]).messages), expected);
+  const { messages, tools } = toolTranscript(42)(entries);
+  assert.deepEqual(messages, expected);
+  assert.equal(tools[0].path, 'chart.gif');
+  assert.equal(tools[0].resultText, 'Read chart.gif');
+});
+
 test('projects unknown tools, bounds all three details, and leaves native records intact', () => {
   const input = 'a'.repeat(9000) + 'original argument tail';
   const output = '🟢'.repeat(5000) + 'original result tail';
