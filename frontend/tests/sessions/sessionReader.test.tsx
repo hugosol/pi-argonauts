@@ -50,6 +50,16 @@ const selected = () => list().getByRole('button', { current: 'page' })
 const button = (name: string | RegExp) => reader().getByRole('button', { name })
 const draft = () => reader().getByRole('textbox', { name: '回复' })
 const change = (value: string) => fireEvent.change(draft(), { target: { value } })
+const working = () => reader().queryByRole('status', { name: '会话工作中' })
+const note = () => reader().getByRole<HTMLTextAreaElement>('textbox', { name: /批注内容$/ })
+const questions = { ...answer, text: '# 旧回答\n\nQ1：是否继续？' }
+const notesPage = () => Response.json({ cwd: pi.cwd, messages: [prompt, questions], hasMore: false })
+
+function annotate(value: string, trigger = button('Q1 批注')) {
+  fireEvent.click(trigger)
+  fireEvent.change(note(), { target: { value } })
+  fireEvent.keyDown(note(), { key: 'Escape' })
+}
 
 afterEach(() => {
   vi.useRealTimers()
@@ -138,6 +148,161 @@ it('reads just the selected Session, preserves repeated input and replaces the e
   expect(screen.getByRole('heading', { name: '当前会话' })).toBeVisible()
 })
 
+it.each([true, false])('pages only on demand until it finds the latest user input or runs out of history (user: %s)', async found => {
+  const earlier = { ...answer, id: 'earlier', text: '较早回答' }
+  const first = found ? prompt : { ...answer, id: 'first', text: '最早回答' }
+  const limits: number[] = []
+  mount(query => {
+    const limit = Number(query.get('limit'))
+    limits.push(limit)
+    const messages = limit === 40 ? [answer] : limit === 80 ? [earlier, answer] : [first, earlier, answer]
+    return Response.json({ cwd: pi.cwd, messages, hasMore: limit < 160 || (limit === 160 && found) })
+  })
+  await reader().findByText('旧回答')
+  const jump = () => button('回到上次用户回复')
+  expect(limits).toEqual([40])
+  await act(async () => { fireEvent.click(jump()) })
+  if (found) {
+    expect(reader().getByRole('article', { name: '用户' })).toBeVisible()
+    expect(jump()).toBeEnabled()
+    fireEvent.click(jump())
+  } else {
+    expect(reader().getByText('最早回答')).toBeVisible()
+    expect(jump()).toBeDisabled()
+  }
+  expect(limits).toEqual([40, 80, 160])
+})
+
+it('recognizes only assistant question blocks and collects by source position rather than number or edit order', async () => {
+  const text = ['❓ **Q9 - 布局**：保持吗？', '➡️ 建议是。', '**Q12 - 输入**：多行吗？',
+    '### Q3 - 标题', '❓ **Q01** - **颜色**：保留吗？', 'Q1–Q8 已确认', '根据 Q8：继续。',
+    '> Q4：引用', '```text\nQ5：示例\n```', '`Q6：示例`', '普通正文'].join('\n\n')
+  const messages = [{ ...prompt, text: 'Q7：用户输入' }, answer, { ...questions, id: 'many', text },
+    { ...answer, id: 'later', text: 'Q9：后续回答' }]
+  const { posts } = mount(() => Response.json({ cwd: pi.cwd, messages, hasMore: false }))
+  await reader().findByText('Q9：后续回答')
+  expect(reader().getAllByRole('button', { name: / 批注$/ }).map(item => item.getAttribute('aria-label')))
+    .toEqual(['Q9 批注', 'Q12 批注', 'Q3 批注', 'Q01 批注', 'Q9 批注'])
+  annotate('补充说明', reader().getAllByRole('button', { name: 'Q9 批注' })[1])
+  annotate('颜色', button('Q01 批注'))
+  annotate('先核对\n  再执行', button('Q9 批注'))
+  change('我的意见')
+  fireEvent.click(button('汇总批注 (3)'))
+  expect(draft()).toHaveValue('我的意见\nQ9 先核对\n  再执行\nQ01 颜色\nQ9 补充说明\n')
+  expect(draft()).toHaveFocus()
+  expect(button('汇总批注 (0)')).toBeDisabled()
+  expect(reader().queryByText('补充说明')).toBeNull()
+  expect(posts).toEqual([])
+})
+
+it('starts midway, protects IME and multiline editing, saves on upward navigation and skips empty answers', async () => {
+  const text = 'Q1：最早\n\nQ2：中间\n\nQ3：最后'
+  const { posts } = mount(() => Response.json({ cwd: pi.cwd, messages: [{ ...answer, text }], hasMore: false }))
+  await reader().findByText('Q3：最后')
+  fireEvent.click(button('Q2 批注'))
+  expect(note()).toHaveValue('是')
+  expect(note()).toHaveFocus()
+  fireEvent.keyDown(note(), { key: 'Tab', isComposing: true })
+  fireEvent.keyDown(note(), { key: 'Escape', keyCode: 229 })
+  expect(note()).toHaveAccessibleName('Q2 批注内容')
+  fireEvent.change(note(), { target: { value: '   ' } })
+  fireEvent.keyDown(note(), { key: 'Tab' })
+  expect(note()).toHaveAccessibleName('Q3 批注内容')
+  fireEvent.change(note(), { target: { value: '两行\n答案' } })
+  fireEvent.keyDown(note(), { key: 'ArrowUp' })
+  expect(note()).toHaveAccessibleName('Q3 批注内容')
+  note().setSelectionRange(1, 1)
+  fireEvent.keyDown(note(), { key: 'ArrowUp' })
+  expect(note()).toHaveAccessibleName('Q2 批注内容')
+  expect(note()).toHaveValue('是')
+  fireEvent.change(note(), { target: { value: '' } })
+  fireEvent.keyDown(note(), { key: 'Tab' })
+  expect(note()).toHaveValue('两行\n答案')
+  expect([note().selectionStart, note().selectionEnd]).toEqual([0, note().value.length])
+  fireEvent.keyDown(note(), { key: 'Tab' })
+  expect(button('汇总批注 (1)')).toHaveFocus()
+  fireEvent.click(button('汇总批注 (1)'))
+  expect(draft()).toHaveValue('Q3 两行\n答案\n')
+  expect(posts).toEqual([])
+})
+
+it('keeps repeated question numbers on either side of an image independent', async () => {
+  const before = 'Q1：图片之前\n\n'
+  const message = { ...answer, text: before + 'Q1：图片之后', images: [{ offset: before.length, src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }] }
+  mount(() => Response.json({ cwd: pi.cwd, messages: [message], hasMore: false }))
+  await reader().findByText('Q1：图片之后')
+  fireEvent.click(reader().getAllByRole('button', { name: 'Q1 批注' })[0])
+  fireEvent.keyDown(note(), { key: 'Tab' })
+  fireEvent.change(note(), { target: { value: '后一个' } })
+  fireEvent.keyDown(note(), { key: 'Escape' })
+  expect(reader().queryByRole('textbox', { name: /批注内容/ })).toBeNull()
+  fireEvent.click(button('汇总批注 (2)'))
+  expect(draft()).toHaveValue('Q1 是\nQ1 后一个\n')
+})
+
+it('keeps notes with their Session and collects only answers in the active branch, even offline', async () => {
+  const branch = { ...answer, id: 'branch', text: '另一分支\n\nQ1：保留吗？' }
+  let switched = false
+  const { source, posts } = mount(query => switched && query.get('harness') === 'pi'
+    ? Response.json({ cwd: pi.cwd, messages: [prompt, branch], hasMore: false }) : notesPage())
+  await reader().findByText('旧回答')
+  fireEvent.click(button('Q1 批注'))
+  fireEvent.change(note(), { target: { value: '原分支意见' } })
+  clickMainTab(fireEvent, 'agent')
+  fireEvent.click(liveView('乙'))
+  await reader().findByText('旧回答')
+  expect(button('汇总批注 (0)')).toBeDisabled()
+  annotate('乙的意见')
+  fireEvent.click(list().getByText('甲'))
+  expect(await reader().findByText('原分支意见')).toBeVisible()
+  switched = true
+  await act(async () => source.emit('upsert', { session: { ...pi, online: false } }))
+  expect(reader().getByText('另一分支')).toBeVisible()
+  expect(button('汇总批注 (0)')).toBeDisabled()
+  expect(draft()).not.toHaveAttribute('readonly')
+  change('离线草稿\n')
+  annotate('另一条意见')
+  fireEvent.click(button('汇总批注 (1)'))
+  expect(draft()).toHaveValue('离线草稿\nQ1 另一条意见\n')
+  expect(button('发送')).toBeDisabled()
+  switched = false
+  fireEvent.click(button('刷新'))
+  expect(await reader().findByText('原分支意见')).toBeVisible()
+  fireEvent.click(button('汇总批注 (1)'))
+  expect(draft()).toHaveValue('离线草稿\nQ1 另一条意见\nQ1 原分支意见\n')
+  fireEvent.click(list().getByText('乙'))
+  expect(await reader().findByText('乙的意见')).toBeVisible()
+  expect(draft()).toHaveValue('')
+  fireEvent.click(button('汇总批注 (1)'))
+  expect(draft()).toHaveValue('Q1 乙的意见\n')
+  expect(posts).toEqual([])
+})
+
+it('deletes notes explicitly and confirms removal of an annotated Session even with an empty draft', async () => {
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+  vi.stubGlobal('confirm', confirm)
+  mount(notesPage)
+  await reader().findByText('旧回答')
+  annotate('删除这条')
+  fireEvent.click(button('Q1 已批注'))
+  fireEvent.change(note(), { target: { value: '' } })
+  fireEvent.keyDown(note(), { key: 'Tab' })
+  expect(draft()).toHaveFocus()
+  expect(reader().queryByText('删除这条')).toBeNull()
+  expect(button('汇总批注 (0)')).toBeDisabled()
+  annotate('仍有批注')
+  fireEvent.click(button('移出 甲'))
+  expect(confirm).toHaveBeenCalledTimes(1)
+  expect(reader().getByText('仍有批注')).toBeVisible()
+  fireEvent.click(button('移出 甲'))
+  expect(confirm).toHaveBeenCalledTimes(2)
+  expect(reader().getByText(/从 Agent/)).toBeVisible()
+  clickMainTab(fireEvent, 'agent')
+  fireEvent.click(liveView('甲'))
+  await reader().findByText('旧回答')
+  expect(button('汇总批注 (0)')).toBeDisabled()
+})
+
 it('keeps repeated user pictures in place and resolves the reply again when the runtime directory changes', async () => {
   const blob = 'C:\\agent\\blobs\\' + 'a'.repeat(64)
   const question = { ...prompt, images: [{ offset: 0, src: blob }, { offset: 0, src: blob }] }
@@ -206,17 +371,25 @@ it('coalesces selected round changes and checks once more after completion, then
   expect(reads).toHaveLength(4)
   await upsert({ ...done, state: 'working' })
   expect(reads).toHaveLength(5)
+  expect(working()).toBeVisible()
+  expect(draft()).not.toHaveAttribute('readonly')
   change('保留')
+  expect(button('发送')).toBeDisabled()
+  fireEvent.click(button('发送'))
+  fireEvent.keyDown(draft(), { key: 'Enter', ctrlKey: true })
+  expect(posts).toEqual([])
   act(() => source.fail())
+  expect(working()).toBeNull()
   expect(selected()).toHaveTextContent('状态未知')
   expect(selected()).not.toHaveTextContent('工作中')
-  expect(reader().getByText('状态连接已中断，仅可阅读。')).toBeVisible()
+  expect(reader().getByText('状态连接已中断，仍可编辑草稿。')).toBeVisible()
   expect(button('发送')).toBeDisabled()
   fireEvent.keyDown(draft(), { key: 'Enter', ctrlKey: true })
   act(() => source.open())
   expect(reads).toHaveLength(5)
   await act(async () => source.emit('snapshot', { sessions: [{ ...done, state: 'working' }, omp], shutdown }))
-  expect(button('发送')).toBeEnabled()
+  expect(working()).toBeVisible()
+  expect(button('发送')).toBeDisabled()
   expect(reads).toHaveLength(6)
   await act(async () => { fireEvent(document, new Event('visibilitychange')) })
   expect(reads).toHaveLength(7)
@@ -224,7 +397,8 @@ it('coalesces selected round changes and checks once more after completion, then
   expect(reads).toHaveLength(8)
   expect(selected()).toHaveTextContent('未接入')
   expect(selected()).not.toHaveTextContent('工作中')
-  expect(reader().getByText('会话已离线，仅可阅读。')).toBeVisible()
+  expect(working()).toBeNull()
+  expect(reader().getByText('会话已离线，仍可编辑草稿。')).toBeVisible()
   expect(button('发送')).toBeDisabled()
   fireEvent.keyDown(draft(), { key: 'Enter', ctrlKey: true })
   await act(async () => source.emit('remove', pi))
@@ -234,11 +408,13 @@ it('coalesces selected round changes and checks once more after completion, then
   expect(selected()).toHaveTextContent('未接入')
   await upsert({ ...pi, deliverable: false })
   expect(selected()).toHaveTextContent('已接入')
-  expect(reader().getByText('此会话当前不可投递，仅可阅读。')).toBeVisible()
+  expect(reader().getByText('此会话当前不可投递，仍可编辑草稿。')).toBeVisible()
   expect(button('发送')).toBeDisabled()
   fireEvent.keyDown(draft(), { key: 'Enter', ctrlKey: true })
   expect(posts).toEqual([])
-  await upsert(pi)
+  await upsert(done)
+  expect(working()).toBeNull()
+  expect(posts).toEqual([])
   expect(button('发送')).toBeEnabled()
   expect(draft()).toHaveValue('保留')
   expect(reads.every(value => value.includes('harness=pi&sessionId=same'))).toBe(true)
@@ -249,12 +425,13 @@ it('cancels old reads and keeps drafts and delayed receipts with their own Sessi
   const pending = Promise.withResolvers<Response>()
   const slow = Promise.withResolvers<Response>()
   let old: AbortSignal | undefined
-  const { posts } = mount((query, signal) => {
+  const { source, posts } = mount((query, signal) => {
     if (query.get('harness') === 'omp') return Response.json({ cwd: 'D:/work', messages: [{ ...answer, text: '乙的对话' }], hasMore: false })
     if (query.has('from') && !old) { old = signal; return slow.promise }
     return page()
   }, () => pending.promise, '乙')
   await reader().findByText('乙的对话')
+  act(() => source.emit('upsert', { session: { ...pi, state: 'awaiting-input' } }))
   clickMainTab(fireEvent, 'agent')
   fireEvent.click(liveView('甲'))
   await reader().findByText('旧回答')
@@ -316,10 +493,10 @@ it('does not replace verified text with a superseded failure or refresh a Sessio
 it('distinguishes empty history from failed verification and revokes sending after a later failure', async () => {
   const error = (message: string) => Response.json({ code: 'branch', message }, { status: 409 })
   const responses = [error('原生会话尚未落盘。'), Response.json({ cwd: 'D:/work', messages: [], hasMore: false }), error('原生会话父链断裂。'), Response.json({ cwd: 'D:/work', messages: [{ role: 'tool' }], hasMore: false }), page()]
-  const { posts } = mount(() => responses.shift()!)
+  const { posts } = mount(() => responses.shift()!, undefined, '乙')
   expect(await reader().findByText('原生会话尚未落盘。')).toBeVisible()
-  expect(selected()).toHaveTextContent('甲')
-  expect(button('移出 甲')).toBeEnabled()
+  expect(selected()).toHaveTextContent('乙')
+  expect(button('移出 乙')).toBeEnabled()
   expect(button('发送')).toBeDisabled()
   fireEvent.click(button('刷新'))
   expect(await reader().findByText(/暂无对话消息/)).toBeVisible()
@@ -343,7 +520,7 @@ it('distinguishes empty history from failed verification and revokes sending aft
 
 it('clears only confirmed submissions, never inserts a reply or retries on an ambiguous receipt', async () => {
   const results = [Response.json({ status: 'rejected' }), Response.json({ status: 'unavailable' }, { status: 409 }), Response.json({ status: 'unknown' }), Response.json({ accepted: true }), Response.json({ status: 'submitted' }, { status: 503 }), Response.error(), Response.json({ status: 'submitted' })]
-  const { posts } = mount(page, () => results.shift()!)
+  const { posts } = mount(page, () => results.shift()!, '乙')
   await reader().findByText('旧回答')
   change('确认前\n保留')
   for (const expected of [/未提交/, /未提交/, /先核对对话/, /先核对对话/, /先核对对话/, /先核对对话/]) {

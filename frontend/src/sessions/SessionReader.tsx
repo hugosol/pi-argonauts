@@ -1,16 +1,17 @@
-import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react'
-import { ConversationBody } from '../agents/ConversationBody'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { PictureRevision } from '../agents/LocalPicture'
 import { NierButton } from '../app/NierButton'
 import { useIsMobile } from '../app/viewport'
 import {
   fetchSessionConversation, replyToSession,
-  type ResendStatus, type SessionConversation, type SessionMessage, type SessionTarget,
+  type ResendStatus, type SessionConversation, type SessionTarget,
 } from '../controllers/agentController'
 import type { ConnectionStatus, SessionFeed, SessionView } from './sessionFeed'
 import { findSession, type Viewer } from './useViewer'
 import { STATE_LABELS } from './SessionsPanel'
 import { useSessionFeedSnapshot } from './useSessionFeed'
+import { Transcript, type Bookmark } from './ReaderTranscript'
+import type { Annotations, Editing, QuestionActions } from './ReaderQuestion'
 import './session-reader.css'
 
 const PAGE_SIZE = 40
@@ -22,12 +23,9 @@ const RECEIPTS = {
   unknown: '提交结果不确定。请先核对对话，页面不会自动重发。',
 }
 
-type Draft = { text: string; revision: number; receipt?: ResendStatus | 'pending' }
-type Bookmark = {
-  limit: number
-  from?: string
-  anchor?: { id: string; offset: number; scrollTop: number }
-}
+type Draft = { text: string; revision: number; receipt?: ResendStatus | 'pending'; annotations: Annotations }
+const EMPTY_DRAFT: Draft = { text: '', revision: 0, annotations: new Map() }
+
 type Reading =
   | { kind: 'loading'; page?: SessionConversation }
   | { kind: 'ready'; page: SessionConversation }
@@ -48,16 +46,30 @@ export function SessionReader({ feed, viewer, active }: ReaderProps) {
   const [positions] = useState(() => new Map<SessionTarget, Bookmark>())
   const [drafts, setDrafts] = useState(() => new Map<SessionTarget, Draft>())
   const [collapsed, setCollapsed] = useState(false)
+  const annotate = useCallback<QuestionActions['annotate']>((id, { label, offset }, text) => {
+    const target = viewer.selected!
+    setDrafts(current => {
+      const draft = current.get(target) ?? EMPTY_DRAFT
+      const answers = new Map(draft.annotations.get(id))
+      if (text.trim()) answers.set(offset, { label, text })
+      else answers.delete(offset)
+      const annotations = new Map(draft.annotations)
+      if (answers.size) annotations.set(id, answers)
+      else annotations.delete(id)
+      return new Map(current).set(target, { ...draft, annotations })
+    })
+  }, [viewer.selected])
   if (!active) return null
   if (!viewer.selected) return <div className="nier-sheet nier-empty">
     <strong>viewer 暂无会话</strong>
     <p>从 Agent 的当前会话或历史中点击 view，打开要阅读的会话。</p>
   </div>
   const target = viewer.selected
-  const draft = drafts.get(target) ?? { text: '', revision: 0 }
+  const draft = drafts.get(target) ?? EMPTY_DRAFT
 
   function remove(item: SessionTarget) {
-    if (drafts.get(item)?.text && !window.confirm('移出此会话并丢弃未发送的草稿？')) return
+    const saved = drafts.get(item)
+    if ((saved?.text || saved?.annotations.size) && !window.confirm('移出此会话并丢弃未发送的草稿和批注？')) return
     positions.delete(item)
     if (drafts.has(item)) setDrafts(current => {
       const next = new Map(current)
@@ -67,9 +79,9 @@ export function SessionReader({ feed, viewer, active }: ReaderProps) {
     viewer.remove(item)
   }
 
-  function edit(text: string) {
+  function edit(text: string, annotations = draft.annotations) {
     setDrafts(current => new Map(current).set(target, {
-      text, revision: draft.revision + 1, receipt: draft.receipt === 'pending' ? 'pending' : undefined,
+      text, annotations, revision: draft.revision + 1, receipt: draft.receipt === 'pending' ? 'pending' : undefined,
     }))
   }
 
@@ -88,7 +100,7 @@ export function SessionReader({ feed, viewer, active }: ReaderProps) {
   return <ReaderPage feed={feed} target={target} viewer={viewer} remove={remove}
     collapsed={collapsed} toggle={() => setCollapsed(!collapsed)}>
     <Conversation key={JSON.stringify([target.harness, target.sessionId])} positions={positions} feed={feed} target={target}
-      draft={draft} edit={edit} send={send} />
+      draft={draft} annotate={annotate} edit={edit} send={send} />
   </ReaderPage>
 }
 
@@ -169,14 +181,24 @@ type ConversationProps = {
   feed: SessionFeed
   target: SessionTarget
   draft: Draft
-  edit: (text: string) => void
+  annotate: QuestionActions['annotate']
+  edit: (text: string, annotations?: Annotations) => void
   send: () => void
 }
 
-function Conversation({ positions, feed, target, draft, edit, send }: ConversationProps) {
+function Conversation({ positions, feed, target, draft, annotate, edit, send }: ConversationProps) {
   const [bookmark] = useState<Bookmark>(() => positions.get(target) ?? { limit: PAGE_SIZE })
   const [reading, setReading] = useState<Reading>({ kind: 'loading' })
   const [pictureRevision, setPictureRevision] = useState(0)
+  const [editing, setEditing] = useState<Editing | null>(null)
+  const summary = useRef<HTMLButtonElement>(null)
+  const finish = useCallback(() => {
+    setEditing(null)
+    const button = summary.current!
+    if (button.disabled) reply.current?.focus()
+    else button.focus()
+  }, [])
+  const reply = useRef<HTMLTextAreaElement>(null)
   const pending = useRef<AbortController | null>(null)
   const snapshot = useSessionFeedSnapshot(feed)
   const selected = findSession(snapshot.sessions, target)
@@ -191,6 +213,7 @@ function Conversation({ positions, feed, target, draft, edit, send }: Conversati
     if (request.signal.aborted) return
     pending.current = null
     if (result.kind === 'ok') {
+      setEditing(active => active && result.value.messages.some(message => message.id === active.id) ? active : null)
       bookmark.from = result.value.messages[0]?.id
       setReading({ kind: 'ready', page: result.value })
     } else {
@@ -234,12 +257,40 @@ function Conversation({ positions, feed, target, draft, edit, send }: Conversati
     }
   }, [bookmark, feed, positions, read, target])
 
-  const reason = snapshot.connection !== 'live' ? '状态连接已中断，仅可阅读。'
-    : !selected?.online ? '会话已离线，仅可阅读。'
-    : !selected.deliverable ? '此会话当前不可投递，仅可阅读。'
+  const loadEarlier = useCallback(() => {
+    bookmark.limit = Math.max(bookmark.limit, page?.messages.length ?? 0) * 2
+    void read()
+  }, [bookmark, page, read])
+
+  // Only answers on the displayed branch participate. Keep notes on other branches intact.
+  const annotated = useMemo(() => draft.annotations.size && page
+    ? page.messages.filter(message => message.role === 'assistant' && draft.annotations.has(message.id))
+    : [], [draft.annotations, page])
+  const count = annotated.reduce((total, message) => total + draft.annotations.get(message.id)!.size, 0)
+  function collect() {
+    setEditing(null)
+    const remaining = new Map(draft.annotations)
+    let text = draft.text
+    if (text && !text.endsWith('\n')) text += '\n'
+    for (const { id } of annotated) {
+      const answers = remaining.get(id)!
+      for (const [, answer] of [...answers].sort(([a], [b]) => a - b)) {
+        text += answer.label + ' ' + answer.text + '\n'
+      }
+      remaining.delete(id)
+    }
+    edit(text, remaining)
+    reply.current?.focus()
+  }
+
+  const working = snapshot.connection === 'live' && !!selected?.online && selected.state === 'working'
+  const reason = snapshot.connection !== 'live' ? '状态连接已中断，仍可编辑草稿。'
+    : !selected?.online ? '会话已离线，仍可编辑草稿。'
+    : !selected.deliverable ? '此会话当前不可投递，仍可编辑草稿。'
     : reading.kind === 'failed' ? '未能核验对话，暂不能发送。'
     : !page ? '正在读取对话…' : null
-  const canSend = !reason && reading.kind === 'ready' && draft.receipt !== 'pending' && !!draft.text.trim()
+  const canSend = !working && !reason && reading.kind === 'ready' && draft.receipt !== 'pending' && !!draft.text.trim()
+  useReplyHeight(reply, draft.text)
   return <>
     <div className="session-reader-actions">
       {page?.hasMore && <NierButton disabled={reading.kind === 'loading'} onClick={() => {
@@ -255,85 +306,50 @@ function Conversation({ positions, feed, target, draft, edit, send }: Conversati
       <span>{reading.message}</span>{page && <span>下方为上次读取的内容。</span>}
     </div>}
     <PictureRevision value={pictureRevision}>
-      <Transcript page={page} bookmark={bookmark} loading={reading.kind === 'loading'} />
+      <Transcript page={page} bookmark={bookmark} loading={reading.kind === 'loading'} failed={reading.kind === 'failed'}
+        working={working} loadEarlier={loadEarlier} annotations={draft.annotations} editing={editing}
+        navigate={setEditing} annotate={annotate} finish={finish} />
     </PictureRevision>
     <div className="session-reader-reply nier-form">
-      <textarea aria-label="回复" readOnly={!!reason} rows={2} placeholder={reason ?? '输入回复，Enter 换行，Ctrl + Enter 发送'}
-        value={draft.text} onChange={event => edit(event.target.value)}
-        onKeyDown={event => {
-          if (event.key !== 'Enter' || !event.ctrlKey || event.nativeEvent.isComposing || event.keyCode === 229) return
-          event.preventDefault()
-          if (canSend && !event.repeat) void send()
-        }} />
-      <NierButton variant="primary" disabled={!canSend} aria-keyshortcuts="Control+Enter" onClick={send}>发送</NierButton>
-      <p>{reason ?? '回复将发往原生会话的当前活动分支。'}</p>
+      <div className="session-reader-composer">
+        <textarea ref={reply} aria-label="回复" rows={2} placeholder="输入回复，Enter 换行，Ctrl + Enter 发送"
+          value={draft.text} onChange={event => edit(event.target.value)}
+          onKeyDown={event => {
+            if (event.key !== 'Enter' || !event.ctrlKey || event.nativeEvent.isComposing || event.keyCode === 229) return
+            event.preventDefault()
+            if (canSend && !event.repeat) void send()
+          }} />
+        <NierButton variant="quiet" ref={summary} disabled={!count} onClick={collect}>汇总批注 ({count})</NierButton>
+        <NierButton variant="primary" disabled={!canSend} aria-keyshortcuts="Control+Enter" onClick={send}>发送</NierButton>
+      </div>
+      {reason && <p>{reason}</p>}
       {draft.receipt && <p role="status" data-receipt={draft.receipt}>{RECEIPTS[draft.receipt]}</p>}
     </div>
   </>
 }
 
-const Transcript = memo(function Transcript({ page, bookmark, loading }: {
-  page?: SessionConversation; bookmark: Bookmark; loading: boolean
-}) {
-  const viewport = useRef<HTMLDivElement>(null)
-  const content = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    if (!page) return
-    const { messages } = page
-    const region = viewport.current!
-    const list = content.current!
-    const rows = list.children
-    function remember() {
-      if (!rows.length || region.scrollHeight - region.clientHeight - region.scrollTop <= 4) {
-        bookmark.anchor = undefined
-        return
-      }
-      // Find the message crossing the top edge without walking the entire loaded history on scroll.
-      const top = region.getBoundingClientRect().top
-      let low = 0
-      let high = rows.length - 1
-      while (low < high) {
-        const middle = (low + high) >>> 1
-        if (rows[middle].getBoundingClientRect().bottom <= top) low = middle + 1
-        else high = middle
-      }
-      bookmark.anchor = { id: messages[low].id, offset: rows[low].getBoundingClientRect().top - top, scrollTop: region.scrollTop }
-    }
-    function restore() {
-      const anchor = bookmark.anchor
-      if (!anchor) {
-        region.scrollTop = region.scrollHeight
-        return
-      }
-      const row = rows[messages.findIndex(message => message.id === anchor.id)]
-      if (row) region.scrollTop += row.getBoundingClientRect().top - region.getBoundingClientRect().top - anchor.offset
-      else {
-        region.scrollTop = anchor.scrollTop
-        remember()
-      }
-    }
-    restore()
-    region.addEventListener('scroll', remember)
-    const observer = new ResizeObserver(restore)
-    observer.observe(region)
-    observer.observe(list)
-    return () => { region.removeEventListener('scroll', remember); observer.disconnect() }
-  }, [bookmark, page])
-  return <div className="session-reader-messages" tabIndex={0} role="region" aria-label="对话正文" aria-busy={loading} ref={viewport}>
-    <div className="session-reader-list" ref={content}>
-      {page?.messages.map(message => <Message key={message.id} {...message} cwd={page.cwd} />)}
-    </div>
-    {page?.messages.length === 0 && <p className="console-transcript-empty">暂无对话消息。</p>}
-    {!page && loading && <p className="console-transcript-empty">正在读取对话…</p>}
-  </div>
-})
+const nativeSizing = globalThis.CSS?.supports?.('field-sizing', 'content')
 
-const Message = memo(function Message(message: SessionMessage & { cwd: string }) {
-  const { id, role, timestamp } = message
-  const date = timestamp == null ? null : new Date(timestamp)
-  const label = role === 'user' ? '用户' : '助手'
-  return <article className="console-message" data-role={role} data-message-id={id} aria-label={label}>
-    <header>{label}{date && Number.isFinite(date.getTime()) && <time dateTime={date.toISOString()}>{date.toLocaleString('zh-CN')}</time>}</header>
-    <ConversationBody {...message} />
-  </article>
-})
+function fitReply(field: HTMLTextAreaElement) {
+  field.style.height = 'auto'
+  field.style.height = (field.scrollHeight + field.offsetHeight - field.clientHeight) + 'px'
+}
+
+function useReplyHeight(ref: React.RefObject<HTMLTextAreaElement | null>, text: string) {
+  useLayoutEffect(() => {
+    if (!nativeSizing) fitReply(ref.current!)
+  }, [ref, text])
+  useLayoutEffect(() => {
+    if (nativeSizing) return
+    const field = ref.current!
+    let width = field.offsetWidth
+    const observer = new ResizeObserver(() => {
+      if (width === field.offsetWidth) return
+      width = field.offsetWidth
+      fitReply(field)
+    })
+    observer.observe(field)
+    return () => observer.disconnect()
+  }, [ref])
+}
+

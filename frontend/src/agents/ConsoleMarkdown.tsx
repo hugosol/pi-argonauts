@@ -1,4 +1,4 @@
-import { createContext, memo, type ReactNode, useContext, useEffect, useId, useRef, useState } from 'react'
+import { createContext, memo, type ComponentType, type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import Markdown, { defaultUrlTransform, type Components, type ExtraProps } from 'react-markdown'
 import mermaid from 'mermaid'
 import remarkGfm from 'remark-gfm'
@@ -190,12 +190,29 @@ const components: Components = {
   },
 }
 
-export const ConsoleMarkdown = memo(function ConsoleMarkdown({ text, cwd }: { text: string; cwd?: string }) {
+export type ProseRenderer = ComponentType<{ source: string; offset: number; children: ReactNode }>
+
+type MarkdownProps = { text: string; cwd?: string; prose?: ProseRenderer; offset?: number }
+
+export const ConsoleMarkdown = memo(function ConsoleMarkdown({ text, cwd, prose: Prose, offset = 0 }: MarkdownProps) {
   const id = useId()
+  const renderers = useMemo(() => {
+    if (!Prose) return components
+    const Paragraph: Components['p'] = ({ node, ...props }) => {
+      const source = useContext(Source)
+      const tag = node!.tagName as 'p' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'
+      const Tag = tag === 'h1' || tag === 'h2' ? 'h3' : tag
+      const content = <Tag {...props} />
+      const start = node?.position?.start.offset
+      if (!source || start === undefined) return content
+      return <Prose source={source.slice(start, node?.position?.end.offset)} offset={offset + start}>{content}</Prose>
+    }
+    return { ...components, p: Paragraph, h1: Paragraph, h2: Paragraph, h3: Paragraph, h4: Paragraph, h5: Paragraph, h6: Paragraph }
+  }, [Prose, offset])
   return <div className="console-markdown dock-syntax">
     <PictureDirectory value={cwd}>
       <Source value={text}>
-        <Markdown skipHtml remarkPlugins={[remarkGfm, standaloneMedia]} components={components}
+        <Markdown skipHtml remarkPlugins={[remarkGfm, standaloneMedia]} components={renderers}
           urlTransform={(url, key, node) => key === 'src' && node.tagName === 'img' ? url : defaultUrlTransform(url)}
           remarkRehypeOptions={{ clobberPrefix: `${id}-`, footnoteLabel: '脚注', footnoteBackLabel: '返回正文' }}>
           {text}

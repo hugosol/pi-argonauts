@@ -1,17 +1,17 @@
 import type { SessionMessage } from '../controllers/agentController'
-import { ConsoleMarkdown } from './ConsoleMarkdown'
+import { ConsoleMarkdown, type ProseRenderer } from './ConsoleMarkdown'
 import { ConversationPicture } from './ConversationPicture'
 import { LocalPicture } from './LocalPicture'
 
-type Body = Pick<SessionMessage, 'role' | 'text' | 'images'> & { cwd?: string }
+type Body = Pick<SessionMessage, 'role' | 'text' | 'images'> & { cwd?: string; prose?: ProseRenderer }
 
-export function ConversationBody({ role, text, images, cwd }: Body) {
+export function ConversationBody({ role, text, images, cwd, prose }: Body) {
+  let start = 0
   const renderText = (value: string, key: number) => role === 'user'
     ? <p key={key} className="console-user-text">{value}</p>
-    : <ConsoleMarkdown key={key} text={value} cwd={cwd} />
+    : <ConsoleMarkdown key={key} text={value} cwd={cwd} prose={prose} offset={start} />
   if (!images?.length) return renderText(text, 0)
   const parts = []
-  let start = 0
   for (const { offset, src } of images) {
     if (offset > start) parts.push(renderText(text.slice(start, offset), parts.length))
     parts.push(/^data:/i.test(src)

@@ -1,3 +1,28 @@
+/* From Uiverse.io by ashish-yadv - https://uiverse.io/ashish-yadv/hungry-otter-20
+   MIT License, Copyright (c) ashish-yadv (Ashish Yadav) */
+.session-reader-working {
+  display: flex;
+  gap: .6em;
+  padding: 9px 13px;
+  background: var(--nier-ink);
+  border-radius: var(--nier-control-radius);
+}
+.session-reader-working > span {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #fff;
+  animation: session-reader-dot .6s infinite ease-in-out;
+}
+.session-reader-working > span:nth-child(2) { animation-delay: .3s; }
+.session-reader-working > span:nth-child(3) { animation-delay: .6s; }
+@keyframes session-reader-dot {
+  50% { opacity: 0; transform: translateY(-.3em); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .session-reader-working > span { animation: none; }
+}
+
 .session-reader {
   position: relative;
   display: flex;
@@ -17,7 +42,7 @@
 }
 .session-reader-toolbar {
   flex: none;
-  padding: 10px 228px 10px var(--reader-pad);
+  padding: 8px 228px 8px var(--reader-pad);
   border-bottom: var(--nier-panel-edge);
   background: var(--nier-surface);
 }
@@ -29,12 +54,12 @@
 .session-reader-heading code { font: 13px var(--nier-code-font); }
 .session-reader [data-state='working'] { color: var(--nier-info); }
 .session-reader [data-state='awaiting-input'] { color: var(--nier-warning); }
-.session-reader-actions { position: absolute; right: var(--reader-pad); top: 10px; }
+.session-reader-actions { position: absolute; right: var(--reader-pad); top: 8px; }
 .session-reader-body { display: flex; min-height: 0; flex: 1; }
 .session-reader-sidebar {
   flex: none;
   box-sizing: border-box;
-  width: clamp(224px, 22vw, 320px);
+  width: clamp(224px, 20vw, 300px);
   padding: 0 12px 16px;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -73,7 +98,7 @@
   font-weight: 500;
   color: var(--nier-ink);
 }
-.session-reader-item > button[aria-current='page'] { background: var(--nier-raised); border-color: var(--nier-control); }
+.session-reader-item > button[aria-current='page'] { background: var(--nier-raised); box-shadow: inset 3px 0 var(--nier-ink); }
 .session-reader-item > button[aria-current='page'] strong { font-weight: 650; }
 .session-reader-status { display: inline-flex; align-items: center; gap: 8px; }
 .session-reader-connected { color: var(--nier-positive); }
@@ -82,26 +107,112 @@
 .session-reader-error { padding: 10px var(--reader-pad); color: var(--nier-negative); background: var(--nier-negative-bg); font-size: 14px; overflow-wrap: anywhere; }
 .session-reader-messages { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; scrollbar-gutter: stable both-edges; }
 .session-reader-messages:focus-visible { outline: 2px solid var(--nier-info); outline-offset: -2px; }
-.session-reader-list, .session-reader-reply { box-sizing: border-box; margin-inline: auto; width: 100%; max-width: 1080px; padding: 20px var(--reader-pad); }
-.session-reader-conversation:only-child .session-reader-list { max-width: none; }
-.session-reader-list article + article { margin-top: 22px; }
-.session-reader-list article > header { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; font-size: 13px; color: var(--nier-muted); }
+.session-reader-list, .session-reader-navigation, .session-reader-reply {
+  box-sizing: border-box;
+  margin-inline: auto;
+  width: 100%;
+  max-width: 1000px;
+  padding-inline: var(--reader-pad);
+}
+.session-reader-list { padding-block: 24px; }
+.session-reader-conversation:only-child { --reader-width: 1160px; }
+.session-reader-conversation:only-child :is(.session-reader-list, .session-reader-navigation, .session-reader-reply) { max-width: var(--reader-width); }
+.session-reader-list article + article { margin-top: 28px; }
+.session-reader-list article > header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: var(--nier-muted);
+}
 .session-reader-list article[data-role='user'] > header { justify-content: flex-end; }
 .session-reader-list article time { margin: 0; font-size: 12px; }
-.session-reader-list .console-block-copy { margin-left: auto; }
-.session-reader-reply {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 6px 12px;
-  align-items: center;
-  padding-block: 12px max(12px, env(safe-area-inset-bottom));
-  border-top: var(--nier-panel-edge);
-  max-height: 45%;
-  overflow-y: auto;
-  flex: none;
+.session-reader-list .console-user-text { border-radius: var(--nier-inset-radius) var(--nier-inset-radius) 2px var(--nier-inset-radius); }
+.session-reader-list .console-block-copy, .session-reader-navigation button { margin-left: auto; }
+.reader-question-title button, .session-reader-navigation button, .session-reader-list .console-block-bar button {
+  min-height: 34px;
+  padding-block: 4px;
+  font-size: 13px;
+  color: var(--nier-info);
 }
-.session-reader-reply textarea { resize: vertical; max-height: 170px; line-height: 1.5; }
-.session-reader-reply p { grid-column: 1 / -1; margin: 0; color: var(--nier-muted); font-size: 13px; line-height: 1.5; }
+.reader-question { margin-bottom: 16px; scroll-margin-block: 12px; }
+.reader-question-title, .reader-question-editor, .reader-question-answer {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.reader-question-title > :first-child { flex: 1; min-width: 0; margin: 0; }
+.reader-question .nier-button { flex: none; }
+.reader-question-editor, .reader-question-answer {
+  background: color-mix(in srgb, var(--nier-detail-label) 8%, var(--nier-raised));
+  border-left: 3px solid var(--nier-detail-label);
+  margin-top: 6px;
+  padding: 6px 10px;
+}
+.reader-question-editor { align-items: center; border-color: var(--nier-info); }
+.reader-question-editor strong, .reader-question-answer strong { flex: none; color: var(--nier-detail-label); }
+.reader-question-answer span { white-space: pre-wrap; min-width: 0; }
+.reader-question-editor.nier-form textarea {
+  flex: 1;
+  min-width: 0;
+  field-sizing: content;
+  resize: none;
+  line-height: 1.5;
+  min-height: 40px;
+  max-height: min(12rem, 30cqh);
+  padding: 6px 8px;
+  font-size: 16px;
+}
+.session-reader-navigation {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding-block: 4px;
+  border-top: var(--nier-panel-edge);
+}
+.session-reader-reply {
+  flex: none;
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  max-height: calc(100% - 62px);
+  overflow-y: auto;
+}
+.session-reader-composer {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 0 6px 6px;
+  background: var(--nier-surface);
+  border: var(--nier-control-edge);
+  border-radius: var(--nier-inset-radius);
+}
+.session-reader-composer:focus-within { border-color: var(--nier-info); }
+.session-reader-composer:has(textarea:focus-visible) { box-shadow: inset 0 0 0 1px var(--nier-info); }
+.session-reader-reply .session-reader-composer textarea {
+  display: block;
+  grid-column: 1 / -1;
+  field-sizing: content;
+  resize: none;
+  min-height: 66px;
+  max-height: min(calc(var(--conversation-height, 100dvh) * .4), 100cqh - 220px);
+  line-height: 1.5;
+  border: none;
+  padding-inline: 6px;
+  background: transparent;
+  outline: none;
+}
+.session-reader-composer .nier-button { min-height: 36px; padding-block: 5px; }
+.session-reader-composer [data-variant='quiet'] { justify-self: start; color: var(--nier-info); }
+.session-reader-composer .nier-button:disabled, .session-reader-navigation .nier-button:disabled {
+  border-color: transparent;
+  background: transparent;
+  color: var(--nier-muted);
+  opacity: .72;
+}
+.session-reader-composer [data-variant='primary'] { min-width: 76px; }
+.session-reader-composer [data-variant='primary']:disabled { background: var(--nier-control); }
+.session-reader-reply p { margin: 5px 0 0; color: var(--nier-muted); font-size: 13px; line-height: 1.5; }
 .session-reader-reply [data-receipt='submitted'] { color: var(--nier-positive); }
 .session-reader-reply :is([data-receipt='unknown'], [data-receipt='rejected'], [data-receipt='unavailable']) { color: var(--nier-negative); }
 :where([data-viewport='mobile']) {
@@ -112,17 +223,28 @@
   .session-reader-actions button { font-size: 13px; }
   .session-reader-heading { flex: 1 0 100%; margin: 0; flex-wrap: wrap; gap: 2px 8px; font-size: 13px; }
   .session-reader .session-reader-heading h1 { font-size: 16px; flex: 1; }
-  .session-reader-heading code { flex: 1 0 100%; line-height: 1.5; }
+  .session-reader-heading code { display: none; }
   .session-reader-backdrop { position: absolute; inset: 0; z-index: 1; background: rgb(63 61 54 / 55%); }
   .session-reader-sidebar { position: absolute; inset: 0 auto 0 0; width: min(320px, 88vw); z-index: 2; }
   .session-reader-messages { scrollbar-gutter: auto; }
   .session-reader-list { padding-block: 12px; }
-  .session-reader-reply { gap: 4px 8px; padding-block-start: 8px; }
+  .session-reader-list article + article { margin-top: 18px; }
+  .reader-question .nier-button, .session-reader-list .console-block-bar button,
+  .session-reader-composer .nier-button, .session-reader-navigation button { min-height: 44px; }
+  .session-reader-navigation { padding-block: 0; }
   .session-reader-reply p { font-size: 12px; }
+}
+@container session-reader (max-height: 500px) {
+  .session-reader-navigation { padding-block: 0; }
+  .session-reader-navigation button { min-height: 34px; }
+  .session-reader-reply { padding-bottom: 4px; }
+  .session-reader-composer { padding-bottom: 3px; gap: 0; }
+  .session-reader-reply .session-reader-composer textarea { min-height: 48px; padding-block: 4px; line-height: 1.25; }
+  .session-reader-composer .nier-button { min-height: 34px; }
+  .session-reader-list { padding-block: 6px; }
 }
 @container session-reader (max-height: 360px) {
   .session-reader-heading code { display: none; }
-  .session-reader-reply { padding-block: 4px; min-height: 54px; }
-  .session-reader-reply textarea { min-height: 44px; height: 44px; }
-  .session-reader-list { padding-block: 6px; }
+  .session-reader-toolbar { padding-block: 2px; gap: 2px; }
+  .session-reader-actions { top: 2px; }
 }
