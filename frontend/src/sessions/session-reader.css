@@ -1,23 +1,15 @@
-html:has(.session-reader[open]) { overflow: hidden; }
-.session-reader[open] {
-  position: fixed;
-  inset: var(--session-reader-top, 0px) 0 auto;
+.session-reader {
+  position: relative;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  width: 100%;
-  height: var(--session-reader-height, 100dvh);
-  max-width: none;
-  max-height: none;
-  padding: 0;
-  margin: 0;
-  border: 0;
+  height: 100%;
+  container: session-reader / size;
   overflow: hidden;
   background: var(--nier-raised);
   color: var(--nier-ink);
   --reader-pad: var(--nier-panel-pad);
 }
-.session-reader::backdrop { background: var(--nier-ground); }
 .session-reader-toolbar, .session-reader-heading, .session-reader-actions, .session-reader-sidebar header {
   display: flex;
   align-items: center;
@@ -51,22 +43,41 @@ html:has(.session-reader[open]) { overflow: hidden; }
 }
 .session-reader-sidebar header { position: sticky; top: 0; z-index: 1; justify-content: space-between; padding: 8px; background: inherit; }
 .session-reader-sidebar h2 { margin: 0; font-size: 15px; line-height: 40px; font-weight: 600; }
-.session-reader-sidebar > button.nier-button {
+.session-reader-item { position: relative; margin-block: 4px; }
+.session-reader-item > .nier-button[data-harness] {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-start;
-  gap: 3px 10px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
   width: 100%;
-  padding: 12px;
+  padding: 10px 12px;
   text-align: left;
-  overflow-wrap: anywhere;
   font-size: 13px;
   color: var(--nier-muted);
 }
-.session-reader-sidebar code { flex-basis: 100%; min-width: 0; font: 12px/1.45 var(--nier-code-font); }
-.session-reader-sidebar strong { flex-basis: 100%; min-width: 0; font-size: 15px; font-weight: 500; color: var(--nier-ink); }
-.session-reader-sidebar > button[aria-current='page'] { background: var(--nier-raised); border-color: var(--nier-control); }
-.session-reader-sidebar > button[aria-current='page'] strong { font-weight: 650; }
+.session-reader-item > .nier-button:last-child {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 40px;
+  padding: 0;
+  font-size: 20px;
+}
+.session-reader-item code { font: 12px/1.45 var(--nier-code-font); }
+.session-reader-item strong {
+  max-width: calc(100% - 36px);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--nier-ink);
+}
+.session-reader-item > button[aria-current='page'] { background: var(--nier-raised); border-color: var(--nier-control); }
+.session-reader-item > button[aria-current='page'] strong { font-weight: 650; }
+.session-reader-status { display: inline-flex; align-items: center; gap: 8px; }
+.session-reader-connected { color: var(--nier-positive); }
+.session-reader-connected::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 5px; background: currentColor; border-radius: 50%; }
 .session-reader-conversation { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .session-reader-error { padding: 10px var(--reader-pad); color: var(--nier-negative); background: var(--nier-negative-bg); font-size: 14px; overflow-wrap: anywhere; }
 .session-reader-messages { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; scrollbar-gutter: stable both-edges; }
@@ -94,7 +105,7 @@ html:has(.session-reader[open]) { overflow: hidden; }
 .session-reader-reply [data-receipt='submitted'] { color: var(--nier-positive); }
 .session-reader-reply :is([data-receipt='unknown'], [data-receipt='rejected'], [data-receipt='unavailable']) { color: var(--nier-negative); }
 :where([data-viewport='mobile']) {
-  .session-reader[open] { --reader-pad: 12px; }
+  .session-reader { --reader-pad: 12px; }
   .session-reader-toolbar { padding: 6px var(--reader-pad); flex-wrap: wrap; gap: 6px; }
   .session-reader-toolbar .nier-button, .session-reader-actions .nier-button { padding-inline: 7px; }
   .session-reader-actions { top: 6px; gap: 2px; }
@@ -108,4 +119,10 @@ html:has(.session-reader[open]) { overflow: hidden; }
   .session-reader-list { padding-block: 12px; }
   .session-reader-reply { gap: 4px 8px; padding-block-start: 8px; }
   .session-reader-reply p { font-size: 12px; }
+}
+@container session-reader (max-height: 360px) {
+  .session-reader-heading code { display: none; }
+  .session-reader-reply { padding-block: 4px; min-height: 54px; }
+  .session-reader-reply textarea { min-height: 44px; height: 44px; }
+  .session-reader-list { padding-block: 6px; }
 }

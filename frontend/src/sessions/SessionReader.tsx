@@ -1,14 +1,14 @@
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { ConversationBody } from '../agents/ConversationBody'
 import { PictureRevision } from '../agents/LocalPicture'
 import { NierButton } from '../app/NierButton'
-import { observeVisualViewport, useIsMobile } from '../app/viewport'
+import { useIsMobile } from '../app/viewport'
 import {
   fetchSessionConversation, replyToSession,
   type ResendStatus, type SessionConversation, type SessionMessage, type SessionTarget,
 } from '../controllers/agentController'
-import type { SessionFeed, SessionView } from './sessionFeed'
-import { sortByTier } from './sessionOrdering'
+import type { ConnectionStatus, SessionFeed, SessionView } from './sessionFeed'
+import { findSession, type Viewer } from './useViewer'
 import { STATE_LABELS } from './SessionsPanel'
 import { useSessionFeedSnapshot } from './useSessionFeed'
 import './session-reader.css'
@@ -33,127 +33,139 @@ type Reading =
   | { kind: 'ready'; page: SessionConversation }
   | { kind: 'failed'; page?: SessionConversation; message: string }
 
-type ReaderProps = {
-  target: SessionTarget | null
-  feed: SessionFeed
-  onSelect: (target: SessionTarget | null) => void
+type ReaderProps = { feed: SessionFeed; viewer: Viewer; active: boolean }
+
+function SessionStatus({ connection, session }: { connection: ConnectionStatus; session?: SessionView }) {
+  if (connection !== 'live') return <span>状态未知</span>
+  if (!session?.online) return <span>未接入</span>
+  return <>
+    <span className="session-reader-connected">已接入</span>
+    <span data-state={session.state}>{session.state ? STATE_LABELS[session.state] : '状态同步中…'}</span>
+  </>
 }
 
-function registration(sessions: SessionView[], target: SessionTarget) {
-  return sessions.find(session => session.harness === target.harness && session.sessionId === target.sessionId)
-}
+export function SessionReader({ feed, viewer, active }: ReaderProps) {
+  const [positions] = useState(() => new Map<SessionTarget, Bookmark>())
+  const [drafts, setDrafts] = useState(() => new Map<SessionTarget, Draft>())
+  const [collapsed, setCollapsed] = useState(false)
+  if (!active) return null
+  if (!viewer.selected) return <div className="nier-sheet nier-empty">
+    <strong>viewer 暂无会话</strong>
+    <p>从 Agent 的当前会话或历史中点击 view，打开要阅读的会话。</p>
+  </div>
+  const target = viewer.selected
+  const draft = drafts.get(target) ?? { text: '', revision: 0 }
 
-function stateLabel(session?: SessionView) {
-  if (!session?.online) return '已离线'
-  return session.state ? STATE_LABELS[session.state] : '状态同步中…'
-}
-
-// Keep only reading coordinates and unsent input across selections, never a second transcript.
-export function SessionReader({ feed, target, onSelect }: ReaderProps) {
-  const [positions] = useState(() => new Map<string, Bookmark>())
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({})
-  if (!target) return null
-  const key = JSON.stringify([target.harness, target.sessionId])
-  const draft = drafts[key] ?? { text: '', revision: 0 }
+  function remove(item: SessionTarget) {
+    if (drafts.get(item)?.text && !window.confirm('移出此会话并丢弃未发送的草稿？')) return
+    positions.delete(item)
+    if (drafts.has(item)) setDrafts(current => {
+      const next = new Map(current)
+      next.delete(item)
+      return next
+    })
+    viewer.remove(item)
+  }
 
   function edit(text: string) {
-    setDrafts(current => ({ ...current, [key]: {
+    setDrafts(current => new Map(current).set(target, {
       text, revision: draft.revision + 1, receipt: draft.receipt === 'pending' ? 'pending' : undefined,
-    } }))
+    }))
   }
 
   async function send() {
-    if (!target || draft.receipt === 'pending' || !draft.text.trim()) return
-    setDrafts(current => ({ ...current, [key]: { ...draft, receipt: 'pending' } }))
+    setDrafts(current => new Map(current).set(target, { ...draft, receipt: 'pending' }))
     const receipt = await replyToSession(target, draft.text)
     setDrafts(current => {
-      const latest = current[key]
+      // A removed and reopened session owns a different draft, even with the same native ID.
+      const latest = current.get(target)
+      if (!latest) return current
       const clear = receipt === 'submitted' && latest.revision === draft.revision
-      return { ...current, [key]: { ...latest, receipt, text: clear ? '' : latest.text } }
+      return new Map(current).set(target, { ...latest, receipt, text: clear ? '' : latest.text })
     })
   }
 
-  return <ReaderPage feed={feed} target={target} onSelect={onSelect}>
-    <Conversation key={key} sessionKey={key} positions={positions} feed={feed} target={target}
+  return <ReaderPage feed={feed} target={target} viewer={viewer} remove={remove}
+    collapsed={collapsed} toggle={() => setCollapsed(!collapsed)}>
+    <Conversation key={JSON.stringify([target.harness, target.sessionId])} positions={positions} feed={feed} target={target}
       draft={draft} edit={edit} send={send} />
   </ReaderPage>
 }
 
-function ReaderPage({ feed, target, onSelect, children }: ReaderProps & { target: SessionTarget; children: React.ReactNode }) {
-  const dialog = useRef<HTMLDialogElement>(null)
+type ReaderPageProps = {
+  feed: SessionFeed
+  viewer: Viewer
+  target: SessionTarget
+  remove: (item: SessionTarget) => void
+  collapsed: boolean
+  toggle: () => void
+  children: React.ReactNode
+}
+
+function ReaderPage({ feed, viewer, target, remove, collapsed, toggle, children }: ReaderPageProps) {
   const menu = useRef<HTMLButtonElement>(null)
   const close = useRef<HTMLButtonElement>(null)
   const mobile = useIsMobile()
-  const [collapsed, setCollapsed] = useState(false)
   const [drawer, setDrawer] = useState(false)
   const expanded = mobile ? drawer : !collapsed
   const { sessions, connection } = useSessionFeedSnapshot(feed)
-  const selected = registration(sessions, target)
-  const ordered = useMemo(() => expanded ? sortByTier(sessions) : [], [expanded, sessions])
-
-  useLayoutEffect(() => {
-    const page = dialog.current!
-    page.showModal()
-    const stop = observeVisualViewport(page, 'session-reader', () => {
-      if (document.activeElement instanceof HTMLTextAreaElement) document.activeElement.scrollIntoView?.({ block: 'nearest' })
-    })
-    return () => { stop?.(); page.close() }
-  }, [])
+  const selected = findSession(sessions, target)
 
   useLayoutEffect(() => {
     if (!mobile) setDrawer(false)
-    else (drawer ? close : menu).current?.focus({ preventScroll: true })
+    else if (drawer) close.current?.focus({ preventScroll: true })
   }, [mobile, drawer])
 
   function dismiss() {
     setDrawer(false)
+    menu.current?.focus({ preventScroll: true })
   }
 
-  return <dialog ref={dialog} className="session-reader" aria-label="原生会话阅读器"
-    data-harness={target.harness} data-session-id={target.sessionId}
-    onCancel={event => { event.preventDefault(); if (drawer) dismiss(); else onSelect(null) }}>
+  return <div className="session-reader" data-harness={target.harness} data-session-id={target.sessionId}
+    onKeyDown={event => { if (drawer && event.key === 'Escape') dismiss() }}>
     <header className="session-reader-toolbar" inert={drawer}>
-      <NierButton onClick={() => onSelect(null)}>返回</NierButton>
       <NierButton ref={menu} aria-expanded={expanded} aria-controls="session-reader-sidebar"
-        onClick={() => mobile ? setDrawer(true) : setCollapsed(!collapsed)}>
+        onClick={() => mobile ? setDrawer(true) : toggle()}>
         {mobile ? '切换会话' : collapsed ? '展开侧栏' : '收起侧栏'}
       </NierButton>
       <div className="session-reader-heading">
         <h1>{selected?.displayName ?? target.displayName}</h1>
         <span>{target.harness}</span>
-        <span aria-live="polite" data-state={selected?.online ? selected.state : undefined}>
-          {connection === 'live' ? stateLabel(selected) : '状态连接已中断'}
+        <span className="session-reader-status" aria-live="polite">
+          <SessionStatus connection={connection} session={selected} />
         </span>
         <code title={target.sessionId}>{target.sessionId}</code>
       </div>
     </header>
     <div className="session-reader-body">
       {drawer && <div className="session-reader-backdrop" aria-hidden="true" onClick={dismiss} />}
-      {expanded && <nav id="session-reader-sidebar" className="session-reader-sidebar" aria-label="当前会话">
-        <header><h2>当前会话</h2>{mobile && <NierButton ref={close} aria-label="关闭会话列表" onClick={dismiss}>关闭</NierButton>}</header>
-        {sessions.length === 0 && <p>暂无接入会话。</p>}
-        {ordered.map(session => {
-          const { harness, sessionId, displayName } = session
-          return <NierButton variant="quiet" key={JSON.stringify([harness, sessionId])} disabled={!harness}
-            data-session-id={sessionId} data-harness={harness} aria-current={session === selected ? 'page' : undefined}
-            onClick={() => {
-              if (harness && session !== selected) onSelect({ harness, sessionId, displayName })
-              if (mobile) dismiss()
-            }}>
-            <strong>{displayName}</strong>
-            {displayName !== sessionId && <code title={sessionId}>{sessionId}</code>}
-            <span>{harness ?? '未知'}</span><span data-state={session.online ? session.state : undefined}>{stateLabel(session)}</span>
-          </NierButton>
+      {expanded && <nav id="session-reader-sidebar" className="session-reader-sidebar" aria-label="会话列表">
+        <header><h2>会话</h2>{mobile && <NierButton ref={close} aria-label="关闭会话列表" onClick={dismiss}>关闭</NierButton>}</header>
+        {viewer.sessions.map(item => {
+          const { harness, sessionId } = item
+          const session = findSession(sessions, item)
+          const name = session?.displayName ?? item.displayName
+          return <div className="session-reader-item" key={JSON.stringify([harness, sessionId])}>
+            <NierButton variant="quiet" data-session-id={sessionId} data-harness={harness}
+              aria-current={item === target ? 'page' : undefined} onClick={() => {
+                if (item !== target) viewer.open(item)
+                if (mobile) dismiss()
+              }}>
+              <strong title={name}>{name}</strong>
+              <code title={sessionId}>{harness.toUpperCase()} · {sessionId.slice(0, 8)}</code>
+              <span className="session-reader-status"><SessionStatus connection={connection} session={session} /></span>
+            </NierButton>
+            <NierButton variant="quiet" aria-label={`移出 ${name}`} title="从 viewer 移出" onClick={() => remove(item)}>×</NierButton>
+          </div>
         })}
       </nav>}
       <section className="session-reader-conversation" inert={drawer} aria-label="所选对话">{children}</section>
     </div>
-  </dialog>
+  </div>
 }
 
 type ConversationProps = {
-  sessionKey: string
-  positions: Map<string, Bookmark>
+  positions: Map<SessionTarget, Bookmark>
   feed: SessionFeed
   target: SessionTarget
   draft: Draft
@@ -161,13 +173,13 @@ type ConversationProps = {
   send: () => void
 }
 
-function Conversation({ sessionKey, positions, feed, target, draft, edit, send }: ConversationProps) {
-  const [bookmark] = useState<Bookmark>(() => positions.get(sessionKey) ?? { limit: PAGE_SIZE })
+function Conversation({ positions, feed, target, draft, edit, send }: ConversationProps) {
+  const [bookmark] = useState<Bookmark>(() => positions.get(target) ?? { limit: PAGE_SIZE })
   const [reading, setReading] = useState<Reading>({ kind: 'loading' })
   const [pictureRevision, setPictureRevision] = useState(0)
   const pending = useRef<AbortController | null>(null)
   const snapshot = useSessionFeedSnapshot(feed)
-  const selected = registration(snapshot.sessions, target)
+  const selected = findSession(snapshot.sessions, target)
   const { page } = reading
 
   const read = useCallback(async () => {
@@ -188,7 +200,7 @@ function Conversation({ sessionKey, positions, feed, target, draft, edit, send }
   }, [target, bookmark])
 
   useLayoutEffect(() => {
-    positions.set(sessionKey, bookmark)
+    positions.set(target, bookmark)
     let previous = feed.getSnapshot()
     let delayed: number | undefined
     let active = true
@@ -199,8 +211,8 @@ function Conversation({ sessionKey, positions, feed, target, draft, edit, send }
       const next = feed.getSnapshot()
       previous = next
       if (next.connection !== 'live') return
-      const last = registration(before.sessions, target)
-      const current = registration(next.sessions, target)
+      const last = findSession(before.sessions, target)
+      const current = findSession(next.sessions, target)
       if (before.connection === 'live' && current?.cwd === last?.cwd && current?.online === last?.online && current?.state === last?.state &&
           current?.roundSequence === last?.roundSequence && current?.deliverable === last?.deliverable) return
       void read()
@@ -220,13 +232,14 @@ function Conversation({ sessionKey, positions, feed, target, draft, edit, send }
       pending.current?.abort()
       pending.current = null
     }
-  }, [bookmark, feed, positions, read, sessionKey, target])
+  }, [bookmark, feed, positions, read, target])
 
   const reason = snapshot.connection !== 'live' ? '状态连接已中断，仅可阅读。'
     : !selected?.online ? '会话已离线，仅可阅读。'
     : !selected.deliverable ? '此会话当前不可投递，仅可阅读。'
     : reading.kind === 'failed' ? '未能核验对话，暂不能发送。'
     : !page ? '正在读取对话…' : null
+  const canSend = !reason && reading.kind === 'ready' && draft.receipt !== 'pending' && !!draft.text.trim()
   return <>
     <div className="session-reader-actions">
       {page?.hasMore && <NierButton disabled={reading.kind === 'loading'} onClick={() => {
@@ -245,9 +258,14 @@ function Conversation({ sessionKey, positions, feed, target, draft, edit, send }
       <Transcript page={page} bookmark={bookmark} loading={reading.kind === 'loading'} />
     </PictureRevision>
     <div className="session-reader-reply nier-form">
-      <textarea aria-label="回复" readOnly={!!reason} rows={2} placeholder={reason ?? '输入回复，回车换行'}
-        value={draft.text} onChange={event => edit(event.target.value)} />
-      <NierButton variant="primary" disabled={!!reason || reading.kind !== 'ready' || draft.receipt === 'pending' || !draft.text.trim()} onClick={send}>发送</NierButton>
+      <textarea aria-label="回复" readOnly={!!reason} rows={2} placeholder={reason ?? '输入回复，Enter 换行，Ctrl + Enter 发送'}
+        value={draft.text} onChange={event => edit(event.target.value)}
+        onKeyDown={event => {
+          if (event.key !== 'Enter' || !event.ctrlKey || event.nativeEvent.isComposing || event.keyCode === 229) return
+          event.preventDefault()
+          if (canSend && !event.repeat) void send()
+        }} />
+      <NierButton variant="primary" disabled={!canSend} aria-keyshortcuts="Control+Enter" onClick={send}>发送</NierButton>
       <p>{reason ?? '回复将发往原生会话的当前活动分支。'}</p>
       {draft.receipt && <p role="status" data-receipt={draft.receipt}>{RECEIPTS[draft.receipt]}</p>}
     </div>

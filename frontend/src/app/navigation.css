@@ -34,6 +34,28 @@
   min-height: calc(100dvh - var(--header-height));
 }
 .layout-content { min-width: 0; }
+.app-layout[data-conversation] {
+  position: fixed;
+  inset-inline: 0;
+  top: var(--conversation-top, 0px);
+  height: var(--conversation-height, 100dvh);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+
+  .layout-header { flex: none; }
+  .layout-shell { flex: 1; min-height: 0; overflow: hidden; }
+  &[data-layout='expanded'] .layout-nav { min-height: 0; overflow-y: auto; contain: size; }
+}
+.layout-content:has(> #panel-viewer:not([hidden])) {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+#panel-viewer { height: 100%; min-height: 0; }
 .layout-nav {
   min-width: 0;
   touch-action: pan-y;
@@ -100,8 +122,8 @@
   position: relative;
   flex-direction: column;
   justify-content: center;
-  min-height: clamp(54px, calc((100dvh - var(--header-height) - 132px) / 10), 74px);
-  padding: 4px 2px;
+  min-height: clamp(47px, calc((100dvh - var(--header-height) - 134px) / 11), 74px);
+  padding: 0 2px;
   gap: 5px;
   font-size: 11px;
 }
@@ -225,7 +247,7 @@ button.nav-disclosure:focus-visible { outline: 2px solid var(--nier-info); }
   }
 }
 
-html:has(.app-layout[data-drawer]), .app-layout[data-drawer]:has(.panel--console) { overflow: hidden; }
+html:has(.app-layout[data-drawer]), .app-layout[data-drawer][data-conversation] { overflow: hidden; }
 .app-layout[data-drawer] {
   .layout-header { z-index: 32; background-color: var(--nier-ground); }
   .layout-shell { position: relative; }
@@ -242,7 +264,7 @@ html:has(.app-layout[data-drawer]), .app-layout[data-drawer]:has(.panel--console
     inset: 0 auto auto 0;
     z-index: 31;
     width: min(76vw, 280px);
-    max-height: calc(100dvh - var(--header-height) - 6px);
+    max-height: calc(var(--conversation-height, 100dvh) - var(--header-height) - 6px);
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 12px;

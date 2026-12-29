@@ -12,11 +12,12 @@ import { SuitesPanel } from '../suites/SuitesPanel'
 import { DocksPanel } from '../docks/DocksPanel'
 import { AgentPanel, selectedHistoryAgentId } from '../agents/AgentPanel'
 import { SessionReader } from '../sessions/SessionReader'
+import { useViewer } from '../sessions/useViewer'
 import { ChiefEntry } from '../agents/ChiefEntry'
 import { AgentLaunchDialog } from '../agents/AgentLaunchDialog'
 import { ConsoleAgentWorkspace } from '../agents/ConsoleAgentWorkspace'
 import { ConsoleAgentHistory } from '../agents/ConsoleAgentHistory'
-import { fetchActiveConsoleAgents, type ConsoleAgent, type SessionTarget } from '../controllers/agentController'
+import { fetchActiveConsoleAgents, type ConsoleAgent } from '../controllers/agentController'
 import { SchedulerPanel } from '../scheduler/SchedulerPanel'
 import { TriggerPanel } from '../triggers/TriggerPanel'
 import { ConfigPanel } from '../config/ConfigPanel'
@@ -30,7 +31,7 @@ import type { SchedulerNavigation } from '../scheduler/navigation'
 
 
 const TAB_GROUPS = [
-  ['tasks', 'files', 'agent', 'suite'],
+  ['tasks', 'files', 'agent', 'viewer', 'suite'],
   ['scheduler', 'console', 'behavior', 'trigger'],
   ['service', 'config'],
 ] as const
@@ -38,7 +39,7 @@ const TAB_ORDER = TAB_GROUPS.flat()
 type TabKey = (typeof TAB_ORDER)[number]
 const TAB_LABELS: Record<TabKey, string> = {
   tasks: 'task', files: 'dock', scheduler: 'scheduler', console: 'console', service: 'service',
-  agent: 'agent', suite: 'suite', behavior: 'behavior', trigger: 'trigger', config: 'config',
+  agent: 'agent', viewer: 'viewer', suite: 'suite', behavior: 'behavior', trigger: 'trigger', config: 'config',
 }
 const TAB_ICONS: Record<TabKey, string> = {
   tasks: ENTITY_ICON_PATHS.task,
@@ -47,6 +48,7 @@ const TAB_ICONS: Record<TabKey, string> = {
   console: 'M3.5 3h17A1.5 1.5 0 0 1 22 4.5v15a1.5 1.5 0 0 1-1.5 1.5h-17A1.5 1.5 0 0 1 2 19.5v-15A1.5 1.5 0 0 1 3.5 3ZM2 8h20M6 12l3 3-3 3M12 18h5',
   service: 'M3 3h18v7H3ZM3 14h18v7H3ZM6 6.5h1M6 17.5h1',
   agent: 'M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM2 21v-2a7 6 0 0 1 14 0v2M16 5h6M17 9h5M19 13h3',
+  viewer: 'M2 12Q6 5 12 5t10 7q-4 7-10 7T2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z',
   suite: 'M12 2 22 7v10l-10 5-10-5V7ZM2 7l10 5 10-5M12 12v10M7 4.5l10 5v10M17 4.5l-10 5v10',
   behavior: ENTITY_ICON_PATHS.behavior,
   trigger: 'M13 3 5 14h6l-1 7 9-11h-6l1-7Z',
@@ -72,7 +74,7 @@ export default function App({
   dockWatchFeed?: DockWatchFeed
 } = {}) {
   const [historyAgentId, setHistoryAgentId] = useState(selectedHistoryAgentId)
-  const [reader, setReader] = useState<SessionTarget | null>(null)
+  const viewer = useViewer()
   const [initialReader] = useState(selectedReaderLocation)
   const initialTab: TabKey = initialReader ? 'files' : historyAgentId !== null ? 'agent' : TAB_GROUPS[0][0]
   const [tab, setTab] = useState<TabKey>(initialTab)
@@ -106,13 +108,13 @@ export default function App({
   const schedulerTab = tab === 'scheduler' || tab === 'behavior'
   const visibleTabs: readonly TabKey[] = layout === 'compact' ? TAB_GROUPS[group] : showAll ? TAB_ORDER : TAB_GROUPS[0]
   const appLayout = useRef<HTMLDivElement>(null)
-  const conversationVisible = consoleActive && consoleView === 'conversation'
+  const conversationVisible = tab === 'viewer' || (consoleActive && consoleView === 'conversation')
 
   useEffect(() => {
     const element = appLayout.current
     if (!conversationVisible || !element) return
     return observeVisualViewport(element, 'conversation', () => {
-      if (document.activeElement?.matches('.console-composer textarea')) {
+      if (document.activeElement?.matches('.console-composer textarea, #panel-viewer textarea')) {
         document.activeElement.scrollIntoView?.({ block: 'nearest' })
       }
     })
@@ -299,7 +301,7 @@ export default function App({
   }
 
   return (
-    <div ref={appLayout} className="app-layout" data-layout={layout} data-drawer={layout === 'drawer' ? drawer : undefined}
+    <div ref={appLayout} className="app-layout" data-layout={layout} data-conversation={conversationVisible || undefined} data-drawer={layout === 'drawer' ? drawer : undefined}
       onKeyDown={event => { if (drawerOpen && event.key === 'Escape') dismissDrawer() }}>
       <header className="layout-header">
         <div className="layout-header-start">
@@ -389,7 +391,11 @@ export default function App({
         data-testid="panel-agent"
         hidden={tab !== 'agent'}
       >
-        <AgentPanel feed={sessionFeed} onRead={setReader} historyAgentId={historyAgentId ?? undefined} onCloseHistoryLink={() => { window.location.hash = '' }} />
+        <AgentPanel feed={sessionFeed} viewer={viewer} onView={() => selectTab('viewer')} historyAgentId={historyAgentId ?? undefined} onCloseHistoryLink={() => { window.location.hash = '' }} />
+      </div>
+
+      <div id="panel-viewer" role="tabpanel" aria-labelledby="tab-viewer" className="tabpanel" hidden={tab !== 'viewer'}>
+        <SessionReader feed={sessionFeed} viewer={viewer} active={tab === 'viewer'} />
       </div>
 
       <div
@@ -451,8 +457,6 @@ export default function App({
       <div id="panel-service" role="tabpanel" aria-labelledby="tab-service" className="tabpanel" data-testid="panel-service" hidden={tab !== 'service'}>
         {tab === 'service' && <ServicePanel disabled={shutdownTakeover} onShutdown={() => setConfirmingShutdown(true)} />}
       </div>
-
-      <SessionReader feed={sessionFeed} target={reader} onSelect={setReader} />
 
       {/* 关机提醒始终可见，手动入口只在 Service 显示。 */}
       <ShutdownControl

@@ -524,13 +524,16 @@ it('opens each historical Session without Resume and returns to the same history
   const records = await screen.findAllByRole('listitem')
   const before = location.href
   for (const [index, identity] of ['omp / original-native', 'omp / fork-native', 'pi / fork-native', 'pi / ungrouped'].entries()) {
-    fireEvent.click(within(records[index]).getByRole('button', { name: '对话' }))
-    const reader = within(screen.getByRole('dialog', { name: '原生会话阅读器' }))
+    const view = () => within(records[index]).getByRole('button', { name: 'view' })
+    expect(view()).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(view())
+    const reader = within(screen.getByRole('tabpanel', { name: 'viewer' }))
     expect(await reader.findByText(identity)).toBeVisible()
     expect(reader.getByRole('button', { name: '发送' })).toBeDisabled()
     expect(location.href).toBe(before)
-    fireEvent.click(reader.getByRole('button', { name: '返回' }))
+    clickMainTab(fireEvent, 'agent')
     expect(records[index]).toBeVisible()
+    expect(view()).toHaveAttribute('aria-pressed', 'true')
   }
   expect(requests).toHaveLength(4)
   expect(requests.every(request => request.startsWith('/api/sessions/conversation?'))).toBe(true)

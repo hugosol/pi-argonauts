@@ -3,13 +3,14 @@ import { useBooleanPreference } from '../app/useBooleanPreference'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
 import { SessionsPanel } from '../sessions/SessionsPanel'
+import { ViewButton, type ViewActions } from '../sessions/useViewer'
 import { HistoryMemo } from './HistoryMemo'
 import { HistoryPagination, HistoryToolbar } from './HistoryToolbar'
 import { ResumeAgent } from './ResumeAgent'
 import { AgentLaunchDialog } from './AgentLaunchDialog'
 import type { SessionFeed } from '../sessions/sessionFeed'
 import { useSessionFeedSnapshot } from '../sessions/useSessionFeed'
-import { fetchAgentHistory, type HistoryAgent, type HistoryPage, type NativeRecordSelector, type NativeSessionRecord, type SessionTarget } from '../controllers/agentController'
+import { fetchAgentHistory, type HistoryAgent, type HistoryPage, type NativeRecordSelector, type NativeSessionRecord } from '../controllers/agentController'
 
 type HistoryState = { kind: 'loading' } | ({ kind: 'loaded'; editing: HistoryAgent[]; refreshFailed?: boolean } & HistoryPage) | { kind: 'error' }
 
@@ -22,7 +23,7 @@ type HistoryLaunch =
   | { rerun: NativeSessionRecord; retro?: never }
   | { rerun?: never; initialTaskId: 'task-retro'; retro: { selector: NativeRecordSelector; cwd: string | null; sessionFile?: string } }
 
-function HistoryPanel({ feed, agentId, onRead }: { feed: SessionFeed; onRead: (target: SessionTarget) => void; agentId?: string }) {
+function HistoryPanel({ feed, agentId, view }: { feed: SessionFeed; view: ViewActions; agentId?: string }) {
   const panel = useRef<HTMLElement>(null)
   const [launch, setLaunch] = useState<HistoryLaunch | null>(null)
   const [query, setQuery] = useState('')
@@ -152,7 +153,7 @@ function HistoryPanel({ feed, agentId, onRead }: { feed: SessionFeed; onRead: (t
                   ? '此原生会话已在线接入，不能 Resume。'
                   : '此原生会话已离线，但登记仍保留，暂不能 Resume。'}</p>}
                 <div className="history-record__actions">
-                  {(harness === 'pi' || harness === 'omp') && <NierButton onClick={() => onRead({ harness, sessionId, displayName })}>对话</NierButton>}
+                  {(harness === 'pi' || harness === 'omp') && <ViewButton view={view} target={{ harness, sessionId, displayName }} />}
                   <NierButton onClick={() => setLaunch({ rerun: record })}>Rerun</NierButton>
                   {selector ? <ResumeAgent record={selector} disabled={sameSession !== undefined} /> : <NierButton className="history-resume" disabled>Resume</NierButton>}
                   <NierButton disabled={selector === null} onClick={() => { if (selector !== null) setLaunch({ initialTaskId: 'task-retro', retro: { selector, cwd: cwd ?? null, sessionFile } }) }}>Retro</NierButton>
@@ -180,7 +181,7 @@ export function selectedHistoryAgentId(): string | null {
   try { return decodeURIComponent(hash.slice(HISTORY_HASH.length)) || null } catch { return null }
 }
 
-export function AgentPanel({ feed, onRead, historyAgentId, onCloseHistoryLink }: { feed: SessionFeed; onRead: (target: SessionTarget) => void; historyAgentId?: string; onCloseHistoryLink?: () => void }) {
+export function AgentPanel({ feed, historyAgentId, onCloseHistoryLink, ...view }: ViewActions & { feed: SessionFeed; historyAgentId?: string; onCloseHistoryLink?: () => void }) {
   const [showHistory, setShowHistory] = useBooleanPreference('agent.history')
   const history = showHistory || historyAgentId !== undefined
   function toggle() {
@@ -196,6 +197,6 @@ export function AgentPanel({ feed, onRead, historyAgentId, onCloseHistoryLink }:
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d={history ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'} /></svg>
       </NierButton>
     </header>
-    {history ? <HistoryPanel key={historyAgentId ?? ''} feed={feed} agentId={historyAgentId} onRead={onRead} /> : <SessionsPanel feed={feed} onRead={onRead} />}
+    {history ? <HistoryPanel key={historyAgentId ?? ''} feed={feed} agentId={historyAgentId} view={view} /> : <SessionsPanel feed={feed} view={view} />}
   </div>
 }

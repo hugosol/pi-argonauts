@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { NierButton } from '../app/NierButton'
-import type { SessionTarget } from '../controllers/agentController'
+import { ViewButton, type ViewActions } from './useViewer'
 import { isAwaitingOnline, sortByTier } from './sessionOrdering'
 import type { SessionState, KeepAlive, SessionFeed, SessionView } from './sessionFeed'
 import {
@@ -39,7 +39,7 @@ type ClearStatus = 'idle' | 'clearing' | 'cleared' | 'refused' | 'unconfirmed'
 
 type SessionCardProps = {
   session: SessionView
-  onRead: (target: SessionTarget) => void
+  view: ViewActions
   /** 是否属于置顶等待组：在线的等待用户输入会话，卡片用普通等待状态样式。 */
   waiting: boolean
   /** 完成后关机监听控件要渲染的全部信息；`null` 表示这个会话当前不提供监听按钮。 */
@@ -52,7 +52,7 @@ type SessionCardProps = {
   } | null
 }
 
-function SessionCard({ session, waiting, monitoring, onRead }: SessionCardProps) {
+function SessionCard({ session, waiting, monitoring, view }: SessionCardProps) {
   const { harness, sessionId, displayName } = session
   const keepAlive = session.online ? 'online' : 'offline'
   const state = session.state ?? 'unknown'
@@ -91,7 +91,7 @@ function SessionCard({ session, waiting, monitoring, onRead }: SessionCardProps)
         )}
       </header>
       <div className="session-card__activity">
-        {harness && <NierButton onClick={() => onRead({ harness, sessionId, displayName })}>对话</NierButton>}
+        {harness && <ViewButton view={view} target={{ harness, sessionId, displayName }} />}
         <p
           className="session-card__state"
           data-testid="session-state"
@@ -176,7 +176,7 @@ function SessionCard({ session, waiting, monitoring, onRead }: SessionCardProps)
  * 目标选中值，因此本地不做乐观翻转；命令回执只反馈本次命令的归宿（已被接受／未确认／明确拒绝），
  * 不拿来填补选中态，也不自动重发。
  */
-export function SessionsPanel({ feed, onRead }: { feed: SessionFeed; onRead: (target: SessionTarget) => void }) {
+export function SessionsPanel({ feed, view }: { feed: SessionFeed; view: ViewActions }) {
   const snapshot = useSessionFeedSnapshot(feed)
   const [status, setStatus] = useState<Record<string, MonitorStatus>>({})
   // 正在提交命令的会话：只禁用那一个按钮，其他会话照常可用。
@@ -335,7 +335,7 @@ export function SessionsPanel({ feed, onRead }: { feed: SessionFeed; onRead: (ta
                 等待用户输入
               </h2>
               {waiting.map((session) => (
-                <SessionCard onRead={onRead}
+                <SessionCard view={view}
                   key={JSON.stringify([session.harness, session.sessionId])}
                   session={session}
                   waiting
@@ -346,7 +346,7 @@ export function SessionsPanel({ feed, onRead }: { feed: SessionFeed; onRead: (ta
           )}
 
           {rest.map((session) => (
-            <SessionCard onRead={onRead}
+            <SessionCard view={view}
               key={JSON.stringify([session.harness, session.sessionId])}
               session={session}
               waiting={false}

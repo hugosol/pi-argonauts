@@ -6,7 +6,7 @@ import { startServer, type E2EServer } from '../support/support'
 import { jsonPost, swipe, switchToTaskList } from '../support/ui'
 
 const menuLabel = /^(展开|收起)导航$/
-const workTabs = ['task', 'dock', 'agent', 'suite']
+const workTabs = ['task', 'dock', 'agent', 'viewer', 'suite']
 const workflowTabs = ['scheduler', 'console', 'behavior', 'trigger']
 const systemTabs = ['service', 'config']
 const allTabs = [...workTabs, ...workflowTabs, ...systemTabs]
@@ -168,6 +168,12 @@ test.describe('mobile navigation interruption', () => {
     await expect(selected).toHaveText('dock')
     await swipe(navigation, { x: 165 })
     await expect(selected).toHaveText('dock')
+    await navigation.getByRole('tab', { name: 'viewer', exact: true }).tap()
+    await swipe(navigation, { x: -165 })
+    await expect(selected).toHaveText('console')
+    await swipe(navigation, { x: 165 })
+    await expect(selected).toHaveText('viewer')
+    await expect(page.getByRole('tabpanel', { name: 'viewer', exact: true })).toBeVisible()
     await swipe(navigation, { x: -165 })
     await expect(selected).toHaveText('console')
     await swipe(navigation, { x: -165 })
@@ -245,6 +251,14 @@ test.describe('mobile navigation interruption', () => {
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
     await expect(tabs).toHaveText(workTabs)
     await expect(home).toBeVisible()
+    await page.setViewportSize({ width: 320, height: 390 })
+    await expect(tabs).toHaveText(workTabs)
+    await navigation.getByRole('tab', { name: 'viewer', exact: true }).tap()
+    const viewer = page.getByRole('tabpanel', { name: 'viewer', exact: true })
+    await expect(viewer).toBeInViewport({ ratio: 1 })
+    const panel = (await viewer.boundingBox())!
+    expect(panel.width).toBe(320)
+    expect(panel.y + panel.height).toBe(390)
     await expect(page).toHaveURL(shared.href)
   })
 })
@@ -349,7 +363,9 @@ test('P1: desktop ignores a compact link and reload returns to Task with all tab
   await expect(selected).toHaveText('task')
   await expect(navigation.getByRole('tab')).toHaveText(workTabs)
   await expect(page.getByRole('button', { name: menuLabel })).toHaveCount(0)
+  await page.setViewportSize({ width: 1280, height: 720 })
   await page.getByRole('button', { name: '展开更多入口' }).click()
+  await expect(navigation.getByRole('tab', { name: 'config', exact: true })).toBeInViewport({ ratio: 1 })
   await navigation.getByRole('tab', { name: 'scheduler', exact: true }).click()
   await expect(page.getByTestId('panel-scheduler')).toBeVisible()
   await expect(page).toHaveURL(shared.href)

@@ -66,7 +66,7 @@ chief 和 Map 直接使用随包的 `lib/extensions/durable-workflow.mjs`。不�
 1. 双击 `pi-argonauts.exe`。如需查看报错，在安装目录的 PowerShell 中运行 `.\pi-argonauts.exe`。默认先读取 EXE 旁的 `pi-argonauts.toml`，仅在文件不存在时查找当前工作目录下的同名文件。显式指定 `--config` 时优先读取指定的**系统配置**，例如 `D:\Apps\pi-argonauts\pi-argonauts.exe --config D:\Apps\pi-argonauts\pi-argonauts.toml`。
 2. 打开 <http://127.0.0.1:18787/>。在 **config** 中核对两份 TOML。修改配置或宿主代码后重启服务。
 3. 在 **dock** 中点 **登记已有目录**，登记一个本机项目目录。在 **task** 中新建普通 Task，选择已配置的 Harness 和可用的模型。第一次先不选 Suite 或初始 Skill。
-4. 点击 **发起 Agent**，选中 Dock，输入要求并点 **发起**。Pi 和 OMP 的会话在 **agent** 中查看，pi-durable 对话在 **Console** 中查看。终端已打开但会话未接入时，先检查终端报错和 `lib/extensions/` 下对应宿主的 `connect-argo` 入口，不要重复发起。
+4. 点击 **发起 Agent**，选中 Dock，输入要求并点 **发起**。在 **agent** 中点 **view**，进入 **viewer** 阅读和回复 Pi 或 OMP 会话。pi-durable 对话在 **Console** 中查看。终端已打开但会话未接入时，先检查终端报错和 `lib/extensions/` 下对应宿主的 `connect-argo` 入口，不要重复发起。
 
 使用自带 Task、Trigger、Behavior、Map 或 Suite 前，先检查 **Task prompt** 中的示例绝对路径、模型、Dock ID、脚本命令和外部依赖。按本机情况修改 `meta-data/` 中的定义与 `config.toml` 中的 `[features.brick.*]` 路径。安装包不提供第三方技能、MCP 服务或语言服务器。使用 **Service** 前，请核实命令和工作目录。
 
