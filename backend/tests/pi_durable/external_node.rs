@@ -6,6 +6,8 @@ use axum::{Json, Router, routing::post};
 
 #[path = "../common/input_receiver.rs"]
 mod input_receiver;
+#[path = "delivery_retry.rs"]
+mod delivery_retry;
 #[path = "file_variables.rs"]
 mod file_variables;
 
@@ -374,7 +376,9 @@ async fn real_durable_dispatch() {
         dispatch(end, false, json!({}), None).await;
         dispatch(end, true, json!({}), None).await;
     }
-    dispatch(false, true, json!({"fail_prompt":true}), Some("rejected: controlled refusal")).await;
+    for end in [false, true] {
+        dispatch(end, true, json!({"fail_prompt":true}), Some("rejected: controlled refusal")).await;
+    }
     dispatch(true, false, json!({"prompt_fault":"disconnect"}), Some("outcome unknown")).await;
 }
 
@@ -395,6 +399,9 @@ async fn dispatch(end: bool, skill: bool, behavior: Value, failure: Option<&str>
     if let Some(reason) = failure {
         let error = tool["errorText"].as_str().unwrap();
         assert!(error.contains("Agent started") && error.contains(reason), "{error}");
+        if end {
+            assert!(node["inputFailure"]["message"].as_str().is_some_and(|text| text.contains(reason)));
+        }
     } else {
         let receipt: Value = serde_json::from_str(tool["resultText"].as_str().unwrap()).unwrap();
         assert_eq!(receipt["attemptId"], node["attemptId"]);

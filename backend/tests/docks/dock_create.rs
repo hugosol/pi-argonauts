@@ -145,6 +145,13 @@ async fn creation_refuses_missing_configuration_invalid_names_existing_target_an
     let registry = dir.path().join("docks.json");
     let server = TestServer::start(&config_with_creation(&registry, Some(&parent))).await;
 
+    for group in ["", " whitespace", "trailing\t"] {
+        let input = json!({"id":"bad-group", "name":"unused", "group":group});
+        let response = post_json_over_tcp(server.addr(), "/api/docks/create", &input.to_string()).await;
+        assert_rejected(&response, 400, "group-invalid");
+        assert!(!parent.join("unused").exists());
+        assert!(!registry.exists());
+    }
     for name in ["", "a/b", "a\\b", "..", "CON", "trailing."] {
         let response = post_json_over_tcp(
             server.addr(),
@@ -256,6 +263,32 @@ async fn registration_failure_keeps_created_directory_and_git_initialization() {
         created.join(".git").is_dir(),
         "登记失败不能撤销已经完成的 git init"
     );
+}
+
+#[tokio::test]
+async fn created_dock_joins_the_end_of_its_group_before_ungrouped_docks() {
+    let dir = TempDir::new("dock grouped creation");
+    let registry = dir.path().join("docks.json");
+    let server = TestServer::start(&config_with_creation(&registry, Some(dir.path()))).await;
+    for (id, group) in [("first", Some("Team")), ("other", Some("Other")), ("last", None)] {
+        let path = dir.path().join(id);
+        fs::create_dir(&path).unwrap();
+        let input = json!({"id":id, "path":path, "group":group});
+        let response = post_json_over_tcp(server.addr(), "/api/docks", &input.to_string()).await;
+        assert_eq!(response.status, 200, "{}", response.body);
+    }
+    let input = json!({"id":"created", "name":"new-project", "group":"Team"});
+    let response = post_json_over_tcp(server.addr(), "/api/docks/create", &input.to_string()).await;
+    let paths = docks_of(&response);
+    let expected = ["first", "new-project", "other", "last"].map(|name| dir.path().join(name));
+    assert_eq!(paths.len(), expected.len());
+    for (actual, expected) in paths.iter().zip(expected) {
+        assert!(common::same_path(actual, &expected), "{actual:?} != {expected:?}");
+    }
+    let body: Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(body["docks"][1]["group"], "Team");
+    let persisted: Value = serde_json::from_slice(&fs::read(&registry).unwrap()).unwrap();
+    assert_eq!(persisted["docks"], body["docks"]);
 }
 
 #[tokio::test]

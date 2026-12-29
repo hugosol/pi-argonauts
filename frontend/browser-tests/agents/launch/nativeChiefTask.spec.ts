@@ -13,7 +13,7 @@ for (const [harness, source] of dispatches) test(`native chief delegates ${harne
   const requests: { messages: { role: string; content: string | { text?: string }[]; tool_calls?: unknown[] }[] }[] = []
   const pageRequests: string[] = []
   let reportId = ''
-  const args = { botId: 'chief-task', dockId: 'chief-task-dock', input: 'TASK-BUSINESS-INPUT', materials: [], output_rule: [{ id: 'result' }] }
+  const args = { behaviorId: 'chief-task', dockId: 'chief-task-dock', input: 'TASK-BUSINESS-INPUT', materials: [], output_rule: [{ id: 'result' }] }
   const provider = await startLoopbackHttpServer(async (request, response) => {
     if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== 'Bearer owned-chief-task') {
       response.writeHead(400).end()
@@ -32,7 +32,7 @@ for (const [harness, source] of dispatches) test(`native chief delegates ${harne
     const notifiedReport = current.match(/Report: ([^\s\\]+)/)?.[1]
     const commands = current.startsWith('Chief report\n') || current.startsWith('TASK-READ')
       ? [{ name: 'chief_read_report', args: { id: notifiedReport ?? reportId } }]
-      : [{ name: 'chief_definitions', args: { kind: 'bots' } }, { name: 'chief_delegate', args }]
+      : [{ name: 'chief_definitions', args: { kind: 'behaviors' } }, { name: 'chief_delegate', args }]
     const command = commands[count]
     const content = current.startsWith('Chief report\n') ? '已读取后续 Task 报告。' : current.startsWith('TASK-READ') ? '已按要求查看原报告。' : '委派调用已返回，未等待业务完成。'
     const delta = command ? { role: 'assistant', tool_calls: [{ index: 0, id: 'chief-task-' + requests.length, type: 'function',
@@ -50,8 +50,8 @@ for (const [harness, source] of dispatches) test(`native chief delegates ${harne
     fs.mkdirSync(dock)
     const artifact = path.join(dock, 'result.txt')
     const metadata = path.join(server.cwd, 'meta-data')
-    const bots = path.join(metadata, 'bots')
-    fs.mkdirSync(bots, { recursive: true })
+    const behaviors = path.join(metadata, 'behaviors')
+    fs.mkdirSync(behaviors, { recursive: true })
     const entrypoint = path.join(metadata, 'chief-task-suite.ts')
     fs.writeFileSync(entrypoint, "throw new Error('Controlled Herdr must not execute Suite extensions')\n")
     const suite = 'chief-task-' + harness
@@ -77,7 +77,7 @@ for (const [harness, source] of dispatches) test(`native chief delegates ${harne
     const taskReply = await page.request.post(server.baseURL + '/api/tasks', { data: taskInput })
     expect(taskReply.ok(), await taskReply.text()).toBe(true)
     const leaf = (await taskReply.json()).tasks.find((task: { name: string }) => task.name === taskInput.name)
-    fs.writeFileSync(path.join(bots, 'chief-task.json'), JSON.stringify({ id: args.botId, name: 'Direct Task Bot', visible: true,
+    fs.writeFileSync(path.join(behaviors, 'chief-task.json'), JSON.stringify({ id: args.behaviorId, name: 'Direct Task Behavior', visible: true,
       when: '', description: '', input_rule: '', output_rule: '', task_id: leaf.id }))
     const chiefReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
       name: 'Direct Task chief', taskType: 'chief', harness: 'pi-durable', defaultDock: args.dockId,
@@ -86,7 +86,7 @@ for (const [harness, source] of dispatches) test(`native chief delegates ${harne
     expect(chiefReply.ok(), await chiefReply.text()).toBe(true)
     await page.goto(server.baseURL)
     await clickMainTab(page, 'console')
-    await page.getByRole('button', { name: 'chief bot', exact: true }).click()
+    await page.getByRole('button', { name: 'chief', exact: true }).click()
     const chiefTask = (await chiefReply.json()).tasks.find((item: { name: string }) => item.name === 'Direct Task chief')
     await selectAgentOption(page.getByTestId('task'), chiefTask.id)
     await selectAgentOption(page.getByTestId('agent-dock'), args.dockId)
@@ -98,7 +98,7 @@ for (const [harness, source] of dispatches) test(`native chief delegates ${harne
     expect(launched.ok(), await launched.text()).toBe(true)
     const identity = await launched.json()
     const agentUrl = server.baseURL + '/api/agents/console/' + identity.agentId
-    await expect(page.getByRole('heading', { name: '确认委派 · Direct Task Bot', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '确认委派 · Direct Task Behavior', exact: true })).toBeVisible()
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toEqual([])
     await page.getByRole('button', { name: '拒绝委派', exact: true }).click()
     await page.getByRole('button', { name: '确认拒绝', exact: true }).click()
@@ -108,7 +108,7 @@ for (const [harness, source] of dispatches) test(`native chief delegates ${harne
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toEqual([])
     await page.getByRole('textbox', { name: '消息', exact: true }).fill('TASK-DELEGATE-APPROVE')
     await page.getByRole('button', { name: '发送', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: '确认委派 · Direct Task Bot' })
+    const dialog = page.getByRole('dialog', { name: '确认委派 · Direct Task Behavior' })
     const requirement = dialog.getByRole('textbox', { name: '本次要求' })
     await expect(requirement).toHaveValue(args.input)
     await expect(dialog.getByRole('radio', { name: '仅启动' })).toHaveCount(0)
@@ -120,7 +120,7 @@ for (const [harness, source] of dispatches) test(`native chief delegates ${harne
     await dialog.getByLabel('绝对路径 1').fill(outside)
     await dialog.getByLabel('交付名称 1').fill('edited-result')
     const pending = (await (await page.request.get(agentUrl)).json()).confirmations[0]
-    expect(pending.delegation).toMatchObject({ kind: 'task', botId: args.botId, userInput: args.input })
+    expect(pending.delegation).toMatchObject({ kind: 'task', behaviorId: args.behaviorId, userInput: args.input })
     const edited = await page.request.put(server.baseURL + '/api/tasks/' + leaf.id, { data: { ...taskInput, prompt: 'TASK-LOADED-AT-EXECUTION' } })
     expect(edited.ok(), await edited.text()).toBe(true)
     const confirm = dialog.getByRole('button', { name: '确认发起', exact: true })

@@ -8,9 +8,11 @@
     "build": "node build.mjs",
     "test": "node --test distribution.test.mjs"
   },
+  "piBabelCommit": "84bc084cb87e6c8a59d4a80acb13829ebebb68a9",
   "devDependencies": {
     "@earendil-works/chord": "1.7.0",
     "esbuild": "0.28.2",
-    "pi-babel": "git+https://github.com/hugosol/pi-babel.git#0fef930a45b2fd2ceb68521648795bc7bbd5293b"
+    "pi-subagents": "0.78.0",
+    "yaml": "2.9.1"
   }
 }

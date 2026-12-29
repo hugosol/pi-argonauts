@@ -39,7 +39,7 @@ async function holdNode(pid: number) {
 test('console:history_resume opens persisted history, restores the same conversation and focuses an already open Agent', async ({ page }, testInfo) => {
   const captured: string[][] = []
   const table = '| 名称 | 状态 | 数量 | 单价 | 小计 | 日期 | 负责人 | 备注 |\n| :--- | --- | ---: | ---: | ---: | --- | --- | --- |\n| 示例 | 完成 | 2 | 20 | 40 | 12月 | Chief | 已核对 |'
-  const answer = ['Committed browser answer.', table, '```javascript\nconst total = 40\n```'].join('\n\n')
+  const answer = ['Committed browser answer.', table, '```javascript\nconst total = 40\n```', '![历史截图](history.svg)'].join('\n\n')
   const provider = await startLoopbackHttpServer(async (request, response) => {
     if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== 'Bearer ' + FIXTURE_KEY) {
       response.writeHead(400).end()
@@ -60,6 +60,7 @@ test('console:history_resume opens persisted history, restores the same conversa
       const directory = path.dirname(server.localConfigPath)
       const dock = path.join(directory, 'owned-history-dock')
       fs.mkdirSync(dock)
+      fs.writeFileSync(path.join(dock, 'history.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="53" height="12"><rect width="53" height="12" fill="#6581aa"/></svg>')
       fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: FIXTURE_KEY } }))
       const setWindow = (contextWindow: number) => fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
         baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical', contextWindow }],
@@ -124,6 +125,7 @@ test('console:history_resume opens persisted history, restores the same conversa
       await active.getByRole('textbox', { name: '消息' }).fill(text)
       await active.getByRole('button', { name: '发送' }).click()
       await expect(active.getByText('Committed browser answer.')).toBeVisible()
+      await expect(active.getByRole('img', { name: '历史截图' })).toHaveJSProperty('naturalWidth', 53)
       const meter = active.getByRole('button', { name: /^上下文 / })
       const details = page.getByRole('tooltip', { name: '上下文详情' })
       await expect(meter).toContainText('40.0%')
@@ -211,6 +213,7 @@ test('console:history_resume opens persisted history, restores the same conversa
       await expect(active.getByText('思考强度：off', { exact: true })).toBeVisible()
       await expect(agentTab).toHaveAttribute('aria-selected', 'true')
       await expect(active.getByText('Committed browser answer.')).toBeVisible()
+      await expect(active.getByRole('img', { name: '历史截图' })).toHaveJSProperty('naturalWidth', 53)
       await expect(grid.getByRole('cell', { name: '已核对' })).toBeVisible()
       await active.getByRole('textbox', { name: '消息' }).fill('keep this draft')
       await page.getByRole('tab', { name: '历史', exact: true }).click()

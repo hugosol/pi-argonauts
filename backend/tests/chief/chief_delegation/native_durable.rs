@@ -126,7 +126,7 @@ impl Chief {
 }
 
 fn args() -> Value {
-    json!({"botId":"brief-bot","dockId":"work-dock","input":"Summarize only the supplied brief.",
+    json!({"behaviorId":"brief-bot","dockId":"work-dock","input":"Summarize only the supplied brief.",
         "materials":[{"id":"brief","dockId":"material-dock","path":"brief.txt"}]})
 }
 
@@ -212,7 +212,7 @@ async fn required_role_entries_block_only_their_own_execution() {
 
     fs::create_dir_all(&f.config.scheduler.map_directory).unwrap();
     fs::write(f.config.scheduler.map_directory.join("missing-node.json"), json!({
-        "title":"Blocked","description":"","variables":[],"nodes":{"work":{"title":"Work","bot_id":"brief-bot",
+        "title":"Blocked","description":"","variables":[],"nodes":{"work":{"title":"Work","behavior_id":"brief-bot",
         "input_message":"Analyze","dock":"work-dock","blocked_by":[]}}
     }).to_string()).unwrap();
     let map = chief.op("load", json!({"type":"nativeLoadMap","map":"missing-node.json"})).await;
@@ -253,7 +253,7 @@ async fn saved_node_report_requires_its_own_manager_conversation() {
     task["suite"] = json!("map-pi");
     body(common::request_json_over_tcp(chief.addr(), "PUT", &format!("/api/tasks/{}", id.as_str().unwrap()), Some(&task.to_string())).await, 200);
     fs::write(f.config.scheduler.map_directory.join("report.json"), json!({
-        "title":"Report","description":"","variables":[],"nodes":{"work":{"title":"Work","bot_id":"brief-bot",
+        "title":"Report","description":"","variables":[],"nodes":{"work":{"title":"Work","behavior_id":"brief-bot",
         "input_message":"Analyze","dock":"work-dock","blocked_by":[]}}
     }).to_string()).unwrap();
     let map = chief.op("load", json!({"type":"nativeLoadMap","map":"report.json"})).await;
@@ -311,8 +311,8 @@ async fn cutover_reaches_each_node_attempt_and_end_node_without_changing_the_chi
     common::save_common(chief.addr(), "pi", json!({"bricks":["pi-node-agent","pi-chief-report","pi-model-cost"]})).await;
     fs::write(f.config.scheduler.map_directory.join("dispatch.json"), json!({
         "title":"Dispatch","description":"","variables":[],"nodes":{
-            "work":{"title":"Work","bot_id":"brief-bot","input_message":"Analyze","dock":"work-dock","blocked_by":[]},
-            "end":{"title":"End","bot_id":"brief-bot","input_message":"Finish","dock":"work-dock","blocked_by":["work"],"end_node":true}
+            "work":{"title":"Work","behavior_id":"brief-bot","input_message":"Analyze","dock":"work-dock","blocked_by":[]},
+            "end":{"title":"End","behavior_id":"brief-bot","input_message":"Finish","dock":"work-dock","blocked_by":["work"],"end_node":true}
         }
     }).to_string()).unwrap();
     let map = chief.op("load", json!({"type":"nativeLoadMap","map":"dispatch.json"})).await;
@@ -382,23 +382,23 @@ async fn cutover_preserves_signed_approval_choices_when_its_model_disappears() {
 }
 
 #[tokio::test]
-async fn trigger_chief_bot_cannot_be_delegated_or_used_as_a_map_node() {
+async fn trigger_chief_behavior_cannot_be_delegated_or_used_as_a_map_node() {
     let chief = Chief::start().await;
     let f = &chief.fixture;
     let task = Chief::task(f, "Startup chief", "chief", "").await;
-    fs::write(f.config.scheduler.bot_directory.join("startup.json"), json!({
+    fs::write(f.config.scheduler.behavior_directory.join("startup.json"), json!({
         "id":"startup", "name":"Startup chief", "task_id":task["id"],
         "when":"", "description":"", "input_rule":"", "output_rule":""
     }).to_string()).unwrap();
     let mut request = args();
-    request["botId"] = "startup".into();
+    request["behaviorId"] = "startup".into();
     let plan = chief.op("delegate-chief", json!({"type":"nativePrepareDelegation","args":request})).await;
     assert_eq!(plan["error"]["code"], "durable-execution-unsupported", "{plan}");
 
     fs::create_dir_all(&f.config.scheduler.map_directory).unwrap();
     fs::write(f.config.scheduler.map_directory.join("root.json"), json!({
         "title":"Root", "description":"", "variables":[], "nodes":{
-            "work":{"title":"Work", "bot_id":"startup", "input_message":"", "dock":"work-dock", "blocked_by":[]}
+            "work":{"title":"Work", "behavior_id":"startup", "input_message":"", "dock":"work-dock", "blocked_by":[]}
         }
     }).to_string()).unwrap();
     let map = chief.op("load-chief-node", json!({"type":"nativeLoadMap","map":"root.json"})).await;
@@ -409,7 +409,7 @@ async fn trigger_chief_bot_cannot_be_delegated_or_used_as_a_map_node() {
 }
 
 #[tokio::test]
-async fn bot_rejects_ambiguous_task_then_resolves_the_bundled_copy_after_repair() {
+async fn behavior_rejects_ambiguous_task_then_resolves_the_bundled_copy_after_repair() {
     let chief = Chief::start().await;
     let f = &chief.fixture;
     let package = common::write_suite(&f.config.suites.directory, "shared", json!({"name":"Shared", "harness":"omp"}));
@@ -430,10 +430,10 @@ async fn bot_rejects_ambiguous_task_then_resolves_the_bundled_copy_after_repair(
 async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_report() {
     let chief = Chief::start().await;
     let f = &chief.fixture;
-    let definitions = json!({"type":"nativeChiefDefinitions","args":{"kind":"bots"}});
+    let definitions = json!({"type":"nativeChiefDefinitions","args":{"kind":"behaviors"}});
     chief.input("nonroot", &json!({"conversationId":2,"operation":definitions}).to_string()).await;
     assert_eq!(chief.checkpoint("nonroot").await["error"]["code"], "console-operation-forbidden");
-    assert_eq!(chief.op("visible-bots", definitions).await["value"]["bots"][0]["id"], "brief-bot");
+    assert_eq!(chief.op("visible-behaviors", definitions).await["value"]["behaviors"][0]["id"], "brief-bot");
     let mut invalid = args();
     invalid["managerTaskId"] = "not-for-tasks".into();
     assert_eq!(chief.op("task-manager-refused", json!({"type":"nativePrepareDelegation","args":invalid})).await["error"]["code"],
@@ -443,12 +443,12 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
     assert_eq!(chief.op("material-refused", json!({"type":"nativePrepareDelegation","args":invalid})).await["ok"], false);
     let plan = chief.op("task-plan", json!({"type":"nativePrepareDelegation","args":args()})).await;
     assert_eq!(plan["value"]["kind"], "task");
-    assert_eq!(plan["value"]["title"], "确认 Bot 委派启动");
+    assert_eq!(plan["value"]["title"], "确认 Behavior 委派启动");
     assert!(plan["value"].get("definition").is_none());
     let review = &plan["value"]["delegation"];
     assert_eq!(review["kind"], "task");
-    assert_eq!(review["botId"], "brief-bot");
-    assert_eq!(review["botName"], "Brief analyst");
+    assert_eq!(review["behaviorId"], "brief-bot");
+    assert_eq!(review["behaviorName"], "Brief analyst");
     assert_eq!(review["taskId"], f.worker["id"]);
     assert_eq!(review["taskName"], "worker");
     assert_eq!(review["dockId"], "work-dock");
@@ -634,8 +634,8 @@ async fn legacy_ordinary_task_keeps_only_its_original_report_protocol() {
     let journal = json!([{
         "id":"legacy-task","agentId":sender.agent_id,
         "facts":{
-            "request":{"agentId":"old-chief","botId":"brief-bot","dockId":"work-dock","input":"review"},
-            "bot":{"id":"brief-bot"},"task":f.worker,"cwd":cwd,"name":"old worker","materials":[],"prompt":"review"
+            "request":{"agentId":"old-chief","behaviorId":"brief-bot","dockId":"work-dock","input":"review"},
+            "behavior":{"id":"brief-bot"},"task":f.worker,"cwd":cwd,"name":"old worker","materials":[],"prompt":"review"
         },
         "launch":{"launchId":"legacy-task","agentId":sender.agent_id,"taskId":f.worker["id"],
             "name":"old worker","dock":cwd,"stage":"succeeded","inputSubmitted":true}
@@ -920,17 +920,17 @@ async fn native_chief_task_submits_only_reviewed_inputs_and_enforces_the_new_out
     let mut tampered = approved.clone();
     tampered["review"]["selection"]["userInput"] = "do something else".into();
     assert_eq!(chief.op("tampered", tampered).await["error"]["code"], "launch-preview-stale");
-    let bot = f.config.scheduler.bot_directory.join("worker.json");
-    let published = fs::read(&bot).unwrap();
+    let behavior = f.config.scheduler.behavior_directory.join("worker.json");
+    let published = fs::read(&behavior).unwrap();
     let mut edited: Value = serde_json::from_slice(&published).unwrap();
     edited["visible"] = false.into();
-    fs::write(&bot, edited.to_string()).unwrap();
-    assert_eq!(chief.op("hidden", approved.clone()).await["error"]["code"], "delegation-bot-hidden");
+    fs::write(&behavior, edited.to_string()).unwrap();
+    assert_eq!(chief.op("hidden", approved.clone()).await["error"]["code"], "delegation-behavior-hidden");
     edited["visible"] = true.into();
     edited["task_id"] = "another-task".into();
-    fs::write(&bot, edited.to_string()).unwrap();
+    fs::write(&behavior, edited.to_string()).unwrap();
     assert_eq!(chief.op("retargeted", approved.clone()).await["error"]["code"], "launch-preview-stale");
-    fs::write(bot, published).unwrap();
+    fs::write(behavior, published).unwrap();
     let definition = suite.join("suite.json");
     let previous = fs::read(&definition).unwrap();
     fs::write(&definition, r#"{"name":"Review","harness":"pi","codemode":"only","bricks":["pi-chief-report","pi-node-agent"]}"#).unwrap();
@@ -939,7 +939,7 @@ async fn native_chief_task_submits_only_reviewed_inputs_and_enforces_the_new_out
     fs::write(definition, previous).unwrap();
     post(&f.server, "/api/suite-definitions/reload", json!({})).await;
     let started = chief.op("operator-launch", approved).await;
-    assert_eq!(started["value"]["name"], "[worker] work-dock · Operator review", "{started}");
+    assert_eq!(started["value"]["name"], "[Operator review] work-dock", "{started}");
     let finished = terminal(&f.server, started["value"]["launchId"].as_str().unwrap()).await;
     assert_eq!(finished["inputSubmitted"], true, "{finished}");
     let launches = f.herdr.calls();
@@ -1037,15 +1037,15 @@ async fn native_chief_map_freezes_named_files_and_defers_missing_ones() {
     let path = f.config.scheduler.map_directory.join("chief.json");
     let map = json!({"title":"Chief map","description":"","variables":[{"id":"document"},{"id":"evidence"}],
         "inputs":{"brief":{"variable":"document","mode":"file","required":true}},"outputs":{"proof":"evidence"},"nodes":{
-        "work":{"title":"Review","bot_id":"brief-bot","input_message":"Read the brief","dock":"work-dock","blocked_by":[],
+        "work":{"title":"Review","behavior_id":"brief-bot","input_message":"Read the brief","dock":"work-dock","blocked_by":[],
             "inputs":{"draft":"document"},"outputs":{"review":"evidence"}}
     }});
     fs::write(&path, map.to_string()).unwrap();
-    fs::write(f.config.scheduler.bot_directory.join("map.json"), json!({"id":"chief-map","name":"Chief map Bot","when":"","description":"",
+    fs::write(f.config.scheduler.behavior_directory.join("map.json"), json!({"id":"chief-map","name":"Chief map Behavior","when":"","description":"",
         "input_rule":"","output_rule":"","map_file":"chief.json"}).to_string()).unwrap();
     fs::create_dir_all(f.root.path().join("materials")).unwrap();
     fs::write(f.root.path().join("materials/brief.txt"), "the approved brief").unwrap();
-    let prepare = |inputs, outputs| json!({"type":"nativePrepareDelegation","args":{"botId":"chief-map",
+    let prepare = |inputs, outputs| json!({"type":"nativePrepareDelegation","args":{"behaviorId":"chief-map",
         "dockId":"material-dock","input":"Approved manager request","materials":inputs,"managerTaskId":manager["id"],"output_rule":outputs}});
     let brief = json!([{"id":"brief","dockId":"material-dock","path":"brief.txt"}]);
     let prepared = chief.op("map-plan", prepare(brief.clone(), json!([{"id":"proof"}]))).await;
@@ -1054,7 +1054,7 @@ async fn native_chief_map_freezes_named_files_and_defers_missing_ones() {
     assert_eq!(plan["kind"], "map");
     assert_eq!(plan["request"], "Approved manager request");
     assert_eq!(plan["delegation"], json!({
-        "kind":"map","botId":"chief-map","botName":"Chief map Bot","mapFile":"chief.json","mapName":"Chief map",
+        "kind":"map","behaviorId":"chief-map","behaviorName":"Chief map Behavior","mapFile":"chief.json","mapName":"Chief map",
         "managerTaskId":manager["id"],"managerTaskName":"Map coordinator","managerSource":"chief",
         "dockId":"material-dock","dockSource":"chief","cwd":plan["cwd"],"userInput":"Approved manager request",
         "materials":[{"id":"brief","dockId":"material-dock","path":"brief.txt"}],"outputRule":[{"id":"proof"}]
@@ -1062,7 +1062,7 @@ async fn native_chief_map_freezes_named_files_and_defers_missing_ones() {
     assert_eq!(plan["instructions"], "Coordinate the approved work.");
     assert_eq!(plan["thinkingLevel"], "high");
     assert_eq!(fs::canonicalize(plan["cwd"].as_str().unwrap()).unwrap(), fs::canonicalize(f.root.path().join("materials")).unwrap());
-    assert_eq!(plan["definition"]["nodes"]["work"]["target"]["botId"], "brief-bot");
+    assert_eq!(plan["definition"]["nodes"]["work"]["target"]["behaviorId"], "brief-bot");
     assert_eq!(plan["definition"]["nodes"]["work"]["outputBindings"], json!({"review":"evidence"}));
     assert_eq!(plan["definition"]["outputBindings"], json!({"proof":"evidence"}));
     assert_eq!(plan["files"].as_array().unwrap().len(), 1);
@@ -1121,16 +1121,16 @@ async fn native_chief_map_resolves_only_missing_root_launch_values() {
     fs::create_dir_all(f.root.path().join("materials")).unwrap();
     let path = f.config.scheduler.map_directory.join("defaults.json");
     let base = json!({"title":"Map with defaults","description":"","variables":[],"nodes":{
-        "work":{"title":"Review","bot_id":"brief-bot","input_message":"Review the request","dock":"work-dock","blocked_by":[]}
+        "work":{"title":"Review","behavior_id":"brief-bot","input_message":"Review the request","dock":"work-dock","blocked_by":[]}
     }});
     let mut map = base.clone();
     map["default_manager_task_id"] = default["id"].clone();
     map["default_dock"] = json!("material-dock");
     fs::write(&path, map.to_string()).unwrap();
-    fs::write(f.config.scheduler.bot_directory.join("defaults.json"), json!({"id":"defaults-bot","name":"Defaults Bot",
+    fs::write(f.config.scheduler.behavior_directory.join("defaults.json"), json!({"id":"defaults-bot","name":"Defaults Behavior",
         "when":"","description":"","input_rule":"","output_rule":"","map_file":"defaults.json"}).to_string()).unwrap();
 
-    let mut args = json!({"botId":"defaults-bot","input":"Approved manager request","materials":[]});
+    let mut args = json!({"behaviorId":"defaults-bot","input":"Approved manager request","materials":[]});
     let prepare = |args: &Value| json!({"type":"nativePrepareDelegation","args":args});
     let fallback = chief.op("root-defaults", prepare(&args)).await;
     assert_eq!(fallback["value"]["instructions"], "Default instructions.", "{fallback}");
@@ -1176,12 +1176,12 @@ async fn native_chief_map_freezes_named_parameters_and_preview_shows_them() {
         "variables":[{"id":"repository","description":"Repository URL"},{"id":"directory"}],
         "inputs":{"github_url":{"variable":"repository","mode":"text","required":true},
             "parent_directory":{"variable":"directory","mode":"text","required":true}},
-        "nodes":{"work":{"title":"Review","bot_id":"brief-bot","input_message":"Read both files","dock":"work-dock",
+        "nodes":{"work":{"title":"Review","behavior_id":"brief-bot","input_message":"Read both files","dock":"work-dock",
             "inputs":{"source":"repository","destination":"directory"},"blocked_by":[]}}});
     fs::write(&path, map.to_string()).unwrap();
-    fs::write(f.config.scheduler.bot_directory.join("params.json"), json!({"id":"params-bot","name":"Parameter Bot","when":"","description":"",
+    fs::write(f.config.scheduler.behavior_directory.join("params.json"), json!({"id":"params-bot","name":"Parameter Behavior","when":"","description":"",
         "input_rule":"","output_rule":"","map_file":"params.json"}).to_string()).unwrap();
-    let map_args = |parameters: Value| json!({"botId":"params-bot","dockId":"material-dock","input":"Approved manager request",
+    let map_args = |parameters: Value| json!({"behaviorId":"params-bot","dockId":"material-dock","input":"Approved manager request",
         "materials":[],"managerTaskId":manager["id"],"parameters":parameters});
     let prepare = |parameters| json!({"type":"nativePrepareDelegation","args":map_args(parameters)});
     let supplied = json!({"github_url":"git@github.com:example/repo.git","parent_directory":"/work/repos"});
@@ -1232,14 +1232,14 @@ async fn native_map_node_uses_the_declared_pi_durable_manager() {
     let normal = Chief::task(f, "Plain worker", "normal", "Do the node work.").await;
     fs::create_dir_all(&f.config.scheduler.map_directory).unwrap();
     let root = json!({"title":"Root map","description":"","variables":[],"nodes":{
-        "child":{"title":"Child Map","bot_id":"child-map","input_message":"","dock":"work-dock","blocked_by":[],
+        "child":{"title":"Child Map","behavior_id":"child-map","input_message":"","dock":"work-dock","blocked_by":[],
             "manager_task_id":manager["id"]}
     }});
     fs::write(f.config.scheduler.map_directory.join("root.json"), root.to_string()).unwrap();
     fs::write(f.config.scheduler.map_directory.join("child.json"), json!({"title":"Child map","description":"",
-        "variables":[],"nodes":{"work":{"title":"Review","bot_id":"brief-bot","input_message":"","dock":"work-dock","blocked_by":[]}}
+        "variables":[],"nodes":{"work":{"title":"Review","behavior_id":"brief-bot","input_message":"","dock":"work-dock","blocked_by":[]}}
     }).to_string()).unwrap();
-    fs::write(f.config.scheduler.bot_directory.join("child-map.json"), json!({"id":"child-map","name":"Child Map Bot","when":"",
+    fs::write(f.config.scheduler.behavior_directory.join("child-map.json"), json!({"id":"child-map","name":"Child Map Behavior","when":"",
         "description":"","input_rule":"","output_rule":"","map_file":"child.json"}).to_string()).unwrap();
     let loaded = chief.op("manager-load", json!({"type":"nativeLoadMap","map":"root.json"})).await;
     assert!(loaded["ok"].as_bool().unwrap(), "{loaded}");
@@ -1287,7 +1287,7 @@ async fn native_map_node_uses_call_scoped_files_for_text_and_defaults() {
         {"id":"note"}
     ],"inputs":{"focus":{"variable":"topic","mode":"text","required":true},
         "comments":{"variable":"note","mode":"text","required":false}},
-    "nodes":{"task":{"title":"Task","bot_id":"brief-bot","input_message":"Review","dock":"work-dock","blocked_by":[],
+    "nodes":{"task":{"title":"Task","behavior_id":"brief-bot","input_message":"Review","dock":"work-dock","blocked_by":[],
         "inputs":{"draft":"document","request":"topic","comments":"note"}}}});
     fs::write(f.config.scheduler.map_directory.join("review.json"), map.to_string()).unwrap();
     let loaded = chief.op("text-load", json!({"type":"nativeLoadMap","map":"review.json"})).await;
@@ -1343,16 +1343,16 @@ async fn native_map_node_passes_an_existing_file_to_a_child_text_input() {
     fs::write(&material, "the child Map brief").unwrap();
     let child = json!({"title":"Child map","description":"","variables":[{"id":"draft"}],
         "inputs":{"request":{"variable":"draft","mode":"text","required":true}},"outputs":{"result":"draft"},"nodes":{
-        "work":{"title":"Work","bot_id":"brief-bot","input_message":"","dock":"work-dock","blocked_by":[],"inputs":{"document":"draft"}}
+        "work":{"title":"Work","behavior_id":"brief-bot","input_message":"","dock":"work-dock","blocked_by":[],"inputs":{"document":"draft"}}
     }});
     fs::write(f.config.scheduler.map_directory.join("child.json"), child.to_string()).unwrap();
     let mut root = json!({"title":"Root map","description":"","variables":[{"id":"source"}],
         "inputs":{"brief":{"variable":"source","mode":"file","required":true}},"outputs":{"reviewed":"source"},"nodes":{
-        "child":{"title":"Child Map","bot_id":"child-map","input_message":"","dock":"work-dock","blocked_by":[],
+        "child":{"title":"Child Map","behavior_id":"child-map","input_message":"","dock":"work-dock","blocked_by":[],
             "manager_task_id":manager["id"],"inputs":{"request":"source"}}
     }});
     fs::write(f.config.scheduler.map_directory.join("root.json"), root.to_string()).unwrap();
-    fs::write(f.config.scheduler.bot_directory.join("child-map.json"), json!({"id":"child-map","name":"Child Map Bot","when":"",
+    fs::write(f.config.scheduler.behavior_directory.join("child-map.json"), json!({"id":"child-map","name":"Child Map Behavior","when":"",
         "description":"","input_rule":"","output_rule":"","map_file":"child.json"}).to_string()).unwrap();
     let loaded = chief.op("file-load", json!({"type":"nativeLoadMap","map":"root.json"})).await;
     assert!(loaded["ok"].as_bool().unwrap(), "{loaded}");

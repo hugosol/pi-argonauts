@@ -165,22 +165,22 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
     "#);
     let config = Config::load(&source).unwrap();
     fs::create_dir_all(&config.scheduler.map_directory).unwrap();
-    fs::create_dir_all(&config.scheduler.bot_directory).unwrap();
+    fs::create_dir_all(&config.scheduler.behavior_directory).unwrap();
     fs::write(config.scheduler.map_directory.join("root.json"), json!({
         "title":"Root", "description":"", "variables":[{"id":"document"}], "outputs":{"final":"document"}, "nodes":{
-            "child":{"title":"Child","bot_id":"child-bot","manager_task_id":"manager","input_message":"Frozen child brief","dock":"runtime-dock","blocked_by":[],
+            "child":{"title":"Child","behavior_id":"child-bot","manager_task_id":"manager","input_message":"Frozen child brief","dock":"runtime-dock","blocked_by":[],
                 "auto_approved":false,"outputs":{"artifact":"document"}},
-            "review":{"title":"Review","bot_id":"worker","input_message":"","dock":"runtime-dock","blocked_by":["child"],"inputs":{"draft":"document"}}
+            "review":{"title":"Review","behavior_id":"worker","input_message":"","dock":"runtime-dock","blocked_by":["child"],"inputs":{"draft":"document"}}
         }
     }).to_string()).unwrap();
     fs::write(config.scheduler.map_directory.join("child.json"), json!({
         "title":"Child", "description":"", "variables":[{"id":"draft"}], "outputs":{"artifact":"draft"}, "nodes":{
-            "write":{"title":"Write","bot_id":"worker","input_message":"Make a draft","dock":"runtime-dock","blocked_by":[],"outputs":{"file":"draft"}}
+            "write":{"title":"Write","behavior_id":"worker","input_message":"Make a draft","dock":"runtime-dock","blocked_by":[],"outputs":{"file":"draft"}}
         }
     }).to_string()).unwrap();
-    fs::write(config.scheduler.bot_directory.join("worker.json"), json!({"id":"worker","name":"Worker",
+    fs::write(config.scheduler.behavior_directory.join("worker.json"), json!({"id":"worker","name":"Worker",
         "when":"","description":"","input_rule":"","output_rule":"","task_id":"worker"}).to_string()).unwrap();
-    fs::write(config.scheduler.bot_directory.join("child-bot.json"), json!({"id":"child-bot","name":"Child Bot",
+    fs::write(config.scheduler.behavior_directory.join("child-bot.json"), json!({"id":"child-bot","name":"Child Behavior",
         "when":"","description":"","input_rule":"","output_rule":"","map_file":"child.json"}).to_string()).unwrap();
     fs::create_dir_all(fixture.path("meta-data")).unwrap();
     fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")

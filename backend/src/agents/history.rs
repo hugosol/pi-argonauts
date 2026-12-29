@@ -44,7 +44,7 @@ pub(crate) struct LaunchOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) input: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) retro: Option<RecordSelector>,
+    pub(crate) retro: Option<RetroSelector>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) origin: Option<LaunchOrigin>,
 }
@@ -108,6 +108,13 @@ pub(crate) struct RecordSelector {
     pub(crate) harness: String,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(untagged, rename_all_fields = "camelCase", deny_unknown_fields)]
+pub(crate) enum RetroSelector {
+    Native(RecordSelector),
+    Console { agent_id: String, conversation_id: u64 },
+}
+
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HistoryQuery {
@@ -144,11 +151,27 @@ pub(crate) enum Entry {
 pub struct History {
     db: tokio_rusqlite::Connection,
     clock: Arc<dyn Clock>,
+    pub(crate) reader: Arc<crate::sessions::reader::Reader>,
+}
+
+pub(crate) struct NativeFile {
+    pub path: Option<String>,
+    pub startup_identity: bool,
 }
 
 impl History {
     pub(crate) fn new(db: tokio_rusqlite::Connection, clock: Arc<dyn Clock>) -> Self {
-        Self { db, clock }
+        Self { db, clock, reader: Arc::default() }
+    }
+
+    pub(crate) async fn native_file(&self, harness: String, session_id: String) -> Result<Option<NativeFile>> {
+        self.db.call_raw(move |db| {
+            db.prepare_cached("SELECT session_file, COALESCE(session_file = startup_identity_path, 0)
+                FROM sessions WHERE harness=? AND session_id=?")?
+                .query_row(params![harness, session_id], |row| Ok(NativeFile {
+                    path: row.get(0)?, startup_identity: row.get(1)?,
+                })).optional()
+        }).await?.map_err(Into::into)
     }
 
     pub(crate) async fn selection(&self, selector: &RecordSelector) -> Result<Option<HistorySelection>> {
@@ -321,6 +344,18 @@ fn persist(
         session_name: saved.name,
         launch_title: saved.launch_title,
     }))
+}
+
+pub(crate) fn stage_connection<'db>(
+    db: &'db mut Connection, harness: &str, session_id: &str, clock: &dyn Clock,
+) -> Result<rusqlite::Transaction<'db>> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let updated = tx.execute(
+        "UPDATE sessions SET last_connected_at=? WHERE harness=? AND session_id=?",
+        params![clock.unix_millis(), harness, session_id],
+    )?;
+    ensure!(updated == 1, "connected session missing from history");
+    Ok(tx)
 }
 
 // Only follow the supplied ancestry; a root can be known without ever having registered.

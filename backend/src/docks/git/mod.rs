@@ -26,7 +26,7 @@ pub mod sync;
 mod windows_job;
 mod worktree;
 
-pub(crate) use worktree::{add_worktree, remove_worktree};
+pub(crate) use worktree::{add_worktree, remove_worktree, validate_worktree_source};
 
 use std::collections::HashSet;
 use std::fs;
@@ -131,16 +131,17 @@ pub struct DockSummary {
     pub conflict: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sync: Option<SyncFacts>,
+    #[serde(flatten)]
+    worktree: Option<worktree::SourceSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
-/// 首页概览需要的 Git 事实；不包含审查标识与提交流程原因。
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+/// 缓存 Git 事实，不缓存可独立改绑的 Dock ID 与来源关系。
+#[derive(Debug, Clone)]
 pub struct GitSummary {
     pub repository: bool,
-    pub linked_worktree: bool,
+    linked: Option<Arc<worktree::Linked>>,
     pub branch: Option<String>,
     pub detached: bool,
     pub pending_count: usize,
@@ -149,22 +150,26 @@ pub struct GitSummary {
 }
 
 /// 单个 Dock 的失败只影响它自己的概览条目。
-fn summarize(path: String, timeout: Duration, sync_state: &SyncState) -> DockSummary {
-    match sync_state.cached_summary(&path, timeout) {
+fn summarize(
+    dock: &docks::RegisteredDock, docks: &[docks::RegisteredDock], timeout: Duration, sync_state: &SyncState,
+) -> DockSummary {
+    match sync_state.cached_summary(&dock.path, timeout) {
         Ok(summary) => DockSummary {
-            path,
+            path: dock.path.clone(),
             repository: summary.repository,
-            linked_worktree: summary.linked_worktree,
+            linked_worktree: summary.linked.is_some(),
             branch: summary.branch,
             pending_count: summary.repository.then_some(summary.pending_count),
             conflict: summary.conflict,
-            sync: summary.repository.then_some(summary.sync),
+            sync: (summary.repository && summary.linked.is_none()).then_some(summary.sync),
+            worktree: summary.linked.map(|linked| linked.project(dock, docks, sync_state.command(timeout))),
             error: None,
         },
         Err(error) => DockSummary {
-            path,
+            path: dock.path.clone(),
             repository: false,
             linked_worktree: false,
+            worktree: None,
             branch: None,
             pending_count: None,
             conflict: false,
@@ -305,22 +310,29 @@ pub(crate) fn summary(
     let Some(root) = worktree_root(registered_root, command)? else {
         return Ok(plain_summary());
     };
-    let snapshot = GitSnapshot::read(&root, command, Inspection::Summary)?;
+    let linked = worktree::linked(&root, command)?;
+    let inspection = if linked.is_some() { Inspection::LinkedSummary } else { Inspection::Summary };
+    let snapshot = GitSnapshot::read(&root, command, inspection)?;
+    let sync = if linked.is_some() {
+        SyncFacts::default()
+    } else {
+        snapshot.tracking.facts(&root, command, sync_state)?
+    };
     Ok(GitSummary {
         repository: true,
-        linked_worktree: worktree::is_linked(&root, command)?,
+        linked: linked.map(Arc::new),
         detached: snapshot.head.detached(),
         branch: snapshot.head.into_branch(),
         pending_count: snapshot.pending_count,
         conflict: snapshot.conflict,
-        sync: snapshot.tracking.facts(&root, command, sync_state)?,
+        sync,
     })
 }
 
 fn plain_summary() -> GitSummary {
     GitSummary {
         repository: false,
-        linked_worktree: false,
+        linked: None,
         branch: None,
         detached: false,
         pending_count: 0,

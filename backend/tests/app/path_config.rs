@@ -115,7 +115,7 @@ fn config_load_resolves_each_source_and_keeps_a_root_snapshot() {
     assert_eq!(loaded.local_file.as_deref(), Some(roots_path.as_path()));
     assert_eq!(Path::new(loaded.agent_host.implementations["tui"].config["executable"].as_str().unwrap()), Path::new("herdr"));
     for path in [&loaded.tasks.storage_file, &loaded.tasks.metadata_file,
-        &loaded.scheduler.map_directory, &loaded.scheduler.bot_directory, &loaded.scheduler.run_instructions] {
+        &loaded.scheduler.map_directory, &loaded.scheduler.behavior_directory, &loaded.scheduler.run_instructions] {
         assert!(path.starts_with(&loaded.base_directory), "{}", path.display());
     }
     std::fs::write(&roots_path, "[core.roots]\ncheckout = '../replacement'\n[core.agent]\ntoolkit = '${core.roots.checkout}/new-tools'\n").unwrap();

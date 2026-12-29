@@ -34,7 +34,7 @@
 
 ### 在终端中使用 Pi 或 OMP
 
-1. 安装 [Bun](https://bun.sh/)，版本不低于 `pi-argonauts.toml` 中的 `toolchain.bun.version`。运行 OMP 和脚本型 Bot 需要 Bun。服务不会在发起 OMP 或执行脚本时检查 Bun 版本。
+1. 安装 [Bun](https://bun.sh/)，版本不低于 `pi-argonauts.toml` 中的 `toolchain.bun.version`。运行 OMP 和脚本型 Behavior 需要 Bun。服务不会在发起 OMP 或执行脚本时检查 Bun 版本。
 2. 在 PowerShell 中按需执行 `npm install -g @earendil-works/pi-coding-agent` 或 `npm install -g @oh-my-pi/pi-coding-agent`。确保 `npm prefix -g` 输出的目录在服务的 `PATH` 中。先单独启动 `pi` 或 `omp`，完成登录并确认模型可用。
 3. 在 `config.toml` 的 `[core.agent.harnesses]` 中把 `pi` 和 `omp` 分别指向各自的原生数据目录，例如 `'C:/Users/Alice/.pi/agent'` 或 `'C:/Users/Alice/.omp/agent'`，不要填写命令路径。
 
@@ -59,16 +59,16 @@ auth_file = '${core.agent.harnesses.pi}/auth.json'
 
 也可将 `auth_file` 改为已有认证文件的绝对路径。使用 OAuth 时，服务账户需要能更新认证文件。使用自定义模型时，将 Pi 的 `models.json` 放在同一目录。若配置 `[core.server]` 的 `proxy`，pi-durable 需要 HTTP 代理，不支持 SOCKS。
 
-chief 和 Map 直接使用随包的 `lib/extensions/durable-workflow.mjs`。不用另行构建或指定模块路径。含 Pi 或 OMP 节点的流程仍需相应的终端配置。脚本型 Bot 要能从 `PATH` 找到 `bun.exe`。
+chief 和 Map 直接使用随包的 `lib/extensions/durable-workflow.mjs`。不用另行构建或指定模块路径。含 Pi 或 OMP 节点的流程仍需相应的终端配置。脚本型 Behavior 要能从 `PATH` 找到 `bun.exe`。
 
 ## 4. 启动并发起第一次对话
 
 1. 双击 `pi-argonauts.exe`。如需查看报错，在安装目录的 PowerShell 中运行 `.\pi-argonauts.exe`。默认先读取 EXE 旁的 `pi-argonauts.toml`，仅在文件不存在时查找当前工作目录下的同名文件。显式指定 `--config` 时优先读取指定的**系统配置**，例如 `D:\Apps\pi-argonauts\pi-argonauts.exe --config D:\Apps\pi-argonauts\pi-argonauts.toml`。
 2. 打开 <http://127.0.0.1:18787/>。在 **config** 中核对两份 TOML。修改配置或宿主代码后重启服务。
 3. 在 **dock** 中点 **登记已有目录**，登记一个本机项目目录。在 **task** 中新建普通 Task，选择已配置的 Harness 和可用的模型。第一次先不选 Suite 或初始 Skill。
-4. 点击 **发起 Agent**，选中 Dock，输入要求并点 **发起**。Pi 和 OMP 的会话在 **agent** 中查看，pi-durable 对话在 **Console** 中查看。终端已打开但会话未接入时，先检查终端报错和 `lib/extensions/` 下对应宿主的 `connect-argo` 入口，不要重复发起。
+4. 点击 **发起 Agent**，选中 Dock，输入要求并点 **发起**。在 **agent** 中点 **view**，进入 **viewer** 阅读和回复 Pi 或 OMP 会话。pi-durable 对话在 **Console** 中查看。终端已打开但会话未接入时，先检查终端报错和 `lib/extensions/` 下对应宿主的 `connect-argo` 入口，不要重复发起。
 
-使用自带 Task、Trigger、Bot、Map 或 Suite 前，先检查 **Task prompt** 中的示例绝对路径、模型、Dock ID、脚本命令和外部依赖。按本机情况修改 `meta-data/` 中的定义与 `config.toml` 中的 `[features.brick.*]` 路径。安装包不提供第三方技能、MCP 服务或语言服务器。使用 **Service** 前，请核实命令和工作目录。
+使用自带 Task、Trigger、Behavior、Map 或 Suite 前，先检查 **Task prompt** 中的示例绝对路径、模型、Dock ID、脚本命令和外部依赖。按本机情况修改 `meta-data/` 中的定义与 `config.toml` 中的 `[features.brick.*]` 路径。安装包不提供第三方技能、MCP 服务或语言服务器。使用 **Service** 前，请核实命令和工作目录。
 
 ## 管理 Suite 和 Task
 
@@ -149,10 +149,10 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 
 **已有安装只使用 `pi-argonauts-<版本>-windows-x64-update.zip`。** 安装包包含初始定义，直接覆盖会替换你的 `meta-data/`。
 
-1. 停止服务和其他写入进程。备份安装目录及另行配置的定义目录和运行数据目录。按[自定义终端宿主](#自定义终端宿主)将对内置宿主的修改另存到独立文件。
+1. 结束旧编排并处理待审批委派。停止服务和其他写入进程。备份安装目录及另行配置的定义目录和运行数据目录。按[自定义终端宿主](#自定义终端宿主)将对内置宿主的修改另存到独立文件。旧版工作流的会话和执行状态请用备份的旧版本查阅，新版不恢复这些状态。
 2. 如果原来的 Suite 包含 `setup.toml` 或 `setup.md`，或要换用新版随附 Brick，先按下文[离线迁移依赖声明](#离线迁移依赖声明)。再将升级包解压到安装目录，覆盖同名产品文件。升级包不含 `config.toml`、`meta-data/` 和 `.data/`。保留本机设置，不要用备份覆盖新版 `pi-argonauts.toml` 或根目录的 `setup.toml`。
-3. 核对 `core.roots.data` 和 `tasks.metadata_file` 指向原来的数据库目录和 Task 选项目录文件。服务只打开结构版本 9 的 `pi-argonauts.db`。已有库不自动升级。**找不到原库时不要启动**，否则服务会新建空库。
-4. 升级前若使用旧版 Trigger，请把旧 `meta-data/triggers.json` 另存到备份目录，原处改用空数组 `[]`。新版只接受[当前规则格式](../meta-data/docs/usage.md#后端启动-trigger)，没有迁移工具，不自动转换旧动作，也不会把旧消息转给当前 chief。启动后从 [Trigger 页面](../meta-data/docs/usage.md#新增和编辑规则)逐条重建并核对目标和输入，再按需启用。启动规则只能调用 Bot；保存后到下次正常启动才执行。
+3. 核对 `core.roots.data` 和 `tasks.metadata_file` 指向原来的数据库目录和 Task 选项目录文件。服务只打开结构版本 10 的 `pi-argonauts.db`。已有库不自动升级。**找不到原库时不要启动**，否则服务会新建空库。
+4. 检查 `meta-data/triggers.json` 的启用状态和[发起快照](../meta-data/docs/usage.md#后端启动-trigger)。服务启动时会执行启用的启动规则。
 5. 启动 `pi-argonauts.exe`，核对 **Config**、Task、Dock 和 Agent 历史。在 **Suite** 中显示固定 Suite，核对两份 Common 中的引用和扩展。按 Brick 核对声明来源、原有赋值和新增的待填项。填好后重启，再在本机检查依赖。重启需要使用新版扩展的 Pi 和 OMP 进程。需要回退时先停服，另存升级后新增的数据，再从备份恢复程序、配置、定义和运行数据。
 
 ### 离线迁移依赖声明

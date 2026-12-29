@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use crate::{AppState, agents::{self, HarnessStartOutcome, messaging}, runs::{self, preflight::RunPreflightRequest, scripts}, scheduler::{JsonObject, bots, maps::{self, ResolvedFile}, object_array}, time_rules::{TimeRule, TimeRuleError}};
+use crate::{AppState, agents::{self, HarnessStartOutcome, messaging}, runs::{self, preflight::RunPreflightRequest, scripts}, scheduler::{JsonObject, behaviors, maps::{self, ResolvedFile}, object_array}, time_rules::{TimeRule, TimeRuleError}};
 
 pub use clock::{Clock, ClockSample};
 pub use runtime::{start, start_with_clock};
@@ -67,14 +67,14 @@ impl Timing {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
-    CallBot(CallBot),
+    CallBehavior(CallBehavior),
     SendMessage { input: String },
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CallBot {
-    bot_id: String,
+struct CallBehavior {
+    behavior_id: String,
     snapshot: JsonObject<Snapshot>,
 }
 
@@ -112,7 +112,7 @@ enum Snapshot {
 #[serde(untagged)]
 enum TaskLaunchSnapshot {
     #[cfg(windows)]
-    Durable(crate::pi_durable::BotLaunchSnapshot),
+    Durable(crate::pi_durable::BehaviorLaunchSnapshot),
     Herdr(agents::AgentLaunchSnapshot),
 }
 
@@ -178,8 +178,8 @@ impl Definition<'_> {
         let rule = (|| {
             let timing = Timing::parse(condition)?;
             match &action {
-                Action::CallBot(call) => {
-                    if call.bot_id.trim().is_empty() { return Err("bot-id-required"); }
+                Action::CallBehavior(call) => {
+                    if call.behavior_id.trim().is_empty() { return Err("behavior-id-required"); }
                     call.snapshot.0.validate()?;
                 }
                 Action::SendMessage { input } => {
@@ -266,7 +266,7 @@ impl From<runs::preflight::PreflightFailure> for ActionError {
 }
 
 enum PreparedCall<'a> {
-    Task(agents::BotAgent, &'a agents::AgentLaunchSnapshot),
+    Task(agents::BehaviorAgent, &'a agents::AgentLaunchSnapshot),
     #[cfg(windows)]
     Durable(crate::pi_durable::PreparedLaunch),
     Map(String, RunPreflightRequest),
@@ -290,10 +290,10 @@ async fn resolve_files(state: &AppState, inputs: &[FileInput], for_map: bool) ->
 
 enum Preparation { Validate, Execute }
 
-impl CallBot {
+impl CallBehavior {
     async fn prepare(&self, state: &AppState, purpose: Preparation) -> Result<PreparedCall<'_>, ActionError> {
-        // The Bot identity must still resolve, but its binding belongs to future configurations.
-        bots::resolve_bot(&state.bot_directory, &self.bot_id)
+        // The Behavior identity must still resolve, but its binding belongs to future configurations.
+        behaviors::resolve_behavior(&state.behavior_directory, &self.behavior_id)
             .map_err(|error| ActionError::new(error.code, error.message))?;
         match &self.snapshot.0 {
             Snapshot::Map { map_file, manager_task_id, dock_id, input, file_inputs, parameters } => {
@@ -328,14 +328,14 @@ impl CallBot {
                     }
                 };
                 let input = if send { input.clone() } else { String::new() };
-                let agent = agents::BotAgent { task, model, thinking, dock: dock_id.clone(), input, files };
+                let agent = agents::BehaviorAgent { task, model, thinking, dock: dock_id.clone(), input, files };
                 match launch {
                     TaskLaunchSnapshot::Herdr(options) if agent.task.harness != crate::tasks::Harness::PiDurable => {
                         Ok(PreparedCall::Task(agent, options))
                     }
                     #[cfg(windows)]
                     TaskLaunchSnapshot::Durable(options) if agent.task.harness == crate::tasks::Harness::PiDurable => {
-                        Ok(PreparedCall::Durable(crate::pi_durable::prepare_bot(state, agent, options).await?))
+                        Ok(PreparedCall::Durable(crate::pi_durable::prepare_behavior(state, agent, options).await?))
                     }
                     _ => Err(ActionError::new("task-launch-harness-mismatch", "Task 发起选项必须与目标 Task 的发起类型匹配。")),
                 }
@@ -346,11 +346,11 @@ impl CallBot {
 
 impl Action {
     async fn validate_launch(&self, state: &AppState) -> Result<(), ActionError> {
-        let Self::CallBot(call) = self else { return Ok(()); };
+        let Self::CallBehavior(call) = self else { return Ok(()); };
         match call.prepare(state, Preparation::Validate).await? {
             PreparedCall::Task(agent, snapshot) => agent.validate(state, snapshot).await.map_err(Into::into),
             #[cfg(windows)]
-            PreparedCall::Durable(launch) => crate::pi_durable::validate_bot_runtime(state, &launch).map_err(Into::into),
+            PreparedCall::Durable(launch) => crate::pi_durable::validate_behavior_runtime(state, &launch).map_err(Into::into),
             PreparedCall::Map(map, input) => runs::validate_map_start(state, &map, &input).await.map_err(Into::into),
             PreparedCall::Script { script, .. } => scripts::validate_binding(state, &script)
                 .map_err(|message| ActionError::new("script-binding-rejected", message)),
@@ -373,19 +373,19 @@ impl fmt::Display for Invocation {
     }
 }
 
-struct BotDiagnostic<'a> {
+struct BehaviorDiagnostic<'a> {
     rule: &'a str,
     condition: Invocation,
-    bot_id: &'a str,
+    behavior_id: &'a str,
 }
 
-impl fmt::Display for BotDiagnostic<'_> {
+impl fmt::Display for BehaviorDiagnostic<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "[trigger] rule={} condition={} bot_id={:?}", self.rule, self.condition, self.bot_id)
+        write!(f, "[trigger] rule={} condition={} behavior_id={:?}", self.rule, self.condition, self.behavior_id)
     }
 }
 
-impl BotDiagnostic<'_> {
+impl BehaviorDiagnostic<'_> {
     fn map_result(&self, result: Result<runs::RootLaunch, runs::RunError>) {
         let (run, outcome, effect, reason) = match &result {
             Ok(launch) => match &launch.outcome {
@@ -413,9 +413,9 @@ impl BotDiagnostic<'_> {
 
 async fn execute(state: AppState, id: &str, action: &Action, condition: Invocation) {
     match action {
-        Action::CallBot(call) => {
-            let diagnostic = BotDiagnostic { rule: id, condition, bot_id: &call.bot_id };
-            execute_bot(&state, call, diagnostic).await
+        Action::CallBehavior(call) => {
+            let diagnostic = BehaviorDiagnostic { rule: id, condition, behavior_id: &call.behavior_id };
+            execute_behavior(&state, call, diagnostic).await
         }
         Action::SendMessage { input } => {
             let (outcome, reason) = match messaging::send(&state, input).await {
@@ -427,7 +427,7 @@ async fn execute(state: AppState, id: &str, action: &Action, condition: Invocati
     }
 }
 
-async fn execute_bot(state: &AppState, call: &CallBot, diagnostic: BotDiagnostic<'_>) {
+async fn execute_behavior(state: &AppState, call: &CallBehavior, diagnostic: BehaviorDiagnostic<'_>) {
     use HarnessStartOutcome::{NotStarted, Started};
     match call.prepare(state, Preparation::Execute).await {
         Err(error) => diagnostic.agent(error.code, NotStarted, None, "-"),
@@ -442,7 +442,7 @@ async fn execute_bot(state: &AppState, call: &CallBot, diagnostic: BotDiagnostic
             Err(error) => diagnostic.agent("agent-preparation-rejected", NotStarted, None, ActionError::from(error).code),
         },
         #[cfg(windows)]
-        Ok(PreparedCall::Durable(launch)) => match crate::pi_durable::launch_bot(state, launch).await {
+        Ok(PreparedCall::Durable(launch)) => match crate::pi_durable::launch_behavior(state, launch).await {
             Ok(id) => diagnostic.agent("agent-launch-confirmed", Started, Some(&id), "-"),
             Err(error) => diagnostic.agent("agent-launch-failed", error.effect, error.agent_id.as_deref(), error.reason),
         },
@@ -454,7 +454,7 @@ async fn execute_bot(state: &AppState, call: &CallBot, diagnostic: BotDiagnostic
 }
 
 async fn execute_script(
-    state: &AppState, diagnostic: BotDiagnostic<'_>,
+    state: &AppState, diagnostic: BehaviorDiagnostic<'_>,
     script: String, dock: String, input: String, files: Vec<ResolvedFile>,
 ) {
     let (pid, execution) = match scripts::launch_standalone(state.clone(), script, dock, input, files).await {

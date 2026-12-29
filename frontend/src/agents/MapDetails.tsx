@@ -99,13 +99,14 @@ function NodeDetails({ node, duplicate, seen, location, saved, child }: {
   const disclosure = `node:${nodeId}`
   const [expanded, setExpanded] = useState(() => saved?.expanded.has(disclosure) ?? false)
   const details = useRef<HTMLDetailsElement>(null)
+  const inputFailure = status === 'launched' && execution?.kind === 'end' ? node.inputFailure : undefined
   useEffect(() => {
-    if (status !== 'failed') return
+    if (status !== 'failed' && !inputFailure) return
     const first = !seen.has(nodeId) || seen.get(nodeId) !== attemptId
     if (first) seen.set(nodeId, attemptId)
     if (first || location) details.current!.open = true
     if (location) details.current!.querySelector('summary')?.scrollIntoView?.({ block: 'nearest' })
-  }, [status, nodeId, attemptId, seen, location])
+  }, [status, inputFailure, nodeId, attemptId, seen, location])
   return <details ref={details} className="map-node" data-disclosure={disclosure}
     onToggle={event => setExpanded(event.currentTarget.open)}>
     <summary aria-label={`节点 ${identity} ${statusLabels[status]}`} title={identity}>
@@ -123,6 +124,7 @@ function NodeDetails({ node, duplicate, seen, location, saved, child }: {
         <strong>执行者</strong> {execution ? executionLabels[execution.kind] : status === 'pending' ? '尚未派发' : '未记录'}
         {child && ` · ${child.mapName}`}
       </div>
+      {inputFailure && <div className="map-end-input" role="alert">{inputFailure.message}</div>}
       {expanded && execution?.kind === 'script' && attemptId && <ScriptOutput attemptId={attemptId} known node />}
       {latestReportBody && <div className="map-report"><strong>最新报告</strong><p>{latestReportBody}</p></div>}
       <WorkflowFiles files={outputs} title={status === 'completed' ? '节点成果' : '候选成果'} />

@@ -86,6 +86,7 @@ function projectCall(call, { calls, roles }, mapName) {
       return {
         nodeId, title, request, status, attemptId: node.attemptId, approved: node.approved, execution: projectExecution(node.execution),
         collected: node.collected, files: node.files, outputs: node.outputs, latestReportBody: report?.body,
+        ...(node.execution.kind === 'end' && node.decision === 'pending' && node.inputFailure ? { inputFailure: node.inputFailure } : {}),
       };
     }),
   };

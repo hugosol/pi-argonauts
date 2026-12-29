@@ -7,13 +7,13 @@ import './workflow-run-graph.css'
 type Edge = { source: string; target: string; path: string }
 type GraphGeometry = { width: number; height: number; edges: Edge[] }
 
-export function WorkflowRunGraph({ map, selectedId, onSelect, nodeStates, nodeTargets, nodeBots, nodeApprovalModes, nodeEndNodes = {}, animateRunning }: {
+export function WorkflowRunGraph({ map, selectedId, onSelect, nodeStates, nodeTargets, nodeBehaviors, nodeApprovalModes, nodeEndNodes = {}, animateRunning }: {
   map: WorkflowMap
   selectedId: string | null
   onSelect: (id: string) => void
   nodeStates: Record<string, { status: string; label: string }>
   nodeTargets: Record<string, { label: string; name: string }>
-  nodeBots: Record<string, string>
+  nodeBehaviors: Record<string, string>
   nodeApprovalModes: Record<string, 'auto' | 'manual'>
   nodeEndNodes?: Record<string, boolean>
   animateRunning: boolean
@@ -64,7 +64,7 @@ export function WorkflowRunGraph({ map, selectedId, onSelect, nodeStates, nodeTa
       observer?.disconnect()
       window.removeEventListener('resize', measure)
     }
-  }, [map, nodeStates, nodeTargets, nodeBots])
+  }, [map, nodeStates, nodeTargets, nodeBehaviors])
 
   return <div className="workflow-run-graph" role="group" aria-label="Map 依赖图" tabIndex={0}>
     <div className="workflow-run-graph-body" ref={bodyRef} style={{ '--workflow-graph-levels': Math.max(1, levels.length) } as CSSProperties}>
@@ -92,7 +92,7 @@ export function WorkflowRunGraph({ map, selectedId, onSelect, nodeStates, nodeTa
             <strong>{node.title}</strong>
             {(nodeEndNodes[id] ?? node.end_node) && <span className="workflow-run-graph-task">结束节点 · 交给用户</span>}
             <span className="workflow-run-graph-task"><span>{nodeTargets[id]?.label ?? '执行目标'}</span>{nodeTargets[id]?.name ?? '—'}</span>
-            <span className="workflow-run-graph-bot">Bot · {nodeBots[id] ?? node.bot_id}</span>
+            <span className="workflow-run-graph-behavior">Behavior · {nodeBehaviors[id] ?? node.behavior_id}</span>
           </button>
         })}
       </div>)}

@@ -20,11 +20,12 @@ CREATE TABLE sessions (
     source_task_id TEXT,
     launch_options TEXT,
     first_recorded_at INTEGER NOT NULL,
+    last_connected_at INTEGER,
     PRIMARY KEY (harness, session_id)
 ) STRICT;
 
 CREATE INDEX agents_by_time ON agents(first_recorded_at DESC, agent_id);
-CREATE INDEX sessions_by_agent ON sessions(agent_id);
+CREATE INDEX sessions_by_agent ON sessions(agent_id, last_connected_at DESC);
 CREATE INDEX ungrouped_by_time ON sessions(first_recorded_at DESC, harness, session_id)
     WHERE agent_id IS NULL;
 
@@ -77,4 +78,4 @@ INSERT INTO common_suites (harness, files) VALUES
     ('pi', json_object('suite.json', '{"name":"Pi Common","harness":"pi","bricks":["pi-model-cost"],"skills":[],"extensions":[],"prompts":[]}')),
     ('omp', json_object('suite.json', '{"name":"OMP Common","harness":"omp","bricks":["omp-model-cost"],"skills":[],"extensions":[]}'));
 
-PRAGMA user_version = 9;
+PRAGMA user_version = 10;

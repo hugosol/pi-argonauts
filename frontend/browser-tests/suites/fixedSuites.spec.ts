@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { startServer, writeBrick, writeSuite, type E2EServer } from '../support/support'
-import { clickMainTab, dockRowFor, expectNoHorizontalOverflow, jsonPost, openAgentOptions, reloadSuiteDefinitions } from '../support/ui'
+import { clickMainTab, dockRowFor, expectLaunchViewer, expectNoHorizontalOverflow, jsonPost, openAgentOptions, reloadSuiteDefinitions } from '../support/ui'
 
 let server: E2EServer | undefined
 test.afterEach(async () => { await server?.cleanup(); server = undefined })
@@ -247,8 +247,7 @@ test('P11–13 P24 P28–29 P32 P34: partial Common diagnostics and effective or
   await button(page, '重新加载定义').click()
   await expect(extensions).toContainText('reloaded.ts')
   await expect(extensions).not.toContainText('shared.ts')
-  await button(page, '返回 Suite 列表').click()
-  await button(page, '查看 Brick 清单').click()
+  await clickMainTab(page, 'brick')
   await page.getByLabel('搜索 Brick').fill('shared.ts')
   await expect(page.getByText('没有匹配的 Brick。')).toBeVisible()
   await page.getByLabel('搜索 Brick').fill('reloaded.ts')
@@ -300,8 +299,7 @@ test('P31 P35 P36: replace or clear a broken Feature for one launch without modi
     await picker.selectOption(choice)
     await dialog.getByTestId('agent-input').fill('One launch')
     await submit.click()
-    await expect(dialog.getByTestId('agent-launch-success')).toBeVisible()
-    await dialog.getByTestId('agent-launch-close').click()
+    await expectLaunchViewer(page, { harness: 'omp', receiver: server })
     const start = server.herdrCalls().filter(call => call.kind === 'agent_start').at(-1)!
     launches.push(start.args)
     expect((start.args as string[]).includes(marker)).toBe(Boolean(choice))

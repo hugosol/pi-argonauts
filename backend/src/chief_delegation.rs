@@ -1,4 +1,4 @@
-//! Chief Bot delegation: preview facts, launch real Agents/Runs, and persist
+//! Chief Behavior delegation: preview facts, launch real Agents/Runs, and persist
 //! provenance before sending business input. No synthetic workflow identities.
 use crate::{
     AppState,
@@ -6,7 +6,7 @@ use crate::{
     chief_topology::{AgentNode, AgentParent},
     files::FileStore,
     runs::launch::Binding,
-    scheduler::{bots::Bot, maps::OutputRule, object_array},
+    scheduler::{behaviors::Behavior, maps::OutputRule, object_array},
     tasks::{Task, TaskType, catalog::{ExecutionRole, ExtensionScope, ResolvedPreset}},
 };
 use serde::{Deserialize, Serialize};
@@ -29,7 +29,7 @@ pub(crate) struct Material {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct DispatchRequest {
     agent_id: String,
-    bot_id: String,
+    behavior_id: String,
     #[serde(default)]
     dock_id: String,
     input: String,
@@ -55,7 +55,7 @@ struct BusinessInputs {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Facts {
     request: DispatchRequest,
-    bot: Value,
+    behavior: Value,
     task: Task,
     cwd: String,
     name: String,
@@ -242,6 +242,9 @@ impl Delegations {
             commits: Default::default(),
         }
     }
+    #[cfg(windows)]
+    pub(crate) fn journal_path(&self) -> &std::path::Path { &self.file }
+
     fn read_previews(&self) -> io::Result<PreviewFile> {
         self.files.with(std::slice::from_ref(&self.previews_file), |access| {
             match access.read(&self.previews_file) {
@@ -424,7 +427,7 @@ pub(crate) enum Outcome { Launched(AgentLaunch) }
 fn rejected(code: &'static str, message: impl Into<String>) -> Error { Error::Conflict(code, message.into()) }
 
 struct Target {
-    bot: Bot,
+    behavior: Behavior,
     task_id: String,
     map_file: Option<String>,
     cwd: String,
@@ -441,12 +444,12 @@ fn validate_outputs(output_rule: &[OutputRule]) -> Result<(), Error> {
     Ok(())
 }
 
-fn visible_bot(state: &AppState, id: &str) -> Result<Bot, Error> {
-    let bot = crate::scheduler::bots::resolve_bot(&state.bot_directory, id).map_err(Error::Directory)?;
-    if !bot.visible {
-        return Err(rejected("delegation-bot-hidden", "该 Bot 未向 chief 开放。"));
+fn visible_behavior(state: &AppState, id: &str) -> Result<Behavior, Error> {
+    let behavior = crate::scheduler::behaviors::resolve_behavior(&state.behavior_directory, id).map_err(Error::Directory)?;
+    if !behavior.visible {
+        return Err(rejected("delegation-behavior-hidden", "该 Behavior 未向 chief 开放。"));
     }
-    Ok(bot)
+    Ok(behavior)
 }
 
 async fn chief_material(state: &AppState, material: &Material) -> Result<String, Error> {
@@ -460,8 +463,8 @@ async fn validate_request(state: &AppState, request: &mut DispatchRequest) -> Re
         return Err(rejected("delegation-input-required", "必须明确本次业务输入。"));
     }
     validate_outputs(&request.output_rule)?;
-    let bot = visible_bot(state, &request.bot_id)?;
-    if let Some(map) = bot.map_file.as_deref().filter(|file| !file.trim().is_empty()) {
+    let behavior = visible_behavior(state, &request.behavior_id)?;
+    if let Some(map) = behavior.map_file.as_deref().filter(|file| !file.trim().is_empty()) {
         let missing_manager = request.manager_task_id.as_deref().is_none_or(|id| id.trim().is_empty());
         let missing_dock = request.dock_id.trim().is_empty();
         if missing_manager || missing_dock {
@@ -472,21 +475,21 @@ async fn validate_request(state: &AppState, request: &mut DispatchRequest) -> Re
         }
     }
     let cwd = agents::agent_dock(state, &request.dock_id).await.map_err(Error::Agent)?;
-    let (task_id, map_file) = match (bot.task_id.as_deref(), bot.map_file.as_deref()) {
+    let (task_id, map_file) = match (behavior.task_id.as_deref(), behavior.map_file.as_deref()) {
         (Some(id), None) if !id.trim().is_empty() => {
             if request.manager_task_id.is_some() {
-                return Err(rejected("delegation-manager-unexpected", "Task 型 Bot 不接受 manager Task。"));
+                return Err(rejected("delegation-manager-unexpected", "Task 型 Behavior 不接受 manager Task。"));
             }
             (id, None)
         }
         (None, Some(file)) if !file.trim().is_empty() => {
             let manager = request.manager_task_id.as_deref().filter(|id| !id.trim().is_empty())
-                .ok_or_else(|| rejected("delegation-manager-required", "Map 型 Bot 必须明确指定 manager Task。"))?;
+                .ok_or_else(|| rejected("delegation-manager-required", "Map 型 Behavior 必须明确指定 manager Task。"))?;
             (manager, Some(file))
         }
         _ => return Err(Error::Directory(crate::scheduler::DirectoryError {
-            code: "bot-target-required",
-            message: "Bot 必须具有明确的 Task 或 Map 目标。".into(),
+            code: "behavior-target-required",
+            message: "Behavior 必须具有明确的 Task 或 Map 目标。".into(),
         })),
     };
     let task_id = task_id.to_owned();
@@ -507,14 +510,14 @@ async fn validate_request(state: &AppState, request: &mut DispatchRequest) -> Re
             path,
         });
     }
-    Ok(Target { bot, task_id, map_file, cwd, materials })
+    Ok(Target { behavior, task_id, map_file, cwd, materials })
 }
 
 async fn task_target(state: &AppState, task_id: &str) -> Result<Task, Error> {
     let task = state.tasks.get(task_id).await.map_err(Error::Task)?;
     task.harness.require_herdr().map_err(Error::Task)?;
     if task.task_type != TaskType::Normal {
-        return Err(rejected("delegation-task-role", "Task 型 Bot 必须使用普通 Task。"));
+        return Err(rejected("delegation-task-role", "Task 型 Behavior 必须使用普通 Task。"));
     }
     Ok(task)
 }
@@ -525,8 +528,8 @@ async fn resolve(state: &AppState, mut request: DispatchRequest, id: &str, agent
 }
 
 async fn prepare(state: &AppState, request: DispatchRequest, target: Target, id: &str, agent_no: &str) -> Result<Prepared, Error> {
-    let Target { bot, task_id, map_file, cwd, materials } = target;
-    let bot = serde_json::to_value(&bot).expect("Bot serialization");
+    let Target { behavior, task_id, map_file, cwd, materials } = target;
+    let behavior = serde_json::to_value(&behavior).expect("Behavior serialization");
     let mut business_inputs = BusinessInputs {
         user_input: request.input.clone(),
         parameters: serde_json::Map::new(),
@@ -552,7 +555,7 @@ async fn prepare(state: &AppState, request: DispatchRequest, target: Target, id:
     let fixed = &task.trigger.prompt;
     let prompt = state.prompts.chief_delegated_task(fixed, &crate::prompts::ChiefDelegationContext {
         id,
-        bot_id: &request.bot_id,
+        behavior_id: &request.behavior_id,
         chief_agent_id: &request.agent_id,
         dock_id: &request.dock_id,
         cwd: &cwd,
@@ -562,7 +565,7 @@ async fn prepare(state: &AppState, request: DispatchRequest, target: Target, id:
     Ok(Prepared {
         facts: Facts {
             request,
-            bot,
+            behavior,
             task: task.into_launch(),
             cwd,
             name,
@@ -747,7 +750,7 @@ pub(crate) use review::review_native;
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct NativeArguments {
-    bot_id: String,
+    behavior_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dock_id: Option<String>,
     input: String,
@@ -768,8 +771,8 @@ fn present_manager<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<
 #[cfg(windows)]
 impl NativeArguments {
     fn request(self, agent_id: &str) -> DispatchRequest {
-        let Self { bot_id, dock_id, input, materials, output_rule, manager_task_id, parameters: _ } = self;
-        DispatchRequest { agent_id: agent_id.to_owned(), bot_id, dock_id: dock_id.unwrap_or_default(), input, materials, output_rule, manager_task_id }
+        let Self { behavior_id, dock_id, input, materials, output_rule, manager_task_id, parameters: _ } = self;
+        DispatchRequest { agent_id: agent_id.to_owned(), behavior_id, dock_id: dock_id.unwrap_or_default(), input, materials, output_rule, manager_task_id }
     }
 }
 
@@ -803,10 +806,10 @@ pub(crate) async fn prepare_native(state: &AppState, agent_id: &str, mut args: N
         };
         let checked = crate::runs::launch::inspect(state, &file, None, &options, Some(target.materials), &request.output_rule, crate::runs::launch::ManagerUse::Launch)
             .await.map_err(Error::Preflight)?;
-        review::map_plan(&target.bot, &options, checked, &request.output_rule, Some(&request.materials), manager_source, dock_source)
+        review::map_plan(&target.behavior, &options, checked, &request.output_rule, Some(&request.materials), manager_source, dock_source)
     } else {
-        let title = "确认 Bot 委派启动";
-        let bot = escaped(&target.bot.name);
+        let title = "确认 Behavior 委派启动";
+        let behavior = escaped(&target.behavior.name);
         let location = escaped(&format!("{} ({})", request.dock_id, target.cwd));
         let task = task_target(state, &target.task_id).await?;
         let business = BusinessInputs {
@@ -814,9 +817,9 @@ pub(crate) async fn prepare_native(state: &AppState, agent_id: &str, mut args: N
             materials: request.materials, output_rule: request.output_rule,
         };
         let preview = serde_json::to_string_pretty(&business).expect("business input serialization");
-        let message = format!("Bot：{bot}\n类型：Task型·发起对话\n执行位置：{location}\n\n业务输入：\n{preview}");
+        let message = format!("Behavior：{behavior}\n类型：Task型·发起对话\n执行位置：{location}\n\n业务输入：\n{preview}");
         Ok(json!({"kind":"task","title":title,"message":message,"delegation":{
-            "kind":"task","botId":target.bot.id,"botName":target.bot.name,"taskId":task.id,"taskName":task.name,
+            "kind":"task","behaviorId":target.behavior.id,"behaviorName":target.behavior.name,"taskId":task.id,"taskName":task.name,
             "dockId":request.dock_id,"dockSource":dock_source,"cwd":target.cwd,
             "userInput":business.user_input,"materials":business.materials,"files":target.materials,"outputRule":business.output_rule
         }}))
@@ -905,7 +908,7 @@ mod tests {
         let store = Delegations::new(&directory);
         let legacy = json!({"version":1,"previews":{"draft":{
             "claimId":"claim", "agentNo":"00abcd", "digest":"original", "deadline":0, "epoch":store.epoch,
-            "request":{"agentId":"chief", "botId":"worker", "input":"review"}
+            "request":{"agentId":"chief", "behaviorId":"worker", "input":"review"}
         }}});
         std::fs::write(&store.previews_file, legacy.to_string()).unwrap();
         let pending = store.preview_state("draft");
@@ -923,8 +926,8 @@ mod tests {
             "id": "delegation-1",
             "agentId": "worker-agent",
             "facts": {
-                "request": {"agentId": "chief-agent", "botId": "worker", "dockId": "work", "input": "review"},
-                "bot": {"id": "worker"},
+                "request": {"agentId": "chief-agent", "behaviorId": "worker", "dockId": "work", "input": "review"},
+                "behavior": {"id": "worker"},
                 "task": {
                     "id": "review", "name": "审查", "taskType": "normal", "harness": "omp",
                     "model": "default", "thinking": "default", "skill": null, "prompt": ""

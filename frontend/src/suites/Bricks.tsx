@@ -11,11 +11,15 @@ import './bricks.css'
 
 type Checks = Map<string, BrickCheck> | string
 
-function useBricks(refresh: SuiteList) {
+function useBricks(refresh: SuiteList | null, active = true) {
   const [list, setList] = useState<BrickList | null>(null)
   const [failed, setFailed] = useState(false)
   const [checks, setChecks] = useState<Checks>('正在读取…')
   useEffect(() => {
+    if (!active) {
+      setList(null)
+      return
+    }
     const abort = new AbortController()
     const { signal } = abort
     let timer: number | undefined
@@ -35,7 +39,7 @@ function useBricks(refresh: SuiteList) {
     readChecks()
     readBricks().then(result => { if (!signal.aborted) setList(result) }, () => { if (!signal.aborted) setFailed(true) })
     return () => { abort.abort(); window.clearTimeout(timer) }
-  }, [refresh])
+  }, [refresh, active])
   return { list, failed, checks }
 }
 
@@ -205,11 +209,11 @@ function BrickCard({ brick, checks, onOpen }: { brick: Brick; checks: Checks; on
   </button>
 }
 
-function BrickNavigation({ groups, checks, search, id, onSelect, onBack }: {
+function BrickNavigation({ groups, checks, search, id, scope, onScope, onSelect, onBack }: {
   groups: ReturnType<typeof groupBricks>; checks: Checks; search: ReactNode
+  scope: Host | 'all'; onScope: (scope: Host | 'all') => void
   id: string; onSelect: (id: string) => void; onBack: () => void
 }) {
-  const [scope, setScope] = useState<Host | 'all'>('all')
   const [drawer, setDrawer] = useState(false)
   const sidebar = useRef<HTMLDivElement>(null)
   const active = useRef<HTMLButtonElement>(null)
@@ -245,7 +249,7 @@ function BrickNavigation({ groups, checks, search, id, onSelect, onBack }: {
   const switcher = <section className="suite-switcher brick-switcher" aria-label="Brick 切换">
     {search}
     <div className="suites-filters" role="group" aria-label="按宿主筛选">
-      {(['all', ...hosts] as const).map(host => <button type="button" key={host} aria-pressed={scope === host} onClick={() => setScope(host)}>
+      {(['all', ...hosts] as const).map(host => <button type="button" key={host} aria-pressed={scope === host} onClick={() => onScope(host)}>
         {host === 'all' ? '全部' : hostNames[host]}
       </button>)}
     </div>
@@ -280,14 +284,16 @@ function BrickNavigation({ groups, checks, search, id, onSelect, onBack }: {
   </div>
 }
 
-export function BrickCatalog({ suites }: { suites: SuiteList }) {
-  const { list, failed, checks } = useBricks(suites)
+export function BrickCatalog({ suites, active }: { suites: SuiteList | null; active: boolean }) {
+  const { list, failed, checks } = useBricks(suites, active)
   const [query, setQuery] = useState('')
   const [id, setId] = useState<string>()
+  const [scope, setScope] = useState<Host | 'all'>('all')
   const origin = useRef({ id: '', scroll: 0, query: '' })
   const catalog = useRef<HTMLDivElement>(null)
   const needle = query.trim().toLowerCase()
   const groups = useMemo(() => list ? groupBricks(list, needle) : [], [list, needle])
+  if (!active) return null
   if (failed) return <p role="alert" className="suites-alert">无法读取 Brick 清单。请重新打开清单。</p>
   if (!list) return <p role="status">正在读取 Brick…</p>
   const search = <input className="suite-input" type="search" aria-label="搜索 Brick" placeholder={id ? '搜索 Brick…' : '搜索名称、ID、描述、来源或资源…'}
@@ -299,6 +305,7 @@ export function BrickCatalog({ suites }: { suites: SuiteList }) {
 
   function back() {
     setId(undefined)
+    setScope('all')
     requestAnimationFrame(() => {
       if (!catalog.current) return
       const from = origin.current
@@ -309,7 +316,7 @@ export function BrickCatalog({ suites }: { suites: SuiteList }) {
     })
   }
 
-  if (id) return <BrickNavigation groups={groups} checks={checks} search={search} id={id} onSelect={setId} onBack={back} />
+  if (id) return <BrickNavigation groups={groups} checks={checks} search={search} id={id} scope={scope} onScope={setScope} onSelect={setId} onBack={back} />
   const count = groups.reduce((sum, group) => sum + group.count, 0)
   const errors = list.errors.filter(error => !needle || [error.id, error.message, ...error.suites].some(text => text.toLowerCase().includes(needle)))
   return <div ref={catalog}>

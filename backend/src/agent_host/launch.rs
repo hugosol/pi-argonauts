@@ -110,7 +110,13 @@ struct Pending {
     state: watch::Sender<State>,
 }
 
-struct Registered { owner: Owner, agent_id: String, stamp: crate::sessions::AgentStamp, token_seen: bool }
+struct Registered {
+    owner: Owner,
+    agent_id: String,
+    stamp: crate::sessions::AgentStamp,
+    token_seen: bool,
+    awaiting_file: bool,
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum LaunchRole { Standalone, Chief, Business }
@@ -478,7 +484,10 @@ impl Admission {
                 events.registration = Some(Instant::now());
                 if state.early_ready.as_ref().is_some_and(|early| *early != self.owner) { events.ready = None; }
             }
-            state.registered = Some(Registered { owner: self.owner, agent_id: agent_id.into(), stamp, token_seen: false });
+            state.registered = Some(Registered {
+                owner: self.owner, agent_id: agent_id.into(), stamp, token_seen: false,
+                awaiting_file: self.native.awaiting_file,
+            });
             true
         }).then(|| InstanceRegistration { startup: Arc::downgrade(&self.pending), ..InstanceRegistration::attached(self.target) })
     }
@@ -538,10 +547,17 @@ impl Launch {
 
     pub(crate) fn readiness_deadline(&self) -> Instant { self.launches.clock.now() + READY_TIMEOUT }
 
-    pub(crate) async fn ready(&self, agent_id: &str, deadline: Instant) -> Result<(), HostError> {
+    pub(crate) async fn ready(&self, agent_id: &str, deadline: Instant, manual: bool) -> Result<Option<String>, HostError> {
         let mut receiver = self.pending.state.subscribe();
-        drop(self.wait_for(&mut receiver, deadline, true).await?);
-        self.require_admission(agent_id).await
+        let session = {
+            let state = self.wait_for(&mut receiver, deadline, true).await?;
+            let registration = state.registered.as_ref().expect("verified launch registration");
+            manual.then(|| (registration.owner.session_id.clone(), registration.awaiting_file, registration.stamp))
+        };
+        self.require_admission(agent_id).await?;
+        let Some((session_id, awaiting_file, stamp)) = session else { return Ok(None); };
+        if awaiting_file { self.sessions().await_first_file(stamp).await; }
+        Ok(Some(session_id))
     }
 
     pub(crate) async fn restored(&self) -> Result<(NativeSession, Option<AgentInstance>), HostError> {
@@ -700,7 +716,7 @@ pub(super) fn process_is_descendant(_root: u32, _child: u32) -> bool { false }
 /// The report supplies the native identity; an existing file may corroborate
 /// it, but an allocated path is not considered a persisted session file.
 pub(super) async fn reported_native_session(kind: &str, cwd: &str, session_id: &str, file: Option<&str>) -> Result<NativeSession, HostError> {
-    let report = NativeSession { session_id: session_id.into(), cwd: cwd.into(), session_file: file.map(str::to_owned), startup_identity_path: None };
+    let report = NativeSession { session_id: session_id.into(), cwd: cwd.into(), session_file: file.map(str::to_owned), startup_identity_path: None, awaiting_file: true };
     let Some(file) = file else { return Ok(report); };
     let file = std::path::PathBuf::from(file);
     let allow_title = kind == "omp";

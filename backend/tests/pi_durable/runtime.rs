@@ -596,12 +596,12 @@ mod launch {
             task("durable-worker", "pi-durable", "normal", "gpt-6.2-sol")
         ]}).to_string()).unwrap();
         crate::common::install_product_extensions(fixture.root.path());
-        fs::create_dir_all(&config.scheduler.bot_directory).unwrap();
-        fs::write(config.scheduler.bot_directory.join("worker.json"), json!({"id":"worker", "name":"Worker",
+        fs::create_dir_all(&config.scheduler.behavior_directory).unwrap();
+        fs::write(config.scheduler.behavior_directory.join("worker.json"), json!({"id":"worker", "name":"Worker",
             "when":"", "description":"", "input_rule":"", "output_rule":"", "task_id":"durable-worker"}).to_string()).unwrap();
         fs::create_dir_all(&config.scheduler.map_directory).unwrap();
         fs::write(config.scheduler.map_directory.join("owned.json"), json!({"title":"Owned", "description":"", "variables":[], "nodes":{
-            "A":{"title":"Worker", "bot_id":"worker", "input_message":"", "blocked_by":[], "dock":"selected"}
+            "A":{"title":"Worker", "behavior_id":"worker", "input_message":"", "blocked_by":[], "dock":"selected"}
         }}).to_string()).unwrap();
         let server = TestServer::start(&config).await;
         let response = post_json_over_tcp(server.addr(), "/api/docks", &json!({"id":"selected", "path":fixture.path("dock")}).to_string()).await;

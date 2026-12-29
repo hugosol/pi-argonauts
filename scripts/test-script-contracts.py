@@ -16,9 +16,9 @@ ROOT = Path(__file__).resolve().parents[1] / "meta-data" / "docs" / "contracts"
 class ScriptContracts(unittest.TestCase):
     def test_public_literals(self):
         # Literal invalid paths and mixed targets must fail; arbitrary .ts paths are valid.
-        schema = json.loads((ROOT / "script-bots.schema.json").read_text(encoding="utf-8"))
+        schema = json.loads((ROOT / "script-behaviors.schema.json").read_text(encoding="utf-8"))
         Draft202012Validator.check_schema(schema)
-        cases = [json.loads(line) for line in (ROOT / "script-bots.examples.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+        cases = [json.loads(line) for line in (ROOT / "script-behaviors.examples.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
         self.assertTrue(cases)
         for case in cases:
             with self.subTest(case=case["id"]):

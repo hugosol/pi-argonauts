@@ -60,7 +60,7 @@ __pycache__/
 .data/
 .manager-dock/
 
-# 旧根目录运行数据仍忽略，首次切换前后均不应被误加入 Git。
+# 旧根目录运行数据仍不得加入 Git。
 # Dock 登记列表的旧运行时文件
 /docks.json
 /docks.json.tmp

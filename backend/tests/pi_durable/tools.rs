@@ -40,6 +40,69 @@ async fn snapshot(events: &mut SseConnection, predicate: impl Fn(&Value) -> bool
 }
 
 #[tokio::test]
+async fn read_images_stay_out_of_live_and_stored_messages() {
+    // The provider asks for a real read; only the owned Dock supplies image bytes.
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    fs::write(fixture.path("dock/chart.gif"), [
+        71, 73, 70, 56, 57, 97, 1, 0, 1, 0, 128, 0, 0, 0, 0, 0, 255, 255, 255,
+        44, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 1, 76, 0, 59,
+    ]).unwrap();
+    let rounds = Arc::new(AtomicUsize::new(0));
+    let provider = TestServer::start_app(axum::Router::new().route("/v1/chat/completions", post(move || {
+        let round = rounds.fetch_add(1, Ordering::Relaxed);
+        async move {
+            let stream = if round == 0 {
+                completion(json!({"role":"assistant", "tool_calls":[call(0, "chart", "read", json!({"path":"chart.gif"}))]}), "tool_calls")
+            } else {
+                completion(json!({"role":"assistant", "content":"![Chart](chart.gif)"}), "stop")
+            };
+            ([("content-type", "text/event-stream")], stream)
+        }
+    }))).await;
+    fixture.configure_model(&format!("http://{}/v1", provider.addr()));
+    let server = TestServer::start(&Config::load(&source).unwrap()).await;
+    let launch = fixture.launch(&server).await;
+    assert_eq!(launch.status, 201, "{}", launch.body);
+    let agent: Value = serde_json::from_str(&launch.body).unwrap();
+    let process = OwnedNode::open(&agent);
+    let id = agent["agentId"].as_str().unwrap();
+    let mut events = SseConnection::open(server.addr(), &format!("{CREATE}/{id}/events"), &[]).await;
+    let receipt = post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/input"), &json!({
+        "runId":agent["runId"], "requestId":"chart", "text":"Read the chart."
+    }).to_string()).await;
+    assert_eq!(receipt.status, 202, "{}", receipt.body);
+    let live = snapshot(&mut events, |view| view["messages"].as_array().unwrap().last()
+        .is_some_and(|message| message["text"] == "![Chart](chart.gif)")).await;
+    drop(events);
+    let released = post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/release"), &json!({"runId":agent["runId"]}).to_string()).await;
+    assert_eq!(released.status, 200, "{}", released.body);
+    process.assert_exited().await;
+    fs::remove_file(fixture.path("dock/chart.gif")).unwrap();
+    let response = get_over_tcp(server.addr(), &format!("{CREATE}/history/{id}")).await;
+    assert_eq!(response.status, 200, "{}", response.body);
+    let history: Value = serde_json::from_str(&response.body).unwrap();
+    for view in [&live, &history] {
+        let messages = view["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0]["role"], "user");
+        assert_eq!(messages[0]["text"], "Read the chart.");
+        assert_eq!(messages[1]["role"], "assistant");
+        assert_eq!(messages[1]["text"], "![Chart](chart.gif)");
+        assert!(messages.iter().all(|message| message.get("images").is_none()));
+        assert_eq!(view["tools"].as_array().unwrap().len(), 1);
+        let tool = &view["tools"][0];
+        assert_eq!(tool["name"], "read");
+        assert_eq!(tool["path"], "chart.gif");
+        assert_eq!(tool["isError"], false, "{tool}");
+        assert!(!view["tools"].to_string().contains("R0lGODlh"));
+        assert_eq!(fs::canonicalize(view["cwd"].as_str().unwrap()).unwrap(), fs::canonicalize(fixture.path("dock")).unwrap());
+    }
+    drop((server, provider));
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn tools_execute_in_dock_and_reconnect_to_the_same_native_calls() {
     // S1/S2/S3, P4/P28–P32/P44: the loopback provider emits fixed calls, not
     // results. Missing execution cannot produce file bytes or the selected

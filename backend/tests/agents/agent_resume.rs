@@ -1,6 +1,8 @@
 //! Approved seams S2 HTTP and S3 real CLI boundary; no internal matching mocks.
 #[path = "../common/mod.rs"]
 mod common;
+mod reconnected;
+use reconnected::assert_reconnected;
 use std::{path::Path, sync::Arc};
 use common::{AgentCredentials, HerdrFixture, TempDir, TestServer, agent_selection, get_over_tcp, post_json_over_tcp};
 use pi_argonauts::{PowerOff, PowerOffFailure};
@@ -19,6 +21,11 @@ fn history(config: &pi_argonauts::Config, cwd: &Path, kind: &str, id: &str, file
         "agents":[{"agentId":"history-agent","firstRecordedAt":123}],
         "sessions":[{"agentId":"history-agent","sessionId":id,"sessionName":"Same name","harness":kind,"cwd":cwd,"firstRecordedAt":123,"sessionFile":file}]
     }));
+}
+async fn read_history(server: &TestServer) -> Value {
+    let response = get_over_tcp(server.addr(), "/api/agents/history").await;
+    assert_eq!(response.status, 200, "{}", response.body);
+    serde_json::from_str(&response.body).unwrap()
 }
 fn herdr_agent(kind: &str, reference_kind: &str, value: &str, workspace: &str, tab: &str, pane: &str) -> Value {
     json!({"agent":kind,"name":"same-name","cwd":"C:/same cwd","agent_status":"working",
@@ -499,8 +506,7 @@ async fn fallback_registration_keeps_the_original_task_history_directory() {
     herdr.set_behavior(json!({"default_cwd":actual,
         "native_session":{"agent":"omp","source":"herdr:omp","kind":"path","value":file}}));
     let server = start_tui(&config).await;
-    let before = get_over_tcp(server.addr(), "/api/agents/history").await;
-    assert_eq!(before.status, 200);
+    let before = read_history(&server).await;
     let response = resume(&server, "resume-existing", "omp").await;
     assert_eq!(response.status, 200, "{}", response.body);
     let restored: Value = serde_json::from_str(&response.body).unwrap();
@@ -512,7 +518,7 @@ async fn fallback_registration_keeps_the_original_task_history_directory() {
     let snapshot: Value = feed.next_event("snapshot").await.json();
     assert_eq!(snapshot["sessions"][0]["agentId"], credentials.agent_id);
     assert_eq!(snapshot["sessions"][0]["cwd"], json!(actual));
-    assert_eq!(get_over_tcp(server.addr(), "/api/agents/history").await.body, before.body);
+    assert_reconnected(before, &read_history(&server).await, "omp", "resume-existing");
     assert_eq!(common::history_snapshot(&config.data_directory), record);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), native);
 }
@@ -678,9 +684,7 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
                 "labels":{"herdr.space":expected,"herdr.tab":"tab-owned"}},
         }}));
         let server = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
-        let before = common::get_over_tcp(server.addr(), "/api/agents/history").await;
-        assert_eq!(before.status, 200);
-        let history: Value = serde_json::from_str(&before.body).unwrap();
+        let history = read_history(&server).await;
         assert!(history["sessions"][0]["records"][0].get("originalWorkspaceId").is_none());
         let original = common::history_snapshot(&config.data_directory);
         let offset = app.calls().len();
@@ -729,8 +733,7 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
         assert_eq!(tab["data"]["folder"], json!(actual), "{scenario}: {body}");
         assert!(!calls.iter().any(|call| call["kind"] == "space.new"));
         assert!(common::read_json_lines(&tui.path().join("invocations.jsonl")).is_empty());
-        let after = common::get_over_tcp(server.addr(), "/api/agents/history").await;
-        assert_eq!(after.body, before.body, "{scenario}");
+        assert_reconnected(history, &read_history(&server).await, "pi", "resume-native");
         assert_eq!(common::history_snapshot(&config.data_directory), original);
     }
 }
@@ -839,8 +842,7 @@ async fn app_resume_with_correlated_identity(harness: &str, scenario: &str) {
             "sourceTaskId":stored["tasks"][0]["id"],"firstRecordedAt":123}]}));
     let original = common::history_snapshot(&config.data_directory);
     let address = server.addr();
-    let before = common::get_over_tcp(address, "/api/agents/history").await;
-    assert_eq!(before.status, 200);
+    let before = read_history(&server).await;
     let started = tokio::spawn(request_resume(address, agent_selection("history-agent", "app-owner", harness)));
     let report_file = if matches!(scenario, "wrong-id" | "header-conflict") {
         let path = cwd.join("different-native.jsonl");
@@ -968,13 +970,15 @@ async fn app_resume_with_correlated_identity(harness: &str, scenario: &str) {
     assert_eq!(focuses.len(), 1);
     assert_eq!(focuses[0]["data"], json!({"pane":"pane-real"}));
     let core_calls = core.calls().len();
+    let admitted = read_history(&server).await;
+    assert_reconnected(before, &admitted, harness, "app-owner");
     let occupied = resume(&server, "app-owner", harness).await;
     assert_eq!(occupied.status, 409, "{}", occupied.body);
     assert_eq!(serde_json::from_str::<Value>(&occupied.body).unwrap()["code"], "session-occupied");
     assert_eq!(app.calls().len(), calls.len());
     assert_eq!(core.calls().len(), core_calls);
     assert!(common::read_json_lines(&tui.path().join("invocations.jsonl")).is_empty());
-    assert_eq!(common::get_over_tcp(address, "/api/agents/history").await.body, before.body);
+    assert_eq!(read_history(&server).await, admitted);
     assert_eq!(common::history_snapshot(&config.data_directory), original);
 }
 
@@ -1027,7 +1031,7 @@ async fn exact_worktree_metadata_proves_main_root_before_default_cwd_fallback() 
         ]));
         herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"path","value":file}}));
         let server = start_tui(&config).await;
-        let before = get_over_tcp(server.addr(), "/api/agents/history").await.body;
+        let before = read_history(&server).await;
         let reply = resume(&server, "selected", "pi").await;
         let body: Value = serde_json::from_str(&reply.body).unwrap();
         assert_eq!(reply.status, 200, "{proof}: {body}");
@@ -1039,7 +1043,7 @@ async fn exact_worktree_metadata_proves_main_root_before_default_cwd_fallback() 
         assert!(common::same_path(Path::new(body["actualCwd"].as_str().unwrap()), expected), "{proof}: {body}");
         assert!(body["message"].as_str().unwrap().contains(reason), "{proof}: {body}");
         assert_eq!(herdr.tabs()[0]["workspace"], if proof == "unique" { "w-main" } else { "w-default" });
-        assert_eq!(get_over_tcp(server.addr(), "/api/agents/history").await.body, before);
+        assert_reconnected(before, &read_history(&server).await, "pi", "selected");
         assert!(!herdr.calls().iter().any(|call| matches!(call["kind"].as_str(), Some("agent_prompt" | "connect_input"))));
     }
 }
@@ -1064,7 +1068,7 @@ async fn ah20_verified_header_preserves_the_selected_directory_across_resumes() 
     }));
     herdr.set_behavior(json!({"native_session":{"agent":"omp","source":"herdr:omp","kind":"path","value":file}}));
     let server = start_tui(&config).await;
-    let before = get_over_tcp(server.addr(), "/api/agents/history").await.body;
+    let mut before = read_history(&server).await;
     for path in [&header, &original] {
         if path == &original { std::fs::create_dir(&original).unwrap(); }
         let response = resume(&server, "selected", "omp").await;
@@ -1078,7 +1082,9 @@ async fn ah20_verified_header_preserves_the_selected_directory_across_resumes() 
             let start = calls.iter().rev().find(|c| c["kind"] == "agent_start").unwrap();
             assert!(start["args"].as_array().unwrap().contains(&json!(format!("--cwd={}", original.display()))), "{start}");
         }
-        assert_eq!(get_over_tcp(server.addr(), "/api/agents/history").await.body, before);
+        let after = read_history(&server).await;
+        assert_reconnected(before, &after, "omp", "selected");
+        before = after;
         assert_eq!(herdr.agent_registration("selected").event(server.addr(), "unregister", None).await.status, 200);
     }
     std::fs::remove_dir(&original).unwrap();

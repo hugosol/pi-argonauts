@@ -6,8 +6,8 @@ import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
 
-import { startServer, writeSuite, type E2EServer } from '../../support/support'
-import { clickMainTab, reloadSuiteDefinitions, openAgentOptions, dockRowFor } from '../../support/ui'
+import { registerAgent, startServer, writeSuite, type E2EServer } from '../../support/support'
+import { clickMainTab, expectLaunchViewer, reloadSuiteDefinitions, openAgentOptions, dockRowFor } from '../../support/ui'
 
 const TASK = {
   name: '审查',
@@ -108,8 +108,8 @@ function tabs(): Record<string, unknown>[] {
 }
 
 /** 从页面提交一次发起，并返回后端 202 回执里的公开状态（页面自己的观察结果不算数）。 */
-async function submitAndCapture(page: Page, dialog: Locator, input: string) {
-  await dialog.getByTestId('agent-input').fill(input)
+async function submitAndCapture(page: Page, dialog: Locator, input?: string) {
+  if (input !== undefined) await dialog.getByTestId('agent-input').fill(input)
   const accepted = page.waitForResponse(
     (response) =>
       response.url().endsWith('/api/agents') &&
@@ -154,18 +154,22 @@ test('AH07 AH13 同一 Task 仅启动保留环境和登记，启动并发送才�
   await expect(dialog.getByTestId('agent-suite')).toHaveValue('review')
   await expect(dialog.getByTestId('agent-skill')).toBeHidden()
   await page.screenshot({ path: testInfo.outputPath('start-only.png') })
-  await dialog.getByTestId('agent-launch-submit').click()
-  await expect(dialog.getByTestId('agent-launch-success')).toContainText('无需发送初始指示')
-  const progress = dialog.getByLabel('发起进度')
-  await expect(progress).toContainText('Agent 已接入')
-  await expect(progress).toContainText('输入就绪已就绪')
-  await expect(progress).not.toContainText('提交初始指示')
-  await page.screenshot({ path: testInfo.outputPath('start-only-progress.png') })
+  const session = { harness: 'omp', sessionId: 'start-only-native' } as const
+  server.setHerdrBehavior({ native_session: { agent: 'omp', source: 'herdr:omp', kind: 'id', value: session.sessionId } })
+  const start = await submitAndCapture(page, dialog)
+  const reader = await expectLaunchViewer(page, session)
+  await expect(reader.getByText('暂无对话消息。', { exact: true })).toBeVisible()
+  await reader.getByRole('textbox', { name: '回复' }).fill('第一条消息草稿')
+  await expect(reader.getByRole('button', { name: '发送', exact: true })).toBeEnabled()
+  await page.screenshot({ path: testInfo.outputPath('start-only-viewer.png') })
+  expect(await waitForLaunchStage(server.baseURL, start.launchId, 'succeeded')).toMatchObject({
+    session, inputSubmitted: false, progress: { admitted: true, inputReady: true, inputRequired: false },
+  })
   expect(callsOfKind('agent_start')).toEqual([expect.objectContaining({
     args: expect.arrayContaining([extension, 'deepseek/deepseek-flash', 'high']),
   })])
   expect(callsOfKind('connect_input')).toHaveLength(0)
-  await dialog.getByTestId('agent-launch-close').click()
+  server.setHerdrBehavior({})
   const again = await openAgentDialog(page, dock)
   await openAgentOptions(again)
   await again.locator('summary').filter({ hasText: 'Skill 参数' }).click()
@@ -184,18 +188,36 @@ test('AH07 AH13 同一 Task 仅启动保留环境和登记，启动并发送才�
   expect(callsOfKind('connect_input')).toEqual([expect.objectContaining({ sessionId: second.sessionId,
     input: { name: 'teach', args, instructions: '不会发送的固定指示\n\n第二次原文' } })])
   expect(callsOfKind('agent_prompt')).toHaveLength(0)
-  await again.getByTestId('agent-launch-close').click()
+  await expectLaunchViewer(page, { harness: 'omp', sessionId: second.sessionId })
+  await reader.locator('button[data-session-id="start-only-native"]').click()
+  await expect(reader.getByRole('textbox', { name: '回复' })).toHaveValue('第一条消息草稿')
+  await reader.getByRole('button', { name: '发送', exact: true }).click()
+  await expect(reader.getByText('已提交。消息保存后才会显示在对话中。')).toBeVisible()
+  expect(callsOfKind('connect_input').map(call => call.sessionId)).toEqual([second.sessionId, session.sessionId])
+  expect(callsOfKind('connect_input')[1].input).toBe('第一条消息草稿')
   await clickMainTab(page, 'agent')
   for (const record of records) {
     await expect(page.getByTestId('session-card').filter({ hasText: record.sessionId })).toContainText('可投递')
   }
 })
 
-test('已受理的发起按 Esc 保持打开，点击关闭只结束观察，不取消或重复投递', async ({ page }) => {
-  server = await startServer({ herdr: { behavior: { agent_start_delay_ms: 1_500 } } })
+test('已受理的发起按 Esc 保持打开，点击关闭后加入 viewer，不跳转、不替换选择、不重复投递', async ({ page }, info) => {
+  server = await startServer({ herdr: {} })
   const dock = await prepareDock(server.baseURL)
   await prepareTask(server.baseURL)
+  const sessionId = 'same-native-id'
+  const sessionFile = path.join(server.cwd, 'selected-pi.jsonl')
+  fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd: server.cwd }) + '\n')
+  await registerAgent(server, sessionId, { harness: 'pi', cwd: server.cwd, sessionFile, sessionName: '原来查看的 Pi 会话' })
+  const gate = path.join(server.cwd, 'finish-input')
+  server.setHerdrBehavior({
+    agent_start_delay_ms: 1_500, prompt_gate: { wait_for_file: gate, timeout_ms: 10_000 },
+    native_session: { agent: 'omp', source: 'herdr:omp', kind: 'id', value: sessionId },
+  })
   await page.goto(server.baseURL)
+  await clickMainTab(page, 'agent')
+  await page.getByTestId('session-card').getByRole('button', { name: 'view' }).click()
+  await expectLaunchViewer(page, { harness: 'pi', sessionId })
   const dialog = await openAgentDialog(page, dock)
   const accepted = await submitAndCapture(page, dialog, '关闭弹窗后继续的任务')
   await expect(dialog.getByLabel('发起进度')).toContainText('启动终端正在启动')
@@ -205,12 +227,74 @@ test('已受理的发起按 Esc 保持打开，点击关闭只结束观察，不
   await dialog.getByTestId('agent-launch-close').click()
   await expect(dialog).toHaveCount(0)
   await expect(dockRowFor(page, dock).getByTestId('dock-launch-agent')).toBeFocused()
+  await clickMainTab(page, 'agent')
+  const view = page.locator('[data-testid=session-card][data-harness=omp]').getByRole('button', { name: 'view' })
+  await expect(view).toHaveAttribute('aria-pressed', 'false')
+  fs.writeFileSync(gate, '')
   const finished = await waitForLaunchStage(server.baseURL, accepted.launchId, 'succeeded')
-  expect(finished.inputSubmitted).toBe(true)
+  expect(finished).toMatchObject({ inputSubmitted: true, session: { harness: 'omp', sessionId } })
+  await expect(view).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('panel-agent')).toBeVisible()
+  await clickMainTab(page, 'viewer')
+  const reader = await expectLaunchViewer(page, { harness: 'pi', sessionId })
+  const added = reader.getByRole('navigation', { name: '会话列表' }).locator('button[data-harness=omp]')
+  await expect(added).toHaveAttribute('data-session-id', sessionId)
+  await expect(added).toContainText(accepted.name)
+  await page.screenshot({ path: info.outputPath('early-close-viewer.png') })
+  await added.click()
+  await expectLaunchViewer(page, { harness: 'omp', sessionId })
   expect(tabs()).toHaveLength(1)
   expect(callsOfKind('agent_start')).toHaveLength(1)
   expect(callsOfKind('connect_input').map(call => call.input)).toEqual(['关闭弹窗后继续的任务'])
 })
+
+for (const resend of [false, true]) {
+  test(`AH07 ${resend ? '重新投递' : '发起'}请求返回前关闭弹窗，成功后只加入空 viewer`, async ({ page }) => {
+    const sessionId = 'pending-native'
+    const native = { agent: 'omp', source: 'herdr:omp', kind: 'id', value: sessionId }
+    server = await startServer({ herdr: { behavior: { native_session: native } } })
+    const dock = await prepareDock(server.baseURL)
+    await prepareTask(server.baseURL)
+    await page.goto(server.baseURL)
+    const dialog = await openAgentDialog(page, dock)
+    const input = '关闭弹窗前提交的原文'
+    let url = `${server.baseURL}/api/agents`
+    if (resend) {
+      server.setHerdrBehavior({ native_session: native, reject_input: '首次投递被拒绝' })
+      const accepted = await submitAndCapture(page, dialog, input)
+      await expect(dialog.getByTestId('agent-launch-failure')).toContainText('首次投递被拒绝')
+      server.setHerdrBehavior({ native_session: native })
+      url += `/${accepted.launchId}/resend`
+    } else {
+      await dialog.getByTestId('agent-input').fill(input)
+    }
+
+    // Hold only the real response. The backend can complete before the page learns the outcome.
+    const release = Promise.withResolvers<void>()
+    await page.route(url, async route => {
+      const response = await route.fetch()
+      await release.promise
+      await route.fulfill({ response })
+    }, { times: 1 })
+    const request = page.waitForRequest(url)
+    const view = page.getByTestId('session-card').getByRole('button', { name: 'view', exact: true })
+    try {
+      if (resend) await dialog.getByRole('button', { name: '重新投递初始指示' }).click()
+      else await dialog.getByTestId('agent-launch-submit').click()
+      expect((await request).method()).toBe('POST')
+      await dialog.getByTestId('agent-launch-close').click()
+      await expect(dialog).toHaveCount(0)
+      await clickMainTab(page, 'agent')
+      await expect(view).toHaveAttribute('aria-pressed', 'false')
+    } finally { release.resolve() }
+    await expect(view).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByTestId('panel-agent')).toBeVisible()
+    await clickMainTab(page, 'viewer')
+    await expectLaunchViewer(page, { harness: 'omp', sessionId })
+    expect(callsOfKind('agent_start')).toHaveLength(1)
+    expect(callsOfKind('connect_input').map(call => call.input)).toEqual(resend ? [input, input] : [input])
+  })
+}
 
 test('浏览器断线后，已接受的发起继续完成且页面不假报成功', async ({ page, context }) => {
   server = await startServer({
@@ -226,19 +310,19 @@ test('浏览器断线后，已接受的发起继续完成且页面不假报成�
   await expect
     .poll(() => callsOfKind('agent_start').length, { timeout: 10_000 })
     .toBe(1)
-  await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
+  await expect(dialog).toBeVisible()
 
   // 目标尚未就绪时断开观察：页面失去观察，但发起责任仍在后端。
   await context.setOffline(true)
   await expect(dialog.getByTestId('agent-observation-error')).toBeVisible({ timeout: 10_000 })
   await expect(dialog.getByLabel('发起进度')).not.toContainText(/正在启动|正在提交|等待接入|等待就绪/)
-  await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
+  await expect(dialog).toBeVisible()
 
   // 独立客户端（不经过这个离线页面）查询到同一次发起完成，且只有一次提交。
   const finished = await waitForLaunchStage(server.baseURL, accepted.launchId, 'succeeded')
   expect(finished.inputSubmitted).toBe(true)
   expect(finished.name).toBe(accepted.name)
-  await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
+  await expect(dialog).toBeVisible()
 
   const prompts = callsOfKind('connect_input')
   expect(prompts).toHaveLength(1)
@@ -266,12 +350,12 @@ test('AH07 刷新页面只失去观察，不取消发起，也不承诺找回结
     '正在提交初始指示',
     { timeout: 10_000 },
   )
-  await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
+  await expect(dialog).toBeVisible()
 
   // 提交尚未确认时刷新：页面不再持有这次结果，也不显示成功。
   await page.reload()
   await expect(page.getByTestId('agent-launch-dialog')).toHaveCount(0)
-  await expect(page.getByText('发起成功，初始指示已提交')).toHaveCount(0)
+  await expect(page.getByRole('tabpanel', { name: 'viewer', exact: true })).toBeHidden()
 
   // 后端仍完成同一次发起；刷新没有引起重复提交、重建或关闭。
   const finished = await waitForLaunchStage(server.baseURL, accepted.launchId, 'succeeded')
@@ -300,7 +384,7 @@ test('关闭页面只失去观察，已接受的发起仍在后端完成', async
   await expect
     .poll(() => callsOfKind('agent_start').length, { timeout: 10_000 })
     .toBe(1)
-  await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
+  await expect(dialog).toBeVisible()
 
   await page.close()
 

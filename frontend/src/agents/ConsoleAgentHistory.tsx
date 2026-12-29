@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
+import { AgentLaunchDialog } from './AgentLaunchDialog'
 import { HistoryPagination, HistoryToolbar } from './HistoryToolbar'
 import { HistoryMemo } from './HistoryMemo'
 import { ConsoleContextMeter } from './ConsoleContextMeter'
@@ -87,6 +88,7 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
   const [composing, setComposing] = useState(false)
   const [selection, setSelection] = useState<ConsoleHistoryQuery>({ page: 1, q: '' })
   const [result, setResult] = useState<HistoryState>()
+  const [retro, setRetro] = useState<ConsoleHistoryItem>()
   const [operations, setOperations] = useState<Record<string, { pending?: boolean; error?: string }>>({})
   const keyword = query.trim()
   const waiting = composing || keyword !== selection.q
@@ -112,6 +114,7 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
   useEffect(() => {
     if (!active) {
       setComposing(false)
+      setRetro(undefined)
       setResult(undefined)
       return
     }
@@ -152,6 +155,9 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
 
   return <section ref={panel} tabIndex={-1} id="console-history" className="history-panel" aria-label="Console 历史">
     {active && <>
+      {retro && <AgentLaunchDialog initialTaskId="task-retro-pi-durable" dock={retro.dockId}
+        retro={{ selector: { agentId: retro.agentId, conversationId: retro.conversationId } }}
+        onClose={() => setRetro(undefined)} />}
       <HistoryToolbar
         search={{
           label: '查找历史', placeholder: '搜索会话名称或备注', value: query, onChange: setQuery,
@@ -193,13 +199,15 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
                 <HistoryMemo directory="console" agentId={item.agentId} title={item.name} memo={item.memo}
                   onEdit={() => setResult(previous => previous?.kind === 'loaded' ? { ...previous, editing: [...previous.editing, item] } : previous)}
                   onClose={editor && (saved => closeEditor(editor, saved))} />
-                {displaced ? <p className="console-history-displaced">此会话已不在当前页，仍可完成备注编辑。</p> : <>
-                  <NierButton className="history-resume" aria-label={`Resume ${item.name}`}
+                <div className="console-history-actions">
+                  <NierButton aria-label={`Retro ${item.name}`} onClick={() => setRetro(item)}>Retro</NierButton>
+                  {!displaced && <NierButton className="history-resume" aria-label={`Resume ${item.name}`}
                     disabled={operation?.pending} onClick={() => void resume(item)}>
                     {operation?.pending ? '恢复中…' : 'Resume'}
-                  </NierButton>
-                  {operation?.error && <p role="alert">{operation.error}</p>}
-                </>}
+                  </NierButton>}
+                </div>
+                {displaced ? <p className="console-history-displaced">此会话已不在当前页，仍可完成备注编辑。</p>
+                  : operation?.error && <p role="alert">{operation.error}</p>}
               </li>
             })}
           </ul>

@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use crate::{
     AppState,
-    controllers::{rejected, rejected_owned},
+    controllers::{extractors::system::LocalBrowser, rejected, rejected_owned},
 };
 pub(crate) use runtime::Services;
 use store::Config;
@@ -219,7 +219,7 @@ struct Stop {
 enum Action {
     Start,
     Stop(Stop),
-    Links,
+    Links(LocalBrowser),
 }
 
 async fn execute(store: Arc<Services>, id: String, action: Action) -> Result<Json<Value>> {
@@ -231,7 +231,11 @@ async fn execute(store: Arc<Services>, id: String, action: Action) -> Result<Jso
         match action {
             Action::Start => op.start(&config)?,
             Action::Stop(stop) => op.stop(&config, stop.confirm_unmanaged)?,
-            Action::Links => return Ok(Json(json!({ "urls": op.links(config)? }))),
+            Action::Links(LocalBrowser(local)) => {
+                let urls = op.links(config)?;
+                let local_ips = links::local_ips(&urls);
+                return Ok(Json(json!({ "urls": urls, "localBrowser": local, "localIps": local_ips })));
+            }
         }
         Ok(Json(json!({})))
     })
@@ -247,6 +251,11 @@ async fn stop(State(state): State<AppState>, Path(id): Path<String>, Json(stop):
     execute(state.services, id, Action::Stop(stop)).await
 }
 
-async fn open_links(State(state): State<AppState>, Path(id): Path<String>, _: Json<Empty>) -> Result<Json<Value>> {
-    execute(state.services, id, Action::Links).await
+async fn open_links(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    browser: LocalBrowser,
+    _: Json<Empty>,
+) -> Result<Json<Value>> {
+    execute(state.services, id, Action::Links(browser)).await
 }

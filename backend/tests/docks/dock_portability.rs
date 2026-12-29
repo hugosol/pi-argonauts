@@ -10,12 +10,12 @@ async fn stable_ids_can_share_a_display_name_but_not_a_directory() {
     let directory = data.path().to_str().unwrap();
     let nested = data.path().join("project");
     std::fs::create_dir(&nested).unwrap();
-    docks.register("person/project", directory).await.unwrap();
-    assert_eq!(docks.register("other/project", directory).await.unwrap_err().code(), "directory-already-registered");
-    docks.register("other/project", nested.to_str().unwrap()).await.unwrap();
+    docks.register("person/project", directory, None).await.unwrap();
+    assert_eq!(docks.register("other/project", directory, None).await.unwrap_err().code(), "directory-already-registered");
+    docks.register("other/project", nested.to_str().unwrap(), None).await.unwrap();
     assert_eq!(docks.list().await.unwrap().len(), 2);
-    assert_eq!(docks.register("person/project", directory).await.unwrap_err().code(), "already-registered");
-    assert_eq!(docks.register(" ", directory).await.unwrap_err().code(), "dock-id-required");
+    assert_eq!(docks.register("person/project", directory, None).await.unwrap_err().code(), "already-registered");
+    assert_eq!(docks.register(" ", directory, None).await.unwrap_err().code(), "dock-id-required");
     docks.unregister("person/project").await.unwrap();
     assert!(data.path().is_dir());
     assert_eq!(docks.list().await.unwrap()[0].id, "other/project");
@@ -31,14 +31,40 @@ async fn rebinding_changes_only_existing_id_and_never_creates_directories() {
     let new = data.path().join("new");
     std::fs::create_dir(&old).unwrap();
     std::fs::create_dir(&new).unwrap();
-    docks.register("plain ID without namespace restriction", old.to_str().unwrap()).await.unwrap();
+    docks.register("plain ID without namespace restriction", old.to_str().unwrap(), Some("Team".into())).await.unwrap();
     let before = docks.resolve("plain ID without namespace restriction").await.unwrap();
-    docks.rebind("plain ID without namespace restriction", new.to_str().unwrap()).await.unwrap();
+    let rebound = docks.rebind("plain ID without namespace restriction", new.to_str().unwrap()).await.unwrap();
+    assert_eq!(rebound[0].group.as_deref(), Some("Team"));
     assert_ne!(docks.resolve("plain ID without namespace restriction").await.unwrap(), before);
     let missing = data.path().join("not-created");
     assert!(docks.rebind("plain ID without namespace restriction", missing.to_str().unwrap()).await.is_err());
     assert!(!missing.exists());
     assert_eq!(docks.rebind("unknown", new.to_str().unwrap()).await.unwrap_err().code(), "not-registered");
+}
+
+#[tokio::test]
+async fn invalid_persisted_groups_are_never_rewritten() {
+    let data = TempDir::new("dock invalid persisted group");
+    let path = data.path().join("docks.json");
+    let docks = Docks::new(path.clone());
+    for groups in [
+        [Some(" A"), Some("B"), Some("C")],
+        [Some("A"), Some(""), None],
+        [Some("A"), Some("B"), Some("A")],
+        [Some("A"), None, Some("C")],
+    ] {
+        let entries: Vec<_> = groups.into_iter().enumerate().map(|(index, group)| {
+            let id = index.to_string();
+            let mut entry = serde_json::json!({"id":id, "path":data.path().join(&id)});
+            if let Some(group) = group { entry["group"] = group.into(); }
+            entry
+        }).collect();
+        let original = serde_json::json!({"docks": entries}).to_string();
+        std::fs::write(&path, &original).unwrap();
+        assert_eq!(docks.list().await.unwrap_err().code(), "registry-corrupt");
+        assert_eq!(docks.unregister("0").await.unwrap_err().code(), "registry-corrupt");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    }
 }
 
 #[tokio::test]
@@ -50,6 +76,6 @@ async fn legacy_registry_requires_explicit_migration_and_stays_untouched() {
     let docks = Docks::new(path.clone());
     let error = docks.list().await.unwrap_err();
     assert_eq!(error.code(), "registry-corrupt");
-    assert!(docks.register("explicit/id", data.path().to_str().unwrap()).await.is_err());
+    assert!(docks.register("explicit/id", data.path().to_str().unwrap(), None).await.is_err());
     assert_eq!(std::fs::read_to_string(path).unwrap(), original);
 }

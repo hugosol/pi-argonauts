@@ -73,6 +73,7 @@ test('standalone Windows install and in-place upgrade', async t => {
         'setup.md', 'setup.toml', 'static',
     ]);
     const system = read('pi-argonauts.toml');
+    assert.match(system, /^behavior_directory = '\$\{core\.roots\.meta_data\}\/behaviors'$/m);
     assert.match(system, /^local_file = "config\.toml"$/m);
     assert.match(system, /^static_directory = "\$\{core\.roots\.project\}\/static"/m);
     assert.match(system, /^active = 'direct'/m);
@@ -133,7 +134,7 @@ test('standalone Windows install and in-place upgrade', async t => {
 
     const defaults = join(temp, 'defaults.tar');
     execFileSync('git', ['archive', '--format=tar', '-o', defaults, 'HEAD', '--', 'setup.toml', 'setup.md',
-        'meta-data/tasks.json', 'meta-data/task-options.toml', 'meta-data/triggers.json', 'meta-data/bots',
+        'meta-data/tasks.json', 'meta-data/task-options.toml', 'meta-data/triggers.json', 'meta-data/behaviors',
         'meta-data/workflow-maps', 'meta-data/suites', 'meta-data/bricks', 'meta-data/scripts', 'meta-data/docs'], { cwd: root });
     execFileSync(tar, ['-xf', defaults], { cwd: expected });
     assert.deepEqual(files(join(dir, 'meta-data')), files(join(expected, 'meta-data')));
@@ -159,6 +160,8 @@ test('standalone Windows install and in-place upgrade', async t => {
     const common = '/api/suites/pi-common';
     const original = JSON.stringify({ name: 'Pi Common', harness: 'pi', skills: ['user-skill'] });
     await checkDeployment(dir, async request => {
+        const catalog = await request('/api/scheduler/behaviors');
+        assert.ok(catalog.behaviors.some(item => item.id === 'bot-map-create-bot-v2' && item.map_file === 'create-behavior-v2.json'));
         const list = await request('/api/suites');
         assert.deepEqual(list.errors, []);
         assert.equal(list.suites.filter(s => s.suiteType !== 'feature').length, 4);

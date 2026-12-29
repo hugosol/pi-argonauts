@@ -4,7 +4,7 @@ import type { MapNode, WorkflowMap } from '../../src/controllers/schedulerContro
 import { SchedulerPanel } from '../../src/scheduler/SchedulerPanel'
 
 const parseError = '文件流转关系解析错误，请检查 Map 定义。'
-const node = (title: string, bot_id = 'worker'): MapNode => ({ title, bot_id, dock: '', input_message: '', blocked_by: [] })
+const node = (title: string, behavior_id = 'worker'): MapNode => ({ title, behavior_id: behavior_id, dock: '', input_message: '', blocked_by: [] })
 const map = (title: string, ids: string[], nodes: WorkflowMap['nodes'] = {}): WorkflowMap => ({
   title, description: '', variables: ids.map(id => ({ id })), nodes,
 })
@@ -32,10 +32,10 @@ type Definition = WorkflowMap | (() => Response | Promise<Response>)
 async function open(root: WorkflowMap, others: Record<string, Definition> = {}) {
   const base = '/api/scheduler/maps'
   const files = ['root', ...Object.keys(others)]
-  const bot = { visible: true, when: '', description: '', input_rule: '', output_rule: '' }
-  const bots = [
-    { ...bot, id: 'worker', name: 'Worker', script: 'worker.ts' },
-    ...files.map(id => ({ ...bot, id, name: id, map_file: `${id}.json` })),
+  const behavior = { visible: true, when: '', description: '', input_rule: '', output_rule: '' }
+  const behaviors = [
+    { ...behavior, id: 'worker', name: 'Worker', script: 'worker.ts' },
+    ...files.map(id => ({ ...behavior, id, name: id, map_file: `${id}.json` })),
   ]
   const effects: unknown[] = []
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
@@ -43,7 +43,7 @@ async function open(root: WorkflowMap, others: Record<string, Definition> = {}) 
     const method = init?.method ?? 'GET'
     if (method === 'GET') {
       if (url === base) return Response.json({ files: files.map(id => `${id}.json`) })
-      if (url === '/api/scheduler/bots') return Response.json({ bots })
+      if (url === '/api/scheduler/behaviors') return Response.json({ behaviors })
       if (url === '/api/tasks') return Response.json({ tasks: [], options: { harnesses: [], models: [], skills: [], thinking: {} } })
       if (url === `${base}/root.json`) return Response.json(root)
       const id = files.find(key => url === `${base}/${key}.json`)

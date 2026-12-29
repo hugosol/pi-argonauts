@@ -16,7 +16,7 @@ type Props = {
   active?: boolean
   onClose: () => void
   onNode?: (id: string) => void
-  onBot?: (id: string) => void
+  onBehavior?: (id: string) => void
   onTask?: (id?: string) => void
   onDocks?: () => void
 } & ({ review: DelegationReview<'map'> } | { review?: never; onConsoleLaunched: (agent: ConsoleAgent) => void })
@@ -41,7 +41,7 @@ function pendingIdentity(key: string) {
 }
 
 export function RunLaunchForm(props: Props) {
-  const { file, initialParameters, active = true, review, onClose, onNode, onBot, onTask, onDocks } = props
+  const { file, initialParameters, active = true, review, onClose, onNode, onBehavior, onTask, onDocks } = props
   const delegation = review?.delegation
   const prefix = useId()
   const dialog = useRef<HTMLDialogElement>(null)
@@ -173,13 +173,13 @@ export function RunLaunchForm(props: Props) {
   function correction(issue: PreflightIssue) {
     if (issue.taskId) return <>
       <button type="button" onClick={() => onTask?.(issue.taskId)}>修正 Task {issue.taskId}</button>
-      {issue.botId && <button type="button" onClick={() => onBot?.(issue.botId!)}>修正 Bot {issue.botId}</button>}
+      {issue.behaviorId && <button type="button" onClick={() => onBehavior?.(issue.behaviorId!)}>修正 Behavior {issue.behaviorId}</button>}
     </>
     if (issue.code.startsWith('dock-')) return <>
       <button type="button" onClick={onDocks}>管理 Dock 登记</button>
       {issue.nodeId && <button type="button" onClick={() => onNode?.(issue.nodeId!)}>修正 node {issue.nodeId}</button>}
     </>
-    if (issue.botId) return <button type="button" onClick={() => onBot?.(issue.botId!)}>修正 Bot {issue.botId}</button>
+    if (issue.behaviorId) return <button type="button" onClick={() => onBehavior?.(issue.behaviorId!)}>修正 Behavior {issue.behaviorId}</button>
     if (issue.nodeId) return <button type="button" onClick={() => onNode?.(issue.nodeId!)}>修正 node {issue.nodeId}</button>
     if (issue.target === 'task') return <button type="button" onClick={() => onTask?.()}>管理 Task</button>
     if (issue.target === 'dock') return <button type="button" onClick={onDocks}>管理 Dock 登记</button>
@@ -190,7 +190,7 @@ export function RunLaunchForm(props: Props) {
     onCancel={event => { event.preventDefault(); if (!busy) onClose() }}>
     <header>
       <div><h2 ref={heading} tabIndex={-1}>发起 Map · {title}</h2>
-        {delegation && <small>chief 委派 · {delegation.botName}</small>}</div>
+        {delegation && <small>chief 委派 · {delegation.behaviorName}</small>}</div>
       <button type="button" className="launch-quiet" aria-label="关闭" disabled={busy} onClick={onClose}>×</button>
     </header>
     <form aria-label="发起 Map" noValidate onSubmit={event => { event.preventDefault(); void submit() }}>

@@ -353,7 +353,7 @@ impl TaskError {
             }
             Self::RoleRetired => "pi/omp 的 chief 与 manager Task 已退役；请改选 normal，或使用 pi-durable。".into(),
             Self::DurableOptionsUnsupported => "pi-durable 不支持 Suite、扩展或初始 Skill。".into(),
-            Self::DurableExecutionUnsupported => "pi-durable 不支持此操作。发起普通 Agent 或 chief 请使用 Console 或 Trigger 的「调用 Bot」。".into(),
+            Self::DurableExecutionUnsupported => "pi-durable 不支持此操作。发起普通 Agent 或 chief 请使用 Console 或 Trigger 的「调用 Behavior」。".into(),
             Self::InvalidSuite(detail) | Self::InvalidExtension { reason: detail, .. } | Self::InvalidCutover(detail) | Self::Conflict(detail) => detail.clone(),
             Self::CutoverWriteFailed(detail) => format!("保存 Cutover 设置失败：{detail}"),
             Self::Metadata(detail) => detail.clone(),

@@ -38,7 +38,7 @@ test('console:auth_errors shows a real structured authentication refusal in the 
     expect(response.status()).toBe(502)
     expect(await response.json()).toMatchObject({ status: 'failed', failure: { code: 'auth-missing' } })
     await expect(dialog.getByTestId('agent-request-error')).toHaveText('指定的 Pi 认证文件没有所选 provider 的凭据。')
-    await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
+    await expect(dialog).toBeVisible()
     await expect(page.locator('body')).not.toContainText(secret)
     expect(server.diagnostics().includes(secret)).toBe(false)
     const screenshot = testInfo.outputPath('launch-auth-failure.png')

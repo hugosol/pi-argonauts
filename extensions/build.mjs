@@ -1,10 +1,11 @@
-import { copyFile, mkdir, readFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { copyFile, mkdir, mkdtempDisposable, readFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { build } from 'esbuild';
 import { nodeTarget } from '../scripts/check-toolchain.mjs';
+import manifest from './package.json' with { type: 'json' };
 
 const root = import.meta.dirname;
-const babel = join(root, 'node_modules/pi-babel');
 const entries = {
     'pi-suite': 'pi/pi-suite',
     'durable-workflow': 'pi-durable/durable-workflow',
@@ -22,7 +23,7 @@ const deployment = {
     name: 'pi-babel-deployment',
     setup(builder) {
         builder.onLoad({ filter: /[\\/]pi-babel[\\/].*\.ts$/ }, async ({ path }) => {
-            const source = relative(babel, path).split(sep).join('/');
+            const source = relative(builder.initialOptions.absWorkingDir, path).split(sep).join('/');
             let contents = await readFile(path, 'utf8');
             const host = source.match(/^extensions\/connect-argo\/harnesses\/(pi|omp)-auto\.ts$/)?.[1];
             if (host) {
@@ -45,10 +46,29 @@ function replace(text, pattern, replacement) {
     return result;
 }
 
+function exportBabel(stage) {
+    const repo = resolve(root, '..', process.env.PI_BABEL_REPO || '../pi-babel');
+    const commit = manifest.piBabelCommit;
+    if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error('piBabelCommit 必须是完整的 Git 提交号');
+    const archive = join(stage, 'source.tar');
+    try {
+        execFileSync('git', ['--no-replace-objects', '-C', repo, 'archive', '--format=tar', '-o', archive,
+            '--prefix=pi-babel/', `${commit}^{commit}`, '--', 'package.json', 'entrypoints', 'adapters', 'extensions', 'framework'],
+            { env: { ...process.env, GIT_NO_LAZY_FETCH: '1' } });
+    } catch (cause) {
+        throw new Error(`无法从 ${repo} 导出 Pi-Babel 提交 ${commit}。请检查 PI_BABEL_REPO 和本地提交。`, { cause });
+    }
+    execFileSync('tar', ['-xf', 'source.tar'], { cwd: stage });
+    console.log(`[pi-babel] ${repo} @ ${commit}`);
+    return join(stage, 'pi-babel');
+}
+
 export default async function buildExtensions(outputRoot) {
+    await using stage = await mkdtempDisposable(join(root, 'node_modules/.source-'));
+    const babel = exportBabel(stage.path);
     const outdir = join(outputRoot, 'lib/extensions');
     await build({
-        absWorkingDir: root,
+        absWorkingDir: babel,
         entryPoints: Object.entries(entries).map(([out, file]) => ({ out, in: join(babel, 'entrypoints', `${file}.ts`) })),
         outdir,
         outExtension: { '.js': '.mjs' },

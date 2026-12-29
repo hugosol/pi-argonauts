@@ -215,6 +215,104 @@ async fn register_and_rebind_report_the_owner_of_an_occupied_directory_even_thro
     assert_same_directories(&docks_of(&get_over_tcp(server.addr(), "/api/docks").await), &[project, other]);
 }
 
+async fn assert_group_change(server: &TestServer, method: &str, route: &str, input: Value, expected: &[(&str, Option<&str>)]) {
+    let response = common::request_json_over_tcp(server.addr(), method, route, Some(&input.to_string())).await;
+    assert_eq!(response.status, 200, "{input}: {}", response.body);
+    let result: Value = serde_json::from_str(&response.body).unwrap();
+    assert!(result["creation"]["available"].is_boolean());
+    let entries = result["docks"].as_array().unwrap();
+    assert_eq!(entries.len(), expected.len(), "{result}");
+    for (entry, &(id, group)) in entries.iter().zip(expected) {
+        assert_eq!(entry["id"], id, "{result}");
+        assert_eq!(entry.get("group").map(|value| value.as_str().unwrap()), group, "{result}");
+    }
+    let listed = get_over_tcp(server.addr(), "/api/docks").await;
+    assert_eq!(serde_json::from_str::<Value>(&listed.body).unwrap(), result);
+}
+
+#[tokio::test]
+async fn groups_append_in_user_order_and_only_changed_members_move() {
+    let dir = TempDir::new("dock manual groups");
+    let registry = dir.path().join("docks.json");
+    for id in ["a", "b", "c", "loose"] { fs::create_dir(dir.path().join(id)).unwrap(); }
+    let old = json!({"docks":[{"id":"loose", "path":dir.path().join("loose")}]});
+    fs::write(&registry, old.to_string()).unwrap();
+    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let loose = ("loose", None);
+    let a = ("a", Some("release"));
+    let b = ("b", Some("Release"));
+    let c = ("c", Some("release"));
+    let register = |(id, group): (&str, Option<&str>)| json!({"id":id, "path":dir.path().join(id), "group":group});
+    assert_group_change(&server, "POST", "/api/docks", register(a), &[a, loose]).await;
+    assert_group_change(&server, "POST", "/api/docks", register(b), &[a, b, loose]).await;
+    assert_group_change(&server, "POST", "/api/docks", register(c), &[a, c, b, loose]).await;
+
+    let group = "/api/docks/group";
+    assert_group_change(&server, "PUT", group, json!({"id":"a", "group":"release"}), &[a, c, b, loose]).await;
+    let moved = ("a", Some("Release"));
+    assert_group_change(&server, "PUT", group, json!({"id":"a", "group":"Release"}), &[c, b, moved, loose]).await;
+    let new = ("c", Some("new group"));
+    assert_group_change(&server, "PUT", group, json!({"id":"c", "group":"new group"}), &[b, moved, new, loose]).await;
+    assert_group_change(&server, "PUT", group, json!({"id":"a", "group":null}), &[b, new, loose, ("a", None)]).await;
+    assert_group_change(&server, "DELETE", "/api/docks", json!({"id":"b"}), &[new, loose, ("a", None)]).await;
+    assert_group_change(&server, "POST", "/api/docks", json!({"id":"b", "path":dir.path().join("b")}),
+        &[new, loose, ("a", None), ("b", None)]).await;
+    let stored: Value = serde_json::from_slice(&fs::read(&registry).unwrap()).unwrap();
+    assert_eq!(stored["docks"][0]["group"], "new group");
+    assert!(stored["docks"].as_array().unwrap()[1..].iter().all(|entry| entry.get("group").is_none()));
+}
+
+#[tokio::test]
+async fn order_moves_one_member_and_rejects_split_groups_without_partial_writes() {
+    let dir = TempDir::new("dock atomic group moves");
+    let registry = dir.path().join("docks.json");
+    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let a = ("a", Some("A"));
+    let b = ("b", Some("A"));
+    let c = ("c", Some("C"));
+    let d = ("d", None);
+    for (id, group) in [a, b, c, d] {
+        let path = dir.path().join(id);
+        fs::create_dir(&path).unwrap();
+        let response = post_json_over_tcp(server.addr(), "/api/docks", &json!({"id":id, "path":path, "group":group}).to_string()).await;
+        assert_eq!(response.status, 200, "{}", response.body);
+    }
+    let before = fs::read(&registry).unwrap();
+    let order = "/api/docks/order";
+    let group = "/api/docks/group";
+    let ids = ["a", "b", "c", "d"];
+    for (route, input, status, code) in [
+        (group, json!({"id":"a"}), 400, "invalid-request"),
+        (group, json!({"id":"a", "group":1}), 400, "invalid-request"),
+        (group, json!({"id":"a", "group":""}), 400, "group-invalid"),
+        (group, json!({"id":"a", "group":" leading"}), 400, "group-invalid"),
+        (group, json!({"id":"unknown", "group":null}), 404, "not-registered"),
+        (order, json!({"ids":["a","c","b","d"]}), 409, "invalid-dock-order"),
+        (order, json!({"ids":["a","b","d","c"]}), 409, "invalid-dock-order"),
+        (order, json!({"ids":ids, "move":{"id":"a", "group":"C"}}), 409, "invalid-dock-order"),
+        (order, json!({"ids":ids, "move":{"id":"a", "group":null}}), 409, "invalid-dock-order"),
+        (order, json!({"ids":["a","c","c","d"], "move":{"id":"a", "group":"C"}}), 409, "invalid-dock-order"),
+        (order, json!({"ids":ids, "move":{"id":"unknown", "group":"C"}}), 404, "not-registered"),
+        (order, json!({"ids":ids, "move":{"id":"b", "group":"trailing "}}), 400, "group-invalid"),
+        (order, json!({"ids":ids, "move":{"id":"b"}}), 400, "invalid-request"),
+        (order, json!({"ids":ids, "move":null}), 400, "invalid-request"),
+        (order, json!({"ids":ids, "move":[{"id":"b", "group":"C"}, {"id":"c", "group":"A"}]}), 400, "invalid-request"),
+    ] {
+        let response = common::request_json_over_tcp(server.addr(), "PUT", route, Some(&input.to_string())).await;
+        assert_rejected(&response, status, code);
+        assert_eq!(fs::read(&registry).unwrap(), before, "{input}");
+    }
+    let rejected = json!({"id":"extra", "path":dir.path(), "group":" "});
+    assert_rejected(&post_json_over_tcp(server.addr(), "/api/docks", &rejected.to_string()).await, 400, "group-invalid");
+    assert_eq!(fs::read(&registry).unwrap(), before);
+
+    assert_group_change(&server, "PUT", order, json!({"ids":["c","b","a","d"]}), &[c, b, a, d]).await;
+    let movement = json!({"ids":["a","c","b","d"], "move":{"id":"a", "group":"C"}});
+    assert_group_change(&server, "PUT", order, movement, &[("a", Some("C")), c, b, d]).await;
+    let ungroup = json!({"ids":["b","c","a","d"], "move":{"id":"a", "group":null}});
+    assert_group_change(&server, "PUT", order, ungroup, &[b, c, ("a", None), d]).await;
+}
+
 #[tokio::test]
 async fn ordering_requires_a_complete_permutation_of_the_current_dock_ids() {
     let dir = TempDir::new("dock invalid order");
@@ -517,13 +615,14 @@ async fn two_callers_share_the_registry_and_it_survives_a_real_process_restart()
         first.addr(), "/api/docks", &json!({"id":"second", "path":other}).to_string(),
     ).await;
     assert_same_directories(&docks_of(&added), &[dock.clone(), other.clone()]);
-    let order = json!({"ids":["second", dock]}).to_string();
+    let order = json!({"ids":["second", dock], "move":{"id":"second", "group":"shared"}}).to_string();
     let reordered = common::request_json_over_tcp(first.addr(), "PUT", "/api/docks/order", Some(&order)).await;
     assert!((200..300).contains(&reordered.status), "{}", reordered.body);
     let result: Value = serde_json::from_str(&reordered.body).unwrap();
     let previous: Value = serde_json::from_str(&added.body).unwrap();
     assert_eq!(result["creation"], previous["creation"]);
     assert_eq!(result["docks"][0]["id"], "second");
+    assert_eq!(result["docks"][0]["group"], "shared");
     assert_eq!(result["docks"][1]["id"], json!(dock));
     let expected = [other, dock.clone()];
     for _ in 0..2 {

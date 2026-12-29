@@ -82,6 +82,31 @@ async fn fifty_one_records_have_exact_first_and_last_pages() {
     assert_eq!(page(&server, 999).await, last);
 }
 
+#[tokio::test]
+async fn connection_outside_the_first_page_promotes_the_entire_matching_group() {
+    use pi_argonauts::sessions::SessionsState;
+    let root = TempDir::new("history-recent-page");
+    let config = seed(&root, 51, false);
+    let clock = Arc::new(HistoryClock::new());
+    let sessions = Arc::new(SessionsState::with_policy_and_clock(config.sessions.policy(), clock.clone()));
+    let server = TestServer::start_app(pi_argonauts::app_with_sessions(&config, Arc::new(NeverPowerOff), sessions)).await;
+    clock.advance(Duration::from_secs(60));
+    let fork = common::AgentCredentials::register(server.addr(), "other-name", json!({
+        "cwd":"C:/fork","harness":"omp","sessionName":"Other name",
+        "forkSources":[{"kind":"fork","sessionId":"other-name","parentSessionId":"native-001"}]
+    })).await;
+    assert_eq!(fork.agent_id, "agent-001");
+    let first = query(&server, "q=conversation&page=1").await;
+    assert_eq!(first["total"], 51);
+    let group = &first["sessions"][0];
+    assert_eq!(group["agentId"], "agent-001");
+    assert_eq!(group["lastConnectedAt"], 946_684_860_000u64);
+    assert_eq!(group["records"][0]["sessionId"], "other-name");
+    assert_eq!(group["records"][1]["sessionId"], "native-001");
+    assert!(group["records"][1].get("lastConnectedAt").is_none());
+    assert_eq!(ids(&query(&server, "q=conversation&page=2").await), ["agent-002"]);
+}
+
 // P13: empty, exactly full and multiple pages have exact independent ID ranges.
 // Page metadata also defines first/last navigation without an inaccessible tail.
 #[tokio::test]
@@ -156,7 +181,11 @@ async fn search_counts_complete_groups_and_individual_ungrouped_sessions_without
     assert_eq!(rows[2]["agentId"], "topic");
     assert_eq!(rows[2]["harness"], "pi");
     let members = rows[2]["records"].as_array().unwrap();
-    assert_eq!(members.iter().map(|r| r["sessionId"].as_str().unwrap()).collect::<Vec<_>>(), ["first", "fork", "sibling"]);
+    assert_eq!(members.iter().map(|r| r["sessionId"].as_str().unwrap()).collect::<Vec<_>>(), ["sibling", "fork", "first"]);
+    for row in rows {
+        assert!(row.get("lastConnectedAt").is_none());
+        assert!(row["records"].as_array().unwrap().iter().all(|r| r.get("lastConnectedAt").is_none()));
+    }
     for keyword in ["q=road", "q=plan", "q=kickoff", "q=%25"] {
         let result = query(&server, keyword).await;
         assert_eq!(result["total"], 1, "{keyword}");
@@ -189,32 +218,80 @@ async fn equal_first_times_have_stable_pages_and_an_exact_complete_set() {
 }
 
 #[tokio::test]
-async fn heartbeat_and_fork_registration_do_not_promote_old_history() {
+async fn only_successful_registration_promotes_a_group_and_its_selected_record() {
+    use common::AgentCredentials;
     use pi_argonauts::sessions::SessionsState;
-    let root = TempDir::new("history-fixed-order");
+    let root = TempDir::new("history-connection-order");
     let config = seed(&root, 0, false);
     let clock = Arc::new(HistoryClock::new());
     let sessions = Arc::new(SessionsState::with_policy_and_clock(config.sessions.policy(), clock.clone()));
     let server = TestServer::start_app(pi_argonauts::app_with_sessions(&config, Arc::new(NeverPowerOff), sessions)).await;
-    let first = common::AgentCredentials::register(server.addr(), "native-001", json!({"cwd":"C:/old","harness":"omp","sessionName":"Initial"})).await;
-    let first_time = page(&server, 1).await["sessions"][0]["firstRecordedAt"].clone();
-    clock.advance(Duration::from_secs(1));
-    let second = common::AgentCredentials::register(server.addr(), "native-002", json!({"cwd":"C:/other","harness":"omp"})).await;
-    clock.advance(Duration::from_secs(1));
-    assert_eq!(first.event(server.addr(), "heartbeat", None).await.status, 200);
-    assert_eq!(ids(&page(&server, 1).await), [second.agent_id.as_str(), first.agent_id.as_str()]);
-    assert_eq!(first.event(server.addr(), "unregister", None).await.status, 200);
-    let fork = common::AgentCredentials::register(server.addr(), "native-next", json!({
-        "cwd":"C:/updated", "harness":"omp", "sessionName":"Updated metadata",
-        "forkSources":[{"kind":"fork","sessionId":"native-next","parentSessionId":"native-001"}]
+    let addr = server.addr();
+    let first = AgentCredentials::register(addr, "native-001", json!({
+        "cwd":"C:/old","harness":"omp","sessionName":"Initial","business":true
     })).await;
+    let first_time = 946_684_800_000u64;
+    clock.advance(Duration::from_secs(1));
+    let second = AgentCredentials::register(addr, "native-002", json!({"cwd":"C:/other","harness":"omp"})).await;
+    clock.advance(Duration::from_secs(1));
+    assert_eq!(first.event(addr, "heartbeat", Some(json!({"sessionName":"Edited"}))).await.status, 200);
+    assert_eq!(first.event(addr, "state", Some(json!({"value":"working"}))).await.status, 200);
+    let memo = json!({"agentId":first.agent_id,"memo":"Keep this"});
+    assert_eq!(common::request_json_over_tcp(addr, "PUT", "/api/agents/history/memo", Some(&memo.to_string())).await.status, 200);
+    let edited = page(&server, 1).await;
+    assert_eq!(ids(&edited), [second.agent_id.as_str(), first.agent_id.as_str()]);
+    let old = &edited["sessions"][1];
+    assert_eq!(old["memo"], "Keep this");
+    assert_eq!(old["lastConnectedAt"], first_time);
+    assert_eq!(old["records"][0]["lastConnectedAt"], first_time);
+    assert_eq!(old["records"][0]["sessionName"], "Edited");
+
+    let fork_data = json!({
+        "cwd":"C:/updated", "harness":"omp", "sessionName":"Updated metadata", "business":true,
+        "forkSources":[{"kind":"fork","sessionId":"native-next","parentSessionId":"native-001"}]
+    });
+    let request = json!({"kind":"register","sessionId":"native-next","data":fork_data});
+    let denied = common::post_json_over_tcp(addr, "/api/sessions/events", &request.to_string()).await;
+    assert_eq!(denied.status, 409);
+    assert_eq!(serde_json::from_str::<Value>(&denied.body).unwrap()["code"], "agent-occupied");
+    let rejected = page(&server, 1).await;
+    assert_eq!(ids(&rejected), ids(&edited));
+    let group = &rejected["sessions"][1];
+    assert_eq!(group["lastConnectedAt"], first_time);
+    let pending = &group["records"][0];
+    assert_eq!(pending["sessionId"], "native-next");
+    assert_eq!(pending["firstRecordedAt"], first_time + 2_000);
+    assert!(pending.get("lastConnectedAt").is_none());
+    assert_eq!(group["records"][1], old["records"][0]);
+
+    assert_eq!(first.event(addr, "unregister", None).await.status, 200);
+    clock.advance(Duration::from_secs(1));
+    let fork = AgentCredentials::register(addr, "native-next", fork_data).await;
     assert_eq!(fork.agent_id, first.agent_id);
     let result = page(&server, 1).await;
-    assert_eq!(ids(&result), [second.agent_id.as_str(), first.agent_id.as_str()]);
-    assert_eq!(result["sessions"][1]["firstRecordedAt"], first_time);
-    assert_eq!(result["sessions"][1]["records"][0]["cwd"], "C:/old");
-    assert_eq!(result["sessions"][1]["records"][1]["cwd"], "C:/updated");
-    assert_eq!(result["sessions"][1]["records"][1]["sessionName"], "Updated metadata");
+    assert_eq!(ids(&result), [first.agent_id.as_str(), second.agent_id.as_str()]);
+    let group = &result["sessions"][0];
+    assert_eq!(group["firstRecordedAt"], first_time);
+    assert_eq!(group["lastConnectedAt"], first_time + 3_000);
+    assert_eq!(group["records"][0]["firstRecordedAt"], first_time + 2_000);
+    assert_eq!(group["records"][0]["lastConnectedAt"], first_time + 3_000);
+    assert_eq!(group["records"][0]["cwd"], "C:/updated");
+    assert_eq!(group["records"][0]["sessionName"], "Updated metadata");
+    assert_eq!(group["records"][1]["cwd"], "C:/old");
+    assert_eq!(fork.event(addr, "unregister", None).await.status, 200);
+    clock.advance(Duration::from_secs(1));
+    let reopened = AgentCredentials::register(addr, "native-001", json!({"cwd":"C:/old","harness":"omp"})).await;
+    assert_eq!(reopened.agent_id, first.agent_id);
+    drop(server);
+    let restarted = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    let durable = page(&restarted, 1).await;
+    let group = &durable["sessions"][0];
+    assert_eq!(group["title"], "Updated metadata");
+    assert_eq!(group["lastConnectedAt"], first_time + 4_000);
+    assert_eq!(group["records"][0]["sessionId"], "native-001");
+    assert_eq!(group["records"][0]["firstRecordedAt"], first_time);
+    assert_eq!(group["records"][0]["lastConnectedAt"], first_time + 4_000);
+    assert_eq!(group["records"][1], result["sessions"][0]["records"][0]);
 }
 
 async fn all_history(server: &TestServer) -> Vec<Value> {

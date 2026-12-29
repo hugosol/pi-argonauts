@@ -3,6 +3,7 @@ import { useBooleanPreference } from '../app/useBooleanPreference'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
 import { SessionsPanel } from '../sessions/SessionsPanel'
+import { ViewButton, type ViewActions } from '../sessions/useViewer'
 import { HistoryMemo } from './HistoryMemo'
 import { HistoryPagination, HistoryToolbar } from './HistoryToolbar'
 import { ResumeAgent } from './ResumeAgent'
@@ -18,11 +19,17 @@ function RecordedAt({ at }: { at: number }) {
   return <time dateTime={time.toISOString()}>{time.toLocaleString('zh-CN')}</time>
 }
 
+function ConnectionTime({ entry, showLabel }: { entry: HistoryAgent | NativeSessionRecord; showLabel?: boolean }) {
+  const { firstRecordedAt, lastConnectedAt } = entry
+  const label = lastConnectedAt === undefined ? '首次收录：' : showLabel ? '最近接入：' : ''
+  return <span>{label}<RecordedAt at={lastConnectedAt ?? firstRecordedAt} /></span>
+}
+
 type HistoryLaunch =
   | { rerun: NativeSessionRecord; retro?: never }
   | { rerun?: never; initialTaskId: 'task-retro'; retro: { selector: NativeRecordSelector; cwd: string | null; sessionFile?: string } }
 
-function HistoryPanel({ feed, agentId }: { feed: SessionFeed; agentId?: string }) {
+function HistoryPanel({ feed, agentId, view }: { feed: SessionFeed; view: ViewActions; agentId?: string }) {
   const panel = useRef<HTMLElement>(null)
   const [launch, setLaunch] = useState<HistoryLaunch | null>(null)
   const [query, setQuery] = useState('')
@@ -107,7 +114,7 @@ function HistoryPanel({ feed, agentId }: { feed: SessionFeed; agentId?: string }
     {state.kind === 'loaded' && sessions.length === 0 && <p role="status">{agentId !== undefined ? '此 Agent 没有历史记录。'
       : selection.q ? '没有匹配的历史。请更换关键词。' : '尚无 Agent 历史。已登记的会话会收录在这里。'}</p>}
     {rows.length > 0 ? <table className="history-table history-table--agent" aria-label="Agent 历史目录">
-      <thead><tr><th scope="col">名称</th><th scope="col">harness 类型</th><th scope="col">首次收录时间</th><th scope="col">备注</th><th scope="col">原生会话记录</th></tr></thead>
+      <thead><tr><th scope="col">名称</th><th scope="col">harness 类型</th><th scope="col">最近接入时间</th><th scope="col">备注</th><th scope="col">原生会话记录</th></tr></thead>
       <tbody>{rows.map((agent, index) => {
         const { agentId, title: name, memo } = agent
         const editor = editing.find(edit => edit.agentId === agentId)
@@ -117,7 +124,7 @@ function HistoryPanel({ feed, agentId }: { feed: SessionFeed; agentId?: string }
         return <tr key={agentId ?? JSON.stringify([ungrouped?.harness, ungrouped?.sessionId])}>
           <td className="history-name" data-label="名称"><strong>{name}</strong></td>
           <td data-label="harness 类型"><span className="history-harness">{harnessLabel}</span></td>
-          <td data-label="首次收录时间"><RecordedAt at={agent.firstRecordedAt} /></td>
+          <td data-label="最近接入时间"><ConnectionTime entry={agent} /></td>
           <td data-label="备注">{agentId === undefined ? '—' : <HistoryMemo directory="agent" agentId={agentId} title={name} memo={memo}
             onEdit={() => setState(previous => previous.kind === 'loaded' ? { ...previous, editing: [...previous.editing, agent] } : previous)}
             onClose={editor && (saved => closeEditor(editor, saved))} />}</td>
@@ -131,12 +138,13 @@ function HistoryPanel({ feed, agentId }: { feed: SessionFeed; agentId?: string }
               return <li key={JSON.stringify([harness, sessionId])}>
                 <div className="history-record__heading">
                   <strong>{displayName}</strong>
-                  <div className="history-record__time">{harness} · <RecordedAt at={firstRecordedAt} /></div>
+                  <div className="history-record__time">{harness} · <ConnectionTime entry={record} showLabel /></div>
                 </div>
                 {cwd && <div className="history-record__path">{cwd}</div>}
                 <details className="history-disclosure">
                   <summary>会话详情</summary>
                   <div>原生会话 ID：<code>{sessionId}</code></div>
+                  <div>首次收录时间：<RecordedAt at={firstRecordedAt} /></div>
                   {sessionFile && <div>原生会话文件：<code>{sessionFile}</code></div>}
                   {sourceTaskId && <div>来源 Task：<code>{sourceTaskId}</code></div>}
                   {launchOptions ? <div>发起选项：<code>{launchOptions.harness}</code>
@@ -152,8 +160,12 @@ function HistoryPanel({ feed, agentId }: { feed: SessionFeed; agentId?: string }
                   ? '此原生会话已在线接入，不能 Resume。'
                   : '此原生会话已离线，但登记仍保留，暂不能 Resume。'}</p>}
                 <div className="history-record__actions">
+                  {(harness === 'pi' || harness === 'omp') && <ViewButton view={view} target={{ harness, sessionId, displayName }} />}
                   <NierButton onClick={() => setLaunch({ rerun: record })}>Rerun</NierButton>
-                  {selector ? <ResumeAgent record={selector} disabled={sameSession !== undefined} /> : <NierButton className="history-resume" disabled>Resume</NierButton>}
+                  {selector ? <ResumeAgent record={selector} disabled={sameSession !== undefined}
+                    onRestored={actualId => view.viewer.open({
+                      harness: selector.harness, sessionId: actualId, displayName: actualId === sessionId ? displayName : actualId,
+                    }, 'background')} /> : <NierButton className="history-resume" disabled>Resume</NierButton>}
                   <NierButton disabled={selector === null} onClick={() => { if (selector !== null) setLaunch({ initialTaskId: 'task-retro', retro: { selector, cwd: cwd ?? null, sessionFile } }) }}>Retro</NierButton>
                   {selector === null && <p>{agentId === undefined ? '尚未确定 Agent 分组。' : '未记录受支持的 harness 类型，不能恢复或复盘。'}</p>}
                 </div>
@@ -179,7 +191,7 @@ export function selectedHistoryAgentId(): string | null {
   try { return decodeURIComponent(hash.slice(HISTORY_HASH.length)) || null } catch { return null }
 }
 
-export function AgentPanel({ feed, historyAgentId, onCloseHistoryLink }: { feed: SessionFeed; historyAgentId?: string; onCloseHistoryLink?: () => void }) {
+export function AgentPanel({ feed, historyAgentId, onCloseHistoryLink, ...view }: ViewActions & { feed: SessionFeed; historyAgentId?: string; onCloseHistoryLink?: () => void }) {
   const [showHistory, setShowHistory] = useBooleanPreference('agent.history')
   const history = showHistory || historyAgentId !== undefined
   function toggle() {
@@ -195,6 +207,6 @@ export function AgentPanel({ feed, historyAgentId, onCloseHistoryLink }: { feed:
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d={history ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'} /></svg>
       </NierButton>
     </header>
-    {history ? <HistoryPanel key={historyAgentId ?? ''} feed={feed} agentId={historyAgentId} /> : <SessionsPanel feed={feed} />}
+    {history ? <HistoryPanel key={historyAgentId ?? ''} feed={feed} agentId={historyAgentId} view={view} /> : <SessionsPanel feed={feed} view={view} />}
   </div>
 }

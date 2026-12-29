@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 
-import { describeDockFailure, fetchDocks, type DockList } from '../controllers/dockController'
+import { describeDockFailure, fetchDocks, type DockList, type DockRegistration } from '../controllers/dockController'
 import { fetchDockOverview, fetchDockSummary, type DockSummary } from '../controllers/dockGitController'
 import type { DockWatchEntry } from './dockWatch'
 
@@ -40,12 +40,18 @@ export function useDockCatalog(active: boolean, editing: boolean, watch: DockWat
     setList(registry)
     const { docks } = registry
     setSummaries(previous => {
-      if (!previous.size || (previous.size === docks.length && docks.every(dock => previous.has(dock.path)))) return previous
-      const retained = new Map<string, DockSummary>()
-      for (const { path } of docks) {
-        const summary = previous.get(path)
-        if (summary) retained.set(path, summary)
+      // 来源变更时，旧摘要的目标分支与合入状态不能配上新的来源 Dock 名称。
+      const reusable = (dock: DockRegistration) => {
+        const summary = previous.get(dock.path)
+        if (summary?.linkedWorktree && summary.sourceDockId !== dock.sourceDockId) return
+        return summary
       }
+      if (!previous.size || (previous.size === docks.length && docks.every(reusable))) return previous
+      const retained = new Map<string, DockSummary>()
+      docks.forEach(dock => {
+        const summary = reusable(dock)
+        if (summary) retained.set(dock.path, summary)
+      })
       return retained
     })
     let offset = 0

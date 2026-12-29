@@ -14,7 +14,7 @@ const fixtureKey = 'owned-native-g2'
 const project = fileURLToPath(new URL('../../../../', import.meta.url))
 
 // Actual product scripts, Rust script host and dock registration. Only Git/SSH and model decisions are controlled.
-test('native scheduler hands original W1/W2 Script Bot outputs to a W3 end Agent', async ({ page }, info) => {
+test('native scheduler hands original W1/W2 Script Behavior outputs to a W3 end Agent', async ({ page }, info) => {
   const request = 'Explore the cloned repository.'
   const plan = [
     ...['W1', 'W2'].flatMap(nodeId => [
@@ -91,8 +91,8 @@ else process.exit(97);
     const definitions = path.join(server.cwd, 'meta-data')
     const files = [
       `workflow-maps/${map}`, 'scripts/github-clone.ts', 'scripts/register-dock.ts',
-      'bots/bot-1795076297417918500-2236-0.json', 'bots/bot-1795076713839930400-2236-1.json',
-      'bots/bot-1795076981245555700-2236-2.json',
+      'behaviors/bot-1795076297417918500-2236-0.json', 'behaviors/bot-1795076713839930400-2236-1.json',
+      'behaviors/bot-1795076981245555700-2236-2.json',
     ]
     for (const file of files) {
       const target = path.join(definitions, file)
@@ -121,8 +121,8 @@ else process.exit(97);
       model: 'default', thinking: 'default', skill: null, prompt: '' } })
     expect(endCreated.ok(), await endCreated.text()).toBe(true)
     const endTask = (await endCreated.json()).tasks.find((task: { name: string }) => task.name === 'G3 end task').id as string
-    const endBot = path.join(definitions, 'bots', 'bot-1795076981245555700-2236-2.json')
-    fs.writeFileSync(endBot, JSON.stringify({ ...JSON.parse(fs.readFileSync(endBot, 'utf8')), task_id: endTask }))
+    const endBehavior = path.join(definitions, 'behaviors', 'bot-1795076981245555700-2236-2.json')
+    fs.writeFileSync(endBehavior, JSON.stringify({ ...JSON.parse(fs.readFileSync(endBehavior, 'utf8')), task_id: endTask }))
 
     await page.goto(endpoint)
     await clickMainTab(page, 'scheduler')

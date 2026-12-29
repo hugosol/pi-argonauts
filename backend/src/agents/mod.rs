@@ -45,7 +45,7 @@ pub struct LaunchAgentRequest {
     agent_no: String,
     #[serde(default, deserialize_with = "present_value")]
     input: Option<String>,
-    retro: Option<history::RecordSelector>,
+    retro: Option<history::RetroSelector>,
     /// Launch-only overrides. Explicit model and thinking take precedence over Cutover.
     #[serde(default, deserialize_with = "present_value")]
     harness: Option<tasks::Harness>,
@@ -231,7 +231,7 @@ pub(crate) fn select_launch_model(
     Ok(())
 }
 
-pub(crate) struct BotAgent {
+pub(crate) struct BehaviorAgent {
     pub(crate) task: Task,
     pub(crate) model: Option<String>,
     pub(crate) thinking: Option<String>,
@@ -240,7 +240,7 @@ pub(crate) struct BotAgent {
     pub(crate) files: Vec<crate::scheduler::maps::ResolvedFile>,
 }
 
-impl BotAgent {
+impl BehaviorAgent {
     async fn prepare(self, state: &AppState, snapshot: &AgentLaunchSnapshot, agent_no: String, publish: bool) -> Result<PreparedLaunch, AgentPreparationError> {
         let input = LaunchAgentRequest {
             send_initial_message: snapshot.send_initial_message,
@@ -251,7 +251,7 @@ impl BotAgent {
             skill: Some(snapshot.skill.clone()), skill_args: None,
             prompt: Some(snapshot.prompt.clone()), quick_title: None,
         };
-        prepare_launch(state, input, LaunchSource::Bot { task: self.task, files: self.files }, publish).await
+        prepare_launch(state, input, LaunchSource::Behavior { task: self.task, files: self.files }, publish).await
     }
 
     pub(crate) async fn validate(self, state: &AppState, snapshot: &AgentLaunchSnapshot) -> Result<(), AgentPreparationError> {
@@ -266,7 +266,7 @@ impl BotAgent {
 
 enum LaunchSource {
     Manual,
-    Bot { task: Task, files: Vec<crate::scheduler::maps::ResolvedFile> },
+    Behavior { task: Task, files: Vec<crate::scheduler::maps::ResolvedFile> },
     Delegation(Task),
 }
 
@@ -341,7 +341,7 @@ async fn prepare_launch(
     let delegated = matches!(&source, LaunchSource::Delegation(_));
     let (mut task, file_inputs) = match source {
         LaunchSource::Manual => (state.tasks.get(&input.task_id).await.map_err(task_preparation_error)?, Vec::new()),
-        LaunchSource::Bot { task, files } => (task, files),
+        LaunchSource::Behavior { task, files } => (task, files),
         LaunchSource::Delegation(task) => (task, Vec::new()),
     };
     if task.task_type != tasks::TaskType::Normal {
@@ -373,10 +373,23 @@ async fn prepare_launch(
         select_launch_model(state, &mut task, &catalog, input.model, input.thinking)?;
         catalog.resolve_trigger_for_launch(&task, input.send_initial_message)
     }).map_err(task_preparation_error)?;
-    let retro_input = match &input.retro {
-        Some(selector) => resume::retro_input(state, selector, input.send_initial_message.then_some(input.input.as_deref().unwrap_or_default())).await?,
-        None if task.id == "task-retro" => return Err(Error::Invalid("retro-record-required", "请选择一个明确的历史原生会话记录。".into()).into()),
-        None => None,
+    use history::RetroSelector::{Console, Native};
+    let direction = input.send_initial_message.then_some(input.input.as_deref().unwrap_or_default());
+    let retro_input = match (task.id.as_str(), &input.retro) {
+        ("task-retro", None | Some(Console { .. })) => {
+            return Err(Error::Invalid("retro-record-required", "请选择一个明确的历史原生会话记录。".into()).into());
+        }
+        ("task-retro-pi-durable", None | Some(Native(_))) => {
+            return Err(Error::Invalid("retro-record-required", "请选择一个明确的 Console 历史对话。".into()).into());
+        }
+        (_, Some(Native(selector))) => resume::retro_input(state, selector, direction).await?,
+        #[cfg(windows)]
+        (_, Some(Console { agent_id, conversation_id })) => {
+            crate::pi_durable::history::retro_input(state, agent_id, *conversation_id, direction).await?
+        }
+        #[cfg(not(windows))]
+        (_, Some(Console { .. })) => return Err(Error::Invalid("unsupported-harness", "当前平台不支持 Console。".into()).into()),
+        (_, None) => None,
     };
     let selection = AgentLaunchSelection {
         manual,
@@ -511,6 +524,13 @@ pub enum UnconfirmedInput {
     Unknown,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchSession {
+    pub harness: tasks::Harness,
+    pub session_id: String,
+}
+
 /// 公开的发起状态；也是发起被接受时的回执与页面轮询读取的同一形状。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -524,6 +544,9 @@ pub struct AgentLaunch {
     /// 启动后登记的持久 Agent 标识，与显示名短编号无关。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
+    /// 手动发起成功或可重新投递时，本次接入的原生会话。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<LaunchSession>,
     /// 本次发起名称，也是新建 Herdr Tab 的标题。
     pub name: String,
     /// 发起的已登记 Dock 目录。
@@ -565,11 +588,17 @@ impl AgentLaunch {
         trace.log(task, send, self);
     }
 
+    fn succeed(&mut self, session: Option<LaunchSession>) {
+        self.session = session;
+        self.stage = Stage::Succeeded;
+    }
+
     pub fn starting(launch_id: String, name: String, dock: String, task_id: String) -> Self {
         Self {
             progress: None, trace: None,
             launch_id,
             agent_id: None,
+            session: None,
             name,
             dock,
             task_id,
@@ -694,11 +723,12 @@ pub(crate) fn console_task_name(task_type: tasks::TaskType, suffix: &str) -> Res
     }
 }
 
-/// 使用 Dock ID 末段而非本机目录；快捷标题只替代编号，不参与初始输入。
 pub(crate) fn render_agent_name(task_name: &str, dock_id: &str, agent_no: &str, quick_title: Option<&str>) -> String {
     let dock_name = launch_dock_name(dock_id);
-    let suffix = quick_title.unwrap_or(agent_no);
-    format!("[{task_name}] {dock_name} · {suffix}")
+    match quick_title {
+        Some(title) => format!("[{title}] {dock_name}"),
+        None => format!("[{task_name}] {dock_name} · {agent_no}"),
+    }
 }
 
 /// 目标 harness 的原生启动参数：只有显式配置时才传 `--model` / `--thinking`。
@@ -728,7 +758,7 @@ pub(crate) struct AgentLaunchSelection {
     pub(crate) skill_args: Option<String>,
     pub(crate) file_inputs: Vec<crate::scheduler::maps::ResolvedFile>,
     pub(crate) retro_input: Option<String>,
-    pub(crate) retro: Option<history::RecordSelector>,
+    pub(crate) retro: Option<history::RetroSelector>,
 }
 
 /// 执行一次已接受的创建；调用方已经固定了 Task 与 Dock 的当时取值。
@@ -841,18 +871,21 @@ pub(crate) async fn run_launch(
             }
         }
     }
-    if let Err(error) = started.ready().await {
-        let reason = match error {
-            HostError::Timeout(_) => "等待原生输入就绪超时。".to_owned(),
-            _ => error.message(),
-        };
-        let message = format!("{reason}初始指示未提交，不会自动重发。请检查终端和 connect-argo 扩展。");
-        started.warn_initial_input(&message).await;
-        record_failure(job, authority, false, Started, UnconfirmedInput::NotSubmitted, Failure {
-            stage: FailureStage::Start, code: error.code().into(), message,
-        }).await;
-        return Err(AgentLaunchError::unclassified(Started, AgentLaunchDiagnostic::Host(error)));
-    }
+    let session = match started.ready(manual).await {
+        Ok(session_id) => session_id.map(|session_id| LaunchSession { harness: task.harness, session_id }),
+        Err(error) => {
+            let reason = match error {
+                HostError::Timeout(_) => "等待原生输入就绪超时。".to_owned(),
+                _ => error.message(),
+            };
+            let message = format!("{reason}初始指示未提交，不会自动重发。请检查终端和 connect-argo 扩展。");
+            started.warn_initial_input(&message).await;
+            record_failure(job, authority, false, Started, UnconfirmedInput::NotSubmitted, None, Failure {
+                stage: FailureStage::Start, code: error.code().into(), message,
+            }).await;
+            return Err(AgentLaunchError::unclassified(Started, AgentLaunchDiagnostic::Host(error)));
+        }
+    };
     if let Some(chief) = authority {
         let _membership = chief.membership.lock().await;
         if chief.qualify(agent_id).is_err() {
@@ -861,7 +894,7 @@ pub(crate) async fn run_launch(
         }
     }
     if !send_initial_message {
-        job.lock().await.stage = Stage::Succeeded;
+        job.lock().await.succeed(session);
         return Ok(());
     }
     let composed;
@@ -901,7 +934,7 @@ pub(crate) async fn run_launch(
         None if text.is_empty() => {
             let mut view = job.lock().await;
             view.trace().input_required = Some(false);
-            view.stage = Stage::Succeeded;
+            view.succeed(session);
             return Ok(());
         }
         None => Input::Text(text),
@@ -917,7 +950,7 @@ pub(crate) async fn run_launch(
         Ok(Receipt::Submitted) => {
             let mut view = job.lock().await;
             view.input_submitted = true;
-            view.stage = Stage::Succeeded;
+            view.succeed(session);
             return Ok(());
         }
         Ok(Receipt::Rejected { reason, .. }) => ("initial-input-rejected", UnconfirmedInput::Rejected,
@@ -929,14 +962,13 @@ pub(crate) async fn run_launch(
         Ok(Receipt::Unknown) | Err(InputError::Unknown) => ("initial-input-unknown", UnconfirmedInput::Unknown,
             "未收到明确回执，初始指示的投递结果未确认，可能已发送。".to_owned()),
     };
-    if manual {
+    let resend = if let Some(session) = session {
         let id = job.lock().await.launch_id.clone();
-        let available = started.retain_initial(id, message).await;
-        job.lock().await.can_resend = available;
-    }
+        started.retain_initial(id, message).await.then_some(session)
+    } else { None };
     let message = format!("harness 已就绪；{detail}不会自动重发。已保留会话，可在原生终端继续。");
     started.warn_initial_input(&message).await;
-    record_failure(job, authority, false, Started, outcome, Failure {
+    record_failure(job, authority, false, Started, outcome, resend, Failure {
         stage: FailureStage::Submit, code: code.into(), message,
     }).await;
     Err(AgentLaunchError::unclassified(Started, AgentLaunchDiagnostic::Input { code }))
@@ -952,7 +984,7 @@ async fn fail(
         || (matches!(stage,FailureStage::Tab | FailureStage::Start)
             && matches!(error, HostError::CommandFailed { .. } | HostError::HarnessStartRejected { .. }
                 | HostError::NotStarted(_)));
-    record_failure(job, chief, definite, effect, UnconfirmedInput::NotSubmitted, Failure {
+    record_failure(job, chief, definite, effect, UnconfirmedInput::NotSubmitted, None, Failure {
         stage,
         code: error.code().to_string(),
         message: stage_message(stage, &error, effect),
@@ -967,7 +999,7 @@ async fn fail(
 
 async fn record_failure(
     job: &Mutex<AgentLaunch>, chief: Option<&crate::chief::Authority>, definite: bool,
-    effect: HarnessStartOutcome, outcome: UnconfirmedInput, failure: Failure,
+    effect: HarnessStartOutcome, outcome: UnconfirmedInput, resend: Option<LaunchSession>, failure: Failure,
 ) {
     let mut view = job.lock().await;
     if let Some(chief) = chief {
@@ -977,6 +1009,8 @@ async fn record_failure(
     }
     if !view.stage.is_terminal() {
         view.stage = Stage::Failed;
+        view.can_resend = resend.is_some();
+        view.session = resend;
         view.failure = Some(failure);
         view.harness_start_outcome = Some(effect);
         view.input_outcome = Some(outcome);
@@ -1048,7 +1082,7 @@ mod tests {
         let title = normalize_quick_title(Some("  登录 {agent.no}  ".into())).unwrap();
         assert_eq!(
             render_agent_name("审查", "team/项目", "00a1b2", title.as_deref()),
-            "[审查] 项目 · 登录 {agent.no}"
+            "[登录 {agent.no}] 项目"
         );
         assert_eq!(normalize_quick_title(Some(" \t ".into())).unwrap(), None);
         for invalid in ["a\rb", "a\nb", "a\u{2028}b", "a\u{2029}b"] {

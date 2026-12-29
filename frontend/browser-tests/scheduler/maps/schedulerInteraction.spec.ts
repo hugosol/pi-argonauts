@@ -10,16 +10,16 @@ test.afterEach(async () => { await server?.cleanup(); server = null })
 async function prepare() {
   server = await startServer({ herdr: {} })
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
-  const bots = path.join(server.cwd, 'meta-data', 'bots')
+  const behaviors = path.join(server.cwd, 'meta-data', 'behaviors')
   fs.mkdirSync(maps, { recursive: true })
-  fs.mkdirSync(bots, { recursive: true })
+  fs.mkdirSync(behaviors, { recursive: true })
   fs.writeFileSync(path.join(maps, 'parallel.json'), JSON.stringify({ title: '并行、汇合与独立工作', description: 'A、B 汇合到 C；D 独立。', variables: [], nodes: {
-    A: { title: '准备甲', bot_id: 'shared', input_message: JSON.stringify({ city: '上海' }), dock: 'unregistered-dock', blocked_by: [] },
-    B: { title: '准备乙', bot_id: 'shared', input_message: JSON.stringify({ city: '北京' }), dock: 'unregistered-dock', blocked_by: [] },
-    C: { title: '汇合', bot_id: 'shared', input_message: JSON.stringify({ result: '核对两项准备' }), dock: 'unregistered-dock', blocked_by: ['A', 'B'] },
-    D: { title: '独立工作', bot_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
+    A: { title: '准备甲', behavior_id: 'shared', input_message: JSON.stringify({ city: '上海' }), dock: 'unregistered-dock', blocked_by: [] },
+    B: { title: '准备乙', behavior_id: 'shared', input_message: JSON.stringify({ city: '北京' }), dock: 'unregistered-dock', blocked_by: [] },
+    C: { title: '汇合', behavior_id: 'shared', input_message: JSON.stringify({ result: '核对两项准备' }), dock: 'unregistered-dock', blocked_by: ['A', 'B'] },
+    D: { title: '独立工作', behavior_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
   } }))
-  fs.writeFileSync(path.join(bots, 'shared.json'), JSON.stringify({ id: 'shared', name: '共享核对能力', when: '需要核对城市时。', description: '只读能力说明。', input_rule: JSON.stringify({ inputs: { city: '目标城市。' }, outputs: { summary: '核对摘要。' } }), output_rule: '' }))
+  fs.writeFileSync(path.join(behaviors, 'shared.json'), JSON.stringify({ id: 'shared', name: '共享核对能力', when: '需要核对城市时。', description: '只读能力说明。', input_rule: JSON.stringify({ inputs: { city: '目标城市。' }, outputs: { summary: '核对摘要。' } }), output_rule: '' }))
   return server
 }
 
@@ -100,8 +100,8 @@ test('automatic graph displays parallel joined and independent nodes on desktop'
 
 // P4 node/detail keyboard ownership and P30: real 390px viewport, native Tab /
 // Enter / Space only for focus and activation. A mouse-only node, unreachable
-// bot entry, stale node details, or page-wide horizontal crop must fail.
-test('P4 P30 narrow screen keyboard reaches node list and bot details and returns', async ({ page }, testInfo) => {
+// behavior entry, stale node details, or page-wide horizontal crop must fail.
+test('P4 P30 narrow screen keyboard reaches node list and behavior details and returns', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const running = await prepare()
   await page.goto(running.baseURL)
@@ -142,23 +142,23 @@ test('P4 P30 narrow screen keyboard reaches node list and bot details and return
   await expect(details.getByTestId('node-input')).toContainText('北京')
   await tabTo(menu)
   await page.keyboard.press('Enter')
-  await tabTo(page.getByTestId('tab-bot'))
+  await tabTo(page.getByTestId('tab-behavior'))
   await page.keyboard.press('Enter')
-  const botRow = page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: '共享核对能力 · shared', exact: true })
-  await tabTo(botRow)
+  const behaviorRow = page.getByRole('region', { name: '共享 Behavior 列表', exact: true }).getByRole('button', { name: '共享核对能力 · shared', exact: true })
+  await tabTo(behaviorRow)
   await page.keyboard.press('Enter')
-  const bot = page.getByRole('region', { name: 'Bot 预览', exact: true })
-  await expect(bot.getByRole('heading', { name: '共享核对能力', exact: true })).toBeVisible()
-  await expect(botRow).toBeHidden()
-  const input = bot.getByRole('region', { name: 'input_rule', exact: true })
+  const behavior = page.getByRole('region', { name: 'Behavior 预览', exact: true })
+  await expect(behavior.getByRole('heading', { name: '共享核对能力', exact: true })).toBeVisible()
+  await expect(behaviorRow).toBeHidden()
+  const input = behavior.getByRole('region', { name: 'input_rule', exact: true })
   await expect(input).toContainText('目标城市。')
   await input.scrollIntoViewIfNeeded()
   await expect(input).toBeInViewport()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.screenshot({ path: testInfo.outputPath('narrow-bot-details.png'), fullPage: true })
-  const raw = bot.getByLabel('Bot 原始定义')
+  await page.screenshot({ path: testInfo.outputPath('narrow-behavior-details.png'), fullPage: true })
+  const raw = behavior.getByLabel('Behavior 原始定义')
   await expect(raw).toBeHidden()
-  await tabTo(bot.getByRole('button', { name: '查看 JSON', exact: true }))
+  await tabTo(behavior.getByRole('button', { name: '查看 JSON', exact: true }))
   await page.keyboard.press('Enter')
   await expect(raw).toBeVisible()
   expect(JSON.parse(await raw.innerText())).toMatchObject({ id: 'shared', name: '共享核对能力', when: '需要核对城市时。' })
@@ -166,7 +166,7 @@ test('P4 P30 narrow screen keyboard reaches node list and bot details and return
   await page.keyboard.press('Enter')
   await tabTo(page.getByTestId('tab-scheduler'))
   await page.keyboard.press('Space')
-  await expect(bot).toHaveCount(0)
+  await expect(behavior).toHaveCount(0)
   // Returning restores the selected detail; the directory is a separate phone region.
   await expect(details).toBeVisible()
   await expect(details.getByRole('heading', { name: '准备乙', exact: true })).toBeVisible()
@@ -210,7 +210,7 @@ test('filtering to no matches preserves the current Map and selected node withou
 test('list graph and prerequisite navigation share selection and Map changes reset reading state', async ({ page }) => {
   const running = await prepare()
   fs.writeFileSync(path.join(running.cwd, 'meta-data', 'workflow-maps', 'other.json'), JSON.stringify({ title: '另一计划', description: '', variables: [], nodes: {
-    X: { title: '其他工作', bot_id: 'shared', input_message: JSON.stringify({ city: '广州' }), dock: 'unregistered-dock', blocked_by: [] },
+    X: { title: '其他工作', behavior_id: 'shared', input_message: JSON.stringify({ city: '广州' }), dock: 'unregistered-dock', blocked_by: [] },
   } }))
   await page.goto(running.baseURL)
   await clickMainTab(page, 'scheduler')
@@ -234,36 +234,36 @@ test('list graph and prerequisite navigation share selection and Map changes res
   await details.getByRole('button', { name: '查看后继节点 汇合 C', exact: true }).click()
   await expect(nodes.getByRole('button', { name: '汇合 C', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(graph.getByRole('button', { name: '汇合 C', exact: true })).toHaveAttribute('aria-pressed', 'true')
-  await clickMainTab(page, 'bot')
-  await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: '共享核对能力 · shared', exact: true }).click()
-  await expect(page.getByRole('region', { name: 'Bot 预览', exact: true })).toBeVisible()
+  await clickMainTab(page, 'behavior')
+  await page.getByRole('region', { name: '共享 Behavior 列表', exact: true }).getByRole('button', { name: '共享核对能力 · shared', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Behavior 预览', exact: true })).toBeVisible()
   await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '关闭节点详情', exact: true }).click()
   await expect(details).toHaveCount(0)
   await expect(nodes.getByRole('button', { name: '汇合 C', exact: true })).toBeFocused()
   await nodes.getByRole('button', { name: '准备甲 A', exact: true }).click()
-  await clickMainTab(page, 'bot')
-  await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: '共享核对能力 · shared', exact: true }).click()
+  await clickMainTab(page, 'behavior')
+  await page.getByRole('region', { name: '共享 Behavior 列表', exact: true }).getByRole('button', { name: '共享核对能力 · shared', exact: true }).click()
   await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '另一计划', exact: true }).click()
   await expect(nodes.getByRole('button', { name: '其他工作 X', exact: true })).toBeVisible()
   await expect(details).toHaveCount(0)
-  await expect(page.getByRole('region', { name: 'Bot 预览', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Behavior 预览', exact: true })).toHaveCount(0)
   await expect(graph).toBeVisible()
   await nodes.getByRole('button', { name: '其他工作 X', exact: true }).click()
-  await clickMainTab(page, 'bot')
-  await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: '共享核对能力 · shared', exact: true }).click()
+  await clickMainTab(page, 'behavior')
+  await page.getByRole('region', { name: '共享 Behavior 列表', exact: true }).getByRole('button', { name: '共享核对能力 · shared', exact: true }).click()
   await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '刷新全部', exact: true }).click()
   await expect(page.getByRole('button', { name: '刷新全部', exact: true })).toBeEnabled()
-  await expect(page.getByRole('region', { name: 'Bot 预览', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Behavior 预览', exact: true })).toHaveCount(0)
   await expect(graph).toBeVisible()
 })
 
 test.describe('touch node access', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
 
-  test('narrow screen touch opens node and bot details', async ({ page }, testInfo) => {
+  test('narrow screen touch opens node and behavior details', async ({ page }, testInfo) => {
     const running = await prepare()
     await page.goto(running.baseURL)
     await clickMainTab(page, 'scheduler', true)
@@ -274,9 +274,9 @@ test.describe('touch node access', () => {
     await node.tap()
     const details = page.getByRole('region', { name: 'node 详情', exact: true })
     await expect(details.getByTestId('node-input')).toContainText('上海')
-    await clickMainTab(page, 'bot', true)
-    await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: '共享核对能力 · shared', exact: true }).tap()
-    await expect(page.getByRole('region', { name: 'Bot 预览', exact: true }).getByRole('heading', { name: '共享核对能力', exact: true })).toBeVisible()
+    await clickMainTab(page, 'behavior', true)
+    await page.getByRole('region', { name: '共享 Behavior 列表', exact: true }).getByRole('button', { name: '共享核对能力 · shared', exact: true }).tap()
+    await expect(page.getByRole('region', { name: 'Behavior 预览', exact: true }).getByRole('heading', { name: '共享核对能力', exact: true })).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath('narrow-touch-details.png'), fullPage: true })
   })
 })

@@ -21,9 +21,9 @@ fn duplicate_keys_are_not_overwritten_even_when_escaped_or_nested() {
     ] {
         invalid(&format!(r#"{{"title":"M","description":"",{fields}}}"#));
     }
-    let node = r#"{"title":"N","bot_id":"b","dock":"d","input_message":"","blocked_by":[]}"#;
+    let node = r#"{"title":"N","behavior_id":"b","dock":"d","input_message":"","blocked_by":[]}"#;
     invalid(&format!(r#"{{"title":"M","description":"","variables":[],"nodes":{{"n":{node},"n":{node}}}}}"#));
-    let draft = r#"{"title":"N","bot_id":"b","dock":"d","input_message":"","blocked_by":[],"inputs":{"x":"v","x":"w"}}"#;
+    let draft = r#"{"title":"N","behavior_id":"b","dock":"d","input_message":"","blocked_by":[],"inputs":{"x":"v","x":"w"}}"#;
     assert!(parse_object::<MapNode>(draft).is_err());
 }
 
@@ -52,7 +52,7 @@ fn definitions_require_named_objects_and_distinguish_omission_from_null() {
         source[field] = value;
         invalid(&source.to_string());
     }
-    let node = json!({"title":"N","bot_id":"b","input_message":"","dock":"d","blocked_by":[]});
+    let node = json!({"title":"N","behavior_id":"b","input_message":"","dock":"d","blocked_by":[]});
     for (field, value) in [
         ("input", json!("old")), ("input_rule", json!([])), ("output_rule", json!([])),
         ("input_message", json!(null)), ("skill_args", json!(null)), ("manager_task_id", json!(null)),
@@ -74,7 +74,7 @@ fn incomplete_maps_preserve_metadata_bindings_and_text_when_edited() {
                      {"id":"doc","default":{"text":""}}],
         "inputs":{"source":{"variable":"doc","mode":"text","required":true}},
         "outputs":{"result":"doc","Result":"unknown"},
-        "nodes":{"edit":{"title":"N","bot_id":"missing","input_message":"  保留原文\n", "blocked_by":["edit","missing"],
+        "nodes":{"edit":{"title":"N","behavior_id":"missing","input_message":"  保留原文\n", "blocked_by":["edit","missing"],
                          "dock":{"type":"dynamic","input_id":"future"},"inputs":{"draft":"doc"}}}
     });
     let map = parse(&source.to_string());
@@ -94,8 +94,8 @@ fn incomplete_maps_preserve_metadata_bindings_and_text_when_edited() {
 #[test]
 fn deletion_protects_consumers_but_allows_removing_a_competing_producer() {
     let source = json!({"title":"M", "description":"", "variables":[{"id":"doc"}], "nodes":{
-        "produce":{"title":"Producer","bot_id":"b","input_message":"","dock":"d","blocked_by":[],"outputs":{"file":"doc"}},
-        "use":{"title":"Consumer","bot_id":"b","input_message":"","dock":"d","blocked_by":["missing"],"inputs":{"local":"doc"}}
+        "produce":{"title":"Producer","behavior_id":"b","input_message":"","dock":"d","blocked_by":[],"outputs":{"file":"doc"}},
+        "use":{"title":"Consumer","behavior_id":"b","input_message":"","dock":"d","blocked_by":["missing"],"inputs":{"local":"doc"}}
     }});
     let mut map = parse(&source.to_string());
     let denied = |map: &WorkflowMap| assert!(matches!(deletable_node(map, "produce"), Err(error) if error.code == "node-referenced"));

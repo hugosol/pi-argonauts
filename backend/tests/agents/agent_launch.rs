@@ -506,7 +506,7 @@ async fn quick_title_is_literal_and_uses_the_dock_id_instead_of_the_directory() 
     assert!(preview.get("agentNameRule").is_none());
     assert_eq!(preview["harness"], "omp");
     assert_eq!(preview["name"], format!("[审查] review · {agent_no}"));
-    let expected = "[审查] review · 修复  {agent.no} / {harness}";
+    let expected = "[修复  {agent.no} / {harness}] review";
     let mut body = launch_body(dock, task_id, &preview, "检查自定名称");
     body["quickTitle"] = json!("  修复  {agent.no} / {harness}\t");
     body["expectedName"] = json!(expected);
@@ -1267,6 +1267,7 @@ async fn ah07_app_launch_uses_task_environment_and_selected_terminal_without_tui
         assert_eq!(request["input"], json!({"name":"teach", "args":r#"--file "two words" 参数"#, "instructions":"Literal {unknown}\n\nUser body\nsecond line"}));
         let result = wait_stage(&server, id, "succeeded").await;
         assert_eq!(result["agentId"], registration.agent_id);
+        assert_eq!(result["session"], json!({"harness":harness, "sessionId":session}));
         assert_eq!(result["inputSubmitted"], true);
         let history: Value = serde_json::from_str(&get_over_tcp(server.addr(), "/api/agents/history").await.body).unwrap();
         let saved = history["sessions"].as_array().unwrap().iter().find(|item| item["agentId"] == registration.agent_id).unwrap();
@@ -1412,6 +1413,7 @@ async fn admission_without_ready_does_not_finish_start_only_or_empty_launch() {
         assert_eq!(report("launch_ready").await.status, 200);
         let done = wait_stage(&f.server, id, "succeeded").await;
         assert_eq!(done["agentId"], agent.agent_id);
+        assert_eq!(done["session"], json!({"harness":"omp", "sessionId":native}));
         assert_eq!(done["progress"], json!({"nativeIdentity":true,"registered":true,"admitted":true,
             "inputReady":true,"inputRequired":false}));
         assert_eq!(done["inputSubmitted"], false);

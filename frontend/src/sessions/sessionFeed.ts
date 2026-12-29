@@ -66,7 +66,7 @@ export type ConnectionStatus = 'live' | 'interrupted'
  */
 export type SessionFeedSnapshot = {
   sessions: SessionView[]
-  /** 仅在登记成员或名称变化、断线后恢复完整快照时刷新历史。 */
+  /** 登记成员或名称变化、断线或漏帧后恢复完整快照时刷新历史。 */
   historyRevision: number
   connection: ConnectionStatus
   /** 后端权威的关机状态：调用者据此展示提醒、取消与结果，而不是自己计时。 */

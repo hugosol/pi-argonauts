@@ -1,7 +1,7 @@
 import { lazy, memo, Suspense, useEffect, useState } from 'react'
 import { NierButton } from '../app/NierButton'
 import { brickCheckLabels, type BrickCheck } from '../controllers/environmentController'
-import { brickSourceLabels, checkBrick, harnessLabels, readBrickSetup, type Brick, type BrickSetup } from '../controllers/suiteController'
+import { brickSourceLabels, checkBrick, harnessLabels, readBrickSetup, readResolvedBrick, type Brick, type BrickSetup, type ResolvedBrick } from '../controllers/suiteController'
 import './brickDetail.css'
 
 const SetupDocuments = lazy<typeof import('./SuiteDocuments').SetupDocuments>(() => import('./SuiteDocuments').then(
@@ -64,34 +64,78 @@ function BrickInspection({ id, dependencies }: { id: string; dependencies?: stri
   </section>
 }
 
-function Paths({ paths }: { paths: string[] }) {
-  return <div className="brick-detail__paths">{paths.map(path => <code key={path}>{path}</code>)}</div>
+function Paths({ paths, issues }: { paths: string[]; issues?: ResolvedBrick['issues'] }) {
+  const notes = issues?.length ? new Map(issues.map(issue => [issue.index, issue])) : undefined
+  return <div className="brick-detail__paths">{paths.map((path, index) => {
+    const note = notes?.get(index)
+    return <div key={index}>
+      <code>{path}</code>
+      {note && <div className={note.deferred ? 'brick-detail__note' : 'brick-problem'}>{note.message}</div>}
+    </div>
+  })}</div>
 }
 
+type Preview = { brick: Brick } & (
+  | { status: 'loading' }
+  | { status: 'ready'; resources: ResolvedBrick }
+  | { status: 'failed'; message: string }
+)
+
 const BrickResources = memo(function BrickResources({ brick }: { brick: Brick }) {
-  const paths = brick.skills.length || brick.extensions.length || brick.prompts.length
-  const mcp = Object.keys(brick.mcpServers).length > 0
-  const lsp = Object.keys(brick.lspServers).length > 0
-  const dap = Object.keys(brick.dapAdapters).length > 0
+  const [preview, setPreview] = useState<Preview>()
+  const current = preview?.brick === brick ? preview : undefined
+  const resolved = current?.status === 'ready' ? current.resources : undefined
+  const resources = resolved ?? brick
+  const paths = resources.skills.length || resources.extensions.length || resources.prompts.length
+  const mcp = Object.keys(resources.mcpServers).length > 0
+  const lsp = Object.keys(resources.lspServers).length > 0
+  const dap = Object.keys(resources.dapAdapters).length > 0
   if (!paths && !mcp && !lsp && !dap) return null
 
+  async function toggle() {
+    if (resolved) return setPreview(undefined)
+    const pending: Preview = { brick, status: 'loading' }
+    setPreview(pending)
+    const next = await readResolvedBrick(brick.id).then<Preview, Preview>(
+      resources => ({ brick, status: 'ready', resources }),
+      error => ({ brick, status: 'failed', message: error.message }),
+    )
+    setPreview(previous => previous === pending ? next : previous)
+  }
+
+  function pathList(key: 'skills' | 'extensions' | 'prompts') {
+    return <Paths paths={resources[key]} issues={resolved?.issues.filter(issue => issue.resource === key)} />
+  }
+  function native(key: 'mcpServers' | 'lspServers' | 'dapAdapters', group: string) {
+    return <>
+      <pre>{JSON.stringify({ [group]: resources[key] }, null, 2)}</pre>
+      {resolved?.issues.map(issue => issue.resource === key && <div key={issue.message} className="brick-problem">{issue.message}</div>)}
+    </>
+  }
+
   return <section className="brick-detail__resources">
-    <h3>提供的能力</h3>
-    {!!brick.skills.length && <>
+    <div className="brick-detail__actions">
+      <h3>提供的能力</h3>
+      <NierButton disabled={current?.status === 'loading'} onClick={toggle}>
+        {current?.status === 'loading' ? '解析中…' : resolved ? '显示原始值' : '显示解析值'}
+      </NierButton>
+    </div>
+    {current?.status === 'failed' && <p className="suites-alert" role="alert">无法解析 Brick：{current.message}</p>}
+    {!!resources.skills.length && <>
       <h4>Skills</h4>
-      <Paths paths={brick.skills} />
+      {pathList('skills')}
       <p className="brick-detail__note">
         {brick.harnesses.includes('pi') && 'Pi 会递归查找技能。'}
         {brick.harnesses.includes('omp') && 'OMP 只检查指定目录和直接子目录。'}
         {brick.harnesses.length > 1 && '要同时支持两者，建议使用单个技能目录，或将技能放在集合目录的直接子目录中。'}
       </p>
     </>}
-    {!!brick.extensions.length && <><h4>Extensions</h4><Paths paths={brick.extensions} /></>}
-    {!!brick.prompts.length && <><h4>Prompt Templates</h4><Paths paths={brick.prompts} /></>}
-    {!!paths && <p className="brick-detail__note">相对路径基于部署根目录（主配置 pi-argonauts.toml 所在目录）。</p>}
-    {mcp && <><h4>MCP</h4><pre>{JSON.stringify({ mcpServers: brick.mcpServers }, null, 2)}</pre></>}
-    {lsp && <><h4>LSP</h4><pre>{JSON.stringify({ servers: brick.lspServers }, null, 2)}</pre></>}
-    {dap && <><h4>DAP</h4><pre>{JSON.stringify({ adapters: brick.dapAdapters }, null, 2)}</pre></>}
+    {!!resources.extensions.length && <><h4>Extensions</h4>{pathList('extensions')}</>}
+    {!!resources.prompts.length && <><h4>Prompt Templates</h4>{pathList('prompts')}</>}
+    {!!paths && !resolved && <p className="brick-detail__note">相对路径基于部署根目录（主配置 pi-argonauts.toml 所在目录）。</p>}
+    {mcp && <><h4>MCP</h4>{native('mcpServers', 'mcpServers')}</>}
+    {lsp && <><h4>LSP</h4>{native('lspServers', 'servers')}</>}
+    {dap && <><h4>DAP</h4>{native('dapAdapters', 'adapters')}</>}
   </section>
 })
 

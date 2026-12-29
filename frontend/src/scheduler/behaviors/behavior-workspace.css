@@ -1,0 +1,104 @@
+@import './behavior-choices.css';
+
+.panel:has(> .tabpanel:not([hidden]) > .scheduler .scheduler-behavior-page) { width: min(100%, 1800px); }
+.scheduler-behavior-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 24px; }
+.scheduler-behavior-page[data-detail-open='true'] .scheduler-behavior-layout { grid-template-columns: minmax(0, 1fr) min(62%, 1100px); }
+.scheduler-behavior-directory { min-width: 0; container-type: inline-size; }
+.behavior-toolbar.nier-toolbar { gap: 12px 20px; padding-bottom: 14px; margin-bottom: 22px; border-bottom: 1px solid var(--nier-line); }
+.behavior-toolbar h1 { font-size: 25px; }
+.behavior-toolbar .work-actions { margin-left: auto; }
+.behavior-filters { display: grid; flex: 1 1 530px; grid-template-columns: minmax(0, 400px) minmax(120px, 180px) 1fr; min-width: 0; align-items: center; gap: 8px 12px; }
+.behavior-filters .work-results { white-space: nowrap; flex-wrap: nowrap; }
+.behavior-filters .work-visibility { border-color: transparent; }
+.behavior-filters input[type='search'], .scheduler .behavior-group-filter > button {
+  width: 100%; min-width: 0; border: var(--nier-control-edge); border-radius: 0; background: var(--nier-raised); color: var(--nier-ink); font: inherit;
+}
+.scheduler .behavior-toolbar :is(input[type='search'], button) { min-height: 36px; padding: 6px 10px; font-size: 13px; border-radius: 0; }
+.scheduler .behavior-toolbar input[type='search'] { font-size: 14px; }
+.behavior-group-filter { min-width: 0; position: relative; }
+.scheduler .behavior-group-filter > button { display: flex; gap: 6px; justify-content: space-between; align-items: center; background: var(--nier-surface); }
+.behavior-group-filter > button span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.behavior-group-options {
+  position: absolute; z-index: 5; inset: calc(100% + 5px) 0 auto auto; width: min(268px, 100cqi); padding: 10px;
+  background: var(--nier-raised); border: var(--nier-control-edge); box-shadow: 3px 4px 0 color-mix(in srgb, var(--nier-ink) 20%, transparent);
+}
+.behavior-group-mode { display: grid; grid-template-columns: 1fr 1fr; }
+.scheduler .behavior-group-mode button[aria-pressed='true'] {
+  color: var(--nier-raised); background: var(--nier-ink); border-color: var(--nier-ink);
+}
+.behavior-group-choices { padding-block: 6px; max-height: 40dvh; overflow: auto; }
+.behavior-group-choices label { display: flex; gap: 10px; align-items: center; padding: 5px 8px; min-height: 36px; cursor: pointer; overflow-wrap: anywhere; }
+.behavior-group-choices label:is(:hover, :focus-within) { background: var(--nier-surface); }
+.behavior-group-choices label span:last-child { margin-left: auto; font-size: 12px; color: var(--nier-muted); font-variant-numeric: tabular-nums; }
+.behavior-group-choices input { flex: none; margin: 0; width: 15px; height: 15px; accent-color: var(--nier-ink); }
+.scheduler .behavior-group-options > button { width: 100%; border: 0; border-top: 1px solid var(--nier-line); text-align: left; }
+@container (max-width: 960px) {
+  .behavior-filters { order: 1; flex-basis: 100%; }
+}
+@container (max-width: 670px) {
+  .behavior-filters { grid-template-columns: minmax(0, 1fr) 40%; gap: 8px; }
+  .behavior-filters .work-results { grid-column: 1 / -1; flex-wrap: wrap; }
+  .behavior-toolbar.nier-toolbar { column-gap: 6px; }
+  .scheduler .behavior-toolbar .nier-button { padding-inline: 7px; }
+}
+
+/* Leave room for the shared work-option rails above and below each heading. */
+.workbench .scheduler-behavior-category { margin-block: 0 22px; }
+.workbench .scheduler-behavior-category > summary.work-option {
+  background: var(--nier-control); text-transform: uppercase; letter-spacing: .1em; font-size: 15px; min-height: 36px; padding: 6px 12px;
+}
+.scheduler-behavior-category .entity-group__count { letter-spacing: normal; }
+.scheduler-behavior-main {
+  position: sticky; top: 12px; max-height: calc(100dvh - var(--header-height) - 2 * var(--nier-panel-pad));
+  overflow: auto; overscroll-behavior: contain;
+  border-inline-start: 2px solid var(--nier-ink); box-shadow: -4px 0 0 var(--nier-control); scroll-padding-block: 48px 80px;
+}
+.scheduler-behavior-main:focus { outline: none; }
+.behavior-drawer-bar { position: sticky; top: 0; z-index: 2; display: flex; justify-content: flex-end; height: 0; }
+.behavior-drawer-bar .work-actions { display: none; }
+.scheduler-behavior-main .scheduler-behavior-back { flex: none; width: 44px; height: 44px; padding: 0; font-size: 24px; line-height: 1; background: var(--nier-surface); }
+.scheduler-behavior-main :is(.editable-title, .scheduler-section-heading, .scheduler-details > [role='alert']) { margin-right: 48px; }
+.scheduler-behavior-main .scheduler-filename { margin: 2px 44px 12px 0; color: var(--nier-muted); }
+.behavior-metadata { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding-block: 10px; border-block: 1px solid var(--nier-line); }
+.behavior-metadata > * { min-width: 0; max-width: 100%; }
+.behavior-metadata .scheduler-target { text-align: left; }
+.behavior-group { display: flex; align-items: center; gap: 8px; }
+.scheduler .behavior-metadata .scheduler-behavior-visibility { margin: 0; font-size: 13px; }
+.behavior-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); margin-block: 22px; }
+.behavior-fields > :first-child { padding-right: 20px; }
+.behavior-fields > .behavior-field { padding-left: 20px; border-left: 1px solid var(--nier-line); }
+.behavior-field + .behavior-field { margin-top: 20px; }
+.behavior-field h4 { font: 600 14px/1.5 var(--nier-code-font); margin: 0 0 8px; }
+.behavior-field [role='status'] { color: var(--nier-muted); font-size: 13px; margin: 0; }
+.scheduler-details .behavior-raw { margin-block: 18px; }
+.behavior-preview-actions { border-top: 1px solid var(--nier-line); padding-top: 12px; }
+.behavior-preview-actions button:first-child { margin-right: auto; }
+/* Desktop scrolls inside a padded drawer; on narrow screens the page itself scrolls. */
+.behavior-preview-actions, .scheduler-behavior-main .scheduler-editor .scheduler-actions {
+  position: sticky; bottom: 0; background: var(--nier-surface);
+  padding-bottom: max(var(--work-pad), env(safe-area-inset-bottom)); margin-bottom: calc(-1 * var(--work-pad));
+}
+@media (min-width: 901px) {
+  .behavior-preview-actions, .scheduler-behavior-main .scheduler-editor .scheduler-actions { bottom: calc(-1 * var(--work-pad)); }
+}
+@media (max-width: 900px) {
+  .scheduler-behavior-page[data-detail-open='true'] .scheduler-behavior-layout { grid-template-columns: minmax(0, 1fr); }
+  .scheduler-behavior-page[data-detail-open='true'] .scheduler-behavior-directory { display: none; }
+  .scheduler-behavior-main { position: relative; top: auto; border: 0; box-shadow: none; margin: calc(-1 * var(--work-pad)); min-height: 100dvh; max-height: none; overflow: visible; }
+  .behavior-drawer-bar { height: auto; align-items: center; justify-content: space-between; background: var(--nier-surface); top: 0; margin-bottom: 12px; }
+  .behavior-drawer-bar .work-actions { display: flex; }
+  .scheduler-behavior-main :is(.editable-title, .scheduler-section-heading, .scheduler-filename) { margin-right: 0; }
+  .behavior-fields { display: block; }
+  .behavior-fields > :first-child { padding-right: 0; }
+  .behavior-fields > .behavior-field { padding: 0; margin-top: 20px; border: 0; }
+  .behavior-preview-actions .nier-button { padding-inline: 7px; }
+}
+@media (max-width: 760px), (any-pointer: coarse) {
+  .scheduler .behavior-toolbar :is(input[type='search'], button), .workbench .scheduler-behavior-category > summary.work-option, .behavior-group-choices label { min-height: 44px; }
+  .scheduler .behavior-toolbar input[type='search'] { font-size: 16px; }
+}
+@media (min-width: 901px) and (prefers-reduced-motion: no-preference) {
+  .scheduler-behavior-main { animation: behavior-drawer-in 180ms ease-out; }
+  @keyframes behavior-drawer-in { from { opacity: 0; transform: translateX(16px); } }
+}
+

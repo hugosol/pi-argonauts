@@ -3,6 +3,7 @@
 //! native extension loading by an installed harness.
 #[path = "../common/mod.rs"]
 mod common;
+mod reconnected;
 use common::{AgentCredentials, HerdrFixture, TempDir, agent_selection, get_over_tcp, post_json_over_tcp, request_json_over_tcp};
 use serde_json::{Value, json};
 use std::{fs, io::{BufRead, BufReader}, net::SocketAddr, path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::mpsc, time::Duration};
@@ -301,7 +302,7 @@ async fn manual_harness_and_suite_overrides_survive_switch_and_restart() {
         let preview = post(&panel, preview_url, json!({"dock":"agent-dock","taskId":source,"harness":"pi","suite":suite})).await;
         let mut request = json!({"dock":"agent-dock","taskId":source,"harness":"pi","suite":suite,
             "model":"pi-model","thinking":"high","skill":null,"agentNo":preview["agentNo"],
-            "quickTitle":"  再次检查  ","expectedName":"[Source] agent-dock · 再次检查"});
+            "quickTitle":"  再次检查  ","expectedName":"[再次检查] agent-dock"});
         if let Some(input) = input { request["input"] = json!(input); }
         if !send { request["sendInitialMessage"] = json!(false); }
         let offset = herdr.calls().len();
@@ -318,6 +319,7 @@ async fn manual_harness_and_suite_overrides_survive_switch_and_restart() {
         assert_eq!(args.contains(&json!(pi_extension)), suite.is_some());
         let agent = herdr.agent_registration(session);
         assert_eq!(done["agentId"], agent.agent_id);
+        assert_eq!(done["session"], json!({"harness":"pi", "sessionId":session}));
         let rows = common::history_snapshot(&data_directory);
         let row = rows["sessions"].as_array().unwrap().iter().find(|row| row["agentId"] == agent.agent_id).unwrap();
         assert_eq!(row["sourceTaskId"], source);
@@ -593,7 +595,7 @@ async fn intake_orders_and_concurrent_writes_preserve_each_agents_source_time_an
         let other_managed = herdr.agent_registration(other_id);
         assert_ne!(other_managed.agent_id, managed.agent_id);
         assert_ne!(other_managed.agent_id, manual.agent_id);
-        let before = history(&panel, 3).await;
+        let mut before = history(&panel, 3).await;
         drop(panel);
 
         let panel = Panel::start(root.path(), &herdr);
@@ -618,8 +620,10 @@ async fn intake_orders_and_concurrent_writes_preserve_each_agents_source_time_an
             }
             assert_eq!(herdr.agent_registration(id).agent_id, agent.agent_id);
             assert!(!calls[offset..].iter().any(|call| call["kind"] == "connect_input"));
+            let after = read(&panel, "/api/agents/history").await;
+            reconnected::assert_reconnected(before, &after, "omp", id);
+            before = after;
         }
-        assert_eq!(read(&panel, "/api/agents/history").await, before);
         assert_eq!(fs::read(&file).unwrap(), original_native);
         assert_eq!(fs::read_to_string(&manual_file).unwrap(), manual_bytes);
     }

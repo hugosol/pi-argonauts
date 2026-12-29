@@ -47,7 +47,7 @@ for (const [harness, cutover] of [['pi', false], ['omp', false], ['omp', true]] 
       { name: 'collect', args: {} },
       { name: 'run', args: { action: 'complete', nodeId: 'nested', reason: 'Accepted the native nested handoff.' } },
       { name: 'run', args: { action: 'finish' } },
-    ] : [{ name: 'chief_delegate', args: { botId: 'external-root', dockId: 'external-dock', input: 'Deliver the external node result.', materials: [], managerTaskId, output_rule: [{ id: 'result' }] } }]
+    ] : [{ name: 'chief_delegate', args: { behaviorId: 'external-root', dockId: 'external-dock', input: 'Deliver the external node result.', materials: [], managerTaskId, output_rule: [{ id: 'result' }] } }]
     const command = finished ? undefined : commands[count]
     const delta = command ? { role: 'assistant', tool_calls: [{ index: 0, id: 'external-' + requests.length, type: 'function',
       function: { name: command.name, arguments: JSON.stringify(command.args) } }] }
@@ -65,10 +65,10 @@ for (const [harness, cutover] of [['pi', false], ['omp', false], ['omp', true]] 
     artifact = path.join(dock, 'result.txt')
     const definitions = path.join(server.cwd, 'meta-data')
     const maps = path.join(definitions, 'workflow-maps')
-    const bots = path.join(definitions, 'bots')
+    const behaviors = path.join(definitions, 'behaviors')
     fs.mkdirSync(maps, { recursive: true })
-    fs.mkdirSync(bots, { recursive: true })
-    fs.writeFileSync(path.join(bots, 'external-root.json'), JSON.stringify({ id: 'external-root', name: 'External root Map', visible: true,
+    fs.mkdirSync(behaviors, { recursive: true })
+    fs.writeFileSync(path.join(behaviors, 'external-root.json'), JSON.stringify({ id: 'external-root', name: 'External root Map', visible: true,
       when: '', description: '', input_rule: '', output_rule: '', map_file: 'external.json' }))
     const entrypoint = path.join(definitions, 'selected-suite.ts')
     fs.writeFileSync(entrypoint, "throw new Error('Controlled Herdr must not execute Suite extensions')\n")
@@ -104,12 +104,12 @@ thinking = { omp = ['high'], pi = ['high'], pi-durable = ['high'] }
     } })
     expect(leafReply.ok(), await leafReply.text()).toBe(true)
     const leaf = (await leafReply.json()).tasks.find((task: { name: string }) => task.name === 'Original leaf')
-    fs.writeFileSync(path.join(bots, 'external.json'), JSON.stringify({ id: 'external', name: 'External node', when: '', description: '',
+    fs.writeFileSync(path.join(behaviors, 'external.json'), JSON.stringify({ id: 'external', name: 'External node', when: '', description: '',
       input_rule: '', output_rule: '', task_id: leaf.id }))
-    fs.writeFileSync(path.join(bots, 'external-map.json'), JSON.stringify({ id: 'external-map', name: 'Native child Map', when: '', description: '',
+    fs.writeFileSync(path.join(behaviors, 'external-map.json'), JSON.stringify({ id: 'external-map', name: 'Native child Map', when: '', description: '',
       input_rule: '', output_rule: '', map_file: 'external-child.json' }))
     fs.writeFileSync(path.join(maps, 'external-child.json'), JSON.stringify({ title: 'External child', description: '', variables: [{ id: 'delivery' }], outputs: { result: 'delivery' },
-      nodes: { worker: { title: 'Original leaf', bot_id: 'external', input_message: 'EXTERNAL-WORK-INPUT', dock: 'external-dock',
+      nodes: { worker: { title: 'Original leaf', behavior_id: 'external', input_message: 'EXTERNAL-WORK-INPUT', dock: 'external-dock',
         blocked_by: [], auto_approved: true, outputs: { result: 'delivery' } } } }))
     const managerReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
       name: 'Native external manager', taskType: 'manager', harness: 'pi-durable',
@@ -118,7 +118,7 @@ thinking = { omp = ['high'], pi = ['high'], pi-durable = ['high'] }
     expect(managerReply.ok(), await managerReply.text()).toBe(true)
     managerTaskId = (await managerReply.json()).tasks.find((task: { name: string }) => task.name === 'Native external manager').id
     fs.writeFileSync(path.join(maps, 'external.json'), JSON.stringify({ title: 'External root', description: '', variables: [{ id: 'delivery' }], outputs: { result: 'delivery' },
-      nodes: { nested: { title: 'Native child Map', bot_id: 'external-map', manager_task_id: managerTaskId, input_message: '', dock: 'external-dock',
+      nodes: { nested: { title: 'Native child Map', behavior_id: 'external-map', manager_task_id: managerTaskId, input_message: '', dock: 'external-dock',
         blocked_by: [], auto_approved: true, outputs: { result: 'delivery' } } } }))
     const chiefReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
       name: 'Native external chief', taskType: 'chief', harness: 'pi-durable', defaultDock: 'external-dock',
@@ -127,7 +127,7 @@ thinking = { omp = ['high'], pi = ['high'], pi-durable = ['high'] }
     expect(chiefReply.ok(), await chiefReply.text()).toBe(true)
     await page.goto(server.baseURL)
     await clickMainTab(page, 'console')
-    await page.getByRole('button', { name: 'chief bot', exact: true }).click()
+    await page.getByRole('button', { name: 'chief', exact: true }).click()
     const chiefTask = (await chiefReply.json()).tasks.find((item: { name: string }) => item.name === 'Native external chief')
     await selectAgentOption(page.getByTestId('task'), chiefTask.id)
     await selectAgentOption(page.getByTestId('agent-dock'), 'external-dock')

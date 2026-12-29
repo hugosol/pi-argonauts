@@ -2,12 +2,12 @@ use super::CommandAction;
 
 pub(crate) struct PreviewDelegation;
 impl CommandAction for PreviewDelegation {
-    const ACTION: &'static str = "预览 Bot 委派";
+    const ACTION: &'static str = "预览 Behavior 委派";
 }
 
 pub(crate) struct CommitDelegation;
 impl CommandAction for CommitDelegation {
-    const ACTION: &'static str = "发起 Bot 委派";
+    const ACTION: &'static str = "发起 Behavior 委派";
 }
 
 pub(crate) struct SubmitReport;

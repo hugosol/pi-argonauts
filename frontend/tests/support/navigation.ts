@@ -1,6 +1,6 @@
 import { screen, within } from '@testing-library/react'
 
-type MainTab = 'task' | 'dock' | 'agent' | 'suite' | 'scheduler' | 'console' | 'bot' | 'trigger' | 'service' | 'config'
+type MainTab = 'task' | 'dock' | 'agent' | 'viewer' | 'suite' | 'brick' | 'scheduler' | 'console' | 'behavior' | 'trigger' | 'service' | 'config'
 type Clicker = { click(target: HTMLElement): boolean | Promise<void> }
 
 export function clickMainTab(user: Clicker, name: MainTab, scope: Pick<typeof screen, 'getByRole'> = screen) {

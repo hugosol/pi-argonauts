@@ -7,17 +7,21 @@ import {
   describeDockFailure,
   fetchDocks,
   registerDock,
+  saveWorktreeSource,
   unregisterDock,
   type DockList,
   type DockRegistration,
   type DockResult,
 } from '../controllers/dockController'
+import type { SourceCandidate } from '../controllers/dockGitController'
 import { dockDisplayName } from './dockDisplay'
+import { dockSections } from './dockGroups'
 
 export type DockAction =
   | { kind: 'register' }
   | { kind: 'create'; parent?: string }
   | { kind: 'worktree'; source: DockRegistration; parent: string }
+  | { kind: 'source'; target: DockRegistration; candidates: SourceCandidate[] }
   | { kind: 'remove'; target: DockRegistration; linked: boolean }
 
 type Props = {
@@ -35,8 +39,9 @@ function worktreePreview(source: DockRegistration, parent: string, branch: strin
 
 export function DockDialog({ action, list, onClose, onDone }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const [dockId, setDockId] = useState('')
+  const [dockId, setDockId] = useState(action.kind === 'source' ? action.target.sourceDockId ?? '' : '')
   const [value, setValue] = useState('')
+  const [group, setGroup] = useState('')
   const [pending, setPending] = useState<string | null>(null)
   const [error, setError] = useState<{ message: string; existingId?: string } | null>(null)
   const id = dockId.trim()
@@ -82,7 +87,7 @@ export function DockDialog({ action, list, onClose, onDone }: Props) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (busy || action.kind === 'remove') return
+    if (busy || action.kind === 'remove' || action.kind === 'source') return
     if (action.kind === 'worktree') {
       if (!preview) return
       const result = await request('创建 Worktree', createWorktree(action.source.id, candidate))
@@ -95,11 +100,15 @@ export function DockDialog({ action, list, onClose, onDone }: Props) {
         : '请填写稳定 Dock ID 和新 Dock 的名称。' })
       return
     }
+    if (group !== group.trim()) {
+      setError({ message: '组名不能以空白开头或结尾。' })
+      return
+    }
     if (action.kind === 'register') {
-      const result = await request('登记', registerDock(id, candidate))
+      const result = await request('登记', registerDock(id, candidate, group || undefined))
       if (result) onDone(result, `已登记：${id} → ${candidate}`)
     } else {
-      const result = await request('新建', createDock(id, candidate))
+      const result = await request('新建', createDock(id, candidate, group || undefined))
       if (!result) return
       const path = result.docks.find(dock => dock.id === id)?.path
       onDone(result, path === undefined ? '已创建 Dock。' : `已创建：${path}`)
@@ -127,6 +136,56 @@ export function DockDialog({ action, list, onClose, onDone }: Props) {
       )}
     </div>
   )
+
+  if (action.kind === 'source') {
+    const { target, candidates } = action
+    const byId = new Map(candidates.map(source => [source.id, source]))
+    const ordered = []
+    for (const dock of list?.docks ?? []) {
+      const source = byId.get(dock.id)
+      if (source) {
+        ordered.push({ ...source, group: dock.group })
+        byId.delete(dock.id)
+      }
+    }
+    for (const source of byId.values()) ordered.push({ ...source, group: undefined })
+    const sections = dockSections(ordered, source => source.group)
+    const changed = dockId !== '' && dockId !== target.sourceDockId
+    async function save(sourceId: string | null) {
+      const result = await request('设置来源', saveWorktreeSource(target.id, sourceId))
+      if (result) onDone(result, sourceId ? `已设置来源 Dock：${sourceId}` : `已清除 ${target.id} 的来源。`)
+    }
+    return (
+      <dialog className="dock-modal--native nier-sheet" ref={dialog} aria-labelledby="dock-source-title" onCancel={event => { event.preventDefault(); if (!busy) onClose() }}>
+        <form className="dock-dialog nier-dialog" onSubmit={event => { event.preventDefault(); if (changed && !busy) void save(dockId) }}>
+          <h2 id="dock-source-title" className="dock-dialog__title">选择来源 Dock</h2>
+          <p className="dock-dialog__hint"><code>{target.id}</code> 将与来源 Dock 当前检出的分支比较。</p>
+          {target.sourceDockId && !candidates.some(source => source.id === target.sourceDockId) && (
+            <p>来源不可用：<code>{target.sourceDockId}</code></p>
+          )}
+          {candidates.length === 0 && <p>同一仓库中没有可选的来源 Dock。</p>}
+          {sections.map(({ group, items }) => (
+            <div key={group ?? ''}>
+              {sections[0].group && <strong>{group ? `组：${group}` : '未分组'}</strong>}
+              {items.map(source => (
+                <label className="dock-source-option" key={source.id}>
+                  <input type="radio" name="source" value={source.id} checked={dockId === source.id} disabled={busy}
+                    onChange={() => { setDockId(source.id); setError(null) }} />
+                  <span>{source.id} · {source.branch ?? '无目标分支'}</span>
+                </label>
+              ))}
+            </div>
+          ))}
+          {feedback}
+          <div className="dock-dialog__actions">
+            <NierButton disabled={busy} onClick={onClose}>取消</NierButton>
+            {target.sourceDockId && <NierButton disabled={busy} onClick={() => void save(null)}>清除来源</NierButton>}
+            <NierButton type="submit" variant="primary" disabled={busy || !changed}>{busy ? '正在保存…' : '保存'}</NierButton>
+          </div>
+        </form>
+      </dialog>
+    )
+  }
 
   if (action.kind === 'remove') {
     const { target, linked } = action
@@ -193,6 +252,16 @@ export function DockDialog({ action, list, onClose, onDone }: Props) {
           spellCheck={false}
           disabled={busy}
         />
+        {!worktree && <>
+          <label className="dock-form__label" htmlFor="dock-group">分组（可选）</label>
+          <input id="dock-group" className="dock-form__input" list="dock-group-names" disabled={busy}
+            autoComplete="off" placeholder="选择或输入组名，留空则未分组" value={group}
+            onChange={event => { setGroup(event.target.value); setError(null) }} />
+          <datalist id="dock-group-names">
+            {dockSections(list?.docks ?? [], dock => dock.group).map(({ group }) =>
+              group && <option key={group} value={group} />)}
+          </datalist>
+        </>}
         {worktree && (
           <div className="dock-preview">
             <label htmlFor="worktree-id">Dock ID</label>

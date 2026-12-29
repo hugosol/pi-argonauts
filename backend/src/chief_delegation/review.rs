@@ -45,7 +45,7 @@ struct TaskSelection {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Original {
-    bot_id: String,
+    behavior_id: String,
     #[serde(flatten)]
     target: OriginalTarget,
     user_input: String,
@@ -75,7 +75,7 @@ fn invalid(error: serde_json::Error) -> Error {
 }
 
 fn stale() -> Error {
-    rejected("launch-preview-stale", "Bot 目标、发起配置或材料地址已变化；请刷新后重新确认。")
+    rejected("launch-preview-stale", "Behavior 目标、发起配置或材料地址已变化；请刷新后重新确认。")
 }
 
 pub(super) fn fingerprint(value: &impl Serialize) -> String {
@@ -83,15 +83,15 @@ pub(super) fn fingerprint(value: &impl Serialize) -> String {
 }
 
 impl Original {
-    fn bot(&self, state: &AppState, args: &NativeArguments) -> Result<Bot, Error> {
-        if self.bot_id != args.bot_id || self.user_input != args.input || self.materials != args.materials
+    fn behavior(&self, state: &AppState, args: &NativeArguments) -> Result<Behavior, Error> {
+        if self.behavior_id != args.behavior_id || self.user_input != args.input || self.materials != args.materials
             || self.output_rule != args.output_rule || self.files.len() != self.materials.len()
             || self.files.iter().zip(&self.materials).any(|(file, source)| {
                 file.id != source.id || file.dock_id.as_deref() != Some(source.dock_id.as_str())
             }) {
             return Err(stale());
         }
-        visible_bot(state, &self.bot_id)
+        visible_behavior(state, &self.behavior_id)
     }
 
     async fn bindings(&self, state: &AppState, selected: Vec<ResolvedFile>) -> Result<Vec<Binding>, Error> {
@@ -124,9 +124,9 @@ pub(crate) async fn review_native(
         Selection::Map {
             map_file, expected_map_source, manager_task_id, expected_manager_task, dock, user_input, parameters, file_inputs,
         } => {
-            let bot = original.bot(state, &args)?;
+            let behavior = original.behavior(state, &args)?;
             if !matches!(&original.target, OriginalTarget::Map { map_file: file } if file == &map_file)
-                || bot.map_file.as_deref() != Some(map_file.as_str()) {
+                || behavior.map_file.as_deref() != Some(map_file.as_str()) {
                 return Err(stale());
             }
             let source = preflight::read_source(state, &map_file).await.map_err(Error::Preflight)?;
@@ -138,9 +138,9 @@ pub(crate) async fn review_native(
             if expected_manager_task.as_ref().is_some_and(|expected| !checked.task.matches_launch_definition(expected)) {
                 return Err(stale());
             }
-            let digest = fingerprint(&(agent_id, &args, &bot, &checked.task, &options.dock, &checked.config,
+            let digest = fingerprint(&(agent_id, &args, &behavior, &checked.task, &options.dock, &checked.config,
                 &checked.input, &checked.run.dock_bindings, &checked.run.map_source));
-            let mut plan = map_plan(&bot, &options, checked, &args.output_rule, None, "operator", "operator")?;
+            let mut plan = map_plan(&behavior, &options, checked, &args.output_rule, None, "operator", "operator")?;
             plan["digest"] = Value::String(digest);
             Ok(plan)
         }
@@ -148,7 +148,7 @@ pub(crate) async fn review_native(
 }
 
 pub(super) fn map_plan(
-    bot: &Bot, options: &RunPreflightRequest, checked: Checked, outputs: &[OutputRule],
+    behavior: &Behavior, options: &RunPreflightRequest, checked: Checked, outputs: &[OutputRule],
     proposed: Option<&[Material]>, manager_source: &str, dock_source: &str,
 ) -> Result<Value, Error> {
     let Checked { config, input, run, task } = checked;
@@ -157,11 +157,11 @@ pub(super) fn map_plan(
         "materials":materials,"outputRule":outputs})).expect("business input serialization");
     let (provider, model_id) = config.model.split_once('/')
         .ok_or_else(|| rejected("invalid-model", "管理者模型必须为 provider/model。"))?;
-    let message = format!("Bot：{}\n类型：Map型·发起流程\nMap：{}\n管理者 Task：{} ({})\n管理者执行位置：{} ({})\n\n业务输入：\n{preview}",
-        escaped(&bot.name), escaped(&run.map.title), escaped(&task.name), escaped(&task.id), escaped(&options.dock), escaped(&config.cwd));
-    let mut plan = json!({"kind":"map","title":"确认 Bot 委派启动","message":message,"map":bot.map_file,
+    let message = format!("Behavior：{}\n类型：Map型·发起流程\nMap：{}\n管理者 Task：{} ({})\n管理者执行位置：{} ({})\n\n业务输入：\n{preview}",
+        escaped(&behavior.name), escaped(&run.map.title), escaped(&task.name), escaped(&task.id), escaped(&options.dock), escaped(&config.cwd));
+    let mut plan = json!({"kind":"map","title":"确认 Behavior 委派启动","message":message,"map":behavior.map_file,
         "delegation":{
-            "kind":"map","botId":bot.id,"botName":bot.name,"mapFile":bot.map_file,"mapName":run.map.title,
+            "kind":"map","behaviorId":behavior.id,"behaviorName":behavior.name,"mapFile":behavior.map_file,"mapName":run.map.title,
             "managerTaskId":task.id,"managerTaskName":task.name,"managerSource":manager_source,
             "dockId":options.dock,"dockSource":dock_source,"cwd":config.cwd,
             "userInput":input.input,"materials":materials,"outputRule":outputs
@@ -175,7 +175,7 @@ pub(super) fn map_plan(
 }
 
 struct ReviewedTask {
-    bot: Bot,
+    behavior: Behavior,
     prepared: agents::PreparedLaunch,
     files: Vec<Binding>,
     outputs: Vec<OutputRule>,
@@ -187,9 +187,9 @@ impl TaskSelection {
     async fn prepare(
         self, state: &AppState, agent_id: &str, args: &NativeArguments, original: Original, agent_no: String,
     ) -> Result<ReviewedTask, Error> {
-        let bot = original.bot(state, args)?;
+        let behavior = original.behavior(state, args)?;
         if !matches!(&original.target, OriginalTarget::Task { task_id } if task_id == &self.task_id)
-            || bot.task_id.as_deref() != Some(self.task_id.as_str()) || args.manager_task_id.is_some() || !args.parameters.is_empty() {
+            || behavior.task_id.as_deref() != Some(self.task_id.as_str()) || args.manager_task_id.is_some() || !args.parameters.is_empty() {
             return Err(stale());
         }
         let task = state.tasks.get(&self.task_id).await.map_err(|error| match error {
@@ -217,13 +217,13 @@ impl TaskSelection {
         let selected = &prepared.selection;
         // The display number and delegation ID are assigned at dispatch, not by the operator.
         let digest = fingerprint(&(
-            agent_id, args, &bot, (&expected.harness, &expected.trigger, &expected.env),
+            agent_id, args, &behavior, (&expected.harness, &expected.trigger, &expected.env),
             (&task.id, &task.name, task.task_type, task.harness, &task.trigger, &task.env),
             &prepared.preset, &prepared.suite, &prepared.dock, &selected.dock_id,
             (selected.send_initial_message, &selected.quick_title, &selected.input, &selected.skill_args),
             fixed, &files, &self.output_rule, self.auto_complete,
         ));
-        Ok(ReviewedTask { bot, prepared, files, outputs: self.output_rule, auto_complete: self.auto_complete, digest })
+        Ok(ReviewedTask { behavior, prepared, files, outputs: self.output_rule, auto_complete: self.auto_complete, digest })
     }
 }
 
@@ -231,14 +231,14 @@ impl ReviewedTask {
     fn plan(&self) -> Value {
         let agents::PreparedLaunch { task, selection, dock, .. } = &self.prepared;
         let delegation = json!({
-            "kind":"task","botId":self.bot.id,"botName":self.bot.name,"taskId":task.id,"taskName":task.name,
+            "kind":"task","behaviorId":self.behavior.id,"behaviorName":self.behavior.name,"taskId":task.id,"taskName":task.name,
             "dockId":selection.dock_id,"dockSource":"operator","cwd":dock,"userInput":selection.input,
             "quickTitle":selection.quick_title.as_deref().unwrap_or_default(),"harness":task.harness,"suite":task.env.suite,
             "model":task.trigger.model,"thinking":task.trigger.thinking,"skill":task.trigger.skill,"skillArgs":selection.skill_args,
             "materials":self.files,"files":self.files,"outputRule":self.outputs,"autoComplete":self.auto_complete
         });
         let message = serde_json::to_string_pretty(&delegation).expect("delegation serialization");
-        json!({"kind":"task","title":"确认 Bot 委派启动","message":message,"delegation":delegation,"digest":self.digest})
+        json!({"kind":"task","title":"确认 Behavior 委派启动","message":message,"delegation":delegation,"digest":self.digest})
     }
 }
 
@@ -252,7 +252,7 @@ pub(super) async fn approved_task(
     let ReviewedTask { mut prepared, files, outputs, auto_complete, .. } = reviewed;
     let selection = &prepared.selection;
     let prompt = state.prompts.chief_delegated_task(&prepared.task.trigger.prompt, &crate::prompts::ChiefDelegationContext {
-        id, bot_id: &args.bot_id, chief_agent_id: agent_id, dock_id: &selection.dock_id,
+        id, behavior_id: &args.behavior_id, chief_agent_id: agent_id, dock_id: &selection.dock_id,
         cwd: &prepared.dock, materials: &files, output_rule: &outputs,
     }, selection.input.as_deref().expect("delegated input")).map_err(|error| rejected("prompt-dictionary-invalid", error.to_string()))?;
     prepared.preset.env = agents::managed_environment(

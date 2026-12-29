@@ -1,0 +1,148 @@
+.session-reader-messages .console-markdown {
+  & :is(.reader-callout, .reader-details, .reader-tabs, .reader-cards, .reader-columns, .reader-steps, .reader-stats, .reader-tree) {
+    min-width: 0;
+    margin-block: 1em;
+    overflow-wrap: anywhere;
+  }
+
+  & :is(.reader-callout, .reader-details, .reader-card, .reader-column, .reader-steps, .reader-stats, .reader-tree, [role='tabpanel']) > :last-child {
+    margin-bottom: 0;
+  }
+
+  & .reader-directive-title {
+    margin-bottom: .4em;
+    font-size: .925em;
+    line-height: 1.5;
+    font-weight: 650;
+  }
+
+  & .reader-callout {
+    --tone: var(--reader-blue);
+    padding: .75em 1em;
+    border-inline-start: 3px solid var(--tone);
+    background: color-mix(in srgb, var(--tone) 6%, transparent);
+
+    &[data-kind='tip'] { --tone: #287050; }
+    &[data-kind='important'] { --tone: #72518c; }
+    &[data-kind='warning'] { --tone: #99520f; }
+    &[data-kind='caution'] { --tone: #a13e39; }
+    & > .reader-directive-title { color: var(--tone); }
+  }
+
+  & .reader-details {
+    padding-inline: .85em;
+    border-block: 1px solid var(--reader-line);
+    &[open] { padding-bottom: .8em; }
+    & > summary {
+      padding-block: .55em;
+      color: var(--reader-ink);
+      font-weight: 600;
+      cursor: pointer;
+      &::marker { color: var(--reader-teal); }
+      &:hover { color: var(--reader-teal); }
+    }
+  }
+
+  & .reader-tabs > [role='tablist'] {
+    display: flex;
+    gap: .25em;
+    border-bottom: 1px solid var(--reader-line);
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+
+  & .reader-tabs [role='tab'] {
+    flex: none;
+    max-width: 100%;
+    padding: .55em .9em;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    color: var(--reader-muted);
+    background: none;
+    font: inherit;
+    font-size: .92em;
+    cursor: pointer;
+    &:hover { background: var(--reader-block); }
+    &[aria-selected='true'] {
+      color: var(--reader-teal);
+      border-color: currentColor;
+      font-weight: 600;
+    }
+  }
+
+  & .reader-tabs > [role='tabpanel'] { padding-block: .8em .15em; }
+  & :is(.reader-details > summary, .reader-tabs > [role='tabpanel'], .reader-tabs [role='tab']):focus-visible {
+    outline: 2px solid var(--reader-teal);
+    outline-offset: -2px;
+  }
+
+  & :is(.reader-columns, .reader-cards),
+  & .reader-stats :is(ul, ol) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(15em, 100%), 1fr));
+    gap: 1em;
+    & > .reader-directive-title { grid-column: 1 / -1; margin-bottom: 0; }
+  }
+
+  & :is(.reader-card, .reader-column) { min-width: 0; }
+  & .reader-card {
+    padding: .85em 1em;
+    border: 1px solid var(--reader-line);
+    background: color-mix(in srgb, var(--reader-paper) 65%, transparent);
+  }
+
+  & .reader-steps :is(ol, ul) > li {
+    margin-block: .65em;
+    padding-inline-start: .3em;
+    list-style-type: decimal;
+    &::marker { font-weight: 650; color: var(--reader-teal); }
+  }
+
+  & .reader-stats :is(ul, ol) {
+    grid-template-columns: repeat(auto-fit, minmax(min(10em, 100%), 1fr));
+    gap: .6em;
+    padding: 0;
+    font-variant-numeric: tabular-nums;
+    & > li {
+      margin: 0;
+      padding: .6em .8em;
+      list-style: none;
+      border-top: 2px solid var(--reader-line);
+      background: var(--reader-block);
+    }
+    & > li > strong { color: var(--reader-teal); font-size: 1.15em; }
+  }
+
+  & .reader-tree {
+    overflow-x: auto;
+    padding: .8em 1em;
+    background: var(--reader-block);
+    font: .92em/1.7 var(--nier-code-font);
+    & p { white-space: pre; }
+    & ul { margin: 0; padding-inline-start: 1.25em; }
+    & li {
+      position: relative;
+      margin: 0;
+      list-style: none;
+      &::before {
+        content: '';
+        position: absolute;
+        inset: 0 auto auto -1em;
+        width: .7em;
+        height: .85em;
+        border: solid var(--reader-muted);
+        border-width: 0 0 1px 1px;
+      }
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    & .reader-tabs [role='tab'] { transition: background-color 140ms, border-color 140ms, color 140ms; }
+  }
+
+  @media (max-width: 900px) {
+    & :is(.reader-columns, .reader-cards), & .reader-stats :is(ul, ol) { grid-template-columns: minmax(0, 1fr); gap: .65em; }
+    & :is(.reader-callout, .reader-card, .reader-details, .reader-tree) { padding-inline: .75em; }
+    & .reader-tabs [role='tab'], & .reader-details > summary { min-height: 44px; }
+  }
+}

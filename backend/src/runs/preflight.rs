@@ -198,7 +198,7 @@ pub(super) async fn check_source(
     for (id, node) in &map.nodes {
         if let Some(dock) = node.0.dock.fixed() && let Err(mut issue) = docks.check(dock, "node") {
             issue.node_id = Some(id.clone());
-            issue.bot_id = Some(node.0.bot_id.clone());
+            issue.behavior_id = Some(node.0.behavior_id.clone());
             issues.push(issue);
         }
     }

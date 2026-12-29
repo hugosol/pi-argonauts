@@ -13,7 +13,7 @@ fn once(at: DateTime<Utc>) -> Value {
     json!({"type":"once","at":at.to_rfc3339()})
 }
 
-impl TaskBot {
+impl TaskBehavior {
     fn scheduled(&self, id: &str, condition: Value, input: &str) -> Value {
         let mut definition = self.rule(id, true, "selected", input);
         definition["condition"] = condition;
@@ -25,9 +25,9 @@ impl TaskBot {
 // violate the contract. Use the production process and real wall time; the
 // controlled host records actual starts and input without any page requests.
 #[tokio::test]
-async fn future_one_shot_starts_a_bot_without_a_browser() {
+async fn future_one_shot_starts_a_behavior_without_a_browser() {
     let fixture = Fixture::new();
-    let (worker, _) = fixture.configure_bots(json!({})).await;
+    let (worker, _) = fixture.configure_behaviors(json!({})).await;
     let due = DateTime::<Utc>::from(SystemTime::now() + Duration::from_secs(2));
     fixture.definitions(json!([worker.scheduled("future", once(due), "WALL CLOCK ONE SHOT")]));
 
@@ -139,7 +139,7 @@ async fn save_rule(backend: &TestServer, document: &Value, definition: &Value) -
 #[tokio::test]
 async fn live_edit_enables_initially_idle_scheduler_without_replaying_startup_or_missed_rules() {
     let fixture = Fixture::new();
-    let (worker, _) = fixture.configure_bots(json!({})).await;
+    let (worker, _) = fixture.configure_behaviors(json!({})).await;
     let mut editable = worker.scheduled("editable", once(utc("2026-12-02T01:00:00Z")), "DISABLED ACTION");
     editable["enabled"] = json!(false);
     fixture.definitions(json!([editable]));
@@ -192,7 +192,7 @@ async fn live_edit_enables_initially_idle_scheduler_without_replaying_startup_or
 #[tokio::test]
 async fn live_delete_retires_only_the_selected_schedule_without_replaying_startup() {
     let fixture = Fixture::new();
-    let (worker, _) = fixture.configure_bots(json!({})).await;
+    let (worker, _) = fixture.configure_behaviors(json!({})).await;
     let mut removed = worker.scheduled("removed", once(utc("2026-12-02T01:00:00Z")), "MUST NOT RUN");
     let mut kept = worker.scheduled("kept", once(utc("2026-12-02T01:01:00Z")), "STILL ACTIVE");
     removed["name"] = json!("同名规则");
@@ -218,7 +218,7 @@ async fn live_delete_retires_only_the_selected_schedule_without_replaying_startu
 #[tokio::test]
 async fn live_edit_invalid_reload_keeps_all_prior_occurrences_active() {
     let fixture = Fixture::new();
-    let (worker, _) = fixture.configure_bots(json!({})).await;
+    let (worker, _) = fixture.configure_behaviors(json!({})).await;
     let original = worker.scheduled("keep", once(utc("2026-12-02T01:00:00Z")), "PRIOR ACTIVE ACTION");
     fixture.definitions(json!([original]));
     let (backend, mut timeline) = controlled_backend(&fixture, "2026-12-02T00:59:59Z", json!({})).await;
@@ -252,7 +252,7 @@ async fn live_edit_invalid_reload_keeps_all_prior_occurrences_active() {
 #[tokio::test]
 async fn live_edit_reload_after_rollback_does_not_rearm_retired_once_or_cron_occurrences() {
     let fixture = Fixture::new();
-    let (worker, _) = fixture.configure_bots(json!({})).await;
+    let (worker, _) = fixture.configure_behaviors(json!({})).await;
     fixture.definitions(json!([
         worker.scheduled("one", once(utc("2026-12-02T01:00:00Z")), "ONCE"),
         worker.scheduled("recurring", cron("* * * * *", "UTC"), "CRON"),
@@ -285,7 +285,7 @@ fn task_launch() -> Value {
 #[tokio::test]
 async fn start_only_snapshot_launches_without_resolving_message_files() {
     let fixture = Fixture::new();
-    let (worker, _) = fixture.configure_bots(json!({})).await;
+    let (worker, _) = fixture.configure_behaviors(json!({})).await;
     let mut candidate = worker.rule("start-only", true, "selected", "not sent");
     let snapshot = &mut candidate["action"]["snapshot"];
     snapshot["launch"]["sendInitialMessage"] = json!(false);
@@ -311,7 +311,7 @@ async fn ah19_live_edit_task_snapshot_clears_defaults_and_keeps_named_input_file
     }));
     fs::write(package.join("snapshot-fixture.ts"), "// owned extension").unwrap();
     fs::write(package.join("mcp.json"), r#"{"mcpServers":{"snapshot":{"command":"snapshot-only"}}}"#).unwrap();
-    let (worker, _) = fixture.configure_bots(json!({})).await;
+    let (worker, _) = fixture.configure_behaviors(json!({})).await;
     let material = fixture.path().join("task-default").join("brief.txt");
     fs::write(&material, b"live named file bytes").unwrap();
     let mut candidate = worker.scheduled("snapshot", once(utc("2026-12-02T01:00:00Z")), "  literal\r\n\tinput  ");
@@ -365,22 +365,22 @@ async fn ah19_live_edit_task_snapshot_clears_defaults_and_keeps_named_input_file
 #[tokio::test]
 async fn cron_uses_configured_dock_and_allows_normal_wake_latency() {
     let fixture = Fixture::new();
-    let (worker, _) = fixture.configure_bots(json!({})).await;
+    let (worker, _) = fixture.configure_behaviors(json!({})).await;
     fixture.definitions(json!([worker.scheduled("shanghai", cron("0 9 * * *", "Asia/Shanghai"), "SHANGHAI NINE AM")]));
     let (backend, timeline) = controlled_backend(&fixture, "2026-12-02T00:59:59Z", json!({})).await;
     timeline.set("2026-12-02T01:00:00.125Z", 1125);
-    assert!(wait_until(DEADLINE, || !fixture.submitted().is_empty()).await, "expected the configured Bot at 01:00 UTC");
+    assert!(wait_until(DEADLINE, || !fixture.submitted().is_empty()).await, "expected the configured Behavior at 01:00 UTC");
     assert_eq!(fixture.submitted()[0]["text"], "固定 Task 指示\n\nSHANGHAI NINE AM");
     assert_eq!(ok(get_over_tcp(backend.addr(), "/api/agents/history").await)["total"], 1);
 }
 
 // S1 + S2 / P3: a permissive startup shape, repaired cron, or default dock
-// would run one of the bad Bots. Check production diagnostics, then cover the
+// would run one of the bad Behaviors. Check production diagnostics, then cover the
 // candidate cron minute against the very same definition snapshot.
 #[tokio::test]
 async fn rejects_whole_rules_with_invalid_time_conditions() {
     let fixture = Fixture::new();
-    let (worker, _) = fixture.configure_bots(json!({})).await;
+    let (worker, _) = fixture.configure_behaviors(json!({})).await;
     let diagnostics = [
         ("startup-has-time", json!({"type":"startup","at":"2026-12-02T01:00:00Z"}), "invalid-condition-fields"),
         ("once-missing-offset", json!({"type":"once","at":"2026-12-02T01:00:00"}), "expected-rfc3339-time"),
@@ -428,7 +428,7 @@ fn agent_starts(fixture: &Fixture) -> usize {
 #[tokio::test]
 async fn clock_steps_and_resume_skip_missed_occurrences() {
     let fixture = Fixture::new();
-    let (worker, _) = fixture.configure_bots(json!({})).await;
+    let (worker, _) = fixture.configure_behaviors(json!({})).await;
     fixture.definitions(json!([
         worker.scheduled("every-minute", cron("* * * * *", "UTC"), "CRON RUN"),
         worker.scheduled("missed-once", once(utc("2026-12-02T01:00:30Z")), "MUST NEVER RUN"),
@@ -461,7 +461,7 @@ async fn clock_steps_and_resume_skip_missed_occurrences() {
 #[tokio::test]
 async fn an_expired_one_shot_has_no_effect_at_startup_or_restart() {
     let fixture = Fixture::new();
-    let (worker, _) = fixture.configure_bots(json!({})).await;
+    let (worker, _) = fixture.configure_behaviors(json!({})).await;
     fixture.definitions(json!([
         worker.scheduled("expired", json!({"type":"once","at":"2000-01-01T09:00:00+08:00"}), "MUST NEVER RUN"),
         worker.rule("startup-control", true, "selected", "STARTUP CONTROL"),
@@ -485,7 +485,7 @@ async fn an_expired_one_shot_has_no_effect_at_startup_or_restart() {
 #[tokio::test]
 async fn repeated_observations_and_rollback_do_not_relaunch_cron() {
     let fixture = Fixture::new();
-    let (worker, _) = fixture.configure_bots(json!({})).await;
+    let (worker, _) = fixture.configure_behaviors(json!({})).await;
     fixture.definitions(json!([worker.scheduled("repeatable", cron("* * * * *", "UTC"), "INDEPENDENT OCCURRENCE")]));
     let (backend, mut timeline) = controlled_backend(&fixture, "2026-12-02T00:59:59Z", json!({})).await;
     timeline.waiting().await;
@@ -513,7 +513,7 @@ async fn repeated_observations_and_rollback_do_not_relaunch_cron() {
 #[tokio::test]
 async fn refused_cron_launch_leaves_the_next_occurrence_armed() {
     let fixture = Fixture::new();
-    let (worker, _) = fixture.configure_bots(json!({})).await;
+    let (worker, _) = fixture.configure_behaviors(json!({})).await;
     fixture.definitions(json!([worker.scheduled("recurring", cron("* * * * *", "UTC"), FIRST)]));
     let (backend, mut timeline) = controlled_backend(&fixture, "2026-12-02T00:59:59Z", json!({"fail_agent_start":true})).await;
     timeline.waiting().await;
@@ -542,11 +542,11 @@ async fn refused_cron_launch_leaves_the_next_occurrence_armed() {
 
 // S1 + S2 / P33: hold the first started Agent at the external input boundary
 // while the next minute launches and submits to a distinct target. Awaiting the
-// Bot in the timer loop, or placing a gate around all invocations, fails here.
+// Behavior in the timer loop, or placing a gate around all invocations, fails here.
 #[tokio::test]
-async fn next_occurrence_invokes_the_bot_while_the_previous_invocation_is_pending() {
+async fn next_occurrence_invokes_the_behavior_while_the_previous_invocation_is_pending() {
     let fixture = Fixture::new();
-    let (worker, _) = fixture.configure_bots(json!({})).await;
+    let (worker, _) = fixture.configure_behaviors(json!({})).await;
     fixture.definitions(json!([worker.scheduled("overlap", cron("* * * * *", "UTC"), "OVERLAP ROUND")]));
     let release = fixture.host.path().join("release-first-prompt");
     let behavior = json!({"prompt_gate":{"wait_for_file":release,"timeout_ms":12_000}});

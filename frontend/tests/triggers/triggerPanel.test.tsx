@@ -5,7 +5,7 @@ import { TriggerPanel } from '../../src/triggers/TriggerPanel'
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status })
 const item = (index: number, definition: unknown, error: string | null = null) => ({ index, definition, error })
-const bot = (id: string, name: string, binding: object) => ({ id, name, visible: true, when: '', description: '', input_rule: '', output_rule: '', ...binding })
+const behavior = (id: string, name: string, binding: object) => ({ id, name, visible: true, when: '', description: '', input_rule: '', output_rule: '', ...binding })
 const task = (id: string, name: string, taskType: 'normal' | 'manager' | 'chief') => ({
   id, name, taskType, harness: taskType === 'normal' ? 'omp' : 'pi-durable', model: 'default', thinking: 'default', skill: null, prompt: 'TASK FIXED PROMPT',
 })
@@ -15,20 +15,20 @@ const dailyLaunch = { harness: 'omp', suite: null, model: 'default', thinking: '
 const daily = { type: 'task', task_id: 'write', launch: dailyLaunch }
 const plan = { type: 'map', map_file: 'plan.json', manager_task_id: 'manager' }
 const audit = { type: 'script', script: 'tools/audit.ts' }
-const call = (bot_id: string, snapshot: object) => ({ type: 'call_bot', bot_id, snapshot: { dock_id: 'work', input: '', file_inputs: [], ...snapshot } })
+const call = (behavior_id: string, snapshot: object) => ({ type: 'call_behavior', behavior_id, snapshot: { dock_id: 'work', input: '', file_inputs: [], ...snapshot } })
 const definition = (id: string, action: unknown, extra: object = {}) => ({ id, enabled: true, condition: startup, action, ...extra })
 const message = (id: string, input: string) => definition(id, { type: 'send_message', input }, { condition: once })
 
 function mockReads(triggers: () => Response | Promise<Response>, overrides: Record<string, () => Response> = {}, writes: Record<string, (body: unknown) => Response | Promise<Response>> = {}) {
   const routes: Record<string, () => Response | Promise<Response>> = {
     '/api/triggers': triggers,
-    '/api/scheduler/bots': () => json({ bots: [
-      bot('daily', 'Daily Bot', { task_id: 'write', visible: false }), bot('other', 'Other Task Bot', { task_id: 'other-task' }),
-      bot('ordinary', 'Ordinary durable Bot', { task_id: 'ordinary-task' }), bot('manager-bot', 'Manager Bot', { task_id: 'manager' }),
-      bot('chief', 'Chief Bot', { task_id: 'chief-task' }), bot('plan', 'Plan Bot', { map_file: 'plan.json' }),
-      bot('audit', 'Audit Bot', { script: 'tools/audit.ts' }), bot('lost-task', 'Former Task Bot', { task_id: 'deleted-task' }),
-      bot('lost-map', 'Former Map Bot', { map_file: 'deleted.json' }), bot('unbound', 'Unbound Bot', {}),
-      bot('ambiguous', 'Ambiguous Bot', { task_id: 'write', script: 'tools/audit.ts' }),
+    '/api/scheduler/behaviors': () => json({ behaviors: [
+      behavior('daily', 'Daily Behavior', { task_id: 'write', visible: false }), behavior('other', 'Other Task Behavior', { task_id: 'other-task' }),
+      behavior('ordinary', 'Ordinary durable Behavior', { task_id: 'ordinary-task' }), behavior('manager-behavior', 'Manager Behavior', { task_id: 'manager' }),
+      behavior('chief', 'Chief Behavior', { task_id: 'chief-task' }), behavior('plan', 'Plan Behavior', { map_file: 'plan.json' }),
+      behavior('audit', 'Audit Behavior', { script: 'tools/audit.ts' }), behavior('lost-task', 'Former Task Behavior', { task_id: 'deleted-task' }),
+      behavior('lost-map', 'Former Map Behavior', { map_file: 'deleted.json' }), behavior('unbound', 'Unbound Behavior', {}),
+      behavior('ambiguous', 'Ambiguous Behavior', { task_id: 'write', script: 'tools/audit.ts' }),
     ] }),
     '/api/tasks': () => json({ tasks: [
       { ...task('write', 'Write report', 'normal'), defaultDock: 'work' },
@@ -80,7 +80,7 @@ describe('Trigger panel', () => {
       expect(screen.getByRole('heading', { name: '新增 Trigger' })).toHaveFocus()
       expect(screen.getByLabelText('启用规则')).not.toBeChecked()
       expect(button('服务启动')).toHaveAttribute('aria-pressed', 'true')
-      expect(button('调用 Bot')).toHaveAttribute('aria-pressed', 'true')
+      expect(button('调用 Behavior')).toHaveAttribute('aria-pressed', 'true')
       expect(button(chief)).toBeDisabled()
       expect(button('保存规则')).toBeDisabled()
       expect(screen.queryByText('没有配置 Trigger。')).not.toBeInTheDocument()
@@ -113,7 +113,7 @@ describe('Trigger panel', () => {
     render(<TriggerPanel active />)
     await user.click(await screen.findByRole('button', { name: '新增 Trigger' }))
     await user.click(button('Task'))
-    await user.selectOptions(await screen.findByLabelText('Bot'), 'daily')
+    await user.selectOptions(await screen.findByLabelText('Behavior'), 'daily')
     await user.click(button('保存规则'))
     await screen.findByText('规则已保存并生效。')
     expect(save.mock.calls[0][0]).toMatchObject({ definition: { action: { snapshot: { launch: dailyLaunch } } } })
@@ -133,7 +133,7 @@ describe('Trigger panel', () => {
     const id = screen.getByText(/^trigger-[0-9-]+$/).textContent!
     await user.click(screen.getByLabelText('启用规则'))
     await user.click(button('Task'))
-    await user.selectOptions(await screen.findByLabelText('Bot'), 'ordinary')
+    await user.selectOptions(await screen.findByLabelText('Behavior'), 'ordinary')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(button('启动并发送')).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByLabelText('Dock')).toHaveValue('materials')
@@ -177,7 +177,7 @@ describe('Trigger panel', () => {
     await user.click(button('新增 Trigger'))
     const id = screen.getByText(/^trigger-[0-9-]+$/).textContent!
     await user.click(button('Task'))
-    const target = await screen.findByLabelText('Bot')
+    const target = await screen.findByLabelText('Behavior')
     expect(target).toHaveValue('')
     expect(button('保存规则')).toBeDisabled()
     await user.selectOptions(target, 'daily')
@@ -204,19 +204,19 @@ describe('Trigger panel', () => {
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(id)
     await user.click(button('编辑规则'))
     await user.click(screen.getByLabelText('启用规则'))
-    await screen.findByLabelText('Bot')
+    await screen.findByLabelText('Behavior')
     await user.click(button('保存规则'))
     await screen.findByText('规则已保存并生效。')
     expect(saves[2]).toEqual({ revision: 'saved', index: 1, definition: { ...saves[1].definition, enabled: true } })
   })
 
-  it('groups rules by condition in source order while details resolve the snapshot rather than the current Bot binding', async () => {
+  it('groups rules by condition in source order while details resolve the snapshot rather than the current Behavior binding', async () => {
     mockReads(() => json({ revision: 'original', items: [
       item(0, definition('startup-report', call('daily', daily))),
       item(1, definition('weekly-review', call('plan', plan), { enabled: false, condition: { type: 'cron', expression: '15 6 * * MON', time_zone: 'America/New_York' } })),
       item(2, definition('audit-script', call('audit', audit), { condition: once })),
       item(3, message('post-chief', 'hi')),
-      item(4, definition('unknown-bot', call('deleted-bot', daily))),
+      item(4, definition('unknown-behavior', call('deleted-behavior', daily))),
       item(5, definition('unknown-task', call('lost-task', { ...daily, task_id: 'deleted-task' }))),
       item(6, definition('unknown-map', call('lost-map', { ...plan, map_file: 'deleted.json' }))),
       item(7, definition('invalid-cron', call('daily', daily), { condition: { type: 'cron', expression: false, time_zone: 'UTC' } }), 'invalid-condition-fields'),
@@ -229,18 +229,18 @@ describe('Trigger panel', () => {
     const catalog = await screen.findByRole('region', { name: 'Trigger 列表' })
     const lists = within(catalog).getAllByRole('list')
     expect(lists.map(list => within(list).getAllByRole('button').map(button => button.textContent))).toEqual([
-      ['startup-report', 'unknown-bot', 'unknown-task', 'unknown-map', 'rebound'],
+      ['startup-report', 'unknown-behavior', 'unknown-task', 'unknown-map', 'rebound'],
       ['weekly-review每周一 06:15'], ['audit-script2099年10月4日 09:30', 'post-chief2099年10月4日 09:30'], ['invalid-cron配置无效', '配置项 9配置无效'],
     ])
     expect(screen.getByRole('switch', { name: 'startup-report' })).toBeChecked()
     expect(screen.getByRole('switch', { name: 'weekly-review' })).not.toBeChecked()
     expect(within(lists[3]).queryByRole('switch')).not.toBeInTheDocument()
-    expect(catalog).not.toHaveTextContent(/Daily Bot|当前 chief|America\/New_York/)
+    expect(catalog).not.toHaveTextContent(/Daily Behavior|当前 chief|America\/New_York/)
     for (const [name, label, target] of [
-      ['startup-report', 'Daily Bot', 'Write report'], ['weekly-review', 'Plan Bot', 'Submission flow'],
-      ['audit-script', 'Audit Bot', 'tools/audit.ts'], ['post-chief', chief, 'hi'], ['rebound', 'Daily Bot', 'Submission flow'],
-      ['unknown-bot', 'deleted-bot（不可用）', 'Write report'], ['unknown-task', 'Former Task Bot', 'deleted-task（不可用）'],
-      ['unknown-map', 'Former Map Bot', 'deleted.json（不可用）'],
+      ['startup-report', 'Daily Behavior', 'Write report'], ['weekly-review', 'Plan Behavior', 'Submission flow'],
+      ['audit-script', 'Audit Behavior', 'tools/audit.ts'], ['post-chief', chief, 'hi'], ['rebound', 'Daily Behavior', 'Submission flow'],
+      ['unknown-behavior', 'deleted-behavior（不可用）', 'Write report'], ['unknown-task', 'Former Task Behavior', 'deleted-task（不可用）'],
+      ['unknown-map', 'Former Map Behavior', 'deleted.json（不可用）'],
     ]) {
       await user.click(button(name))
       const action = within(screen.getByRole('region', { name: '动作' }))
@@ -253,7 +253,7 @@ describe('Trigger panel', () => {
       await user.click(button(name))
       const detail = screen.getByRole('region', { name })
       expect(within(detail).getByRole('alert')).toHaveTextContent(/^配置无效$/)
-      expect(detail).not.toHaveTextContent(/invalid-condition-fields|invalid-trigger-fields|expression|原始定义|调用 Bot/)
+      expect(detail).not.toHaveTextContent(/invalid-condition-fields|invalid-trigger-fields|expression|原始定义|调用 Behavior/)
       expect(within(detail).queryByRole('switch')).not.toBeInTheDocument()
       expect(within(detail).queryByRole('button', { name: '编辑规则' })).not.toBeInTheDocument()
       await user.click(button(back))
@@ -285,7 +285,7 @@ describe('Trigger panel', () => {
     expect(action).not.toHaveTextContent('TASK FIXED PROMPT')
   })
 
-  it('AH19 asks before discarding a snapshot, initializes a fresh selection, and resets even the Bot type', async () => {
+  it('AH19 asks before discarding a snapshot, initializes a fresh selection, and resets even the Behavior type', async () => {
     const legacy = { id: 'legacy', dock_id: 'materials', path: 'legacy.txt' }
     const rule = definition('editable', call('daily', { ...daily, file_inputs: [legacy] }))
     const save = vi.fn(saved)
@@ -295,10 +295,10 @@ describe('Trigger panel', () => {
     const user = userEvent.setup()
     render(<TriggerPanel active />)
     await edit(user, 'editable')
-    const target = await screen.findByLabelText('Bot')
+    const target = await screen.findByLabelText('Behavior')
     expect(screen.queryByLabelText(/快捷标题|Agent 名称|Herdr Workspace/)).not.toBeInTheDocument()
     expect(screen.getByText('legacy.txt')).toBeVisible()
-    for (const name of ['Unbound Bot', 'Ambiguous Bot', 'Former Task Bot', 'Plan Bot', 'Manager Bot']) {
+    for (const name of ['Unbound Behavior', 'Ambiguous Behavior', 'Former Task Behavior', 'Plan Behavior', 'Manager Behavior']) {
       expect(screen.queryByRole('option', { name })).not.toBeInTheDocument()
     }
     await user.click(screen.getByText('高级配置'))
@@ -316,24 +316,24 @@ describe('Trigger panel', () => {
     await user.click(screen.getByText('高级配置'))
     expect(screen.getByLabelText('Task 固定指示')).toHaveValue('OTHER TASK DEFAULT')
     await user.click(button('Map'))
-    expect(screen.getByLabelText('Bot')).toHaveValue('')
+    expect(screen.getByLabelText('Behavior')).toHaveValue('')
     expect(screen.queryByLabelText('Task 固定指示')).not.toBeInTheDocument()
-    expect(screen.queryByRole('option', { name: 'Former Map Bot' })).not.toBeInTheDocument()
-    await user.selectOptions(screen.getByLabelText('Bot'), 'plan')
+    expect(screen.queryByRole('option', { name: 'Former Map Behavior' })).not.toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Behavior'), 'plan')
     expect(await screen.findByLabelText('本次要求')).toHaveValue('')
     expect(screen.queryByRole('button', { name: '仅启动' })).not.toBeInTheDocument()
     await user.click(button('Task'))
-    await user.selectOptions(screen.getByLabelText('Bot'), 'daily')
+    await user.selectOptions(screen.getByLabelText('Behavior'), 'daily')
     await user.type(screen.getByLabelText('初始输入'), 'discard')
     confirm.mockReturnValueOnce(false)
     await user.click(button('重置动作'))
     expect(screen.getByLabelText('初始输入')).toHaveValue('discard')
     await user.click(button('重置动作'))
-    expect(screen.queryByLabelText('Bot')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Behavior')).not.toBeInTheDocument()
     expect(button('Task')).toHaveAttribute('aria-pressed', 'false')
     expect(button('保存规则')).toBeDisabled()
     await user.click(button('Task'))
-    await user.selectOptions(screen.getByLabelText('Bot'), 'daily')
+    await user.selectOptions(screen.getByLabelText('Behavior'), 'daily')
     expect(screen.getByLabelText('Dock')).toHaveValue('work')
     expect(screen.getByLabelText('初始输入')).toHaveValue('')
     await user.click(screen.getByText('高级配置'))
@@ -352,7 +352,7 @@ describe('Trigger panel', () => {
     expect(screen.getByLabelText('初始输入')).toHaveValue('snapshot input')
   })
 
-  it('preserves the complete snapshot on a name-only edit even if the Bot now targets a script', async () => {
+  it('preserves the complete snapshot on a name-only edit even if the Behavior now targets a script', async () => {
     const action = call('audit', { ...daily, launch: { ...dailyLaunch, prompt: 'saved prompt', sendInitialMessage: true },
       dock_id: 'materials', input: '  original\r\ninput ', file_inputs: [{ id: 'source', dock_id: 'work', path: 'source.md' }] })
     const rule = definition('rebound', action)
@@ -361,7 +361,7 @@ describe('Trigger panel', () => {
     const user = userEvent.setup()
     render(<TriggerPanel active />)
     await edit(user, 'rebound')
-    expect(await screen.findByLabelText('Bot')).toHaveValue('audit')
+    expect(await screen.findByLabelText('Behavior')).toHaveValue('audit')
     expect(button('Task')).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByLabelText('Dock')).toHaveValue('materials')
     await user.click(screen.getByText('高级配置'))
@@ -376,18 +376,25 @@ describe('Trigger panel', () => {
 
   it('saves a Script snapshot with separate input and per-file Dock bindings', async () => {
     const save = vi.fn(saved)
-    mockReads(() => json({ revision: 'original', items: [] }), {}, { '/api/triggers/save': save })
+    mockReads(() => json({ revision: 'original', items: [] }), {
+      '/api/docks': () => json({ docks: [{ id: 'work', path: 'C:/work', group: '未分组' }, { id: 'materials', path: 'C:/materials' }] }),
+    }, { '/api/triggers/save': save })
     const user = userEvent.setup()
     render(<TriggerPanel active />)
     await screen.findByText('没有配置 Trigger。')
     await user.click(button('新增 Trigger'))
     await user.click(button('Script'))
-    await user.selectOptions(await screen.findByLabelText('Bot'), 'audit')
+    await user.selectOptions(await screen.findByLabelText('Behavior'), 'audit')
     expect(screen.queryByRole('button', { name: '仅启动' })).not.toBeInTheDocument()
     await user.selectOptions(screen.getByLabelText('Dock'), 'work')
     await user.type(screen.getByLabelText('初始输入'), '  audit  ')
     await user.click(button('添加文件'))
     await user.type(screen.getByLabelText('名称'), 'brief')
+    for (const label of ['Dock', '文件 Dock']) {
+      const select = within(screen.getByLabelText(label))
+      expect(select.getByRole('option', { name: 'work' }).closest('optgroup')).toHaveAttribute('label', '组：未分组')
+      expect(select.getByRole('option', { name: 'materials' }).closest('optgroup')).toHaveAttribute('label', '未分组')
+    }
     await user.selectOptions(screen.getByLabelText('文件 Dock'), 'materials')
     await user.type(screen.getByLabelText('相对路径'), 'docs/brief.md')
     await user.click(button('保存规则'))
@@ -406,7 +413,7 @@ describe('Trigger panel', () => {
     const rule = definition('uses-map', call('plan', { ...plan, input: 'original brief', file_inputs: [brief, obsolete], parameters: { new: 'old text' } }))
     const save = vi.fn(saved).mockImplementationOnce(() => json({ message: '文件输入 new 不可读' }, 422))
     mockReads(() => json({ revision: 'original', items: [item(0, rule)] }), {
-      '/api/scheduler/bots': () => json({ bots: [bot('plan', 'Rebound Map', { map_file: 'next.json' })] }),
+      '/api/scheduler/behaviors': () => json({ behaviors: [behavior('plan', 'Rebound Map', { map_file: 'next.json' })] }),
       '/api/scheduler/maps': () => json({ files: ['plan.json', 'next.json'] }),
       '/api/scheduler/maps/plan.json': () => json({ title: 'Original Map', description: '', nodes: {}, variables: [{ id: 'note' }, { id: 'document' }],
         default_dock: 'materials', default_manager_task_id: 'different', inputs: {
@@ -452,7 +459,7 @@ describe('Trigger panel', () => {
     await screen.findByText('没有配置 Trigger。')
     await user.click(button('新增 Trigger'))
     await user.click(button('Map'))
-    await user.selectOptions(await screen.findByLabelText('Bot'), 'plan')
+    await user.selectOptions(await screen.findByLabelText('Behavior'), 'plan')
     const dock = await screen.findByLabelText('管理者 Dock')
     expect(dock).not.toBeVisible()
     await user.click(screen.getByText('高级配置'))
@@ -472,7 +479,7 @@ describe('Trigger panel', () => {
     const rule = definition('repo-review', call('repo', snapshot))
     const save = vi.fn(saved)
     mockReads(() => json({ revision: 'original', items: [item(0, rule)] }), {
-      '/api/scheduler/bots': () => json({ bots: [bot('repo', 'Repo Map', { map_file: file })] }),
+      '/api/scheduler/behaviors': () => json({ behaviors: [behavior('repo', 'Repo Map', { map_file: file })] }),
       '/api/scheduler/maps': () => json({ files: [file] }),
       ['/api/scheduler/maps/' + file]: () => json({ title: 'Repo Map', description: '', nodes: {},
         variables: [{ id: 'repo', description: '仓库链接' }, { id: 'folder' }, { id: 'note' }], inputs: {
@@ -523,7 +530,7 @@ describe('Trigger panel', () => {
     await user.click(button(back))
     expect(button(title)).toHaveFocus()
     await user.click(button('同名'))
-    expect(await screen.findByText('Daily Bot')).toBeVisible()
+    expect(await screen.findByText('Daily Behavior')).toBeVisible()
   })
 
   it('keeps an invalid rule selected on delete failure and focuses the remaining row after retry', async () => {
@@ -662,7 +669,7 @@ describe('Trigger panel', () => {
     expect(screen.getByLabelText('消息正文')).toHaveValue('')
   })
 
-  it('allows startup only with a Bot and confirms loss of a scheduled message', async () => {
+  it('allows startup only with a Behavior and confirms loss of a scheduled message', async () => {
     const rule = message('change-action', 'old message')
     const save = vi.fn(saved)
     const confirm = vi.fn(() => true).mockReturnValueOnce(false)
@@ -677,34 +684,34 @@ describe('Trigger panel', () => {
     expect(screen.getByLabelText('消息正文')).toHaveValue('old message must not be sent')
     await user.click(button('服务启动'))
     expect(button(chief)).toBeDisabled()
-    expect(button('调用 Bot')).toHaveAttribute('aria-pressed', 'true')
+    expect(button('调用 Behavior')).toHaveAttribute('aria-pressed', 'true')
     expect(button('保存规则')).toBeDisabled()
     await user.click(button('Task'))
-    await user.selectOptions(await screen.findByLabelText('Bot'), 'chief')
+    await user.selectOptions(await screen.findByLabelText('Behavior'), 'chief')
     await user.selectOptions(screen.getByLabelText('Dock'), 'work')
     await user.click(screen.getByText('高级配置'))
     expect(screen.getByLabelText('Task 固定指示')).toHaveValue('TASK FIXED PROMPT')
     for (const label of ['Suite', '初始 Skill', 'Herdr Workspace']) expect(screen.queryByLabelText(label)).not.toBeInTheDocument()
-    await user.type(screen.getByLabelText('初始输入'), 'Chief Bot input')
+    await user.type(screen.getByLabelText('初始输入'), 'Chief Behavior input')
     await user.click(button('保存规则'))
     await screen.findByText('规则已保存并生效。')
     expect(save).toHaveBeenCalledWith({ revision: 'original', index: 0, definition: definition('change-action', call('chief', {
-      type: 'task', task_id: 'chief-task', input: 'Chief Bot input', launch: {
+      type: 'task', task_id: 'chief-task', input: 'Chief Behavior input', launch: {
         harness: 'pi-durable', model: 'default', thinking: 'default', prompt: 'TASK FIXED PROMPT',
       },
     })) })
-    expect(screen.getByText('Chief Bot input')).toBeVisible()
+    expect(screen.getByText('Chief Behavior input')).toBeVisible()
   })
 
   it.each([
-    { botId: 'daily', taskId: 'write', launch: { harness: 'omp', suite: null, skill: 'configured-skill', model: 'default' } },
-    { botId: 'ordinary', taskId: 'ordinary-task', launch: { harness: 'pi-durable', model: 'configured-model' } },
-    { botId: 'chief', taskId: 'chief-task', launch: { harness: 'pi-durable', model: 'configured-model' } },
-  ])('AH19 roundtrips launch-only mode for $botId without losing configured message fields', async ({ botId, taskId, launch }) => {
+    { behaviorId: 'daily', taskId: 'write', launch: { harness: 'omp', suite: null, skill: 'configured-skill', model: 'default' } },
+    { behaviorId: 'ordinary', taskId: 'ordinary-task', launch: { harness: 'pi-durable', model: 'configured-model' } },
+    { behaviorId: 'chief', taskId: 'chief-task', launch: { harness: 'pi-durable', model: 'configured-model' } },
+  ])('AH19 roundtrips launch-only mode for $behaviorId without losing configured message fields', async ({ behaviorId, taskId, launch }) => {
     const file = { id: 'brief', dock_id: 'materials', path: 'brief.txt' }
     const options = { ...launch, thinking: 'default', prompt: '固定指示' }
     const snapshot = { type: 'task', task_id: taskId, input: '已配置输入', file_inputs: [file], launch: options }
-    const rule = definition('launch-only', call(botId, snapshot))
+    const rule = definition('launch-only', call(behaviorId, snapshot))
     const save = vi.fn(saved)
     mockReads(() => json({ revision: 'original', items: [item(0, rule)] }), {}, { '/api/triggers/save': save })
     const user = userEvent.setup()
@@ -727,12 +734,12 @@ describe('Trigger panel', () => {
     await user.click(button('仅启动'))
     await user.click(button('保存规则'))
     await screen.findByText('规则已保存并生效。')
-    const configured = call(botId, { ...snapshot, input, launch: { ...options, sendInitialMessage: false } })
+    const configured = call(behaviorId, { ...snapshot, input, launch: { ...options, sendInitialMessage: false } })
     expect(save).toHaveBeenCalledWith({ revision: 'original', index: 0, definition: { ...rule, action: configured } })
     expect(screen.getByText('仅启动，不发送初始指示')).toBeVisible()
     expect(screen.getByRole('region', { name: '动作' })).not.toHaveTextContent(/已配置输入|固定指示|brief.txt/)
     await user.click(button('编辑规则'))
-    await screen.findByLabelText('Bot')
+    await screen.findByLabelText('Behavior')
     expect(button('仅启动')).toHaveAttribute('aria-pressed', 'true')
     await user.click(button('启动并发送'))
     await user.click(screen.getByText('高级配置'))
@@ -742,7 +749,7 @@ describe('Trigger panel', () => {
     if (launch.harness === 'omp') expect(screen.getByLabelText('初始 Skill')).toHaveValue('configured-skill')
     await user.click(button('保存规则'))
     await screen.findByText('规则已保存并生效。')
-    expect(save).toHaveBeenLastCalledWith({ revision: 'saved', index: 0, definition: { ...rule, action: call(botId, { ...snapshot, input }) } })
+    expect(save).toHaveBeenLastCalledWith({ revision: 'saved', index: 0, definition: { ...rule, action: call(behaviorId, { ...snapshot, input }) } })
   })
 
   it('distinguishes loading from an empty configuration file', async () => {
@@ -783,14 +790,14 @@ describe('Trigger panel', () => {
     expect(screen.getByText('copy this')).toBeVisible()
   })
 
-  it('shows the configured Bot ID and snapshot target when the Bot catalog is unreadable', async () => {
+  it('shows the configured Behavior ID and snapshot target when the Behavior catalog is unreadable', async () => {
     mockReads(() => json({ revision: 'original', items: [item(0, definition('no-catalog', call('daily', daily)))] }), {
-      '/api/scheduler/bots': () => json({ message: '读取 Bot 失败。' }, 500),
+      '/api/scheduler/behaviors': () => json({ message: '读取 Behavior 失败。' }, 500),
     })
     const user = userEvent.setup()
     render(<TriggerPanel active />)
     await user.click(await screen.findByRole('button', { name: 'no-catalog' }))
-    expect(await screen.findByText('读取 Bot 失败。')).toBeVisible()
+    expect(await screen.findByText('读取 Behavior 失败。')).toBeVisible()
     expect(screen.getByText('daily（不可用）')).toBeVisible()
     expect(screen.getByText('Write report')).toBeVisible()
   })

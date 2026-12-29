@@ -1,7 +1,7 @@
 //! Cross-definition dispatch, delegation snapshots and shared file-access scope.
-pub(crate) mod bots;
+pub(crate) mod behaviors;
 pub(crate) mod maps;
-use bots::Bot;
+use behaviors::Behavior;
 use maps::read_map;
 use crate::files::{FileAccess, FileStore};
 use serde::{Deserialize, Serialize};
@@ -78,7 +78,7 @@ fn edit_error(code: &'static str, message: impl Into<String>) -> DirectoryError 
 }
 
 // Inspect only identities: a disabled rule or an unavailable snapshot target
-// still references the Bot. A missing document, unlike an unreadable one, is empty.
+// still references the Behavior. A missing document, unlike an unreadable one, is empty.
 fn collect_trigger_references(access: &FileAccess, path: &Path, id: &str, references: &mut Vec<String>) -> std::io::Result<()> {
     #[derive(Deserialize)]
     struct Trigger { id: String, action: JsonObject<Action> }
@@ -86,7 +86,7 @@ fn collect_trigger_references(access: &FileAccess, path: &Path, id: &str, refere
     struct Action {
         #[serde(rename = "type")]
         kind: String,
-        bot_id: Option<String>,
+        behavior_id: Option<String>,
     }
 
     let bytes = match access.read(path) {
@@ -96,9 +96,9 @@ fn collect_trigger_references(access: &FileAccess, path: &Path, id: &str, refere
     let rules: Vec<JsonObject<Trigger>> = serde_json::from_slice(&bytes)?;
     for JsonObject(rule) in rules {
         let action = rule.action.0;
-        match (action.kind.as_str(), action.bot_id.as_deref()) {
-            ("call_bot", Some(bot_id)) => {
-                if bot_id == id { references.push(format!("Trigger {}", rule.id)); }
+        match (action.kind.as_str(), action.behavior_id.as_deref()) {
+            ("call_behavior", Some(behavior_id)) => {
+                if behavior_id == id { references.push(format!("Trigger {}", rule.id)); }
             }
             ("send_message", None) => {}
             _ => return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("Trigger {} 的动作无效", rule.id))),
@@ -107,13 +107,13 @@ fn collect_trigger_references(access: &FileAccess, path: &Path, id: &str, refere
     Ok(())
 }
 
-fn check_bot_references(access: &FileAccess, directory: &Path, triggers: &Path, id: &str) -> Result<(), DirectoryError> {
+fn check_behavior_references(access: &FileAccess, directory: &Path, triggers: &Path, id: &str) -> Result<(), DirectoryError> {
     let root = if directory.is_absolute() { directory.to_owned() } else {
-        std::env::current_dir().map_err(|error| edit_error("bot-reference-check-failed",
+        std::env::current_dir().map_err(|error| edit_error("behavior-reference-check-failed",
             format!("无法定位 Map 目录 {}：{error}", directory.display())))?.join(directory)
     };
     let directory = root.as_path();
-    let files = read_files(access, directory).map_err(|error| edit_error("bot-reference-check-failed",
+    let files = read_files(access, directory).map_err(|error| edit_error("behavior-reference-check-failed",
         format!("无法完整检查 Map 目录 {}：{}", directory.display(), error.message)))?;
     let mut references = Vec::new();
     let mut failures = Vec::new();
@@ -121,7 +121,7 @@ fn check_bot_references(access: &FileAccess, directory: &Path, triggers: &Path, 
         match read_map(access, directory, &file) {
             Ok(map) => {
                 for (node_id, node) in map.nodes {
-                    if node.0.bot_id == id {
+                    if node.0.behavior_id == id {
                         references.push(format!("Map {file} / node {node_id}"));
                     }
                 }
@@ -133,11 +133,11 @@ fn check_bot_references(access: &FileAccess, directory: &Path, triggers: &Path, 
         failures.push(format!("{}：{error}", triggers.display()));
     }
     if !failures.is_empty() {
-        return Err(edit_error("bot-reference-check-failed", format!("无法完整检查 Bot 引用，禁止删除：{}{}",
+        return Err(edit_error("behavior-reference-check-failed", format!("无法完整检查 Behavior 引用，禁止删除：{}{}",
             failures.join("；"), if references.is_empty() { String::new() } else { format!("；已发现引用：{}", references.join("；")) })));
     }
     if !references.is_empty() {
-        return Err(edit_error("bot-referenced", format!("Bot {id} 仍被引用，不能删除：{}", references.join("；"))));
+        return Err(edit_error("behavior-referenced", format!("Behavior {id} 仍被引用，不能删除：{}", references.join("；"))));
     }
     Ok(())
 }
@@ -163,7 +163,7 @@ fn prepare_directory(access: &FileAccess, directory: &Path) -> Result<PathBuf, D
         let metadata = match access.symlink_metadata(&checked) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                // Map and Bot catalog reads can create a shared missing parent
+                // Map and Behavior catalog reads can create a shared missing parent
                 // concurrently. Recheck the winner's entry below, including the
                 // link and directory checks; AlreadyExists alone is not success.
                 match access.create_dir(&checked) {
@@ -208,24 +208,24 @@ fn read_files(access: &FileAccess, directory: &Path) -> Result<DefinitionFiles, 
 
 fn check_map_references(access: &FileAccess, directory: &Path, target: &str) -> Result<(), DirectoryError> {
     let root = prepare_directory(access, directory).map_err(|error| edit_error("map-reference-check-failed", error.message))?;
-    let entries = access.read_dir(&root).map_err(|error| edit_error("map-reference-check-failed", format!("无法检查 Bot 目录 {}：{error}", root.display())))?;
+    let entries = access.read_dir(&root).map_err(|error| edit_error("map-reference-check-failed", format!("无法检查 Behavior 目录 {}：{error}", root.display())))?;
     let mut references = Vec::new();
     for entry in entries {
         let path = entry.path();
         if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")) { continue; }
-        let check = || -> Result<Bot, String> {
+        let check = || -> Result<Behavior, String> {
             let metadata = access.symlink_metadata(&path).map_err(|error| error.to_string())?;
             if !metadata.is_file() || crate::docks::browse::is_link_like(&metadata) {
                 return Err("定义不能是链接、重解析点或目录".into());
             }
             let bytes = access.read(&path).map_err(|error| error.to_string())?;
-            let JsonObject(bot): JsonObject<Bot> = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-            bot.validate_target().map_err(|error| error.message)?;
-            Ok(bot)
+            let JsonObject(behavior): JsonObject<Behavior> = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+            behavior.validate_target().map_err(|error| error.message)?;
+            Ok(behavior)
         };
-        let bot = check().map_err(|error| edit_error("map-reference-check-failed", format!("无法可靠检查 Bot {}，禁止删除 Map {target}：{error}", path.display())))?;
-        if bot.map_file.as_deref() == Some(target) {
-            references.push(format!("Bot {} / {}", bot.id, path.display()));
+        let behavior = check().map_err(|error| edit_error("map-reference-check-failed", format!("无法可靠检查 Behavior {}，禁止删除 Map {target}：{error}", path.display())))?;
+        if behavior.map_file.as_deref() == Some(target) {
+            references.push(format!("Behavior {} / {}", behavior.id, path.display()));
         }
     }
     if !references.is_empty() {

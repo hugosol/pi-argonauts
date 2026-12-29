@@ -13,11 +13,13 @@
 
 ## 已完成的改造
 
+[ADR 0045](adr/0045-rename-bot-to-behavior.md) 将共享能力更名为 Behavior。下文的历史验收记录保留当时的名称和文件路径。现行创建流程见[材料与批准](agents/testing.md#创建流程的材料与批准)。
+
 | 视图 | 当前表现与需保留的能力 | 主要维护入口 |
 | --- | --- | --- |
-| 运行时 | Console 对话、Agent 当前会话、Dock 列表、Trigger 和发起 Agent 共用圆角面板、表单和主次按钮。面板、内层信息区、控件圆角分别为 16、10、8px。区分等待输入、工作中、离线与最后上报；保留 Dock 路径、ID、Git 状态。发起弹窗的字段区独立滚动。修复空规则列表新增首条 Trigger 时未加载 Bot 目录的问题。 | `app/nier.css`、`agents/AgentLaunchDialog.tsx`、`sessions/SessionsPanel.tsx`、`docks/DocksPanel.tsx`、`triggers/TriggerPanel.tsx` |
+| 运行时 | Console 对话、Agent 当前会话、Dock 列表、Trigger 和发起 Agent 共用圆角面板、表单和主次按钮。面板、内层信息区、控件圆角分别为 16、10、8px。区分等待输入、工作中、离线与最后上报；保留 Dock 路径、ID、Git 状态。发起弹窗的字段区独立滚动。修复空规则列表新增首条 Trigger 时未加载 Behavior 目录的问题。 | `app/nier.css`、`agents/AgentLaunchDialog.tsx`、`sessions/SessionsPanel.tsx`、`docks/DocksPanel.tsx`、`triggers/TriggerPanel.tsx` |
 | 历史记录 | 桌面表格按字段对齐，窄屏转为带字段名的纵向记录。两个历史页都支持行内编辑备注和跨页搜索已保存的备注，翻页保留搜索条件但丢弃草稿。Agent 保留 Rerun、Resume、Retro。Console 按用途筛选，每页 50 条，通过 Resume 返回对话。多页列表首尾均可翻页。 | `agents/HistoryToolbar.tsx`、`agents/history.css`、`agents/AgentPanel.tsx`、`agents/ConsoleAgentHistory.tsx` |
-| 任务 | Task、Suite、Bot、Scheduler 采用直角面板、目录选项横向扫入、上下双线和选中反色。保留 Task 三步编辑；其余页面保留原有目录、预览和编辑流程，不强加向导。Bot 和节点编辑时，键盘焦点滚入可见区域。 | `app/Workbench.tsx`、`app/workbench.css`、`tasks/`、`suites/`、`scheduler/` |
+| 任务 | Task、Suite、Behavior、Scheduler 采用直角面板、目录选项横向扫入、上下双线和选中反色。保留 Task 三步编辑；其余页面保留原有目录、预览和编辑流程，不强加向导。Behavior 和节点编辑时，键盘焦点滚入可见区域。 | `app/Workbench.tsx`、`app/workbench.css`、`tasks/`、`suites/`、`scheduler/` |
 | 静态展示 | Config 保留只读配置树，支持文件定位、键值对齐和长路径换行。Dock 文件树、文件预览和 Git 差异共用分栏与选中样式；手机逐层进入并恢复列表位置，差异置于提交表单之前。保留 HTML 阅读、刷新恢复和退出时的其他 URL 参数。 | `app/InspectorHeading.tsx`、`app/inspector.css`、`config/`、`docks/browser/`、`docks/reader/` |
 
 基础样式变量在 `app/styles.css`。`app/NierTitleText.tsx` 已用于 Console、Trigger、Suite 等标题；`app/NierButton.tsx` 现有 `primary`、`secondary`、`quiet`、`danger`、`danger-confirm` 五种变体。`WorkbenchHeading`、`VisibilityFilter`、`HistoryToolbar` 和 `InspectorHeading` 分别负责各类视图的共同结构。
@@ -35,7 +37,7 @@
 
 - [x] 手机统一使用紧凑导航和覆盖式抽屉，桌面使用常驻侧栏。布局由浏览器可用宽度决定。
 - **原问题**：手动展开是抽屉；直接访问 `?layout=expanded` 或从桌面展开侧栏缩至 700px 及以下，仍会显示占用正文高度的双行导航。入口：`app/App.tsx`、`app/navigation.css`。
-- **验收**：检查直达链接、刷新、901px 与 900px 双向切换、手机横竖屏切换。旧链接不覆盖自动布局；抽屉不挤压正文，Esc、遮罩和选中项可以关闭。取消离开草稿时不切页、不丢输入。参考 `browser-tests/app/navigation.spec.ts`、`browser-tests/app/config.spec.ts` 及 Bot、节点编辑的导航用例。
+- **验收**：检查直达链接、刷新、901px 与 900px 双向切换、手机横竖屏切换。旧链接不覆盖自动布局；抽屉不挤压正文，Esc、遮罩和选中项可以关闭。取消离开草稿时不切页、不丢输入。参考 `browser-tests/app/navigation.spec.ts`、`browser-tests/app/config.spec.ts` 及 Behavior、节点编辑的导航用例。
 
 ### UI-03 · P2 · 长历史列表读到底后不便翻页
 
@@ -48,7 +50,7 @@
 
 - [x] 发起 Agent 使用原生模态框。桌面和移动端已验证五个入口的初始焦点、Tab / Shift+Tab、背景隔离、Esc 和焦点恢复；已受理的创建在关闭后继续执行且不重复投递。
 - **原问题**：遮罩和 ARIA 声明未隔离背景。现保留标题、独立滚动区和底部操作栏，缩小可用高度时仍可读取长错误并关闭。
-- **验收**：从 Console、Dock、Task、历史记录及 chief bot 进入，检查 Tab/Shift+Tab、关闭后焦点、软键盘和长错误提示。连续按两次 Esc 应保留弹窗和输入。点击关闭后，应能从同一入口重新打开。关闭界面不得重复发起或误取消已受理的创建。参考 `tests/agents/agentLaunch.test.tsx`、`browser-tests/app/mobileWorkflow.spec.ts`。
+- **验收**：从 Console、Dock、Task、历史记录及 chief 进入，检查 Tab/Shift+Tab、关闭后焦点、软键盘和长错误提示。连续按两次 Esc 应保留弹窗和输入。点击关闭后，应能从同一入口重新打开。关闭界面不得重复发起或误取消已受理的创建。参考 `tests/agents/agentLaunch.test.tsx`、`browser-tests/app/mobileWorkflow.spec.ts`。
 
 ## 一致性与维护建议
 
@@ -64,4 +66,4 @@
 - 已对照桌面、平板、手机实图。静态展示检查覆盖 320、390、720、721、768、1024、1440px；其他页面按各自断点检查。手机为浏览器视口模拟，不等同于真机验收。品牌米色、标题投影和树状分隔线属于保留项，不因设计工具告警直接替换。
 - 已修正 `browser-tests/scheduler/bots/schedulerBotEditing.spec.ts` 和 `browser-tests/scheduler/maps/schedulerNodeEditing.spec.ts` 的 Home 目标。Bot 草稿导航改用现有 `#agent/history/<编码后的 Agent ID>`，不再指向退役的 workflow 链接。
 - 本轮按[测试指引](agents/testing.md)使用打包页面、隔离后端及记录型安全关机壳，未操作真实用户会话、生产数据或真实关机能力。已在 390、768、1440px 验证“取消关机”的焦点和实际点击命中，包括导航抽屉和发起 Agent 弹窗被打断后的恢复。
-- [P23 浏览器验收](../frontend/browser-tests/scheduler/scriptMigrationAcceptance.spec.ts)已改用独立的 `create-bot-v2.json` 并通过。已核对两个节点共用 `request`、`bot_requirements` 交接、`created_bot` 输出声明、两个 Bot 的 Task 绑定及页面与接口读回。仅检查定义和发起表单，不执行 Run 或实际创建 Bot。以上为定向回归，不代表全量通过。
+- [P23 浏览器验收](https://github.com/hugosol/pi-argonauts/blob/177df0330cce6c869f1d8fe1213e4d9cd3076626/frontend/browser-tests/scheduler/scriptMigrationAcceptance.spec.ts)已改用独立的 `create-bot-v2.json` 并通过。已核对两个节点共用 `request`、`bot_requirements` 交接、`created_bot` 输出声明、两个 Bot 的 Task 绑定及页面与接口读回。仅检查定义和发起表单，不执行 Run 或实际创建 Bot。以上为定向回归，不代表全量通过。

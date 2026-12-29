@@ -14,10 +14,10 @@ it('Console 接受旧审批和原始空文本，拒绝格式错误的公开输�
   const stop = observeConsoleAgents([agent], receive, vi.fn())
   try {
     const source = FakeSessionEventSource.instances[0]
-    const legacy = { confirmationId: 'old', title: '确认 Bot 委派启动', message: 'Legacy request', expiresAt: null, replaySafe: true }
+    const legacy = { confirmationId: 'old', title: '确认 Behavior 委派启动', message: 'Legacy request', expiresAt: null, replaySafe: true }
     const input = { id: 'brief', mode: 'text' as const, required: true }
     const delegation: ConsoleDelegation = {
-      kind: 'map', botId: 'review', botName: 'Review', mapName: 'Check', mapFile: 'check.json',
+      kind: 'map', behaviorId: 'review', behaviorName: 'Review', mapName: 'Check', mapFile: 'check.json',
       managerSource: 'default', managerTaskId: 'manager', managerTaskName: 'Reviewer',
       dockId: 'work', dockSource: 'chief', cwd: '/work', userInput: 'Inspect', outputRule: [{ id: 'proof' }],
       materials: [], files: [], parameters: { brief: '' }, inputs: [

@@ -23,7 +23,7 @@ export async function beginDockAgent(page: Page, server: E2EServer, dock: string
   await expect(progress).toContainText('harness 已启动')
   await expect(progress).toContainText('原生会话身份等待确认')
   await expect(progress).toContainText('提交初始指示待提交')
-  await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
+  await expect(dialog).toBeVisible()
   expect(server.herdrCalls().filter(c => c.kind === 'connect_input')).toHaveLength(0)
   return { dialog, launchId, name }
 }

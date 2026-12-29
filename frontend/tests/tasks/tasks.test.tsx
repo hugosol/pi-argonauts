@@ -22,7 +22,7 @@ type RecordedCall = { url: string; method: string; body: string | null }
 function mockTaskFetch(
   reply: (url: string, method: string, body: string | null) => Promise<Response> | Response,
   loadDocks: () => Promise<Response> | Response = () => jsonResponse(200, { docks: [] }),
-  loadBots: () => Promise<Response> | Response = () => jsonResponse(200, { bots: [] }),
+  loadBehaviors: () => Promise<Response> | Response = () => jsonResponse(200, { behaviors: [] }),
 ) {
   const calls: RecordedCall[] = []
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -31,7 +31,7 @@ function mockTaskFetch(
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, method, body })
     if (url === '/api/agents/console' && method === 'GET') return jsonResponse(200, { agents: [] })
-    if (url === '/api/scheduler/bots') return loadBots()
+    if (url === '/api/scheduler/behaviors') return loadBehaviors()
     if (url === '/api/services' && method === 'GET') return jsonResponse(200, { services: [] })
     return url === '/api/docks' && method === 'GET' ? loadDocks() : reply(url, method, body)
   })
@@ -132,7 +132,7 @@ it('Task 可见性筛选与按钮一致，详情跳转取消筛选，重新进�
   const tasks = [TASK, SECOND_TASK]
   mockTaskFetch(url => url === '/api/tasks'
     ? jsonResponse(200, { tasks, options: OPTIONS }) : jsonResponse(404, {}), undefined,
-    () => jsonResponse(200, { bots: [{
+    () => jsonResponse(200, { behaviors: [{
       id: 'hidden', name: 'hidden', task_id: TASK.id, visible: false,
       when: '', description: '', input_rule: '', output_rule: '',
     }] }))
@@ -198,18 +198,18 @@ it('manager 卡片不提供独立 Agent 入口，仍可管理并打开编辑器'
   expect(editor.getByTestId('task-type')).toHaveValue('manager')
 })
 
-it('只有未关联的普通 Task 能创建 Bot，关联冲突和管理角色不能发起创建', async () => {
+it('只有未关联的普通 Task 能创建 Behavior，关联冲突和管理角色不能发起创建', async () => {
   const user = userEvent.setup()
   const roles = ['manager', 'chief'].map(taskType => ({ ...TASK, id: taskType, name: taskType, taskType, harness: 'pi-durable' }))
   const options = { ...OPTIONS, harnesses: [...OPTIONS.harnesses, 'pi-durable'],
     thinking: { ...OPTIONS.thinking, 'pi-durable': { default: [] } } }
-  const bots = ['one', 'two'].map(id => ({ id, name: id, task_id: SECOND_TASK.id, visible: true,
+  const behaviors = ['one', 'two'].map(id => ({ id, name: id, task_id: SECOND_TASK.id, visible: true,
     when: '', description: '', input_rule: '', output_rule: '' }))
-  mockTaskFetch(() => jsonResponse(200, { tasks: [TASK, SECOND_TASK, ...roles], options }), undefined, () => jsonResponse(200, { bots }))
+  mockTaskFetch(() => jsonResponse(200, { tasks: [TASK, SECOND_TASK, ...roles], options }), undefined, () => jsonResponse(200, { behaviors }))
   render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} onNavigate={vi.fn()} />)
   await user.click(await screen.findByRole('button', { name: '切换到列表视图' }))
   expect(await screen.findByRole('button', { name: '关联冲突' })).toBeDisabled()
-  const action = (name: string) => within(screen.getByRole('heading', { name }).closest('li')!).getByRole('button', { name: '无关联 Bot' })
+  const action = (name: string) => within(screen.getByRole('heading', { name }).closest('li')!).getByRole('button', { name: '无关联 Behavior' })
   expect(action(TASK.name)).toBeEnabled()
   for (const role of roles) expect(action(role.name)).toBeDisabled()
 })
@@ -245,20 +245,20 @@ it('重新加载定义在返回 Task 后才完成时，更新可选 Suite 并保
   expect(calls.filter(call => call.url.startsWith('/api/tasks') && call.method !== 'GET')).toEqual([])
 })
 
-it('从创建 Bot 窗口去管理 Task 后，另一条快捷发起不沿用之前的目标或要求', async () => {
+it('从创建 Behavior 窗口去管理 Task 后，另一条快捷发起不沿用之前的目标或要求', async () => {
   const user = userEvent.setup()
   const fields = ['target_type', 'target_ref']
   mockTaskFetch(url => {
     if (url === '/api/tasks') return jsonResponse(200, { tasks: [TASK, SECOND_TASK], options: OPTIONS })
-    if (url === '/api/scheduler/maps') return jsonResponse(200, { files: ['create-bot-v2.json'] })
+    if (url === '/api/scheduler/maps') return jsonResponse(200, { files: ['create-behavior-v2.json'] })
     const rules = {
       variables: fields.map(id => ({ id })),
       inputs: Object.fromEntries(fields.map(variable => [variable, { variable, mode: 'text', required: true }])),
     }
-    const map = { title: '创建bot-V2', description: '', nodes: {}, ...rules }
-    if (url === '/api/scheduler/maps/create-bot-v2.json') return jsonResponse(200, map)
-    if (url === '/api/scheduler/maps/create-bot-v2.json/inputs') return jsonResponse(200, {
-      ...rules, revision: { file: 'create-bot-v2.json', original: JSON.stringify(map) },
+    const map = { title: '创建Behavior-V2', description: '', nodes: {}, ...rules }
+    if (url === '/api/scheduler/maps/create-behavior-v2.json') return jsonResponse(200, map)
+    if (url === '/api/scheduler/maps/create-behavior-v2.json/inputs') return jsonResponse(200, {
+      ...rules, revision: { file: 'create-behavior-v2.json', original: JSON.stringify(map) },
     })
     return jsonResponse(404, { message: '未知请求' })
   })
@@ -267,8 +267,8 @@ it('从创建 Bot 窗口去管理 Task 后，另一条快捷发起不沿用之�
   await user.click(await screen.findByRole('button', { name: '切换到列表视图' }))
   async function launchFor(name: string) {
     const row = (await screen.findByRole('heading', { name })).closest('li')!
-    await user.click(await within(row).findByRole('button', { name: '无关联 Bot' }))
-    return within(await screen.findByRole('dialog', { name: '发起 Map · 创建bot-V2' }))
+    await user.click(await within(row).findByRole('button', { name: '无关联 Behavior' }))
+    return within(await screen.findByRole('dialog', { name: '发起 Map · 创建Behavior-V2' }))
   }
   const first = await launchFor(TASK.name)
   expect(await first.findByLabelText('文本输入 target_ref')).toHaveValue(TASK.id)
@@ -305,7 +305,7 @@ it('组合搜索、Harness 和可见性后可用键盘清除空结果，且不�
   const user = userEvent.setup()
   const review = { ...TASK, id: 'pi-review', harness: 'pi', name: '代码审查' }
   mockTaskFetch(() => jsonResponse(200, { tasks: [TASK, SECOND_TASK, review], options: OPTIONS }), undefined,
-    () => jsonResponse(200, { bots: [{
+    () => jsonResponse(200, { behaviors: [{
       id: 'hidden', name: 'hidden', task_id: TASK.id, visible: false,
       when: '', description: '', input_rule: '', output_rule: '',
     }] }))
@@ -386,7 +386,7 @@ it('编辑中的新组名只提交一次，等待回执时禁用操作，不推�
   expect(editor.getByTestId('task-step')).toHaveTextContent('1 / 3')
 })
 
-it('Bot 关联未读到或读取失败时不显示发起按钮，仍可取消筛选管理 Task', async () => {
+it('Behavior 关联未读到或读取失败时不显示发起按钮，仍可取消筛选管理 Task', async () => {
   const user = userEvent.setup()
   let settle!: (response: Response) => void
   const pending = new Promise<Response>(resolve => { settle = resolve })
@@ -394,14 +394,14 @@ it('Bot 关联未读到或读取失败时不显示发起按钮，仍可取消筛
     ? jsonResponse(200, { tasks: [TASK], options: OPTIONS }) : jsonResponse(404, {}), undefined, () => pending)
   render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
   const toggle = await screen.findByRole('button', { name: '仅显示 visible Task' })
-  expect(await screen.findByText('正在读取关联 Bot……')).toBeVisible()
+  expect(await screen.findByText('正在读取关联 Behavior……')).toBeVisible()
   expect(screen.queryByTestId('task-launch-agent')).not.toBeInTheDocument()
   await user.click(toggle)
   expect(await screen.findByRole('heading', { name: TASK.name })).toBeVisible()
   expect(screen.getByTestId('task-edit')).toBeEnabled()
   expect(screen.queryByTestId('task-launch-agent')).not.toBeInTheDocument()
-  await act(async () => settle(jsonResponse(503, { message: 'Bot 不可用' })))
-  expect(await screen.findByTestId('task-bot-error')).toHaveTextContent('Bot 不可用')
+  await act(async () => settle(jsonResponse(503, { message: 'Behavior 不可用' })))
+  expect(await screen.findByTestId('task-behavior-error')).toHaveTextContent('Behavior 不可用')
   expect(screen.queryByTestId('task-launch-agent')).not.toBeInTheDocument()
 })
 
@@ -666,6 +666,7 @@ describe('Task tab：读取与展示', () => {
     const dialog = screen.getByTestId('task-dialog')
     const select = within(dialog).getByRole('combobox', { name: '默认 Dock' })
     await within(select).findByRole('option', { name: /test\/alpha/ })
+    expect(within(select).queryByRole('group')).not.toBeInTheDocument()
     expect(select).toHaveValue('test/retired')
     await user.type(within(dialog).getByTestId('task-name'), '（修订）')
     await saveTask(user, dialog)
@@ -705,7 +706,7 @@ describe('Task tab：读取与展示', () => {
     expect(within(card).getByRole('button', { name: '发起 Agent：发布检查' })).toBeEnabled()
     expect(card).not.toHaveTextContent('第一行：检查登录')
     expect(within(card).queryByText('查看配置与提示词')).not.toBeInTheDocument()
-    expect(within(card).queryByTestId('task-linked-bot')).not.toBeInTheDocument()
+    expect(within(card).queryByTestId('task-linked-behavior')).not.toBeInTheDocument()
     await user.hover(card)
     expect(card).toHaveTextContent('deepseek-flash')
     expect(card).toHaveTextContent('max')

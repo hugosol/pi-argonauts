@@ -75,7 +75,7 @@ test('isolated browser server cleanup also stops its pending Herdr query child',
   // Leave that child blocked: creation cannot succeed until verification.
   await expect.poll(() => owned.herdrCalls().some(c => c.kind === 'agent_get' && typeof c.pid === 'number')).toBe(true)
   expect(owned.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(0)
-  await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
+  await expect(dialog).toBeVisible()
   // Keep afterEach ownership if cleanup fails; never kill a recycled record PID.
   await owned.cleanup()
   server = null

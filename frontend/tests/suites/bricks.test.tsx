@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { SuitesPanel } from '../../src/suites/SuitesPanel'
@@ -50,7 +51,11 @@ function openPanel(routes: Record<string, () => unknown> = {}, save?: (body: Cha
     if (result === undefined) throw new Error(`Unexpected request: ${method} ${url}`)
     return result instanceof Response ? result : Response.json(result)
   }))
-  render(<SuitesPanel active />)
+  function MobileCatalog() {
+    const [view, setView] = useState<'suite' | 'brick'>('suite')
+    return <SuitesPanel active={view} onSwitch={setView} />
+  }
+  render(<MobileCatalog />)
 }
 
 afterEach(() => {
@@ -594,6 +599,32 @@ it('keeps declared resources available when setup files cannot be read and clear
   expect(detail.getByRole('button', { name: '检查资源入口' })).toBeEnabled()
   fireEvent.click(button('调试 · debug'))
   expect(region('Brick 详情').queryByRole('alert')).toBeNull()
+})
+
+it('keeps the raw Brick on preview failure and drops resolved paths after a definition reload', async () => {
+  const reload = vi.fn(() => empty)
+  const preview = vi.fn().mockReturnValueOnce(Response.json({ message: '解析请求失败' }, { status: 500 }))
+    .mockReturnValue({ ...resources, skills: ['D:/tools/skills', 'D:/tools/skills', '${cwd}/skills'],
+      issues: [{ resource: 'skills', index: 2, deferred: true, message: '发起时确定' }] })
+  openPanel({
+    '/api/bricks': () => ({ errors: [], bricks: [{ ...desktop, mcpServers: {},
+      skills: reload.mock.calls.length ? ['new/skills'] : ['./skills', 'skills', '${cwd}/skills'] }] }),
+    '/api/bricks/desktop/resolved': preview,
+    '/api/suite-definitions/reload': reload,
+  })
+  fireEvent.click(await screen.findByRole('button', { name: '查看 Brick 清单' }))
+  fireEvent.click(await screen.findByRole('button', { name: '桌面 · desktop' }))
+  fireEvent.click(button('显示解析值'))
+  expect(await screen.findByRole('alert')).toHaveTextContent('解析请求失败')
+  expect(region('Brick 详情').getByText('./skills')).toBeVisible()
+  fireEvent.click(button('显示解析值'))
+  expect(await screen.findByText('发起时确定')).toBeVisible()
+  expect(screen.getAllByText('D:/tools/skills')).toHaveLength(2)
+  expect(screen.getByText('${cwd}/skills')).toBeVisible()
+  fireEvent.click(button('重新加载定义'))
+  expect(await screen.findByText('new/skills')).toBeVisible()
+  expect(button('显示解析值')).toBeEnabled()
+  expect(screen.queryByText('发起时确定')).toBeNull()
 })
 
 it('keeps resource checks separate from Config and clears feedback when selecting another Brick', async () => {

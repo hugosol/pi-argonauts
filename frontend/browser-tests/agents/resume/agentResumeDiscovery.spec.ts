@@ -5,6 +5,7 @@ import path from 'node:path'
 import { startServer, writeSuite, type E2EServer } from '../../support/support'
 import { clickMainTab, reloadSuiteDefinitions } from '../../support/ui'
 import { historyAgent, historySnapshot, seedHistory } from '../../support/history'
+import { expectOnlyConnectionTimeChanged } from './resumeHistory'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -78,7 +79,7 @@ for (const harness of ['pi', 'omp'] as const) {
       const calls = server.herdrCalls().slice(offset)
       expect(calls.find(call => call.kind === 'agent_start')!.args).toEqual([...args, harness === 'pi' ? '--session' : '--resume', file])
       expect(calls.some(call => ['agent_prompt', 'agent_input'].includes(String(call.kind)))).toBe(false)
-      expect(historySnapshot(server)).toEqual(before)
+      expectOnlyConnectionTimeChanged(server, before, harness, id)
       expect(fs.readFileSync(file)).toEqual(nativeBefore)
       await page.screenshot({ path: test.info().outputPath(`${harness}-${scenario}-native-discovery.png`), fullPage: true })
     })
@@ -146,7 +147,7 @@ for (const harness of ['pi', 'omp'] as const) {
         ])
         expect(server.herdrCalls().some(call => ['agent_prompt', 'agent_input'].includes(String(call.kind)))).toBe(false)
         expect(fs.readFileSync(affected)).toEqual(authorityBefore)
-        expect(historySnapshot(server)).toEqual(before)
+        expectOnlyConnectionTimeChanged(server, before, harness, id)
         expect(fs.readFileSync(native)).toEqual(nativeBefore)
         await page.screenshot({ path: test.info().outputPath(`${harness}-${mechanism}.png`), fullPage: true })
         return
@@ -159,7 +160,7 @@ for (const harness of ['pi', 'omp'] as const) {
       const args = managed ? managedArgs(root, harness) : ['--extension', path.join(root, 'lib', 'extensions', `${harness}-connect-argo.mjs`)]
       expect(server.herdrCalls().filter(call => call.kind === 'agent_start').map(call => call.args)).toEqual([[...args, harness === 'pi' ? '--session' : '--resume', native]])
       expect(server.herdrCalls().some(call => ['agent_prompt', 'agent_input'].includes(String(call.kind)))).toBe(false)
-      expect(historySnapshot(server)).toEqual(before)
+      expectOnlyConnectionTimeChanged(server, before, harness, id)
       expect(fs.readFileSync(mechanism.endsWith('unreadable') ? path.join(affected, 'preserve.txt') : affected, 'utf8')).toBe(mechanism.endsWith('unreadable') ? 'Do not repair' : damaged)
       await page.screenshot({ path: test.info().outputPath(`${harness}-${mechanism}.png`), fullPage: true })
     })

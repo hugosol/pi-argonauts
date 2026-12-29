@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer } from '../../support/support'
-import { clickMainTab, dockRowFor } from '../../support/ui'
+import { clickMainTab, dockRowFor, expectLaunchViewer } from '../../support/ui'
 import { currentSnapshot, readLaunch } from '../history/dockHistoryLaunch'
 
 // P38 / S1+S2. The host and receiver supply only external conditions. Compare
@@ -42,11 +42,11 @@ for (const entry of ['manual', 'trigger']) {
         if (scenario === 'unavailable') fs.unlinkSync(path.join(server.cwd, 'herdr', 'input_port.txt'))
         if (entry === 'trigger') {
           const meta = path.join(server.cwd, 'meta-data')
-          fs.mkdirSync(path.join(meta, 'bots'), { recursive: true })
-          fs.writeFileSync(path.join(meta, 'bots', 'worker.json'), JSON.stringify({ id: 'worker', name: 'Worker',
+          fs.mkdirSync(path.join(meta, 'behaviors'), { recursive: true })
+          fs.writeFileSync(path.join(meta, 'behaviors', 'worker.json'), JSON.stringify({ id: 'worker', name: 'Worker',
             when: '', description: '', input_rule: '', output_rule: '', task_id: taskId }))
           fs.writeFileSync(path.join(meta, 'triggers.json'), JSON.stringify([{ id: 'review', enabled: true,
-            condition: { type: 'startup' }, action: { type: 'call_bot', bot_id: 'worker', snapshot: {
+            condition: { type: 'startup' }, action: { type: 'call_behavior', behavior_id: 'worker', snapshot: {
               type: 'task', task_id: taskId, dock_id: 'work', input: text, file_inputs: [],
               launch: { harness: 'omp', model: 'default', thinking: 'default', suite: null, skill: null, prompt: '' },
             } } }]))
@@ -81,13 +81,13 @@ for (const entry of ['manual', 'trigger']) {
           const accepted = page.waitForResponse(r => r.status() === 202 && r.url() === base + '/api/agents')
           await surface.getByTestId('agent-launch-submit').click()
           launchId = (await (await accepted).json()).launchId
-          const outcome = surface.getByTestId(input ? 'agent-launch-failure' : 'agent-launch-success')
-          await expect(outcome).toBeVisible({ timeout: 45_000 })
-          await outcome.scrollIntoViewIfNeeded()
-          await expect(surface.getByTestId('agent-launch-submit')).toBeDisabled()
-          if (scenario === 'no-input') {
-            await expect(surface.getByLabel('发起进度')).toContainText('输入就绪已就绪')
-            await expect(surface.getByLabel('发起进度')).not.toContainText('提交初始指示')
+          if (input) {
+            const failure = surface.getByTestId('agent-launch-failure')
+            await expect(failure).toBeVisible({ timeout: 45_000 })
+            await failure.scrollIntoViewIfNeeded()
+            await expect(surface.getByTestId('agent-launch-submit')).toBeDisabled()
+          } else {
+            await expectLaunchViewer(page, { harness: 'omp', sessionId }, 45_000)
           }
         }
         const result = await readLaunch(server, launchId)
@@ -95,12 +95,17 @@ for (const entry of ['manual', 'trigger']) {
           inputSubmitted: scenario === 'invoked', taskId })
         expect(result.inputOutcome).toBe(input)
         const admitted = admission === 'Agent 已接入'
-        if (entry === 'manual') {
+        if (!input) {
+          if (entry === 'manual') expect(result.session).toEqual({ harness: 'omp', sessionId })
+          else expect(result.session).toBeUndefined()
+          expect(result.progress).toMatchObject({ admitted: true, inputReady: true, inputRequired: scenario !== 'no-input' })
+        }
+        if (entry === 'manual' && input) {
           await expect(surface).toContainText(({ not_started: 'harness 未启动', unknown: 'harness 启动未确认', started: 'harness 已启动' })[start])
           await expect(surface).toContainText(admission)
           await expect(surface).toContainText(label)
           await expect(surface).not.toContainText(/业务已完成|模型已处理/)
-          if (input && admitted) {
+          if (admitted) {
             await expect(surface).toContainText('不会自动重发')
             await expect(surface).not.toContainText('发起失败')
             if (input === 'unknown') await expect(surface).not.toContainText('未提交')
@@ -109,7 +114,7 @@ for (const entry of ['manual', 'trigger']) {
           if (scenario === 'timeout') await expect(surface).toContainText('检查终端')
         }
         await page.screenshot({ path: info.outputPath('launch.png'), fullPage: true })
-        if (entry === 'manual') await surface.getByTestId('agent-launch-close').click()
+        if (entry === 'manual' && input) await surface.getByTestId('agent-launch-close').click()
         await clickMainTab(page, 'agent')
         const { sessions } = await currentSnapshot(server)
         const history = await (await page.request.get(server.baseURL + '/api/agents/history')).json()
@@ -119,6 +124,9 @@ for (const entry of ['manual', 'trigger']) {
           expect(sessions).toMatchObject([{ sessionId, agentId: result.agentId, online: true, deliverable: scenario !== 'unavailable' }])
           expect(history.sessions).toMatchObject([{ agentId: result.agentId, records: [{ sessionId }] }])
           await expect(card).toContainText(sessionId)
+          await expect(card.getByRole('button', { name: 'view', exact: true })).toHaveAttribute(
+            'aria-pressed', String(entry === 'manual' && !input),
+          )
           if (input) {
             await expect(card).toContainText('不会自动重发')
             await expect(card).toContainText(input === 'rejected' ? '原生输入门禁拒绝' : label)

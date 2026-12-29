@@ -164,26 +164,6 @@ fn body(response: HttpResponse) -> Value {
     serde_json::from_str(&response.body).unwrap()
 }
 
-fn legacy_data(root: &Path, dock: &Path) -> Vec<u8> {
-    let registry = serde_json::to_vec_pretty(&json!({"docks": [{"id":dock,"path": dock}]})).unwrap();
-    fs::write(root.join("docks.json"), &registry).unwrap();
-    fs::write(root.join("docks.json.tmp"), "old dock temporary").unwrap();
-    fs::write(
-        root.join("bot-templates.json"),
-        r#"{"templates":[{"id":"legacy","name":"preserve me"}]}"#,
-    )
-    .unwrap();
-    fs::write(
-        root.join("bot-templates.json.tmp"),
-        "old task temporary",
-    )
-    .unwrap();
-    fs::create_dir(root.join("bot-sessions")).unwrap();
-    fs::write(root.join("bot-sessions/old.jsonl"), "OLD CONTEXT").unwrap();
-    fs::write(root.join("unrelated.txt"), "keep unrelated bytes\0\n").unwrap();
-    registry
-}
-
 async fn save(panel: &Panel) -> Value {
     let input = json!({
         "name": "Fresh task", 
@@ -226,8 +206,8 @@ async fn launch_agent(panel: &Panel, dock: &Path, task: &Value) -> Value {
 }
 
 #[tokio::test]
-async fn relocated_runtime_data_keeps_legacy_sources_beside_the_configuration() {
-    let root = TempDir::new("relocated runtime markers");
+async fn relocated_runtime_uses_only_configured_storage() {
+    let root = TempDir::new("relocated runtime");
     let herdr = HerdrFixture::new("relocated runtime calls");
     configure(root.path(), &herdr, None);
     let config = root.path().join("pi-argonauts.toml");
@@ -238,14 +218,11 @@ async fn relocated_runtime_data_keeps_legacy_sources_beside_the_configuration() 
     fs::write(root.path().join("docks.json"), b"{\"docks\":[]}\n").unwrap();
     let panel = Panel::start(root.path(), &herdr);
     assert_eq!(body(get_over_tcp(panel.addr, "/api/tasks").await)["tasks"], json!([]));
-    assert!(root.path().join("separate runtime/.runtime-layout-v1").is_file());
-    assert!(root.path().join("separate runtime/.definition-layout-v1-tasks").is_file());
-    assert!(!root.path().join(".data/.runtime-layout-v1").exists());
     assert!(root.path().join("separate runtime/pi-argonauts.db").is_file());
     assert!(!root.path().join(".data/pi-argonauts.db").exists());
-    assert_eq!(fs::read(root.path().join("separate runtime/docks.json")).unwrap(), b"{\"docks\":[]}\n");
+    assert!(!root.path().join("separate runtime/docks.json").exists());
     assert!(!root.path().join(".data/docks.json").exists());
-    assert_eq!(fs::read(root.path().join("meta-data/tasks.json")).unwrap(), b"{\"tasks\":[]}\n");
+    assert!(!root.path().join("meta-data/tasks.json").exists());
     assert!(root.path().join("docks.json").is_file());
     assert!(root.path().join(".data/tasks.json").is_file());
 }
@@ -337,8 +314,6 @@ async fn default_and_delivered_launches_leave_old_native_tree_unchanged() {
     }
 }
 
-// P41/P46. Save through HTTP only after the legacy cutover, then actually stop and
-// start the executable twice. A repeated reset or old-location fallback loses the saved literal.
 #[tokio::test]
 async fn default_and_explicit_task_locations_survive_two_restarts_without_legacy_fallback() {
     for explicit in [None, Some("private/tasks.json")] {
@@ -347,7 +322,6 @@ async fn default_and_explicit_task_locations_survive_two_restarts_without_legacy
         configure(root.path(), &herdr, explicit);
         let dock = root.path().join("dock");
         fs::create_dir(&dock).unwrap();
-        legacy_data(root.path(), &dock);
         let storage = root
             .path()
             .join(explicit.unwrap_or("meta-data/tasks.json"));
@@ -357,6 +331,7 @@ async fn default_and_explicit_task_locations_survive_two_restarts_without_legacy
             .join("bot-sessions/new-session/context.jsonl");
         let saved = {
             let panel = Panel::start(root.path(), &herdr);
+            body(post_json_over_tcp(panel.addr, "/api/docks", &json!({"id":dock,"path":dock}).to_string()).await);
             assert_eq!(
                 body(get_over_tcp(panel.addr, "/api/tasks").await)["tasks"],
                 json!([])
@@ -368,7 +343,7 @@ async fn default_and_explicit_task_locations_survive_two_restarts_without_legacy
             fs::write(&session, b"NEW SESSION\0\n").unwrap();
             saved
         };
-        // Reappearing legacy files must never become a fallback or trigger a second cleanup.
+        // Files outside the configured locations must not be used on restart.
         fs::write(
             root.path().join("bot-templates.json"),
             "invalid old task source",
@@ -448,7 +423,7 @@ async fn missing_database_starts_empty_without_importing_or_restoring_history() 
         assert_eq!(common::history_snapshot(&data), json!({"version":1,"agents":[],"sessions":[]}));
         let db = rusqlite::Connection::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-        assert_eq!(version, 9);
+        assert_eq!(version, 10);
         assert_eq!(body(get_over_tcp(panel.addr, "/api/services").await), json!({"services":[]}));
         let settings: i64 = db.query_row("SELECT count(*) FROM settings", [], |row| row.get(0)).unwrap();
         assert_eq!(settings, 0);
@@ -492,7 +467,7 @@ async fn common_suites_keep_the_users_choice_across_restarts() {
 }
 
 #[test]
-fn startup_refuses_unmigrated_history_even_when_the_new_database_exists() {
+fn startup_protects_a_previous_database_even_when_the_current_database_exists() {
     let root = TempDir::new("project rename");
     let herdr = HerdrFixture::new("project rename calls");
     configure(root.path(), &herdr, None);
@@ -537,6 +512,7 @@ fn startup_rejects_damaged_or_incompatible_database_without_replacing_it() {
     let diagnostic = rejected();
     assert!(diagnostic.contains("数据库结构版本 1"), "{diagnostic}");
     for damage in [
+        "DROP INDEX sessions_by_agent; ALTER TABLE sessions DROP COLUMN last_connected_at",
         "DROP TABLE settings",
         "DROP TABLE services",
         "ALTER TABLE services DROP COLUMN use_proxy",
@@ -550,7 +526,7 @@ fn startup_rejects_damaged_or_incompatible_database_without_replacing_it() {
         rusqlite::Connection::open(&database).unwrap().execute_batch(damage).unwrap();
         rejected();
     }
-    for version in [2, 3, 4, 5, 6, 7, 8, 10] {
+    for version in [2, 3, 4, 5, 6, 7, 8, 9, 11] {
         rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", version).unwrap();
         let diagnostic = rejected();
         assert!(diagnostic.contains(&format!("数据库结构版本 {version}")), "{diagnostic}");
@@ -659,7 +635,6 @@ fn delivered_ignore_rules_exclude_runtime_and_temporary_files_but_not_metadata()
         ".data/tasks.json",
         ".data/tasks.json.tmp",
         ".data/bot-sessions/new/context.jsonl",
-        ".data/.runtime-layout-v1",
         "docks.json",
         "docks.json.tmp",
         "bot-templates.json",
@@ -845,44 +820,8 @@ async fn real_restart_does_not_restore_registry_shutdown_intent_or_inflight_laun
 
 }
 
-// P43/P47. A directory is not a new registry. A failed migration must not destroy
-// the only registration, nor report a successfully started application.
-#[test]
-fn invalid_dock_migration_target_fails_without_removing_the_old_registration() {
-    let root = TempDir::new("runtime invalid migration target");
-    let herdr = HerdrFixture::new("runtime invalid target calls");
-    configure(root.path(), &herdr, None);
-    let dock = root.path().join("dock");
-    fs::create_dir(&dock).unwrap();
-    let registry = legacy_data(root.path(), &dock);
-    fs::create_dir_all(root.path().join(".data/docks.json")).unwrap();
-    let mut child = command(root.path()).spawn().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(3);
-    loop {
-        if child.try_wait().unwrap().is_some() {
-            break;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let output = child.wait_with_output().unwrap();
-            panic!(
-                "invalid target was accepted as successful startup: {}",
-                String::from_utf8_lossy(&output.stdout)
-            );
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    let output = child.wait_with_output().unwrap();
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("docks.json"));
-    assert_eq!(fs::read(root.path().join("docks.json")).unwrap(), registry);
-    assert!(!root.path().join(".data/.runtime-layout-v1").exists());
-}
-
-// P44. New and old registrations deliberately differ. A merge or overwrite must fail
-// either the byte comparison or the public list, even if startup otherwise succeeds.
 #[tokio::test]
-async fn existing_dock_target_wins_without_merging_or_stopping_startup() {
+async fn only_the_configured_dock_registry_is_read() {
     let root = TempDir::new("runtime existing dock target");
     let herdr = HerdrFixture::new("runtime existing target calls");
     configure(root.path(), &herdr, None);
@@ -892,7 +831,7 @@ async fn existing_dock_target_wins_without_merging_or_stopping_startup() {
     fs::create_dir(&new_dock).unwrap();
     fs::write(old_dock.join("keep"), "old dock content").unwrap();
     fs::write(new_dock.join("keep"), "new dock content").unwrap();
-    legacy_data(root.path(), &old_dock);
+    fs::write(root.path().join("docks.json"), json!({"docks":[{"id":"other","path":old_dock}]}).to_string()).unwrap();
     fs::create_dir(root.path().join(".data")).unwrap();
     let target = format!(
         "{{\n  \"docks\": [{{\"id\": \"target-dock\", \"path\": {}}}]\n}}\n",
@@ -919,59 +858,6 @@ async fn existing_dock_target_wins_without_merging_or_stopping_startup() {
     );
 }
 
-// P25 + existing dock cutover: literal registry, binary dock content, and old native
-// main/sidecars are independent expectations. Violation: legacy cleanup deletes native
-// files on first startup. Observe directory/byte inventory plus public dock registration.
-#[tokio::test]
-async fn cutover_preserves_old_native_main_and_sidecars_while_moving_dock_registration() {
-    let root = TempDir::new("runtime cutover");
-    let herdr = HerdrFixture::new("runtime cutover external calls");
-    configure(root.path(), &herdr, None);
-    let dock = root.path().join("actual dock");
-    fs::create_dir(&dock).unwrap();
-    let content = b"dock content\0\xff\n";
-    fs::write(dock.join("payload.bin"), content).unwrap();
-    let registry = legacy_data(root.path(), &dock);
-    let old_native = root.path().join("bot-sessions");
-    fs::create_dir_all(old_native.join("old.records/empty")).unwrap();
-    fs::write(old_native.join("old.records/tool.bin"), b"\0old-record\xff").unwrap();
-    let old_before = native_snapshot(&old_native);
-
-    let panel = Panel::start(root.path(), &herdr);
-    assert!(old_native.is_dir(), "P25: first startup must preserve old native files");
-    assert_eq!(native_snapshot(&old_native), old_before);
-    let docks = body(get_over_tcp(panel.addr, "/api/docks").await);
-    assert_eq!(docks["docks"], json!([{"id":dock,"path": dock}]));
-    assert_eq!(
-        fs::read(root.path().join(".data/docks.json")).unwrap(),
-        registry
-    );
-    for old in [
-        "docks.json",
-        "docks.json.tmp",
-        "bot-templates.json",
-        "bot-templates.json.tmp",
-    ] {
-        assert!(
-            root.path().join(old).is_file(),
-            "startup discarded user data: {old}"
-        );
-    }
-    assert_eq!(
-        body(get_over_tcp(panel.addr, "/api/tasks").await)["tasks"],
-        json!([])
-    );
-    assert_eq!(fs::read(dock.join("payload.bin")).unwrap(), content);
-    assert_eq!(
-        fs::read(root.path().join("unrelated.txt")).unwrap(),
-        b"keep unrelated bytes\0\n"
-    );
-    assert!(
-        herdr.calls().is_empty(),
-        "cutover must not control running agents"
-    );
-}
-
 fn startup_failure(root: &Path) -> String {
     let mut child = command(root).spawn().unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -980,7 +866,7 @@ fn startup_failure(root: &Path) -> String {
         if Instant::now() >= deadline {
             let _ = child.kill();
             let output = child.wait_with_output().unwrap();
-            panic!("startup unexpectedly accepted migration: {}", String::from_utf8_lossy(&output.stderr));
+            panic!("startup unexpectedly accepted an invalid database: {}", String::from_utf8_lossy(&output.stderr));
         }
         std::thread::sleep(Duration::from_millis(25));
     }
@@ -989,95 +875,37 @@ fn startup_failure(root: &Path) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-#[test]
-fn definition_migration_rejects_wrong_types_before_any_cutover_and_allows_retry() {
-    for path in [".data/tasks.json", ".data/bots", ".data/workflow-maps", "meta-data/tasks.json", "meta-data/bots", "meta-data/workflow-maps"] {
-        let root = TempDir::new("definition wrong path type");
-        let herdr = HerdrFixture::new("definition wrong type calls");
-        configure(root.path(), &herdr, None);
-        let invalid = root.path().join(path);
-        fs::create_dir_all(invalid.parent().unwrap()).unwrap();
-        if path.ends_with("tasks.json") { fs::create_dir(&invalid).unwrap(); }
-        else { fs::write(&invalid, b"not a directory").unwrap(); }
-        let diagnostic = startup_failure(root.path());
-        assert!(diagnostic.contains("类型错误") && diagnostic.contains(path.split('/').next_back().unwrap()), "{diagnostic}");
-        assert_no_definition_markers(root.path());
-        if invalid.is_dir() { fs::remove_dir(&invalid).unwrap(); }
-        else { assert_eq!(fs::read(&invalid).unwrap(), b"not a directory"); fs::remove_file(&invalid).unwrap(); }
-        let _panel = Panel::start(root.path(), &herdr);
-    }
-}
-
-#[test]
-fn definition_migration_rejects_nested_directory_links_without_reading_external_content() {
-    #[cfg(not(windows))]
-    if std::env::var("PI_ARGONAUTS_MANUAL_SYMLINKS").as_deref() != Ok("1") {
-        eprintln!("manual-only: definition symbolic link migration check skipped");
-        return;
-    }
-    let root = TempDir::new("definition linked directory");
-    let outside = TempDir::new("definition link outside");
-    let herdr = HerdrFixture::new("definition linked calls");
-    configure(root.path(), &herdr, None);
-    fs::create_dir_all(root.path().join(".data/bots")).unwrap();
-    fs::write(outside.path().join("secret.bin"), b"outside bytes").unwrap();
-    let link = root.path().join(".data/bots/linked");
-    #[cfg(windows)]
-    {
-        let status = Command::new("cmd").args(["/C", "mklink", "/J"])
-            .arg(&link).arg(outside.path()).status().unwrap();
-        assert!(status.success(), "create test-owned junction");
-    }
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(outside.path(), &link).unwrap();
-    let diagnostic = startup_failure(root.path());
-    assert!(diagnostic.contains("链接") || diagnostic.contains("junction"), "{diagnostic}");
-    assert_no_definition_markers(root.path());
-    assert!(!root.path().join("meta-data/bots").exists());
-    assert_eq!(fs::read(outside.path().join("secret.bin")).unwrap(), b"outside bytes");
-    #[cfg(windows)]
-    fs::remove_dir(&link).unwrap();
-    #[cfg(unix)]
-    fs::remove_file(&link).unwrap();
-    let _panel = Panel::start(root.path(), &herdr);
-}
-
-fn assert_no_definition_markers(root: &Path) {
-    for name in ["tasks", "bots", "maps"] {
-        assert!(!root.join(format!(".data/.definition-layout-v1-{name}")).exists());
-    }
-}
-
 // P53 (S1 + S4): seed offline files *before* starting the real process.
 // Recursive collection, automatic import or a read fallback would disclose
 // an archived identity or satisfy an otherwise missing execution reference.
 #[tokio::test]
-async fn bot_and_map_backup_stays_offline_after_real_startup() {
+async fn behavior_and_map_backup_stays_offline_after_real_startup() {
     let root = TempDir::new("definition backup segregation");
     let herdr = HerdrFixture::new("definition backup calls");
     let root = root.path();
     configure(root, &herdr, None);
-    let bots = root.join("meta-data/bots");
+    let behaviors = root.join("meta-data/behaviors");
     let maps = root.join("meta-data/workflow-maps");
-    let archive = root.join("offline backup");
-    for path in [&bots, &maps, &archive.join("bots"), &archive.join("maps")] { fs::create_dir_all(path).unwrap(); }
+    let archive = root.join(".data");
+    for path in [&behaviors, &maps, &archive.join("behaviors"), &archive.join("workflow-maps")] { fs::create_dir_all(path).unwrap(); }
     let live = json!({"id":"online","name":"Online draft","group":"published","when":"","description":"Just a draft","input_rule":"","output_rule":""});
-    fs::write(bots.join("online.json"), live.to_string()).unwrap();
-    fs::write(maps.join("online.json"), r#"{"title":"Online caller","description":"","variables":[],"nodes":{"check":{"title":"Check","bot_id":"worker","input_message":"","dock":"node","blocked_by":[]}}}"#).unwrap();
+    fs::write(behaviors.join("online.json"), live.to_string()).unwrap();
+    fs::write(maps.join("online.json"), r#"{"title":"Online caller","description":"","variables":[],"nodes":{"check":{"title":"Check","behavior_id":"worker","input_message":"","dock":"node","blocked_by":[]}}}"#).unwrap();
     let worker = br#"{"id":"worker","name":"Archived worker","when":"","description":"","input_rule":"","output_rule":"","script":"archive-only.ts"}"#;
-    let old_bot = br#"{"id":"old-only","name":"Archived legacy","when":"","plan_guide":"old","node_guide":"old"}"#;
+    let old_behavior = br#"{"id":"old-only","name":"Archived legacy","when":"","plan_guide":"old","node_guide":"old"}"#;
     let old_map = br#"{"title":"Archived definition","description":"","nodes":{}}"#;
-    fs::write(archive.join("bots/worker.json"), worker).unwrap();
-    fs::write(archive.join("bots/old-only.json"), old_bot).unwrap();
-    fs::write(archive.join("maps/archived.json"), old_map).unwrap();
-    let before = native_snapshot(&archive);
+    fs::write(archive.join("behaviors/worker.json"), worker).unwrap();
+    fs::write(archive.join("behaviors/old-only.json"), old_behavior).unwrap();
+    fs::write(archive.join("workflow-maps/archived.json"), old_map).unwrap();
+    let archived_files = || [native_snapshot(&archive.join("behaviors")), native_snapshot(&archive.join("workflow-maps"))];
+    let before = archived_files();
     let panel = Panel::start(root, &herdr);
     let mut listed = live;
     listed["visible"] = json!(true);
-    assert_eq!(body(get_over_tcp(panel.addr, "/api/scheduler/bots").await), json!({"bots":[listed]}));
+    assert_eq!(body(get_over_tcp(panel.addr, "/api/scheduler/behaviors").await), json!({"behaviors":[listed]}));
     assert_eq!(body(get_over_tcp(panel.addr, "/api/scheduler/maps").await)["files"], json!(["online.json"]));
     for id in ["worker", "old-only"] {
-        let read = post_json_over_tcp(panel.addr, "/api/scheduler/bots/edit", &json!({"id":id}).to_string()).await;
+        let read = post_json_over_tcp(panel.addr, "/api/scheduler/behaviors/edit", &json!({"id":id}).to_string()).await;
         assert_eq!(read.status, 409, "{}", read.body);
     }
     let read = get_over_tcp(panel.addr, "/api/scheduler/maps/archived.json").await;
@@ -1090,131 +918,10 @@ async fn bot_and_map_backup_stays_offline_after_real_startup() {
     let preflight = post_json_over_tcp(panel.addr, "/api/scheduler/maps/online.json/preflight", &start.to_string()).await;
     assert_eq!(preflight.status, 400, "{}", preflight.body);
     let problem: Value = serde_json::from_str(&preflight.body).unwrap();
-    assert!(problem["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == "node-target-invalid" && issue["botId"] == "worker" && issue["nodeId"] == "check"), "{problem}");
+    assert!(problem["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == "node-target-invalid" && issue["behaviorId"] == "worker" && issue["nodeId"] == "check"), "{problem}");
     assert!(herdr.calls().is_empty());
-    assert_eq!(native_snapshot(&archive), before);
-    assert_eq!(fs::read_dir(bots).unwrap().count(), 1);
+    assert_eq!(archived_files(), before);
+    assert_eq!(fs::read_dir(behaviors).unwrap().count(), 1);
     assert_eq!(fs::read_dir(maps).unwrap().count(), 1);
 }
 
-#[tokio::test]
-async fn definition_migration_preserves_bytes_and_never_reimports_retained_backups() {
-    let root = TempDir::new("definition cutover bytes and restart");
-    let herdr = HerdrFixture::new("definition cutover calls");
-    configure(root.path(), &herdr, Some(".data/tasks.json"));
-    let task = {
-        let panel = Panel::start(root.path(), &herdr);
-        save(&panel).await
-    };
-    // Custom Task storage did not consume its later default migration.
-    assert!(!root.path().join(".data/.definition-layout-v1-tasks").exists());
-    let task_bytes = fs::read(root.path().join(".data/tasks.json")).unwrap();
-    // Earlier default Bot/Map startup is already complete; use fresh markers to
-    // model the first upgrade from an old executable, retaining its dock marker.
-    for name in ["bots", "maps"] {
-        fs::remove_file(root.path().join(format!(".data/.definition-layout-v1-{name}"))).unwrap();
-    }
-    for directory in ["bots", "workflow-maps"] {
-        fs::create_dir_all(root.path().join(format!(".data/{directory}/nested/empty"))).unwrap();
-        fs::write(root.path().join(format!(".data/{directory}/nested/backup.bin")), b"\0original\xff\r\n").unwrap();
-    }
-    configure(root.path(), &herdr, None);
-    {
-        let panel = Panel::start(root.path(), &herdr);
-        assert_eq!(body(get_over_tcp(panel.addr, "/api/tasks").await)["tasks"], json!([task.clone()]));
-        assert_eq!(fs::read(root.path().join("meta-data/tasks.json")).unwrap(), task_bytes);
-        for directory in ["bots", "workflow-maps"] {
-            assert_eq!(native_snapshot(&root.path().join(format!("meta-data/{directory}"))), native_snapshot(&root.path().join(format!(".data/{directory}"))));
-        }
-    }
-    assert_eq!(fs::read(root.path().join(".data/tasks.json")).unwrap(), task_bytes);
-    fs::write(root.path().join("meta-data/bots/nested/backup.bin"), b"edited target").unwrap();
-    fs::remove_dir_all(root.path().join("meta-data/workflow-maps")).unwrap();
-    fs::remove_file(root.path().join("meta-data/tasks.json")).unwrap();
-    for _ in 0..2 {
-        let panel = Panel::start(root.path(), &herdr);
-        assert_eq!(body(get_over_tcp(panel.addr, "/api/tasks").await)["tasks"], json!([]));
-        assert_eq!(fs::read(root.path().join("meta-data/bots/nested/backup.bin")).unwrap(), b"edited target");
-        assert!(!root.path().join("meta-data/workflow-maps/nested/backup.bin").exists());
-        assert_eq!(fs::read(root.path().join(".data/tasks.json")).unwrap(), task_bytes);
-    }
-}
-
-#[tokio::test]
-async fn definition_conflicts_preflight_every_item_and_can_be_retried_after_resolution() {
-    // Include an extra empty directory: equal common files are not equal complete trees.
-    for conflict in ["tasks.json", "bots", "workflow-maps"] {
-        let root = TempDir::new("definition preflight conflict");
-        let herdr = HerdrFixture::new("definition preflight calls");
-        configure(root.path(), &herdr, None);
-        fs::create_dir_all(root.path().join(".data/bots")).unwrap();
-        fs::create_dir_all(root.path().join(".data/workflow-maps")).unwrap();
-        fs::create_dir_all(root.path().join("meta-data")).unwrap();
-        fs::write(root.path().join(".data/tasks.json"), b"{\"tasks\":[]}\n").unwrap();
-        fs::write(root.path().join(".data/bots/backup.bin"), b"old bot\0\xff").unwrap();
-        fs::write(root.path().join(".data/workflow-maps/backup.bin"), b"old map\r\n").unwrap();
-        if conflict == "tasks.json" {
-            fs::write(root.path().join("meta-data/tasks.json"), b"{\"tasks\":[]}").unwrap();
-        } else {
-            fs::create_dir_all(root.path().join(format!("meta-data/{conflict}/extra-empty"))).unwrap();
-            fs::copy(root.path().join(format!(".data/{conflict}/backup.bin")), root.path().join(format!("meta-data/{conflict}/backup.bin"))).unwrap();
-        }
-        let before = native_snapshot(&root.path().join(".data"));
-        let diagnostic = startup_failure(root.path());
-        assert!(diagnostic.contains("冲突") && diagnostic.contains(conflict), "{diagnostic}");
-        assert_no_definition_markers(root.path());
-        assert_eq!(native_snapshot(&root.path().join(".data")), before);
-        for untouched in ["tasks.json", "bots", "workflow-maps"] {
-            if untouched != conflict { assert!(!root.path().join(format!("meta-data/{untouched}")).exists()); }
-        }
-        if conflict == "tasks.json" {
-            fs::copy(root.path().join(".data/tasks.json"), root.path().join("meta-data/tasks.json")).unwrap();
-        } else {
-            fs::remove_dir(root.path().join(format!("meta-data/{conflict}/extra-empty"))).unwrap();
-        }
-        let panel = Panel::start(root.path(), &herdr);
-        assert_eq!(body(get_over_tcp(panel.addr, "/api/tasks").await)["tasks"], json!([]));
-        assert_eq!(fs::read(root.path().join("meta-data/tasks.json")).unwrap(), b"{\"tasks\":[]}\n");
-        for directory in ["bots", "workflow-maps"] {
-            assert_eq!(native_snapshot(&root.path().join(format!("meta-data/{directory}"))), native_snapshot(&root.path().join(format!(".data/{directory}"))));
-        }
-    }
-}
-
-#[tokio::test]
-async fn custom_definition_targets_remain_authoritative_until_individually_changed_to_defaults() {
-    let root = TempDir::new("definition custom targets");
-    let herdr = HerdrFixture::new("definition custom calls");
-    configure(root.path(), &herdr, Some("private/tasks.json"));
-    let config = root.path().join("pi-argonauts.toml");
-    let text = fs::read_to_string(&config).unwrap();
-    fs::write(&config, format!("{text}\n[scheduler]\nbot_directory = 'private/bots'\nmap_directory = 'private/maps'\n")).unwrap();
-    fs::create_dir_all(root.path().join(".data/bots")).unwrap();
-    fs::create_dir_all(root.path().join(".data/workflow-maps")).unwrap();
-    fs::write(root.path().join(".data/tasks.json"), b"{\"tasks\":[]}\n").unwrap();
-    fs::write(root.path().join(".data/bots/backup.bin"), b"legacy bot").unwrap();
-    fs::write(root.path().join(".data/workflow-maps/backup.bin"), b"legacy map").unwrap();
-    let task = {
-        let panel = Panel::start(root.path(), &herdr);
-        let task = save(&panel).await;
-        assert_no_definition_markers(root.path());
-        assert!(!root.path().join("private/bots/backup.bin").exists());
-        assert!(!root.path().join("private/maps/backup.bin").exists());
-        task
-    };
-    // Only Task switches now. Bot/Map remain custom and eligible for a later switch.
-    fs::write(&config, fs::read_to_string(&config).unwrap().replace("private/tasks.json", "meta-data/tasks.json")).unwrap();
-    {
-        let panel = Panel::start(root.path(), &herdr);
-        assert_eq!(body(get_over_tcp(panel.addr, "/api/tasks").await)["tasks"], json!([]));
-        assert!(root.path().join(".data/.definition-layout-v1-tasks").is_file());
-        assert!(!root.path().join(".data/.definition-layout-v1-bots").exists());
-        assert!(!root.path().join(".data/.definition-layout-v1-maps").exists());
-    }
-    let custom: Value = serde_json::from_slice(&fs::read(root.path().join("private/tasks.json")).unwrap()).unwrap();
-    assert_eq!(custom["tasks"], json!([task]));
-    configure(root.path(), &herdr, None);
-    let _panel = Panel::start(root.path(), &herdr);
-    assert_eq!(fs::read(root.path().join("meta-data/bots/backup.bin")).unwrap(), b"legacy bot");
-    assert_eq!(fs::read(root.path().join("meta-data/workflow-maps/backup.bin")).unwrap(), b"legacy map");
-}

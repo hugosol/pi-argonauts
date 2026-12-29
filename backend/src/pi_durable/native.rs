@@ -15,7 +15,7 @@ use super::{Agent, FileStore, INPUT_TIMEOUT, PiDurableConfig, Purpose as Runtime
 use crate::{
     AppState, chief, chief_delegation::{self, NativeArguments}, chief_reports, report_delivery::Notification,
     runs::{ApprovalSource, RunError, RunOutcome, RunResult, launch::{Binding, DurableInput}, preflight::check_input_file},
-    scheduler::{self, bots, maps::{self, NodeDock, OutputRule, ResolvedFile}},
+    scheduler::{self, behaviors, maps::{self, NodeDock, OutputRule, ResolvedFile}},
     tasks::{Harness, TaskType},
 };
 
@@ -44,7 +44,7 @@ struct Parent { call_id: String, node_id: String, attempt_id: String }
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Target {
-    bot_id: String,
+    behavior_id: String,
     title: String,
     dock: NodeDock,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -99,7 +99,7 @@ enum Operation {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum DefinitionKind { Bots, Tasks, Maps, Docks }
+enum DefinitionKind { Behaviors, Tasks, Maps, Docks }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -157,12 +157,12 @@ fn bound_root<'a>(bindings: &'a BTreeMap<String, String>, dock: &str) -> Result<
 }
 
 async fn resolve_node(state: &AppState, root: &Agent, invocation_dock: Option<&str>, target: Target, files: Vec<Binding>) -> NodeReply {
-    let bot = bots::resolve_bot(&state.bot_directory, &target.bot_id).map_err(|e| WireError::invalid(e.message))?;
-    if target.skill_args.is_some() && bot.task_id.is_none() {
-        return Err(WireError::invalid("skill_args requires a Task Bot with an initial Skill"));
+    let behavior = behaviors::resolve_behavior(&state.behavior_directory, &target.behavior_id).map_err(|e| WireError::invalid(e.message))?;
+    if target.skill_args.is_some() && behavior.task_id.is_none() {
+        return Err(WireError::invalid("skill_args requires a Task Behavior with an initial Skill"));
     }
-    if target.end_node && (bot.script.is_some() || bot.map_file.is_some()) {
-        return Err(WireError::invalid("End node target must be a normal Task Bot"));
+    if target.end_node && (behavior.script.is_some() || behavior.map_file.is_some()) {
+        return Err(WireError::invalid("End node target must be a normal Task Behavior"));
     }
     handoff::check_files(&files, false)?;
     let (dock_id, cwd) = if let Some(id) = target.dock.input_id() {
@@ -176,9 +176,9 @@ async fn resolve_node(state: &AppState, root: &Agent, invocation_dock: Option<&s
         let id = invocation_dock.unwrap_or(&root.launch.dock_id);
         (id.to_owned(), scheduler::registered_dispatch_root(state, id).await.map_err(WireError::invalid)?)
     };
-    if let Some(map) = bot.map_file {
+    if let Some(map) = behavior.map_file {
         let manager_id = target.manager_task_id.as_deref().filter(|id| !id.trim().is_empty())
-            .ok_or_else(|| WireError::new("native-manager-required", "Map 型 Bot 节点缺少 manager_task_id。"))?;
+            .ok_or_else(|| WireError::new("native-manager-required", "Map 型 Behavior 节点缺少 manager_task_id。"))?;
         let mut task = state.tasks.get(manager_id).await
             .map_err(|error| WireError::new("native-manager-missing", format!("manager Task {manager_id} 不可用：{}", error.message())))?;
         if task.task_type != TaskType::Manager || task.harness != Harness::PiDurable {
@@ -196,17 +196,17 @@ async fn resolve_node(state: &AppState, root: &Agent, invocation_dock: Option<&s
         return Ok(resolved);
     }
     if target.end_node {
-        let task_id = bot.task_id.as_deref().ok_or_else(|| WireError::invalid("End node Bot has no execution target"))?;
+        let task_id = behavior.task_id.as_deref().ok_or_else(|| WireError::invalid("End node Behavior has no execution target"))?;
         let task = PreparedTask::resolve(state, task_id, &cwd, target.title, target.skill_args, Purpose::EndNode).await.map_err(WireError::invalid)?;
         return Ok(json!({"kind":"end","input":PreparedNode { task, dock_id, cwd, files }}));
     }
-    if let Some(binding) = bot.script {
-        let policy = target.script_policy.ok_or_else(|| WireError::invalid("Invalid Script Bot node policy"))?;
+    if let Some(binding) = behavior.script {
+        let policy = target.script_policy.ok_or_else(|| WireError::invalid("Invalid Script Behavior node policy"))?;
         let material_dock_id = invocation_dock.unwrap_or(&root.launch.dock_id);
         let prepared = script::Prepared::new(binding, dock_id, material_dock_id.to_owned(), files, policy);
         return Ok(json!({"kind":"script","input":prepared}));
     }
-    let task_id = bot.task_id.as_deref().ok_or_else(|| WireError::invalid("Node Bot has no execution target"))?;
+    let task_id = behavior.task_id.as_deref().ok_or_else(|| WireError::invalid("Node Behavior has no execution target"))?;
     let task = PreparedTask::resolve(state, task_id, &cwd, target.title, target.skill_args, Purpose::Node).await.map_err(WireError::invalid)?;
     Ok(json!({"kind":"external","input":PreparedNode { task, dock_id, cwd, files }}))
 }
@@ -224,11 +224,13 @@ struct LaunchReceipt {
     report_attempts: Vec<String>,
 }
 
+pub(super) const LAUNCHES_FILE: &str = "native-launches.json";
+
 pub(super) struct Launches { path: PathBuf, scripts: script::Receipts }
 
 impl Launches {
     pub(super) fn new(config: &PiDurableConfig) -> Self {
-        Self { path: config.data_directory.join("native-launches.json"), scripts: script::Receipts::new(&config.data_directory) }
+        Self { path: config.data_directory.join(LAUNCHES_FILE), scripts: script::Receipts::new(&config.data_directory) }
     }
 
     fn access<T>(&self, apply: impl FnOnce(&mut BTreeMap<String, LaunchReceipt>) -> Result<(T, bool), WireError>) -> Result<T, WireError> {
@@ -509,9 +511,9 @@ async fn definitions(state: &AppState, selection: DefinitionSelection) -> NodeRe
     let task = |error: crate::tasks::TaskError| WireError::new(error.code(), error.message());
     if selection.id.as_ref().is_some_and(|id| id.trim().is_empty()) { return Err(WireError::invalid("Definition ID must not be empty")); }
     match (selection.kind, selection.id) {
-        (DefinitionKind::Bots, None) => {
-            let mut catalog = bots::list_bots(state.clone()).await.map_err(directory)?;
-            catalog.bots.retain(|bot| bot.visible);
+        (DefinitionKind::Behaviors, None) => {
+            let mut catalog = behaviors::list_behaviors(state.clone()).await.map_err(directory)?;
+            catalog.behaviors.retain(|behavior| behavior.visible);
             Ok(json!(catalog))
         }
         (DefinitionKind::Tasks, None) => state.tasks.list_catalog(state.cutover.current()).await.map(|catalog| json!(catalog)).map_err(|error| match error {
@@ -778,11 +780,11 @@ mod tests {
 
     #[test]
     fn auto_close_projects_only_for_ordinary_nodes() {
-        let ordinary = definition(json!({"bot_id":"b","title":"t","input_message":"","dock":"z","blocked_by":[],"auto_close":true}));
+        let ordinary = definition(json!({"behavior_id":"b","title":"t","input_message":"","dock":"z","blocked_by":[],"auto_close":true}));
         assert_eq!(ordinary["nodes"]["n"]["autoClose"], json!(true));
-        let off = definition(json!({"bot_id":"b","title":"t","input_message":"","dock":"z","blocked_by":[]}));
+        let off = definition(json!({"behavior_id":"b","title":"t","input_message":"","dock":"z","blocked_by":[]}));
         assert!(off["nodes"]["n"].get("autoClose").is_none());
-        let end = definition(json!({"bot_id":"b","title":"t","input_message":"","dock":"z","blocked_by":[],"auto_close":true,"end_node":true}));
+        let end = definition(json!({"behavior_id":"b","title":"t","input_message":"","dock":"z","blocked_by":[],"auto_close":true,"end_node":true}));
         assert!(end["nodes"]["n"].get("autoClose").is_none());
     }
 

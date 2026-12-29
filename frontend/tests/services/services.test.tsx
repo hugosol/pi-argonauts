@@ -1,8 +1,9 @@
+/// <reference types="vitest/jsdom" />
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 
-import { fetchServices, type Service } from '../../src/controllers/serviceController'
+import { fetchServices, serviceLinks, type Service } from '../../src/controllers/serviceController'
 import { ServicePanel } from '../../src/services/ServicePanel'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 
@@ -10,6 +11,10 @@ const service: Service = {
   id: 'preview', name: '预览', description: '本地文档', workingDirectory: 'C:\\docs', useProxy: false,
   startCommand: 'start.cmd', stopCommand: 'stop.cmd', urlMode: 'command', urls: [], urlCommand: 'get-link.cmd',
   urlPattern: 'visit: (https?://\\S+)', managed: false, busy: false, canOpen: true,
+}
+
+function resolved(urls: string[], localBrowser = true, localIps: string[] = []) {
+  return Response.json({ urls, localBrowser, localIps })
 }
 
 function show(services: Service[], mutate: (url: string, init: RequestInit) => Response | Promise<Response>) {
@@ -38,7 +43,7 @@ it('keeps unmanaged stop opt-in, locks only the pending card, and never replays 
   const other = within(screen.getByRole('article', { name: '其他' }))
   expect(card.getByText('未托管')).toBeVisible()
   expect(other.getByRole('button', { name: '停止' })).toBeDisabled()
-  expect(other.getByRole('button', { name: '打开' })).toBeDisabled()
+  expect(other.getByRole('button', { name: '获取网址' })).toBeDisabled()
   const stop = card.getByRole('button', { name: '停止' })
   await user.click(stop)
   expect(mutate).not.toHaveBeenCalled()
@@ -137,17 +142,93 @@ it('saves only the selected address source and preserves multiple fixed URLs in 
   })
 })
 
+it.each(['192.168.1.100', 'pi-argonauts.local', '100.64.1.20', '[2001:db8::1]'])(
+  'uses the remote page host %s and deduplicates only complete matching URLs', async hostname => {
+    const original = window.location.href
+    onTestFinished(() => jsdom.reconfigure({ url: original }))
+    jsdom.reconfigure({ url: `http://${hostname}:51000/` })
+    const hosts = ['localhost', '127.0.0.2', '0.0.0.0', '[::]', '[::1]', 'MY-streaming.local.', '192.168.1.101', '[2001:db8::2]']
+    const urls = hosts.map(host => `http://${host}:51001/login?k=a%20b#one`)
+    urls.splice(1, 0, 'https://external.example/login', 'http://192.168.1.102:51001/')
+    urls.push('http://localhost:51001/login?k=a%20b#two', 'http://127.example.org:51001/')
+    vi.stubGlobal('fetch', async () => resolved(urls, false, ['192.168.1.101', '2001:db8::2']))
+    expect((await serviceLinks('preview')).map(url => url.href)).toEqual([
+      `http://${hostname}:51001/login?k=a%20b#one`, 'https://external.example/login', 'http://192.168.1.102:51001/',
+      `http://${hostname}:51001/login?k=a%20b#two`, 'http://127.example.org:51001/',
+    ])
+  },
+)
+
+it('previews a single final address and opens it without fetching it again', async () => {
+  const urls = ['http://my-streaming.local:51001/login?token=private#secret', 'http://localhost:51001/login?token=private#secret']
+  const tab = { opener: window, location: { replace: vi.fn() }, close: vi.fn() }
+  const open = vi.fn(() => tab)
+  vi.stubGlobal('open', open)
+  const mutate = vi.fn(() => resolved(urls))
+  const user = show([{ ...service, urlMode: 'fixed', urls }], mutate)
+  const preview = await screen.findByRole('button', { name: '预览网址' })
+  await user.click(preview)
+  expect(preview).toHaveAttribute('aria-expanded', 'true')
+  const picker = screen.getByRole('group', { name: '选择网页' })
+  expect(picker).toHaveTextContent('http://127.0.0.1:51001/login?token=***#…')
+  expect(picker.outerHTML).not.toMatch(/private|secret|localhost|my-streaming/)
+  expect(open).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: '打开' }))
+  expect(tab.location.replace).toHaveBeenCalledWith('http://127.0.0.1:51001/login?token=private#secret')
+  expect(mutate).toHaveBeenCalledTimes(1)
+  await user.click(preview)
+  await user.click(preview)
+  expect(screen.queryByRole('group', { name: '选择网页' })).toBeNull()
+  await user.click(screen.getByRole('button', { name: '打开' }))
+  expect(tab.location.replace).toHaveBeenCalledTimes(2)
+})
+
+it('keeps distinct addresses selectable and hides copying without clipboard write support', async () => {
+  const urls = ['http://localhost:51001/one', 'http://localhost:51001/two']
+  const tab = { opener: window, location: { replace: vi.fn() }, close: vi.fn() }
+  vi.stubGlobal('open', () => tab)
+  const user = show([{ ...service, urlMode: 'fixed', urls }], () => resolved(urls))
+  vi.stubGlobal('navigator', { clipboard: {} })
+  await user.click(await screen.findByRole('button', { name: '打开' }))
+  expect(tab.location.replace).not.toHaveBeenCalled()
+  expect(tab.close).toHaveBeenCalledOnce()
+  expect(screen.queryByRole('button', { name: /复制地址/ })).toBeNull()
+  await user.click(screen.getByRole('button', { name: /^地址 2/ }))
+  expect(tab.location.replace).toHaveBeenCalledWith('http://127.0.0.1:51001/two')
+})
+
+it('copies a full command URL without regenerating it and fetches a new one after collapse', async () => {
+  const open = vi.fn()
+  vi.stubGlobal('open', open)
+  let generation = 0
+  const user = show([service], () => resolved([`http://my-streaming.local:51001/login?token=secret${++generation}#key`]))
+  const get = await screen.findByRole('button', { name: '获取网址' })
+  for (const n of [1, 2]) {
+    await user.click(get)
+    expect(get).toBeDisabled()
+    const picker = screen.getByRole('group', { name: '选择网页' })
+    expect(picker.outerHTML).not.toMatch(/secret|#key/)
+    await user.click(within(picker).getByRole('button', { name: '复制地址 1' }))
+    expect(await navigator.clipboard.readText()).toBe(`http://127.0.0.1:51001/login?token=secret${n}#key`)
+    expect(generation).toBe(n)
+    await user.click(within(picker).getByRole('button', { name: '收起' }))
+  }
+  expect(open).not.toHaveBeenCalled()
+})
+
 it('offers safe labels after resolving links and never reruns the command for selection or popup recovery', async () => {
   const urls = ['https://example.test/path-secret?token=query-secret', 'https://example.test/#fragment-secret']
   const tab = { opener: window, location: { replace: vi.fn() }, close: vi.fn() }
-  const open = vi.fn().mockReturnValueOnce(null).mockReturnValueOnce(null).mockReturnValue(tab)
+  const open = vi.fn().mockReturnValueOnce(null).mockReturnValue(tab)
   vi.stubGlobal('open', open)
-  const mutate = vi.fn(() => Response.json({ urls }))
+  const mutate = vi.fn(() => resolved(urls))
   const user = show([service], mutate)
-  await user.click(await screen.findByRole('button', { name: '打开' }))
+  await user.click(await screen.findByRole('button', { name: '获取网址' }))
+  expect(open).not.toHaveBeenCalled()
+  expect(screen.queryByRole('button', { name: '预览网址' })).toBeNull()
   const picker = screen.getByRole('group', { name: '选择网页' })
   expect(picker.outerHTML).not.toContain('secret')
-  const second = within(picker).getByRole('button', { name: /地址 2/ })
+  const second = within(picker).getByRole('button', { name: /^地址 2/ })
   await user.click(second)
   expect(picker).toHaveTextContent('允许弹出窗口')
   await user.click(second)
@@ -159,13 +240,13 @@ it('offers safe labels after resolving links and never reruns the command for se
 })
 
 it('opens a single resolved link without another click and removes configuration only after confirmation', async () => {
-  const rows = [service]
+  const rows: Service[] = [{ ...service, urlMode: 'output' }]
   const tab = { opener: window, location: { replace: vi.fn() }, close: vi.fn() }
   const url = 'https://example.test/entry?token=secret'
   vi.stubGlobal('open', () => tab)
   vi.stubGlobal('confirm', vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true))
   const user = show(rows, (path, init) => {
-    if (path === '/api/services/preview/links') return Response.json({ urls: [url] })
+    if (path === '/api/services/preview/links') return resolved([url])
     if (path === '/api/services/preview' && init.method === 'DELETE') rows.pop()
     return Response.json({})
   })
@@ -174,7 +255,7 @@ it('opens a single resolved link without another click and removes configuration
   expect(tab.close).not.toHaveBeenCalled()
   const remove = screen.getByRole('button', { name: '删除' })
   await user.click(remove)
-  expect(rows).toEqual([service])
+  expect(rows).toEqual([{ ...service, urlMode: 'output' }])
   await user.click(remove)
   expect(await screen.findByText('暂无服务')).toBeVisible()
 })
@@ -184,11 +265,11 @@ it('reserves an isolated tab before resolution and closes it rather than navigat
   vi.stubGlobal('open', () => tab)
   let finish!: (response: Response) => void
   const reply = new Promise<Response>(resolve => { finish = resolve })
-  const user = show([service], () => reply)
+  const user = show([{ ...service, urlMode: 'output' }], () => reply)
   await user.click(await screen.findByRole('button', { name: '打开' }))
   expect(tab.opener).toBeNull()
   expect(tab.location.replace).not.toHaveBeenCalled()
-  await act(async () => finish(Response.json({ urls: ['javascript:secret()'] })))
+  await act(async () => finish(resolved(['javascript:secret()'])))
   expect(tab.close).toHaveBeenCalledOnce()
   expect(tab.location.replace).not.toHaveBeenCalled()
   expect(screen.getByRole('alert')).not.toHaveTextContent('secret')

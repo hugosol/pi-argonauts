@@ -5,9 +5,9 @@
 .scheduler button:where(:not(.work-option, .nier-button)):focus-visible, .scheduler input:focus-visible, .scheduler summary:focus-visible { outline: 2px solid var(--scheduler-accent); outline-offset: 2px; }
 .scheduler button:where(:not(.work-option, .nier-button))[aria-pressed="true"] { border-color: var(--nier-border); background: var(--nier-control); }
 .scheduler button:where(:not(.work-option, .nier-button)):disabled { opacity: .55; cursor: default; }
-.scheduler .scheduler-bot-visibility { display: inline-flex; align-items: center; gap: .5rem; margin: .75rem 0; }
-.scheduler-bot-visibility-square { width: 1rem; height: 1rem; flex-shrink: 0; background: var(--nier-muted); }
-.scheduler-bot-visibility[aria-pressed="true"] .scheduler-bot-visibility-square { background: var(--nier-info); }
+.scheduler .scheduler-behavior-visibility { display: inline-flex; align-items: center; gap: .5rem; margin: .75rem 0; }
+.scheduler-behavior-visibility-square { width: 1rem; height: 1rem; flex-shrink: 0; background: var(--nier-muted); }
+.scheduler-behavior-visibility[aria-pressed="true"] .scheduler-behavior-visibility-square { background: var(--nier-info); }
 .scheduler-map-delete-dialog { width: min(calc(100% - 2.5rem), 36rem); color: var(--nier-ink); }
 .scheduler-map-delete-dialog::backdrop { background: color-mix(in srgb, var(--nier-ink) 72%, transparent); }
 .scheduler-map-delete-dialog .dock-dialog__title { overflow-wrap: anywhere; }
@@ -76,14 +76,14 @@
 .scheduler-identifier { color: var(--nier-ink); font-family: var(--nier-code-font); font-size: 13px; }
 .scheduler-path { color: var(--nier-resource); font-size: 13px; overflow-wrap: anywhere; }
 .scheduler-details .scheduler-reference { color: var(--nier-ink); }
-.scheduler-bot-main .scheduler-editor :is(input, select, textarea) { min-height: 44px; background: var(--nier-raised); }
-.scheduler-bot-main .scheduler-editor textarea { min-height: 24rem; }
-.scheduler-bot-main .scheduler-editor :is(input, select, textarea, summary) { scroll-margin-bottom: 80px; }
-.scheduler-bot-main .scheduler-editor .scheduler-actions { padding-top: 12px; }
-.scheduler-bot-main .scheduler-details h3 { font-size: 22px; font-weight: 700; color: var(--nier-ink); }
+.scheduler-behavior-main .scheduler-editor :is(input, select, textarea) { min-height: 44px; background: var(--nier-raised); }
+.scheduler-behavior-main .scheduler-editor textarea { min-height: 24rem; }
+.scheduler-behavior-main .scheduler-editor :is(input, select, textarea, summary) { scroll-margin-bottom: 80px; }
+.scheduler-behavior-main .scheduler-editor .scheduler-actions { padding-top: 12px; }
+.scheduler-behavior-main .scheduler-details h3 { font-size: 22px; font-weight: 700; color: var(--nier-ink); }
 @media (max-width: 650px) {
-  .scheduler-bot-main .scheduler-editor :is(input, select, textarea) { font-size: 16px; }
-  .scheduler-bot-main .scheduler-editor .scheduler-actions > button { flex: 1; }
+  .scheduler-behavior-main .scheduler-editor :is(input, select, textarea) { font-size: 16px; }
+  .scheduler-behavior-main .scheduler-editor .scheduler-actions > button { flex: 1; }
 }
 .scheduler-run-form { display: grid; gap: .85rem; padding: 1.25rem; border-bottom: 1px solid var(--scheduler-line); min-width: 0; }
 .scheduler-run-form label { display: grid; gap: .5rem; min-width: 0; }

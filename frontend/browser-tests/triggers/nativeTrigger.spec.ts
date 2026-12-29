@@ -55,36 +55,36 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
     const agentTask = await task('Trigger native Agent', 'normal', 'AGENT-FIXED-INSTRUCTIONS')
     const workerTask = await task('Trigger deferred worker', 'normal', '', 'pi')
     const metadata = path.join(server.cwd, 'meta-data')
-    const bots = path.join(metadata, 'bots')
+    const behaviors = path.join(metadata, 'behaviors')
     const maps = path.join(metadata, 'workflow-maps')
-    fs.mkdirSync(bots, { recursive: true })
+    fs.mkdirSync(behaviors, { recursive: true })
     fs.mkdirSync(maps, { recursive: true })
-    const bot = (id: string, target: object) => fs.writeFileSync(path.join(bots, id + '.json'), JSON.stringify({
+    const behavior = (id: string, target: object) => fs.writeFileSync(path.join(behaviors, id + '.json'), JSON.stringify({
       id, name: id, when: '', description: '', input_rule: '', output_rule: '', ...target,
     }))
     await page.goto(server.baseURL)
-    await clickMainTab(page, 'bot')
-    await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
-    await page.getByLabel('Bot ID', { exact: true }).fill('trigger-chief')
-    await page.getByLabel('Bot 内容 JSON', { exact: true }).fill(JSON.stringify({
-      name: 'Trigger chief Bot', when: '', description: '', input_rule: '', output_rule: '',
+    await clickMainTab(page, 'behavior')
+    await page.getByRole('button', { name: '新增 Behavior', exact: true }).click()
+    await page.getByLabel('Behavior ID', { exact: true }).fill('trigger-chief')
+    await page.getByLabel('Behavior 内容 JSON', { exact: true }).fill(JSON.stringify({
+      name: 'Trigger chief Behavior', when: '', description: '', input_rule: '', output_rule: '',
     }))
     const binding = page.getByRole('combobox', { name: 'Task', exact: true })
     await binding.selectOption(`task:${chiefTask}`)
     await expect(binding.getByRole('option', { name: /Trigger native manager/ })).toHaveCount(0)
-    await page.getByRole('button', { name: '保存 Bot', exact: true }).click()
-    await expect(page.getByRole('region', { name: 'Bot 预览', exact: true })).toContainText('Trigger native chief')
-    bot('trigger-agent', { task_id: agentTask })
-    bot('trigger-map', { map_file: 'trigger-native.json' })
-    bot('trigger-worker', { task_id: workerTask })
+    await page.getByRole('button', { name: '保存 Behavior', exact: true }).click()
+    await expect(page.getByRole('region', { name: 'Behavior 预览', exact: true })).toContainText('Trigger native chief')
+    behavior('trigger-agent', { task_id: agentTask })
+    behavior('trigger-map', { map_file: 'trigger-native.json' })
+    behavior('trigger-worker', { task_id: workerTask })
     fs.writeFileSync(path.join(maps, 'trigger-native.json'), JSON.stringify({
       title: 'Trigger native Map', description: '', variables: [{ id: 'document' }, { id: 'context' }],
       inputs: { brief: { variable: 'document', mode: 'file', required: true }, notes: { variable: 'context', mode: 'text', required: false } },
-      nodes: { work: { title: 'Deferred work', bot_id: 'trigger-worker', dock: 'native-trigger',
+      nodes: { work: { title: 'Deferred work', behavior_id: 'trigger-worker', dock: 'native-trigger',
         input_message: 'Do not dispatch until requested.', blocked_by: [], inputs: { source: 'document', focus: 'context' } } },
     }))
     const files = [{ id: 'brief', dock_id: 'native-trigger', path: 'brief.txt' }]
-    const chiefAction = { type: 'call_bot', bot_id: 'trigger-chief', snapshot: {
+    const chiefAction = { type: 'call_behavior', behavior_id: 'trigger-chief', snapshot: {
       type: 'task', task_id: chiefTask, dock_id: 'native-trigger', input: 'CHIEF-TRIGGER-INPUT', file_inputs: files,
       launch: { harness: 'pi-durable', model: 'native-model', thinking: 'off', prompt: 'CHIEF-FIXED-INSTRUCTIONS' },
     } }
@@ -94,7 +94,7 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
     await triggers.getByRole('button', { name: '新增 Trigger', exact: true }).click()
     await triggers.getByLabel('启用规则').check()
     await triggers.getByRole('button', { name: 'Task', exact: true }).click()
-    const target = triggers.getByLabel('Bot', { exact: true })
+    const target = triggers.getByLabel('Behavior', { exact: true })
     const advanced = triggers.locator('summary').filter({ hasText: '高级配置' })
     const prompt = triggers.getByLabel('Task 固定指示')
     await target.selectOption('trigger-chief')
@@ -115,19 +115,19 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
     await expect(triggers.getByText('仅启动，不发送初始指示', { exact: true })).toBeVisible()
     const saved = JSON.parse(fs.readFileSync(triggerFile, 'utf8'))
     expect(saved).toEqual([{ id: expect.any(String), enabled: true, condition: { type: 'startup' }, action: {
-      type: 'call_bot', bot_id: 'trigger-agent', snapshot: {
+      type: 'call_behavior', behavior_id: 'trigger-agent', snapshot: {
         type: 'task', task_id: agentTask, dock_id: 'native-trigger', input: 'AGENT-UNSENT-INPUT', file_inputs: [],
         launch: { harness: 'pi-durable', model: 'native-model', thinking: 'off', prompt: 'AGENT-SAVED-PROMPT', sendInitialMessage: false },
       },
     } }])
     await page.goto('about:blank')
-    // A subsequent Bot rebind must not send the frozen Agent launch to the new worker.
-    bot('trigger-agent', { task_id: workerTask })
+    // A subsequent Behavior rebind must not send the frozen Agent launch to the new worker.
+    behavior('trigger-agent', { task_id: workerTask })
     fs.writeFileSync(triggerFile, JSON.stringify([
       ...saved,
       { id: 'native-chief', enabled: true, condition: { type: 'startup' }, action: chiefAction },
       { id: 'native-manager', enabled: true, condition: { type: 'startup' }, action: {
-        type: 'call_bot', bot_id: 'trigger-map', snapshot: {
+        type: 'call_behavior', behavior_id: 'trigger-map', snapshot: {
           type: 'map', map_file: 'trigger-native.json', manager_task_id: managerTask, dock_id: 'native-trigger',
           input: 'MAP-TRIGGER-INPUT', file_inputs: files, parameters: { notes: ' 中文\n原文 ' },
         },
@@ -209,7 +209,7 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
     await expect(triggers.getByRole('switch', { name: 'chief-occupied', exact: true })).toBeChecked()
     await triggers.getByRole('button', { name: 'chief-occupied', exact: true }).click()
     await expect(triggers.getByRole('switch', { name: '停用规则' })).toBeChecked()
-    await expect(triggers).toContainText('调用 Bot')
+    await expect(triggers).toContainText('调用 Behavior')
     await expect(triggers.getByText('MUST-NOT-START-ANOTHER-CHIEF', { exact: true })).toBeVisible()
     await triggers.getByText('详细发起配置', { exact: true }).click()
     await expect(triggers.getByText('CHIEF-FIXED-INSTRUCTIONS', { exact: true })).toBeVisible()

@@ -6,8 +6,6 @@ use std::sync::Arc;
 
 use anyhow::Context;
 
-mod runtime_data;
-
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let config_path = config_path_from_args()?;
@@ -36,7 +34,11 @@ async fn main() -> anyhow::Result<()> {
         &config, Arc::new(pi_argonauts::SystemPowerOff), Arc::clone(&sessions), |config| {
             pi_argonauts::tasks::catalog::Catalog::load(&config.tasks.metadata_file)
                 .map_err(|error| anyhow::anyhow!(error.message()))?;
-            runtime_data::prepare(config)
+            let parent = config.tasks.storage_file.parent().context("Task 存储文件没有父目录")?;
+            pi_argonauts::files::FileStore.with(&[parent.to_path_buf()], |files| {
+                files.check_directory_path(parent)?;
+                files.create_dir_all(parent)
+            })?.with_context(|| format!("创建 Task 存储目录失败：{}", parent.display()))
         },
     ) {
         Ok(app) => app,

@@ -100,7 +100,7 @@ fn default_auto_approved() -> bool { true }
 #[serde(deny_unknown_fields)]
 pub(crate) struct MapNode {
     pub(crate) title: String,
-    pub(crate) bot_id: String,
+    pub(crate) behavior_id: String,
     #[serde(default, deserialize_with = "present_value", skip_serializing_if = "Option::is_none")]
     pub(crate) manager_task_id: Option<String>,
     pub(crate) input_message: String,

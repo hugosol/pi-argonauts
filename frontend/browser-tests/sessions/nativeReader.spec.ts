@@ -1,0 +1,795 @@
+import { chromium, test, expect, type Locator, type Page } from '@playwright/test'
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import { pathToFileURL } from 'node:url'
+import path from 'node:path'
+import { withPreviewSample } from '../agents/previewSample'
+import { launchReceiver } from '../support/launchReceiver'
+import { postAsAgent, registerAgent, retireAgent, startLoopbackHttpServer, startServer, type AgentConnection, type E2EServer, type LoopbackServer } from '../support/support'
+import { activate, clickMainTab } from '../support/ui'
+
+let host: E2EServer
+let receiver: LoopbackServer | undefined
+const peers: (AgentConnection & {sessionId: string})[] = []
+const route = '/api/sessions/conversation'
+const button = (scope: Page | Locator, name: string) => scope.getByRole('button', { name, exact: true })
+const card = (page: Page, harness: string) => page.locator(`[data-testid=session-card][data-harness=${harness}]`)
+const side = (page: Page, harness: string) => page.locator(`.session-reader-sidebar button[data-harness=${harness}]`)
+const entry = (id: string, parentId: string | null, text: string, role = 'assistant') => JSON.stringify({
+  type: 'message', id, parentId, timestamp: '2026-12-17T09:30:00Z', message: {role, content: [{type: 'text', text}]},
+}) + '\n'
+const file = (name: string) => path.join(host.cwd, `${name}.jsonl`)
+const header = (id: string) => JSON.stringify({ type: 'session', version: 3, id, cwd: host.cwd }) + '\n'
+
+async function join(harness: 'pi' | 'omp', text: string, sessionId = 'shared', parent?: string) {
+  const sessionFile = file(`${harness}-${sessionId}`)
+  fs.writeFileSync(sessionFile, header(sessionId) + text)
+  const connection = await registerAgent(host, sessionId, {
+    harness, sessionName: `${harness} · ${sessionId}`, sessionFile, cwd: host.cwd,
+    inputPort: Number(new URL(receiver!.baseURL).port),
+    ...(parent ? { forkSources: [{kind: 'fork', sessionId, parentSessionId: parent}] } : {}),
+  })
+  peers.push({ ...connection, sessionId })
+  return connection
+}
+
+const viewer = (page: Page) => page.getByRole('tabpanel', { name: 'viewer' })
+const liveView = (page: Page, harness: string) => card(page, harness).getByRole('button', { name: 'view', exact: true })
+
+async function viewSession(page: Page, harness: string, touch = false) {
+  await clickMainTab(page, 'agent', touch)
+  const start = page.url()
+  await activate(liveView(page, harness), touch)
+  await expect(viewer(page).locator('.session-reader')).toHaveAttribute('data-harness', harness)
+  expect(page.url()).toBe(start)
+  return start
+}
+
+async function open(page: Page, touch = false) {
+  await page.goto(host.baseURL)
+  return viewSession(page, 'pi', touch)
+}
+
+const expectBottom = (scroll: Locator) =>
+  expect.poll(() => scroll.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(3)
+const inputs = () => host.herdrCalls().filter(call => call.kind === 'connect_input')
+async function report(agent: AgentConnection, value: string, roundSequence: number) {
+  const response = await postAsAgent(host, '/api/sessions/events', agent, { kind: 'state', data: { value, roundSequence } })
+  expect(response.status).toBe(200)
+}
+
+test.beforeEach(async () => {
+  host = await startServer()
+  host.setHerdrBehavior({})
+  receiver = await startLoopbackHttpServer(launchReceiver(path.join(host.cwd, 'herdr'), peers))
+})
+test.afterEach(async () => {
+  await Promise.all([receiver?.close(), host?.cleanup()])
+  receiver = undefined
+  peers.length = 0
+})
+
+test('offline Agent history selects individual forks and ungrouped records without a launch', async ({page}) => {
+  const root = await join('pi', entry('u', null, '原问题', 'user'), 'main')
+  const fork = await join('pi', entry('f', null, '分支回答'), 'fork', 'main')
+  expect(fork.agentId).toBe(root.agentId)
+  await retireAgent(host, root)
+  await retireAgent(host, fork)
+  const sessionFile = file('ungrouped')
+  fs.writeFileSync(sessionFile, header('solo') + entry('s', null, '未分组回答'))
+  const saved = await fetch(host.baseURL + '/api/sessions/events', { method: 'POST', headers: {'content-type':'application/json'},
+    body: JSON.stringify({kind: 'register', sessionId: 'solo', data: {cwd: host.cwd, harness: 'omp', sessionFile}}) })
+  expect(saved.status).toBe(409)
+  await join('omp', entry('live', null, '不要自动选择'))
+  await page.goto(host.baseURL)
+  await clickMainTab(page, 'agent')
+  await button(page, '查看 Agent 历史').click()
+  const start = page.url()
+  const records = [['pi · main', '原问题'], ['pi · fork', '分支回答'], ['solo', '未分组回答']]
+  for (const [index, [name, text]] of records.entries()) {
+    const row = page.getByRole('listitem').filter({has: page.getByText(name, {exact: true})})
+    const view = row.getByRole('button', {name: 'view', exact: true})
+    await expect(view).toHaveAttribute('aria-pressed', 'false')
+    await view.click()
+    await expect(viewer(page).locator('.session-reader-messages article')).toHaveCount(1)
+    await expect(viewer(page).locator('.session-reader-messages')).toContainText(text)
+    const list = viewer(page).getByRole('navigation', { name: '会话列表' })
+    await expect(list.locator('button[data-harness]')).toHaveCount(index + 1)
+    await expect(list.locator('[aria-current=page]')).toContainText(name)
+    await expect(viewer(page).locator('.session-reader-heading')).toContainText('未接入')
+    await expect(button(page, '发送')).toBeDisabled()
+    expect(page.url()).toBe(start)
+    await clickMainTab(page, 'agent')
+    await expect(row).toBeVisible()
+    await expect(view).toHaveAttribute('aria-pressed', 'true')
+  }
+  expect(host.herdrCalls()).toEqual([])
+})
+
+for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', () => {
+  test.use(touch ? { hasTouch: true, isMobile: true, viewport: {width: 390, height: 844} } : {})
+
+  test('rich answers keep their source, chapter destinations, selections and annotations', async ({page}, info) => {
+    const text = [
+      '## 使用 Map 缓存用户信息',
+      '先查询 `src/services/user.ts:128` 中的缓存。**命中缓存**时直接返回结果，避免重复查询。',
+      '```ts\nconst cache = new Map<string, User>()\nif (cache.has(id)) {\n  return cache.get(id)\n}\n```',
+      '> [!TIP]\n> 写入用户资料后，主动清除对应的缓存。',
+      '### 缓存策略',
+      '| 操作 | 复杂度 |\n| --- | ---: |\n| 查找 | O(1) |',
+      '平均查询时间为 $O(1)$。', '$$\nP = \\frac{a}{b}\n$$',
+      '::::tabs\n:::tab 读取\n优先读取缓存。\n:::\n:::tab 写入\n写入时失效。\n:::\n::::',
+      '### 确认回收时间', '❓ **Q1** - **缓存策略**：需要设置过期时间吗？', '➡️ 建议采用 5 分钟的过期时间。',
+    ].join('\n\n')
+    await join('pi', entry('q', null, '如何在 **TypeScript** 中实现用户查询缓存？\n请给出示例。', 'user') + entry('a', 'q', text))
+    await open(page, touch)
+    const body = viewer(page).getByRole('region', {name:'对话正文'})
+    const answer = body.getByRole('article', {name:'助手'})
+    const question = body.getByRole('article', {name:'用户'}).locator('p')
+    await expect(question).toHaveJSProperty('innerText', '如何在 TypeScript 中实现用户查询缓存？\n请给出示例。')
+    await expect(answer.locator('.katex')).toHaveCount(2)
+    await expect(answer.locator('pre .token.keyword').first()).toHaveText('const')
+    await expect(answer.locator('[data-reader-signal="recommendation"]')).toContainText('建议采用')
+    await expect(answer.getByRole('heading', {name:'确认回收时间'})).toBeVisible()
+    await body.evaluate(el => { el.scrollTop = 0 })
+    await page.screenshot({ path: info.outputPath('rich-reading.png') })
+    const menu = answer.locator('details').filter({has: page.locator('summary', {hasText:'目录'})})
+    await activate(menu.locator('summary'), touch)
+    await activate(button(menu, '缓存策略'), touch)
+    await expect(answer.getByRole('heading', {name:'缓存策略'})).toBeInViewport()
+    await activate(answer.getByRole('tab', {name:'写入'}), touch)
+    await expect(answer.getByText('写入时失效。')).toBeVisible()
+    await activate(button(answer, 'Q1 批注'), touch)
+    await page.getByRole('textbox', {name:'Q1 批注内容'}).fill('十分钟')
+    await activate(button(answer, '完成'), touch)
+    await activate(button(answer, '原文'), touch)
+    expect(await answer.locator('pre').textContent()).toBe(text)
+    await expect(body.getByRole('article', {name:'用户'}).locator('p strong')).toHaveText('TypeScript')
+    await activate(button(answer, '渲染'), touch)
+    await expect(answer.getByText('十分钟')).toBeVisible()
+    await activate(button(page, '回到底部'), touch)
+    await expectBottom(body)
+    await page.screenshot({ path: info.outputPath('rich-questions.png') })
+    await expect(body).toBeInViewport()
+    expect(await body.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    const draft = page.getByRole('textbox', {name:'回复'})
+    await draft.fill('已有草稿')
+    if (!touch) {
+      const word = answer.getByText('命中缓存', {exact:true})
+      await word.scrollIntoViewIfNeeded()
+      const box = (await word.boundingBox())!
+      await page.mouse.move(box.x + 1, box.y + box.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2, {steps: 5})
+      await page.mouse.up()
+      await button(page.getByRole('group', {name: '选中文字'}), '引用').click()
+      await expect(draft).toHaveValue('已有草稿\n> 命中缓存\n\n')
+    }
+    const before = await draft.inputValue()
+    await activate(button(answer, '引用'), touch)
+    await expect(draft).toHaveValue(before + (before.endsWith('\n') ? '' : '\n') + text.replace(/^/gm, '> ') + '\n\n')
+    expect(inputs()).toEqual([])
+  })
+
+  test('reply grows and shrinks, then collects offline annotations in answer order and takes focus', async ({page}) => {
+    const pi = await join('pi', entry('q', null, '请检查发布计划', 'user') +
+      entry('a', 'q', '❓ **Q1 - 安装**：先验证安装流程。\n\n' + '安装说明。\n\n'.repeat(32) + '### Q2 - 验证') +
+      entry('b', 'a', 'Q3：再核对回滚步骤。'))
+    await open(page, touch)
+    const body = viewer(page).getByRole('region', { name: '对话正文' })
+    const first = body.locator('[data-message-id=a]')
+    const second = body.locator('[data-message-id=b]')
+    await expect(second).toContainText('再核对回滚步骤。')
+    await retireAgent(host, pi)
+    await expect(viewer(page)).toContainText('会话已离线，仍可编辑草稿。')
+    const draft = page.getByRole('textbox', {name: '回复'})
+    const height = async () => (await draft.boundingBox())!.height
+    const initial = await height()
+    await draft.fill('第一行\n第二行')
+    await expect.poll(height).toBe(initial)
+    await draft.press('Enter')
+    await expect.poll(height).toBeGreaterThan(initial)
+    await draft.fill('长篇意见\n'.repeat(60))
+    const viewport = page.viewportSize()!
+    const expectCapped = async () => {
+      await expect.poll(async () => Math.abs(await height() - page.viewportSize()!.height * 0.4)).toBeLessThan(2)
+      await expect(draft).toBeInViewport({ratio: 1})
+      await expect(button(page, '发送')).toBeInViewport()
+    }
+    await expectCapped()
+    // Chrome scrolls the caret into view, not necessarily the textarea's padding.
+    const line = await draft.evaluate(el => parseFloat(getComputedStyle(el).lineHeight))
+    await draft.press('Control+Home')
+    await expect.poll(() => draft.evaluate(el => el.scrollTop)).toBeLessThan(line)
+    await draft.press('Control+End')
+    await expect.poll(() => draft.evaluate(el => el.scrollTop)).toBeGreaterThan(line)
+    await expect.poll(() => draft.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(line)
+    if (touch) {
+      await page.setViewportSize({width: viewport.width, height: 600})
+      await expectCapped()
+      await page.setViewportSize(viewport)
+      await expectCapped()
+    }
+    await draft.fill('已有草稿')
+    await expect.poll(height).toBe(initial)
+    await expect(button(page, '发送')).toBeDisabled()
+    await expect(button(page, '汇总批注 (0)')).toBeDisabled()
+    await expect(body.getByRole('article', {name: '用户'}).getByRole('button', {name: /批注/})).toHaveCount(0)
+    const editor = body.getByRole('textbox', {name: /批注内容$/})
+    await activate(button(second, 'Q3 批注'), touch)
+    await expect(editor).toBeFocused()
+    await expect(editor).toHaveValue('是')
+    await page.keyboard.insertText('说明回滚')
+    await activate(button(first, 'Q2 批注'), touch)
+    await expect(editor).toHaveAccessibleName('Q2 批注内容')
+    await expect(second.getByText('说明回滚')).toBeVisible()
+    await activate(button(second, 'Q3 已批注'), touch)
+    await expect(editor).toHaveValue('说明回滚')
+    await page.keyboard.insertText('补充回滚条件')
+    await editor.press('Escape')
+    await activate(button(first, 'Q1 批注'), touch)
+    await page.keyboard.insertText('安装前检查')
+    await editor.press('Enter')
+    await page.keyboard.insertText('安装后验证')
+    await expect(editor).toHaveValue('安装前检查\n安装后验证')
+    if (touch) await activate(button(first, '下一题'), touch)
+    else await editor.press('Tab')
+    await expect(editor).toHaveAccessibleName('Q2 批注内容')
+    await expect(editor).toBeInViewport({ratio: 1})
+    await expect(editor).toBeFocused()
+    expect(await body.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    if (touch) await activate(button(first, '完成'), touch)
+    else await editor.press('Tab')
+    const collect = button(page, '汇总批注 (3)')
+    await expect(collect).toBeFocused()
+    if (touch) await activate(collect, touch)
+    else await page.keyboard.press('Enter')
+    await expect(draft).toBeFocused()
+    await expect(draft).toHaveValue('已有草稿\nQ1 安装前检查\n安装后验证\nQ2 是\nQ3 补充回滚条件\n')
+    await expect.poll(height).toBeGreaterThan(initial)
+    await expect(button(page, '汇总批注 (0)')).toBeDisabled()
+    await expect(body.getByRole('button', { name: /^Q\d+ 批注$/ })).toHaveCount(3)
+    await expect(body).not.toContainText('补充回滚条件')
+    await expect(button(page, '发送')).toBeDisabled()
+    expect(inputs()).toEqual([])
+  })
+
+  test('continuous answers stay put when visible and dock at the reply bar only when clipped', async ({page}) => {
+    const text = ['背景说明。\n\n'.repeat(18), 'Q1：保留设置？', '建议保留。', '---', 'Q2：启用验证？', '建议启用。', '---',
+      'Q3：如何发布？', '发布步骤。\n\n'.repeat(30), '建议先做灰度发布。', '---', 'Q4：记录结果？', '建议记录。'].join('\n\n')
+    await join('pi', entry('a', null, text) + entry('b', 'a', '后续消息。\n\n'.repeat(20)))
+    await open(page, touch)
+    const body = viewer(page).getByRole('region', {name: '对话正文'})
+    const editor = body.getByRole('textbox', {name: /批注内容$/})
+    const position = () => body.evaluate(el => el.scrollTop)
+    const gap = async () => {
+      const field = (await editor.boundingBox())!
+      return (await viewer(page).locator('.session-reader-reply').boundingBox())!.y - field.y - field.height
+    }
+    const docked = async () => expect.poll(async () => Math.abs(await gap() - 12)).toBeLessThan(2)
+    const first = button(body, 'Q1 批注')
+    await first.scrollIntoViewIfNeeded()
+    await body.evaluate((el, y) => { el.scrollTop += y - el.getBoundingClientRect().top - 16 }, (await first.boundingBox())!.y)
+    const initial = await position()
+    const now = new Date()
+    await page.clock.install({ time: now })
+    await page.clock.pauseAt(new Date(now.getTime() + 1000))
+    await activate(first, touch)
+    await page.keyboard.press('Tab')
+    await page.clock.runFor(300)
+    await expect(editor).toHaveAccessibleName('Q2 批注内容')
+    expect(await position()).toBe(initial)
+
+    await activate(button(body, '下一题'), touch)
+    await page.clock.runFor(64)
+    const halfway = await position()
+    expect(halfway).toBeGreaterThan(initial)
+    await page.clock.runFor(240)
+    expect(await position()).toBeGreaterThan(halfway)
+    await docked()
+    await expect(body.getByText('建议先做灰度发布。')).toBeInViewport({ratio: 1})
+    await expect(button(body, 'Q3 已批注')).not.toBeInViewport()
+    await page.keyboard.insertText('第一行\n第二行\n第三行')
+    await docked()
+    await page.keyboard.press('Control+Home')
+    await page.keyboard.press('ArrowUp')
+    await page.clock.runFor(300)
+    await expect(editor).toHaveAccessibleName('Q2 批注内容')
+    await docked()
+
+    await page.keyboard.press('Tab')
+    await page.clock.runFor(64)
+    await body.dispatchEvent('wheel', {deltaY: -100})
+    const interrupted = await position()
+    await page.clock.runFor(300)
+    expect(await position()).toBe(interrupted)
+    await page.keyboard.press('ArrowUp')
+    await page.clock.runFor(48)
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('Tab')
+    await page.clock.runFor(300)
+    await expect(editor).toHaveAccessibleName('Q4 批注内容')
+    await docked()
+    // Q3's recommendation and answer are visible above Q4, but its title is not.
+    await expect(body.getByText('建议先做灰度发布。')).toBeInViewport({ratio: 1})
+    await expect(button(body, 'Q3 已批注')).not.toBeInViewport()
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.keyboard.press('ArrowUp')
+    await expect(editor).toHaveAccessibleName('Q3 批注内容')
+    await docked()
+    await page.keyboard.press('Tab')
+    await docked()
+    const final = await position()
+    await page.keyboard.press('Tab')
+    await page.clock.runFor(300)
+    await expect(button(page, '汇总批注 (4)')).toBeFocused()
+    expect(await position()).toBe(final)
+  })
+
+  test('jump loads the latest user turn, aligns its first answer and follows short or pending turns', async ({page}) => {
+    const answers = Array.from({length: 41}, (_, i) => entry('a' + i, i ? 'a' + (i - 1) : 'latest', '答复段落 ' + i)).join('')
+    await join('pi', entry('old', null, '上一轮', 'user') + entry('prior', 'old', '之前的回答') +
+      entry('latest', 'prior', '请逐项说明', 'user') + answers)
+    await open(page, touch)
+    const scroll = viewer(page).getByRole('region', {name: '对话正文'})
+    const jump = button(page, '回到上次用户回复')
+    const first = scroll.locator('[data-message-id=a0]')
+    await expect(scroll.locator('[data-message-id=a40]')).toBeInViewport()
+    await expect(first).toHaveCount(0)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await activate(jump, touch)
+      await expect(first).toBeInViewport()
+      await expect.poll(async () => Math.abs((await first.boundingBox())!.y - (await scroll.boundingBox())!.y)).toBeLessThan(3)
+    }
+    const pending = scroll.locator('[data-message-id=next]')
+    const short = scroll.locator('[data-message-id=short]')
+    fs.appendFileSync(file('pi-shared'), entry('next', 'a40', '请给一句总结', 'user'))
+    await activate(button(page, '刷新'), touch)
+    await expect(pending).toBeAttached()
+    await expect(pending).not.toBeInViewport()
+    await activate(jump, touch)
+    await expectBottom(scroll)
+    await expect(pending).toBeInViewport()
+    fs.appendFileSync(file('pi-shared'), entry('short', 'next', '检查完成。'))
+    await activate(button(page, '刷新'), touch)
+    await expect(short).toBeInViewport()
+    await expectBottom(scroll)
+    await scroll.press('Home')
+    await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBe(0)
+    await expect(short).not.toBeInViewport()
+    await activate(jump, touch)
+    await expectBottom(scroll)
+    await expect(pending).toBeInViewport()
+    await expect(short).toBeInViewport()
+    fs.appendFileSync(file('pi-shared'), entry('more', 'short', '补充说明。'))
+    await activate(button(page, '刷新'), touch)
+    await expect(scroll.locator('[data-message-id=more]')).toBeInViewport()
+    await expectBottom(scroll)
+  })
+
+  test('local pictures zoom, save and reload the current file without running SVG content', async ({page}, info) => {
+    const picture = path.join(host.cwd, 'diagram.svg')
+    const svg = (width: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="136">
+      <script>window.top.document.title='unsafe'</script>
+      <rect width="100%" height="100%" fill="#284b63"/><circle cx="64" cy="68" r="36" fill="#96dcc8"/>
+      <text x="120" y="80" font-size="26" fill="white">会话截图</text></svg>`
+    fs.writeFileSync(picture, svg(320))
+    await join('pi', entry('shot', null, '## 页面效果\n\n![示意图](diagram.svg)'))
+    await open(page, touch)
+    const inline = page.getByRole('img', { name: '示意图' })
+    await expect(inline).toHaveJSProperty('naturalWidth', 320)
+    await expect(inline).toHaveAttribute('loading', 'lazy')
+    await expect(page).not.toHaveTitle('unsafe')
+    await activate(inline, touch)
+    const viewer = page.getByRole('dialog', { name: '图片预览' })
+    const large = viewer.getByRole('img')
+    await expect(large).toHaveJSProperty('naturalWidth', 320)
+    const before = (await large.boundingBox())!
+    await activate(viewer.getByRole('button', { name: '放大' }), touch)
+    await expect.poll(async () => (await large.boundingBox())!.width).toBeGreaterThan(before.width)
+    if (!touch) {
+      const zoomed = (await large.boundingBox())!
+      await large.hover()
+      await page.mouse.down()
+      await page.mouse.move(zoomed.x + zoomed.width / 2 + 45, zoomed.y + zoomed.height / 2)
+      await page.mouse.up()
+      await expect.poll(async () => (await large.boundingBox())!.x).toBeGreaterThan(zoomed.x + 30)
+    }
+    await page.screenshot({ path: info.outputPath(touch ? 'mobile-viewer.png' : 'desktop-viewer.png') })
+    const download = page.waitForEvent('download')
+    await activate(viewer.getByText('保存原图'), touch)
+    expect(fs.readFileSync(await (await download).path(), 'utf8')).toBe(svg(320))
+    if (touch) await viewer.getByRole('button', { name: '关闭' }).tap()
+    else await page.keyboard.press('Escape')
+    await expect(viewer).toBeHidden()
+    fs.writeFileSync(picture, svg(240))
+    await activate(button(page, '刷新'), touch)
+    await expect(inline).toHaveJSProperty('naturalWidth', 240)
+    fs.unlinkSync(picture)
+    await activate(button(page, '刷新'), touch)
+    await expect(page.getByText(/图片加载失败/)).toBeVisible()
+    fs.writeFileSync(picture, svg(280))
+    await activate(button(page, '重新加载'), touch)
+    await expect(inline).toHaveJSProperty('naturalWidth', 280)
+  })
+
+  test('read long answers, switch same-id sessions and submit a multiline reply by shortcut or button', async ({page}, info) => {
+    const intro = Array.from({length: 85}, (_, i) => entry(`m${i}`, i ? `m${i-1}` : null, `第 ${i} 条 · 核对本次发布的原生会话记录。`, i % 2 ? 'assistant' : 'user')).join('')
+    const sample = `## 发布检查\n\n| 环境 | 检查项 | 说明 | 结果 |\n|---|---|---|---|\n| Windows | NativeSessionReader | 保存原始问答并核对所选分支 | 通过 |\n\n\`\`\`html\n<div style="background:#e7eadb;color:#233823;padding:16px;border-left:4px solid #73974f">已保存完整分支 · 允许继续阅读</div>\n\`\`\`\n\n\`\`\`svg\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 60"><path d="M20 30H340" stroke="#647260"/><circle cx="20" cy="30" r="9" fill="#457952"/><circle cx="340" cy="30" r="9" fill="#457952"/><text x="130" y="20">分支核验完成</text></svg>\n\`\`\``
+    const pi = await join('pi', intro + entry('summary', 'm84', sample))
+    const omp = await join('omp', entry('other', null, '另一条原生回答'))
+    await report(pi, 'awaiting-input', 1)
+    await report(omp, 'working', 2)
+    const start = await open(page, touch)
+    const scroll = page.locator('.session-reader-messages')
+    const draft = page.getByRole('textbox', {name: '回复'})
+    const heading = viewer(page).locator('.session-reader-heading')
+    await expect(heading).toContainText('已接入')
+    await expect(heading).toContainText('等待用户输入')
+    await expect(scroll.locator('article')).toHaveCount(40)
+    await expect(scroll.locator('article').first()).toContainText('第 46 条')
+    await expect(scroll.getByRole('heading', {name:'发布检查'})).toBeVisible()
+    await expect(scroll.getByTitle('SVG 预览')).toBeVisible()
+    await expect(scroll.getByTitle('HTML 预览')).toHaveCount(0)
+    await expectBottom(scroll)
+    await activate(scroll.getByRole('button', { name: '预览', exact: true }), touch)
+    await expect(scroll.getByTitle('HTML 预览').contentFrame().getByText('已保存完整分支 · 允许继续阅读')).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    if (!touch) await page.screenshot({path: info.outputPath('reader-desktop.png')})
+    if (!touch) {
+      const width = await scroll.evaluate(el => el.clientWidth)
+      await button(page, '收起侧栏').click()
+      await expect.poll(() => scroll.evaluate(el => el.clientWidth)).toBeGreaterThan(width)
+      await button(page, '展开侧栏').click()
+    }
+    await draft.fill('第一行')
+    await draft.press('End')
+    await draft.press('Enter')
+    await page.keyboard.insertText('第二行')
+    await draft.dispatchEvent('keydown', {key: 'Enter', ctrlKey: true, isComposing: true})
+    const original = '第一行\n第二行'
+    await expect(draft).toHaveValue(original)
+    expect(inputs()).toEqual([])
+    const switchTo = async (harness: string) => {
+      if (touch) await button(page, '切换会话').tap()
+      await activate(side(page, harness), touch)
+      await expect(page.locator('.session-reader')).toHaveAttribute('data-harness', harness)
+      if (touch) await expect(side(page, harness)).toBeHidden()
+      expect(page.url()).toBe(start)
+    }
+    await viewSession(page, 'omp', touch)
+    await expect(heading).toContainText('已接入')
+    await expect(heading).toContainText('工作中')
+    await expect(scroll).toContainText('另一条原生回答')
+    await expect(draft).toHaveValue('')
+    await expect(button(page, '回到上次用户回复')).toBeDisabled()
+    const working = viewer(page).getByRole('status', {name: '会话工作中'})
+    await expect(working).toBeInViewport()
+    const dots = (await working.boundingBox())!
+    const input = (await draft.boundingBox())!
+    expect(dots.y + dots.height).toBeLessThanOrEqual(input.y)
+    expect(Math.abs(dots.x - input.x)).toBeLessThan(30)
+    await draft.fill('另一条草稿')
+    await expect(button(page, '发送')).toBeDisabled()
+    await draft.press('Control+Enter')
+    await report(omp, 'awaiting-input', 2)
+    await expect(working).toBeHidden()
+    await expect(button(page, '发送')).toBeEnabled()
+    await expect(draft).toHaveValue('另一条草稿')
+    expect(inputs()).toEqual([])
+    await switchTo('pi')
+    await expect(draft).toHaveValue(original)
+    await expect(button(page, '发送')).toBeEnabled()
+    if (touch) await page.screenshot({path: info.outputPath('reader-mobile.png')})
+    if (touch) await button(page, '发送').tap()
+    else await draft.press('Control+Enter')
+    await expect(draft).toHaveValue('')
+    expect(inputs()).toMatchObject([{harness: 'pi', sessionId: 'shared', input: original}])
+    await expect(scroll).not.toContainText('第一行')
+    fs.appendFileSync(file('pi-shared'), entry('echo', 'summary', original, 'user'))
+    await activate(button(page, '刷新'), touch)
+    await expect(scroll.locator('[data-message-id=echo]')).toBeInViewport()
+    await switchTo('omp')
+    await expect(draft).toHaveValue('另一条草稿')
+    await clickMainTab(page, 'agent', touch)
+    await expect(liveView(page, 'pi')).toHaveAttribute('aria-pressed', 'true')
+    await expect(liveView(page, 'omp')).toHaveAttribute('aria-pressed', 'true')
+    await clickMainTab(page, 'viewer', touch)
+    await expect(scroll).toContainText('另一条原生回答')
+    await expect(draft).toHaveValue('另一条草稿')
+    await page.reload()
+    await clickMainTab(page, 'viewer', touch)
+    await expect(viewer(page)).toContainText('从 Agent')
+    await expect(draft).toHaveCount(0)
+    await clickMainTab(page, 'agent', touch)
+    await expect(liveView(page, 'pi')).toHaveAttribute('aria-pressed', 'false')
+    await expect(liveView(page, 'omp')).toHaveAttribute('aria-pressed', 'false')
+    await activate(liveView(page, 'omp'), touch)
+    await expect(scroll).toContainText('另一条原生回答')
+    await expect(draft).toHaveValue('')
+    if (touch) await button(page, '切换会话').tap()
+    await activate(viewer(page).getByRole('button', { name: /^移出 / }), touch)
+    await expect(viewer(page)).toContainText('从 Agent')
+    await clickMainTab(page, 'agent', touch)
+    await expect(liveView(page, 'omp')).toHaveAttribute('aria-pressed', 'false')
+  })
+})
+
+test('reading position survives prepend, refresh and switching, then a persisted fork replaces old pages', async ({page}) => {
+  const rows = Array.from({length: 82}, (_, i) => entry(`m${i}`, i ? `m${i-1}` : null, `段落 ${i}\n\n${'阅读定位。'.repeat(35)}`))
+  const pi = await join('pi', rows.join(''))
+  const omp = await join('omp', entry('other', null, '另一会话'))
+  const reads: string[] = []
+  page.on('request', request => { const url = new URL(request.url()); if (url.pathname === route) reads.push(url.searchParams.get('harness')!) })
+  await open(page)
+  const scroll = page.locator('.session-reader-messages')
+  const earlier = button(page, '加载更早消息')
+  await expect(earlier).toBeEnabled()
+  await scroll.focus()
+  await page.keyboard.press('Home')
+  const anchor = scroll.locator('[data-message-id=m42]')
+  await expect(anchor).toBeInViewport()
+  await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBe(0)
+  const y = async () => (await anchor.boundingBox())!.y
+  const top = await y()
+  await earlier.click()
+  await expect(scroll.locator('article')).toHaveCount(80)
+  await expect.poll(async () => Math.abs(await y() - top)).toBeLessThan(3)
+  await report(omp, 'working', 1)
+  fs.appendFileSync(file('pi-shared'), entry('extra', 'm81', '追加回答'))
+  await report(pi, 'working', 1)
+  await expect(scroll).toContainText('追加回答')
+  await expect.poll(async () => Math.abs(await y() - top)).toBeLessThan(3)
+  await expect(side(page, 'omp')).toHaveCount(0)
+  expect(reads).not.toContain('omp')
+  await clickMainTab(page, 'agent')
+  await clickMainTab(page, 'viewer')
+  await expect(anchor).toBeInViewport()
+  await expect.poll(async () => Math.abs(await y() - top)).toBeLessThan(3)
+  await viewSession(page, 'omp')
+  await expect(side(page, 'omp')).toContainText('工作中')
+  await expect(scroll).toContainText('另一会话')
+  await side(page, 'pi').click()
+  await expect(anchor).toBeInViewport()
+  await expect.poll(async () => Math.abs(await y() - top)).toBeLessThan(3)
+  await earlier.click()
+  await expect(scroll.locator('article')).toHaveCount(83)
+  await expect(earlier).toHaveCount(0)
+  fs.appendFileSync(file('pi-shared'), entry('fork', 'm0', '新分支回答'))
+  await button(page, '刷新').click()
+  await expect(scroll.locator('article')).toHaveCount(2)
+  await expect(scroll).toContainText('新分支回答')
+  await expect(scroll).not.toContainText('追加回答')
+})
+
+test('round-end reread, offline refresh and re-admission use native files, never a receipt as text', async ({page}) => {
+  const pi = await join('pi', entry('q', null, '开始', 'user'))
+  const filename = file('pi-shared')
+  await report(pi, 'working', 1)
+  await open(page)
+  const scroll = page.locator('.session-reader-messages')
+  await expect(scroll).toContainText('开始')
+  const read = () => page.waitForResponse(r => new URL(r.url()).pathname === route && r.request().method() === 'GET')
+  const first = read()
+  await report(pi, 'awaiting-input', 1)
+  expect(await (await first).text()).not.toContain('稍后保存')
+  fs.appendFileSync(filename, entry('a', 'q', '稍后保存'))
+  await expect(scroll).toContainText('稍后保存')
+  fs.appendFileSync(filename, entry('last', 'a', '注销前最后一条'))
+  await retireAgent(host, pi)
+  await expect(scroll).toContainText('注销前最后一条')
+  await expect(button(page, '发送')).toBeDisabled()
+  fs.appendFileSync(filename, entry('offline', 'last', '离线后手工刷新'))
+  await button(page, '刷新').click()
+  await expect(scroll).toContainText('离线后手工刷新')
+  const current = await registerAgent(host, 'shared', {cwd:host.cwd, harness:'pi', sessionFile:filename, inputPort:Number(new URL(receiver!.baseURL).port)})
+  peers.push({...current, sessionId:'shared'})
+  const draft = page.getByRole('textbox', {name: '回复'})
+  await draft.fill('保留原文\n第二行')
+  for (const [settings, feedback] of [[{reject_input:'拒绝'}, /拒绝|未提交/], [{drop_receipt:true}, /核对/]] as const) {
+    host.setHerdrBehavior(settings)
+    await button(page, '发送').click()
+    await expect(page.locator('.session-reader')).toContainText(feedback)
+    await expect(draft).toHaveValue('保留原文\n第二行')
+    await expect(scroll).not.toContainText('保留原文')
+  }
+  fs.appendFileSync(filename, '{bad\n')
+  await button(page, '刷新').click()
+  await expect(page.locator('.session-reader')).toContainText('损坏')
+  await expect(button(page, '发送')).toBeDisabled()
+  expect(inputs().map(call => call.input)).toEqual(['保留原文\n第二行','保留原文\n第二行'])
+})
+
+test('returning to a hidden tab reads saved text without a session event', async () => {
+  await join('pi', entry('q', null, '可见时', 'user'))
+  // Playwright's default focus emulation keeps background tabs visible.
+  const owned = await chromium.launch({channel: 'chrome', args: [
+    '--enable-automation', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
+  ]})
+  try {
+    const protocol = await owned.newBrowserCDPSession()
+    const command = await protocol.send('Browser.getBrowserCommandLine')
+    const profile = command.arguments.find(arg => arg.startsWith('--user-data-dir='))!.slice('--user-data-dir='.length)
+    const [port, endpoint] = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split(/\r?\n/)
+    const browser = await chromium.connectOverCDP(`ws://127.0.0.1:${port}${endpoint}`, {noDefaults: true})
+    try {
+      const context = browser.contexts()[0]
+      const page = await context.newPage()
+      await open(page)
+      const scroll = page.locator('.session-reader-messages')
+      await expect(scroll).toContainText('可见时')
+      const other = await context.newPage()
+      await other.bringToFront()
+      await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe('hidden')
+      fs.appendFileSync(file('pi-shared'), entry('later', 'q', '隐藏时落盘'))
+      await page.bringToFront()
+      await expect(scroll).toContainText('隐藏时落盘')
+    } finally { await browser.close() }
+  } finally { await owned.close() }
+})
+
+test('same-state SSE recovery reloads the selection without reviving the old admission', async ({page}) => {
+  await join('pi', entry('q', null, '重启前', 'user'))
+  await open(page)
+  const scroll = page.locator('.session-reader-messages')
+  await expect(scroll).toContainText('重启前')
+  await host.stop()
+  await expect(page.locator('.session-reader-heading')).toContainText('状态未知')
+  await expect(viewer(page).getByText('状态连接已中断，仍可编辑草稿。')).toBeVisible()
+  const draft = page.getByRole('textbox', {name: '回复'})
+  await draft.fill('断线草稿')
+  await expect(button(page, '发送')).toBeDisabled()
+  fs.appendFileSync(file('pi-shared'), entry('offline', 'q', '观察中断期间保存'))
+  await host.restart()
+  await expect(scroll).toContainText('观察中断期间保存')
+  await expect(page.locator('.session-reader-heading')).toContainText('未接入')
+  await expect(draft).toBeEditable()
+  await expect(draft).toHaveValue('断线草稿')
+  await expect(button(page, '发送')).toBeDisabled()
+  await host.stop()
+  await expect(page.locator('.session-reader-heading')).toContainText('状态未知')
+  await expect(viewer(page).getByText('状态连接已中断，仍可编辑草稿。')).toBeVisible()
+  fs.appendFileSync(file('pi-shared'), entry('again', 'offline', '未重新登记仍可读'))
+  await host.restart()
+  await expect(scroll).toContainText('未重新登记仍可读')
+})
+
+test('a delayed submission cannot change another draft, erase newer text, or duplicate a saved reply', async ({page, context}) => {
+  const gate = file('release')
+  host.setHerdrBehavior({prompt_gate: {wait_for_file: gate, timeout_ms: 12000}})
+  await join('pi', entry('q', null, '原对话'))
+  await join('omp', entry('o', null, '另一会话'))
+  await open(page)
+  const draft = page.getByRole('textbox', {name: '回复'})
+  await draft.fill('等回执')
+  await button(page, '发送').click()
+  await expect.poll(() => inputs().map(call => call.input)).toEqual(['等回执'])
+  await draft.fill('已经修改')
+  fs.appendFileSync(file('pi-shared'), entry('u', 'q', '等回执', 'user'))
+  await button(page, '刷新').click()
+  await expect(page.locator('article[data-message-id=u]')).toContainText('等回执')
+  await viewSession(page, 'omp')
+  await draft.fill('乙的消息')
+  const complete = page.waitForResponse(r => new URL(r.url()).pathname === route && r.request().method() === 'POST')
+  fs.writeFileSync(gate, '')
+  expect(await (await complete).json()).toEqual({status: 'submitted'})
+  await expect(draft).toHaveValue('乙的消息')
+  await side(page, 'pi').click()
+  await expect(draft).toHaveValue('已经修改')
+  await expect(page.locator('.session-reader-messages article')).toHaveCount(2)
+  const independent = await context.newPage()
+  try {
+    await open(independent)
+    await expect(independent.getByRole('textbox', {name: '回复'})).toHaveValue('')
+    await expect(independent.locator('article[data-message-id=u]')).toContainText('等回执')
+  } finally { await independent.close() }
+  await expect(draft).toHaveValue('已经修改')
+  expect(inputs()).toHaveLength(1)
+})
+
+test('local raster pictures decode in the browser, including animated PNG and icons', async ({page}) => {
+  // Independent 3×2 Pillow images, also used to check the bytes at the HTTP boundary.
+  const samples: Record<string, string> = JSON.parse(fs.readFileSync(
+    new URL('../../../backend/tests/sessions/conversation-pictures.json', import.meta.url), 'utf8'))
+  const formats = ['png', 'apng', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'ico']
+  for (const format of formats) fs.writeFileSync(path.join(host.cwd, `shot.${format}`), Buffer.from(samples[format], 'base64'))
+  await join('pi', entry('images', null, formats.map(format => `![${format}](shot.${format})`).join('\n\n')))
+  await open(page)
+  await expect(viewer(page).locator('.reader-gallery img')).toHaveCount(formats.length)
+  for (const format of formats) {
+    const picture = page.getByRole('img', { name: format, exact: true })
+    await expect(picture).toHaveJSProperty('naturalWidth', 3)
+    await expect(picture).toHaveJSProperty('naturalHeight', 2)
+  }
+  await page.getByRole('img', { name: 'png', exact: true }).click()
+  const gallery = page.getByRole('dialog', { name: '图片预览' })
+  await button(gallery, '上一张').click()
+  await expect(gallery.getByRole('img', { name: 'ico' })).toBeVisible()
+  await page.keyboard.press('ArrowRight')
+  await expect(gallery.getByRole('img', { name: 'png', exact: true })).toBeVisible()
+})
+
+test('OMP history hides read images and shows only screenshots referenced by the reply', async ({page}) => {
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const hash = createHash('sha256').update(bytes).digest('hex')
+  const sessionFile = path.join(host.cwd, 'sessions', '--work--', 'screens.jsonl')
+  const blob = path.join(host.cwd, 'blobs', hash)
+  const shot = path.join(host.cwd, '.test-artifacts', '本地 图片.png')
+  for (const file of [sessionFile, blob, shot]) fs.mkdirSync(path.dirname(file), { recursive: true })
+  for (const file of [blob, shot]) fs.writeFileSync(file, bytes)
+  const tool = JSON.stringify({ type: 'message', id: 'tool', parentId: null, message: {
+    role: 'toolResult', toolName: 'read', content: [
+      { type: 'text', text: '隐藏的工具输出' }, { type: 'image', mimeType: 'image/png', data: `blob:sha256:${hash}` },
+    ],
+  } })
+  const example = '<img src="one.png"\n     alt="示例一">\n\n<img src="two.png"\n     alt="示例二">'
+  const answer = ['```html\n' + example + '\n```', '<img src=".test-artifacts/本地 图片.png" alt="本地截图">',
+    `![原图](${pathToFileURL(shot).href})`, `<img src="${shot}" alt="绝对路径">`].join('\n\n')
+  fs.writeFileSync(sessionFile, header('screens') + tool + '\n' + entry('reply', 'tool', answer))
+  const agent = await registerAgent(host, 'screens', { harness: 'omp', sessionFile, cwd: host.cwd, sessionName: '截图记录' })
+  await retireAgent(host, agent)
+  await page.goto(host.baseURL)
+  await clickMainTab(page, 'agent')
+  await button(page, '查看 Agent 历史').click()
+  const record = page.getByRole('listitem').filter({ has: page.getByText('截图记录', {exact: true}) })
+  await record.getByRole('button', { name: 'view', exact: true }).click()
+  const body = viewer(page).getByRole('region', { name: '对话正文' })
+  await expect(body.getByRole('article', {name: '助手'}).locator('pre')).toHaveText(example)
+  await expect(body.getByTitle('HTML 预览')).toHaveCount(0)
+  await expect(body.getByRole('article', {name: '工具'})).toHaveCount(0)
+  await expect(body).not.toContainText('隐藏的工具输出')
+  const images = body.getByRole('img')
+  await expect(images).toHaveCount(3)
+  for (const image of await images.all()) await expect(image).toHaveJSProperty('naturalWidth', 1)
+})
+
+test('saved images stay between formatted input blocks and an image-only answer remains visible', async ({page}) => {
+  const picture = { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }
+  const question = [{ type: 'text', text: '看图𠮷' }, picture, { type: 'text', text: '**原文**' }]
+  await join('pi', JSON.stringify({ type: 'message', id: 'q', parentId: null, message: { role: 'user', content: question } }) + '\n' +
+    JSON.stringify({ type: 'message', id: 'a', parentId: 'q', message: { role: 'assistant', content: [picture] } }) + '\n')
+  await open(page)
+  const body = page.getByRole('region', { name: '对话正文' })
+  for (const name of ['用户', '助手']) {
+    const image = body.getByRole('article', { name }).getByRole('img')
+    await expect(image).toBeVisible()
+    await expect(image).toHaveJSProperty('naturalWidth', 1)
+  }
+  const input = body.getByRole('article', { name: '用户' })
+  const pictureInText = input.getByRole('img')
+  await expect(input.locator('p')).toHaveText(['看图𠮷', '原文'])
+  await expect(input.locator('p strong')).toHaveText('原文')
+  expect(await pictureInText.evaluate(image => {
+    const [before, after] = image.closest('article')!.querySelectorAll('p')
+    return !!(before.compareDocumentPosition(image) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+      !!(image.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING)
+  })).toBe(true)
+})
+
+test('user Markdown keeps graphics as source and assistant previews are isolated on the native page', async ({page}, info) => {
+  await withPreviewSample(page, async (text, verify) => {
+    await join('pi', entry('user', null, text, 'user') + entry('answer', 'user', text))
+    await open(page)
+    const user = page.locator('article[data-message-id=user]')
+    await expect(user.getByRole('heading', {name:'预览核对'})).toBeVisible()
+    await expect(user.locator('iframe, img')).toHaveCount(0)
+    await expect(user.locator('pre').filter({ hasText: 'flowchart LR' })).toBeVisible()
+    await expect(user.locator('pre').filter({ hasText: '<svg' })).toHaveCount(2)
+    await button(user, '原文').click()
+    await expect(user.locator('pre')).toHaveText(text)
+    await button(user, '渲染').click()
+    const answer = page.locator('article[data-message-id=answer]')
+    await verify(answer)
+    await button(answer, '放大 Mermaid').click()
+    const diagram = page.getByRole('dialog', { name: 'Mermaid 放大预览' })
+    await button(diagram, '放大').click()
+    await expect(diagram.getByText('125%')).toBeVisible()
+    await button(diagram, '重置').click()
+    await page.keyboard.press('Escape')
+    await button(answer, 'Mermaid 源码').click()
+    await expect(answer.locator('pre').filter({hasText:'flowchart LR'})).toBeVisible()
+    await button(answer, 'Mermaid 预览').click()
+    await answer.getByTitle('SVG 预览').last().screenshot({ path: info.outputPath('svg.png') })
+    await answer.getByTitle('Mermaid 预览').screenshot({ path: info.outputPath('mermaid.png') })
+  })
+})

@@ -1,8 +1,5 @@
 /* Keep the transcript as the primary reading surface, even with both rails open. */
-.app-layout:has(.panel--console) { position: fixed; inset-inline: 0; top: var(--conversation-top, 0px); height: var(--conversation-height, 100dvh); min-height: 0; display: flex; flex-direction: column; overflow-y: auto; container: console-viewport / size; }
-.app-layout:has(.panel--console) .layout-header { flex: none; }
-.app-layout:has(.panel--console) .layout-shell { flex: 1; min-height: 0; overflow: hidden; }
-:where([data-viewport="desktop"]) .app-layout:has(.panel--console) .layout-nav { min-height: 0; overflow-y: auto; contain: size; }
+.app-layout:has(.panel--console) { container: console-viewport / size; }
 .panel.panel--console { width: 100%; max-width: 1440px; height: 100%; min-height: 0; padding: 16px 24px 24px; overflow: hidden; }
 .panel--console #panel-console, #console-panel-conversation:not([hidden]) { display: flex; flex-direction: column; min-height: 0; height: 100%; }
 #panel-console { color: var(--nier-ink); }
@@ -203,7 +200,10 @@
 .console-markdown blockquote { margin: 16px 0; padding: 8px 16px; border-left: 2px solid var(--nier-line); color: var(--nier-muted); }
 .console-markdown blockquote p { margin: 0; }
 .console-markdown a { color: var(--nier-info); text-underline-offset: 3px; }
-.console-markdown img { max-width: 100%; height: auto; }
+.console-picture { display: block; max-width: 100%; height: auto; margin-block: 8px; }
+.console-message[data-role="user"] .console-picture { margin-left: auto; }
+.console-picture-prompt { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; max-width: 100%; }
+.console-picture-prompt button { white-space: normal; overflow-wrap: anywhere; }
 .console-streaming-text { white-space: pre-wrap; }
 .console-markdown :is(li, blockquote) > :last-child { margin-bottom: 0; }
 .console-markdown .task-list-item { list-style: none; }
@@ -214,11 +214,12 @@
 .console-block-bar { display: flex; align-items: center; gap: 8px; color: var(--nier-muted); font-size: 13px; }
 .console-block[data-kind="pre"] .console-block-bar { background: var(--nier-surface); padding: 4px 6px 4px 16px; border-bottom: 1px solid var(--nier-line); font-family: var(--nier-code-font); }
 .console-block[data-kind="pre"] pre { box-sizing: border-box; }
-#panel-console .console-block-copy { flex: none; width: auto; margin: 0 0 0 auto; padding: 4px 8px; min-height: 30px; font-size: 13px; color: var(--nier-info); }
+#panel-console .console-block-bar > button { flex: none; width: auto; margin: 0; padding: 4px 8px; min-height: 30px; font-size: 13px; color: var(--nier-info); }
+#panel-console .console-block-bar > .console-block-copy { margin-left: auto; }
 @media (hover: hover) and (pointer: fine) {
   :where([data-viewport="desktop"]) .console-block:not(:hover, :focus-within) > .console-block-bar .console-block-copy { opacity: 0; }
 }
-:where([data-viewport="mobile"]) #panel-console .console-block-copy { min-height: 44px; }
+:where([data-viewport="mobile"]) #panel-console .console-block-bar > button { min-height: 44px; }
 .console-table-scroll { overflow-x: auto; }
 .console-markdown table { width: 100%; border-collapse: collapse; font-size: 15px; text-align: left; }
 .console-markdown :is(th, td) { border: 1px solid var(--nier-line); min-width: 6ch; padding: 8px 12px; vertical-align: top; }

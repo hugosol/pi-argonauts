@@ -10,7 +10,7 @@ it('keeps Map navigation and shared definitions stable while loading, ignores st
   const pending = new Map<string, (response: Response) => void>()
   const fetcher = vi.fn((url: string) => {
     if (url === '/api/scheduler/maps') return Promise.resolve(response({ files: ['first.json', 'second.json', 'third.json'] }))
-    if (url === '/api/scheduler/bots') return Promise.resolve(response({ bots: [] }))
+    if (url === '/api/scheduler/behaviors') return Promise.resolve(response({ behaviors: [] }))
     if (url === '/api/scheduler/maps/first.json') return Promise.resolve(response(map('First map')))
     return new Promise<Response>(resolve => { pending.set(url, resolve) })
   })
@@ -25,10 +25,10 @@ it('keeps Map navigation and shared definitions stable while loading, ignores st
   fireEvent.click(screen.getByRole('button', { name: 'second.json' }))
   expect(screen.getByText('正在读取 Map……')).toHaveAttribute('role', 'status')
   expect(screen.queryByText('正在读取工作定义……')).not.toBeInTheDocument()
-  expect(screen.queryByText('正在读取共享 Bot 目录……')).not.toBeInTheDocument()
+  expect(screen.queryByText('正在读取共享 Behavior 目录……')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'first.json' })).toBe(first)
   expect(filter).toHaveValue('.json')
-  expect(fetcher.mock.calls.filter(([url]) => url === '/api/scheduler/bots')).toHaveLength(1)
+  expect(fetcher.mock.calls.filter(([url]) => url === '/api/scheduler/behaviors')).toHaveLength(1)
   expect(fetcher.mock.calls.filter(([url]) => url === '/api/scheduler/maps')).toHaveLength(1)
   fireEvent.click(screen.getByRole('button', { name: 'third.json' }))
   await act(async () => pending.get('/api/scheduler/maps/third.json')!(response(map('Third map'))))
@@ -39,29 +39,29 @@ it('keeps Map navigation and shared definitions stable while loading, ignores st
   fireEvent.click(screen.getByRole('button', { name: '刷新全部' }))
   await act(async () => pending.get('/api/scheduler/maps/third.json')!(response(map('Updated third map'))))
   await screen.findByRole('heading', { name: 'Updated third map' })
-  expect(fetcher.mock.calls.filter(([url]) => url === '/api/scheduler/bots')).toHaveLength(2)
+  expect(fetcher.mock.calls.filter(([url]) => url === '/api/scheduler/behaviors')).toHaveLength(2)
   expect(fetcher.mock.calls.filter(([url]) => url === '/api/scheduler/maps')).toHaveLength(2)
 })
 
-it('recovers an unfinished Bot catalog when selecting a Map cancels initial loading', async () => {
-  let finishBots!: (response: Response) => void
+it('recovers an unfinished Behavior catalog when selecting a Map cancels initial loading', async () => {
+  let finishBehaviors!: (response: Response) => void
   const fetcher = vi.fn((url: string) => {
     if (url === '/api/scheduler/maps') return Promise.resolve(response({ files: ['first.json'] }))
-    if (url === '/api/scheduler/bots') {
-      return new Promise<Response>(resolve => { finishBots = resolve })
+    if (url === '/api/scheduler/behaviors') {
+      return new Promise<Response>(resolve => { finishBehaviors = resolve })
     }
     return Promise.resolve(response(map('First map')))
   })
   vi.stubGlobal('fetch', fetcher)
   render(<SchedulerPanel onConsoleLaunched={vi.fn()} active view="map" onViewChange={vi.fn()} onTask={vi.fn()} onDocks={vi.fn()} />)
   fireEvent.click(await screen.findByRole('button', { name: 'first.json' }))
-  await act(async () => finishBots(response({ bots: [] })))
+  await act(async () => finishBehaviors(response({ behaviors: [] })))
   await screen.findByRole('heading', { name: 'First map' })
-  expect(screen.queryByText('正在读取共享 Bot 目录……')).not.toBeInTheDocument()
+  expect(screen.queryByText('正在读取共享 Behavior 目录……')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: '刷新全部' })).toBeEnabled()
 })
 
-it('offers only Pi and OMP worker Tasks as node Bots and flags a chief binding entered by ID', async () => {
+it('offers only Pi and OMP worker Tasks as node Behaviors and flags a chief binding entered by ID', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
   const targets = [
     { id: 'worker', taskType: 'normal', harness: 'omp' },
@@ -70,13 +70,13 @@ it('offers only Pi and OMP worker Tasks as node Bots and flags a chief binding e
     { id: 'console', taskType: 'normal', harness: 'pi-durable' },
     { id: 'manager', taskType: 'manager', harness: 'pi-durable' },
   ]
-  const node = { title: 'Review', bot_id: 'worker', dock: '', input_message: '', blocked_by: [] }
+  const node = { title: 'Review', behavior_id: 'worker', dock: '', input_message: '', blocked_by: [] }
   vi.stubGlobal('fetch', async (url: string) => {
     switch (url) {
       case '/api/scheduler/maps': return response({ files: ['demo.json'] })
       case '/api/scheduler/maps/demo.json': return response({ ...map('Demo'), nodes: { review: node } })
       case '/api/scheduler/maps/demo.json/nodes/edit': return response({ id: 'review', content: node, revision: { file: 'demo.json', original: '' } })
-      case '/api/scheduler/bots': return response({ bots: targets.map(({ id }) => ({
+      case '/api/scheduler/behaviors': return response({ behaviors: targets.map(({ id }) => ({
         id, name: id, task_id: id, visible: true, when: '', description: '', input_rule: '', output_rule: '',
       })) })
       case '/api/tasks': return response({ tasks: targets.map(task => ({
@@ -90,25 +90,25 @@ it('offers only Pi and OMP worker Tasks as node Bots and flags a chief binding e
   const graph = await screen.findByRole('group', { name: 'Map 依赖图' })
   fireEvent.click(within(graph).getByRole('button', { name: 'Review review' }))
   fireEvent.click(screen.getByRole('button', { name: '修改 node' }))
-  const picker = within(await screen.findByRole('combobox', { name: '选择已有 Bot' }))
+  const picker = within(await screen.findByRole('combobox', { name: '选择已有 Behavior' }))
   expect(await picker.findByRole('option', { name: 'worker · worker' })).toBeEnabled()
   expect(picker.getByRole('option', { name: 'reviewer · reviewer' })).toBeEnabled()
   expect(picker.queryByRole('option', { name: /chief|console|manager/ })).not.toBeInTheDocument()
-  fireEvent.change(screen.getByLabelText('Bot ID'), { target: { value: 'chief' } })
+  fireEvent.change(screen.getByLabelText('Behavior ID'), { target: { value: 'chief' } })
   expect(screen.getByRole('alert')).toHaveTextContent(/chief.*不能用于 Map 节点/)
   expect(screen.queryByText('chief prompt')).not.toBeInTheDocument()
-  expect(screen.getByLabelText('Bot ID')).toBeInvalid()
+  expect(screen.getByLabelText('Behavior ID')).toBeInvalid()
   fireEvent.click(screen.getByRole('button', { name: 'JSON 编辑' }))
   const json = screen.getByLabelText('node 内容 JSON')
   expect(json).toBeInvalid()
-  fireEvent.change(json, { target: { value: JSON.stringify({ ...node, bot_id: 'reviewer' }) } })
+  fireEvent.change(json, { target: { value: JSON.stringify({ ...node, behavior_id: 'reviewer' }) } })
   expect(json).toBeValid()
   expect(screen.getByText('reviewer prompt')).toBeVisible()
 })
 
 it('keeps invalid nodes accessible and shows fresh server diagnostics only on request', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
-  const node = { title: 'Review', bot_id: 'reviewer', dock: '', input_message: 'Review this', inputs: { source: 'design' } }
+  const node = { title: 'Review', behavior_id: 'reviewer', dock: '', input_message: 'Review this', inputs: { source: 'design' } }
   const definition = { ...map('Design'), variables: [{ id: 'design' }, { id: 'design' }], nodes: {
     review: { ...node, blocked_by: ['other', 'missing'] },
     other: { ...node, title: 'Other', blocked_by: ['review'] },
@@ -121,7 +121,7 @@ it('keeps invalid nodes accessible and shows fresh server diagnostics only on re
   const path = '/api/scheduler/maps/' + encodeURIComponent('设计.json')
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     if (url === '/api/scheduler/maps') return response({ files: ['设计.json'] })
-    if (url === '/api/scheduler/bots') return response({ bots: [] })
+    if (url === '/api/scheduler/behaviors') return response({ behaviors: [] })
     if (url === path) return response(definition)
     if (url === `${path}/check`) { checks.push(init!); return response(reports.shift()) }
     throw new Error(`Unexpected request ${url}`)
@@ -154,7 +154,7 @@ it('allows checking a structurally unreadable file and drops a late response aft
   let resolveCheck!: (value: Response) => void
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url === '/api/scheduler/maps') return response({ files: ['bad.json', 'next.json'] })
-    if (url === '/api/scheduler/bots') return response({ bots: [] })
+    if (url === '/api/scheduler/behaviors') return response({ behaviors: [] })
     if (url.endsWith('/bad.json')) return response({ message: 'nodes.A.input_message' }, 500)
     if (url.endsWith('/check')) return new Promise<Response>(resolve => { resolveCheck = resolve })
     return response(map('Next'))

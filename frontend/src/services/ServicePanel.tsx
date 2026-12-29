@@ -10,8 +10,18 @@ import { SHUTDOWN_BUTTON_VISIBLE } from '../server/shutdown/config'
 import { ServiceEditor } from './ServiceEditor'
 import './service.css'
 
-type Action = '启动' | '停止' | '删除' | '打开' | '修改代理'
+type Action = '启动' | '停止' | '删除' | '打开' | '预览网址' | '获取网址' | '修改代理'
 type Links = { urls: URL[]; blocked: boolean }
+
+function previewAddress(url: URL, dynamic: boolean) {
+  // 动态登录链接的路径和片段也可能携带一次性凭据。
+  const path = dynamic && url.pathname !== '/' ? '/…' : url.pathname
+  const query = url.search.replace(/([?&])([^&]*)/g, (_, separator, param: string) => {
+    const equals = param.indexOf('=')
+    return separator + (equals > 0 ? param.slice(0, equals + 1) : '') + '***'
+  })
+  return url.origin + path + query + (url.hash ? '#…' : '')
+}
 
 // 先在点击事件中取得新标签页，异步拿到地址后再导航。直接使用 noopener 会拿不到窗口句柄。
 function reserveTab() {
@@ -32,6 +42,9 @@ function ServiceRow({ service, disabled, reload, setToast }: {
   const reserved = useRef<Window | null>(null)
   const locked = !!pending || disabled || service.busy
   const { id, name, managed, useProxy } = service
+  const command = service.urlMode === 'command'
+  const unavailable = locked || !service.canOpen
+  const canCopy = typeof navigator.clipboard?.writeText === 'function'
 
   useEffect(() => () => {
     reserved.current?.close()
@@ -42,6 +55,22 @@ function ServiceRow({ service, disabled, reload, setToast }: {
     if (!service.canOpen) setLinks(undefined)
   }, [service.canOpen])
 
+  function openAddress(url: URL) {
+    const tab = reserveTab()
+    if (!tab) return setLinks(current => current && { ...current, blocked: true })
+    tab.location.replace(url.href)
+    setLinks(undefined)
+  }
+
+  async function copyAddress(url: URL) {
+    try {
+      await navigator.clipboard.writeText(url.href)
+      setToast({ kind: 'success', text: '已复制完整网址。' })
+    } catch {
+      setToast({ kind: 'error', text: '无法复制网址，请检查浏览器剪贴板权限。' })
+    }
+  }
+
   async function run(action: Action) {
     if (locked) return
     if (action === '停止' && !managed && !window.confirm(`“${name}”未托管。停止命令可能影响外部启动的进程，确定执行吗？`)) return
@@ -49,16 +78,16 @@ function ServiceRow({ service, disabled, reload, setToast }: {
     setLinks(undefined)
     setPending(action)
     try {
-      if (action === '打开') {
-        const multiple = service.urlMode === 'fixed' && service.urls.length > 1
-        if (!multiple) reserved.current = reserveTab()
+      if (action === '打开' || action === '预览网址' || action === '获取网址') {
+        const direct = action === '打开'
+        if (direct) reserved.current = reserveTab()
         const urls = await serviceLinks(id)
-        if (service.urlMode === 'command') void reload()
-        if (urls.length === 1 && reserved.current && !reserved.current.closed) {
+        if (command) void reload()
+        if (direct && urls.length === 1 && reserved.current && !reserved.current.closed) {
           reserved.current.location.replace(urls[0].href)
           reserved.current = null
         } else {
-          setLinks({ urls, blocked: urls.length === 1 })
+          setLinks({ urls, blocked: direct && urls.length === 1 })
         }
         return
       }
@@ -107,11 +136,20 @@ function ServiceRow({ service, disabled, reload, setToast }: {
           aria-busy={pending === '停止'} onClick={() => run('停止')}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="1" fill="currentColor" /></svg>停止
         </NierButton>
-        <NierButton className="service-open" disabled={locked || !service.canOpen || !!links}
-          title={!service.canOpen ? '暂无可用网页地址' : links ? '请在下方选择网页' : undefined}
-          aria-busy={pending === '打开'} onClick={() => run('打开')}>
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9" /></svg>打开
-        </NierButton>
+        {command ? <NierButton className="service-open" disabled={unavailable || !!links}
+          aria-busy={pending === '获取网址'} onClick={() => run('获取网址')}>获取网址</NierButton>
+          : <div className="service-open service-open-split">
+            <NierButton disabled={unavailable || (links && links.urls.length > 1)}
+              title={!service.canOpen ? '暂无可用网页地址' : undefined} aria-busy={pending === '打开'}
+              onClick={() => links ? openAddress(links.urls[0]) : run('打开')}>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9" /></svg>打开
+            </NierButton>
+            <NierButton disabled={unavailable} aria-label="预览网址" aria-expanded={!!links}
+              title={links ? '收起网址' : '预览网址'} aria-busy={pending === '预览网址'}
+              onClick={() => links ? setLinks(undefined) : run('预览网址')}>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4Z" fill="currentColor" /></svg>
+            </NierButton>
+          </div>}
       </div>
       <NierButton variant="quiet" className="service-icon" title="编辑" aria-label="编辑" disabled={locked}
         onClick={() => { setLinks(undefined); setEditing(true) }}>
@@ -124,14 +162,19 @@ function ServiceRow({ service, disabled, reload, setToast }: {
     </div>
     {(pending || service.busy) && <span role="status" className="nier-title-readable">{pending ? `正在${pending}…` : '操作进行中…'}</span>}
     {links && service.canOpen && <div className="service-links" role="group" aria-label="选择网页">
-      <p>{links.blocked ? '未能打开新标签页，请允许弹出窗口后选择地址。' : '选择要打开的网页'}</p>
-      {links.urls.map((url, index) => <NierButton key={index} disabled={locked} onClick={() => {
-        const tab = reserveTab()
-        if (!tab) return setLinks({ ...links, blocked: true })
-        tab.location.replace(url.href)
-        setLinks(undefined)
-      }}>地址 {index + 1} · {url.origin}</NierButton>)}
-      <NierButton variant="quiet" onClick={() => setLinks(undefined)}>取消</NierButton>
+      {links.blocked && <p role="alert">未能打开新标签页，请允许弹出窗口后选择地址。</p>}
+      {links.urls.map((url, index) => <div key={index} className="service-link">
+        <NierButton disabled={locked} onClick={() => openAddress(url)}>
+          地址 {index + 1} · {previewAddress(url, service.urlMode !== 'fixed')}
+        </NierButton>
+        {canCopy && <NierButton variant="quiet" disabled={locked} aria-label={`复制地址 ${index + 1}`}
+          title="复制完整网址" onClick={() => copyAddress(url)}>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <rect x="5.5" y="5.5" width="8.5" height="9" rx="1" /><path d="M10.5 3.5v-1a1 1 0 0 0-1-1H2.8a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h1" />
+          </svg>
+        </NierButton>}
+      </div>)}
+      <NierButton variant="quiet" onClick={() => setLinks(undefined)}>收起</NierButton>
     </div>}
     {editing && <ServiceEditor service={service} disabled={disabled} onClose={() => setEditing(false)} onSaved={async () => {
       setToast({ kind: 'success', text: '服务配置已保存。' })

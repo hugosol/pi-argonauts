@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ConsoleContextMeter } from './ConsoleContextMeter'
-import { ConsoleMarkdown } from './ConsoleMarkdown'
+import { ConversationBody } from './ConversationBody'
 import { NierButton } from '../app/NierButton'
 import { useIsMobile } from '../app/viewport'
 import './console-agent.css'
@@ -89,8 +89,7 @@ function ConsoleTranscriptRows({ transcript, showTools }: {
     }
     rows.push(<li key={message.entryId} className="console-message" data-role={message.role}
       aria-label={message.role === 'user' ? '用户' : '助手'}>
-      {message.role === 'user' ? <p className="console-user-text">{message.text}</p>
-        : <ConsoleMarkdown text={message.text} />}
+      <ConversationBody role={message.role} text={message.text} images={message.images} cwd={transcript.cwd} />
       {message.timestamp !== undefined && messageTime(message.timestamp, today)}
     </li>)
   }
@@ -205,10 +204,10 @@ function mergeMessages(left: ConsoleTranscript['messages'], right: ConsoleTransc
 
 function mergeTranscript(older: ConsoleTranscript | undefined, newer: ConsoleTranscript): ConsoleTranscript {
   const { contextInfo } = newer
-  if (!older) return { messages: newer.messages, tools: newer.tools, contextInfo }
-  const messages = mergeMessages(older.messages, newer.messages)
-  if (!older.tools?.length) return { messages, tools: newer.tools, contextInfo }
-  if (!newer.tools?.length) return { messages, tools: older.tools, contextInfo }
+  const cwd = newer.cwd ?? older?.cwd
+  const messages = older ? mergeMessages(older.messages, newer.messages) : newer.messages
+  if (!older?.tools?.length) return { messages, tools: newer.tools, contextInfo, cwd }
+  if (!newer.tools?.length) return { messages, tools: older.tools, contextInfo, cwd }
   const identity = (row: ToolSummary) => `${row.conversationId}:${row.entryId}:${row.callId}`
   const tools = new Map(older.tools.map(row => [identity(row), row]))
   for (const row of newer.tools) {
@@ -219,7 +218,7 @@ function mergeTranscript(older: ConsoleTranscript | undefined, newer: ConsoleTra
     if (previous?.status === 'done' && (row.status !== 'done' || (previous.isError !== undefined && row.isError === undefined))) continue
     tools.set(key, row)
   }
-  return { messages, contextInfo, tools: [...tools.values()].sort((left, right) => left.entryId - right.entryId) }
+  return { messages, contextInfo, cwd, tools: [...tools.values()].sort((left, right) => left.entryId - right.entryId) }
 }
 
 type PendingInput = { requestId: string; text: string }

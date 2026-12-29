@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { installShippedSuite, startServer, writeSuite, type E2EServer } from '../support/support'
-import { clickMainTab, reloadSuiteDefinitions, expectDialogInsideViewport, jsonPost, openAgentOptions, switchToTaskList, dockRowFor } from '../support/ui'
+import { clickMainTab, reloadSuiteDefinitions, expectDialogInsideViewport, expectLaunchViewer, jsonPost, openAgentOptions, switchToTaskList, dockRowFor } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -169,7 +169,7 @@ codelldb = '${path.join(root, 'codelldb')}'
   const dialog = page.getByTestId('agent-launch-dialog')
   await dialog.getByTestId('agent-input').fill('P1 owned input')
   await dialog.getByTestId('agent-launch-submit').click()
-  await expect(dialog.getByTestId('agent-launch-success')).toHaveText('发起成功，初始指示已提交')
+  await expectLaunchViewer(page, { harness: 'omp', receiver: server })
   const calls = server.herdrCalls()
   const tabs = server.herdrTabs()
   expect(tabs).toHaveLength(1)

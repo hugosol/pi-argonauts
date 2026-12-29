@@ -10,7 +10,7 @@ use crate::{
     tasks::{Task, catalog::ResolvedPreset},
 };
 
-use super::{HarnessStartOutcome, history::{LaunchOptions, LaunchOrigin, RecordSelector, TaskLaunch}};
+use super::{HarnessStartOutcome, history::{LaunchOptions, LaunchOrigin, RetroSelector, TaskLaunch}};
 
 pub(crate) struct LaunchSelection<'a> {
     pub(crate) events: Option<Arc<super::progress::NativeEvents>>,
@@ -21,7 +21,7 @@ pub(crate) struct LaunchSelection<'a> {
     pub(crate) quick_title: Option<String>,
     pub(crate) input: Option<String>,
     pub(crate) skill_args: Option<String>,
-    pub(crate) retro: Option<RecordSelector>,
+    pub(crate) retro: Option<RetroSelector>,
     pub(crate) origin: Option<LaunchOrigin>,
 }
 
@@ -125,8 +125,8 @@ impl StartedTask {
         self.launch.require_admission(&self.agent_id).await
     }
 
-    pub(crate) async fn ready(&self) -> Result<(), HostError> {
-        self.launch.ready(&self.agent_id, self.deadline).await
+    pub(crate) async fn ready(&self, manual: bool) -> Result<Option<String>, HostError> {
+        self.launch.ready(&self.agent_id, self.deadline, manual).await
     }
 
     pub(crate) fn initial_input(&self) -> &str { self.launch.options().input.as_deref().unwrap_or_default() }
@@ -147,24 +147,10 @@ impl StartedTask {
     pub(super) async fn submit_initial(
         &self, input: crate::sessions::input::Input<'_>, job: &tokio::sync::Mutex<super::AgentLaunch>,
     ) -> Result<crate::sessions::input::Receipt, crate::sessions::input::InputError> {
-        use crate::sessions::input::{InputError, Receipt};
-        use std::time::Duration;
-        let sessions = self.launch.sessions();
-        let clock = sessions.clock();
-        loop {
-            let stamp = self.launch.admission_stamp(&self.agent_id).map_err(|_| InputError::Unavailable)?;
-            if clock.now() >= self.deadline { return Err(InputError::Unavailable); }
-            let result = sessions.send_initial(stamp, input, self.deadline).await;
-            let reason = match &result {
-                Ok(Receipt::Rejected { retryable: true, .. }) => "接收端暂时无法接受输入",
-                Err(InputError::Unavailable) if sessions.has_input_target(stamp).await => "输入连接暂时不可用",
-                _ => return result,
-            };
-            let retry_at = clock.now() + Duration::from_millis(500);
-            job.lock().await.trace().retry_input(reason);
-            crate::clock::sleep_until(clock.as_ref(), retry_at.min(self.deadline)).await;
-            if clock.now() >= self.deadline { return result; }
-        }
+        self.launch.sessions().send_initial(input, self.deadline,
+            || self.launch.admission_stamp(&self.agent_id).ok(),
+            |reason| async move { job.lock().await.trace().retry_input(reason); },
+        ).await
     }
 }
 

@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer } from '../support/support'
-import { clickMainTab, expectDialogInsideViewport, expectNoHorizontalOverflow, jsonPost, openAgentOptions } from '../support/ui'
+import { clickMainTab, expectDialogInsideViewport, expectLaunchViewer, expectNoHorizontalOverflow, jsonPost, openAgentOptions } from '../support/ui'
 
 test('Cutover 跨设备预填但不重置草稿，关闭后恢复 Task，模型按当前目录解析', async ({ page, request }, info) => {
   const server = await startServer({ herdr: {} })
@@ -50,8 +50,8 @@ test('Cutover 跨设备预填但不重置草稿，关闭后恢复 Task，模型�
     })
     expect(changed.ok()).toBe(true)
     await dialog.getByTestId('agent-launch-submit').click()
-    await expect(page.getByTestId('agent-launch-success')).toBeVisible()
-    await dialog.getByTestId('agent-launch-close').click()
+    await expectLaunchViewer(page, { harness: 'omp', receiver: server })
+    await clickMainTab(page, 'task')
 
     const source = fs.readFileSync(metadataFile, 'utf8')
     fs.writeFileSync(metadataFile, source.replace('openai-codex/gpt-6.3-astra', 'new-provider/updated-astra'))
@@ -60,13 +60,13 @@ test('Cutover 跨设备预填但不重置草稿，关闭后恢复 Task，模型�
     await expect(dialog.getByTestId('agent-model')).toHaveValue('gpt-6.3-astra')
     await expect(dialog.getByTestId('agent-thinking')).toHaveValue('medium')
     await dialog.getByTestId('agent-launch-submit').click()
-    await expect(page.getByTestId('agent-launch-success')).toBeVisible()
+    await expectLaunchViewer(page, { harness: 'omp', receiver: server })
     const starts = server.herdrCalls().filter(call => call.kind === 'agent_start')
     expect(starts.map(call => (call.args as string[]).slice(0, 4))).toEqual([
       ['--model', 'deepseek/deepseek-flash', '--thinking', 'low'],
       ['--model', 'new-provider/updated-astra', '--thinking', 'medium'],
     ])
-    await dialog.getByTestId('agent-launch-close').click()
+    await clickMainTab(page, 'task')
 
     fs.writeFileSync(metadataFile, source.replace(/(id = 'gpt-6\.3-astra'[^]*?pi-durable = )\[[^\]]*\]/, "$1['low']"))
     await launch.click()

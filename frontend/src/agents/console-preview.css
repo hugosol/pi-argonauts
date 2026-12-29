@@ -1,0 +1,22 @@
+.console-preview {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: clamp(10rem, 24vh, 20rem);
+  min-height: 5rem;
+  max-height: 65vh;
+  margin: 12px 0 16px;
+  border: 1px solid var(--nier-line);
+  background: white;
+}
+
+.console-preview.graphic-expanded {
+  flex: none;
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  background: #faf9f3;
+  transform-origin: center;
+}

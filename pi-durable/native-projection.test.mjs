@@ -63,6 +63,17 @@ test('only the current script attempt’s negative receipt is a failure, not an 
   assert.equal((await project(snapshot)).calls[0].nodes[0].status, 'succeeded');
 });
 
+test('only an unfinished end node exposes an input failure in Console', async () => {
+  const call = activeCall('root', 7);
+  const inputFailure = { message: 'Not submitted' };
+  for (const [id, kind, decision] of [['work', 'external', 'pending'], ['end', 'end', 'pending'], ['done', 'end', 'completed']]) {
+    call.definition.nodes[id] = {};
+    call.nodes[id] = { attemptId: id, execution: { kind, agentId: id }, decision, inputFailure };
+  }
+  const { calls } = await project({ calls: { root: call }, roles: {}, approvals: {} });
+  assert.deepEqual(calls[0].nodes.map(node => node.inputFailure), [undefined, inputFailure, undefined]);
+});
+
 test('classifies pi.live run state into one of the six tree phases', () => {
   assert.equal(projectConversationPhase(undefined), 'idle');
   assert.equal(projectConversationPhase({}), 'idle');
@@ -210,11 +221,11 @@ test('projects each dispatched node execution as a fact, including launches with
 });
 
 test('serialized chief previews restore public delegation inputs without a second Map form', async () => {
-  const title = '确认 Bot 委派启动';
+  const title = '确认 Behavior 委派启动';
   const message = 'Original technical preview\n{"not":"the source of display fields"}';
   const common = { dockId: 'work', dockSource: 'chief', cwd: '/work', userInput: 'Quoted "brief"\n  ', materials: [], outputRule: [] };
-  const task = { ...common, kind: 'task', botId: 'analyst', botName: 'Analyst', taskId: 'worker', taskName: 'Worker', files: [] };
-  const map = { ...common, kind: 'map', botId: 'builder', botName: 'Builder', mapName: 'Assembly', mapFile: 'build.json',
+  const task = { ...common, kind: 'task', behaviorId: 'analyst', behaviorName: 'Analyst', taskId: 'worker', taskName: 'Worker', files: [] };
+  const map = { ...common, kind: 'map', behaviorId: 'builder', behaviorName: 'Builder', mapName: 'Assembly', mapFile: 'build.json',
     managerTaskId: 'manager', managerTaskName: 'Coordinator', managerSource: 'default',
     materials: [{ id: 'policy', dockId: 'docs', path: 'rules.txt' }], outputRule: [{ id: 'package' }] };
   const parameters = { brief: '' };
@@ -279,13 +290,13 @@ test('legacy chief Task and Map approvals still show their business previews bef
   const inputs = [{ id: 'github_url', mode: 'text', required: true, description: 'GitHub URL' }];
   const parameters = { github_url: 'https://github.com/example/repo' };
   const mapPlan = {
-    kind: 'map', title: '确认 Bot 委派启动', message: 'Bot：Builder\nMap：Assembly\n管理者 Task：Coordinator',
+    kind: 'map', title: '确认 Behavior 委派启动', message: 'Behavior：Builder\nMap：Assembly\n管理者 Task：Coordinator',
     inputs: [...inputs, { id: 'policy', mode: 'file', required: false }], parameters,
   };
   const approvals = {
     'approval-task': {
       id: 'approval-task', taskId: 8, tool: 'chief_delegate', status: 'pending',
-      plan: { kind: 'task', title: '确认 Bot 委派启动', message: 'Bot：Reviewer\n执行位置：reviews\n业务输入：Check the proofs' },
+      plan: { kind: 'task', title: '确认 Behavior 委派启动', message: 'Behavior：Reviewer\n执行位置：reviews\n业务输入：Check the proofs' },
     },
     'approval-map': {
       id: 'approval-map', taskId: 9, tool: 'chief_delegate', status: 'pending', plan: mapPlan,
@@ -293,8 +304,8 @@ test('legacy chief Task and Map approvals still show their business previews bef
   };
   const frame = await project({ calls: {}, roles: {}, approvals }, Object.values(approvals));
   assert.deepEqual(frame.confirmations, [
-    { confirmationId: 'approval-task', expiresAt: null, replaySafe: true, title: '确认 Bot 委派启动',
-      message: 'Bot：Reviewer\n执行位置：reviews\n业务输入：Check the proofs' },
+    { confirmationId: 'approval-task', expiresAt: null, replaySafe: true, title: '确认 Behavior 委派启动',
+      message: 'Behavior：Reviewer\n执行位置：reviews\n业务输入：Check the proofs' },
     { confirmationId: 'approval-map', expiresAt: null, replaySafe: true, title: mapPlan.title,
       message: mapPlan.message, form: { inputs, parameters } },
   ]);

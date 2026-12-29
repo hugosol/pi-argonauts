@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { DockOptions } from '../app/DockOptions'
 import type { DockRegistration } from '../controllers/dockController'
 import type { Task, TaskSelection } from '../controllers/taskController'
 
@@ -30,7 +31,7 @@ export function AgentDockField({ id, value, docks, disabled = false, prefilled, 
       onChange={event => onChange(event.target.value)} disabled={docks === null || disabled} aria-invalid={unavailable}>
       <option value="">请选择已登记 Dock</option>
       {value !== '' && (docks === null || unavailable) && <option value={value} disabled>{value}</option>}
-      {docks?.map(dock => <option key={dock.id} value={dock.id}>{dock.id}</option>)}
+      <DockOptions docks={docks} />
     </select>
   </>
 }

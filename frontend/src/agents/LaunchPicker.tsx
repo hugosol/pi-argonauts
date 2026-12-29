@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { dockOptionGroups } from '../app/DockOptions'
 import { groupItems } from '../app/entityGroups'
 import { NierButton } from '../app/NierButton'
 import { useIsMobile } from '../app/viewport'
@@ -44,7 +45,7 @@ export function rememberLaunch(taskId: string, dockId: string) {
 function sectionsFor(props: PickerProps, recent: readonly string[]): Section[] {
   const groups: Section[] = props.kind === 'task'
     ? groupItems(props.items ?? [], task => task.group).map(({ name, items }) => ({ name: name ?? '未分组', items }))
-    : [{ name: '全部 Dock', items: props.items ?? [] }]
+    : dockOptionGroups(props.items) ?? [{ name: '全部 Dock', items: props.items ?? [] }]
   const available = recent.map(id => props.items?.find(entry => entry.id === id)).filter(entry => entry !== undefined)
   if (available.length) groups.unshift({ name: '最近使用', items: available })
   return groups

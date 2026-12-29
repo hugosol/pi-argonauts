@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { currentSnapshot } from '../history/dockHistoryLaunch'
+import { expectOnlyConnectionTimeChanged } from './resumeHistory'
 import path from 'node:path'
 import { registerAgent, retireAgent, startServer, type E2EServer } from '../../support/support'
 import { historyAgent, historySnapshot, seedHistory } from '../../support/history'
@@ -133,7 +134,7 @@ for (const [harness, tier, reason] of [
   ['pi', 'global', '全局缺省恢复目录'],
   ['omp', 'global', '全局缺省恢复目录'],
 ] as const) {
-  test(`AH20 AH31 ${harness} ${tier} Resume reports the selected directory without rewriting history`, async ({ page }) => {
+  test(`AH20 AH31 ${harness} ${tier} Resume reports the selected directory without rewriting the recorded directory`, async ({ page }) => {
     server = await startServer({ herdr: { workspaces: [
       { workspace_id: 'w-original', label: 'Original workspace' },
       { workspace_id: 'w-default', label: 'bot-playground' },
@@ -195,7 +196,7 @@ for (const [harness, tier, reason] of [
     expect(args.slice(-2)).toEqual([harness === 'pi' ? '--session' : '--resume', native])
     expect(args).toContain(path.join(root, 'lib', 'extensions', `${harness}-connect-argo.mjs`))
     expect(calls.some(c => c.kind === 'agent_prompt')).toBe(false)
-    expect(historySnapshot(server)).toEqual(before)
+    expectOnlyConnectionTimeChanged(server, before, harness, id)
     expect(fs.readFileSync(native, 'utf8')).toBe(nativeBytes)
     await page.screenshot({ path: test.info().outputPath(`${harness}-deleted-cwd-degradation.png`), fullPage: true })
   })

@@ -27,7 +27,7 @@ _Avoid_: 配置诊断, Task 选项目录错误, Agent 发起失败
 _Avoid_: 分组主题, Agent 主题, Task 类型
 
 **Task 默认 Dock**:
-从 task 入口发起 Agent 或在 Trigger 中选择 Task 型 Bot 时，Task 提供的可修改的初始工作位置。Trigger 执行时只使用规则保存的 Dock，不随 Task 默认 Dock 变化，也不以它作为后备位置。
+从 task 入口发起 Agent 或在 Trigger 中选择 Task 型 Behavior 时，Task 提供的可修改的初始工作位置。Trigger 执行时只使用规则保存的 Dock，不随 Task 默认 Dock 变化，也不以它作为后备位置。
 _Avoid_: 固定工作目录, 全局默认 Dock, 动态 Dock
 
 **Suite（场景工具集）**:
@@ -61,6 +61,10 @@ _Avoid_: 系统专属 Brick, 固定 Brick
 **Feature Brick（功能组件）**:
 由用户维护和分享的 Brick，可供 Common Suite 和 Feature Suite 引用。产品升级不改写 Feature Brick。
 _Avoid_: User Brick, Feature Suite 专属组件
+
+**Brick 解析后配置**:
+按当前服务已加载的本机配置和依赖入口解析单个 Brick 的资源声明所得的结果。无法解析或需在发起 Agent 时才能确定的值保留原文，解析成功不代表资源可用或宿主已加载。
+_Avoid_: Brick 检查结果, Suite 组合结果, 会话环境快照
 
 **Brick 检查**:
 对[单个 Brick](docs/adr/0044-brick-dependency-ownership.md) 所需的配置、环境依赖和资源入口的检查，不以 Suite 引用为前提。结果不涵盖 Suite 自有资源，也不保证宿主实际加载成功。
@@ -111,8 +115,8 @@ Task 的用途分类，区分普通用途、流程管理者和需求分流者（
 _Avoid_: Harness, Run 角色绑定, Agent 类型
 
 **chief（需求分流者）**:
-面向用户澄清需求、选择可复用 Bot、经用户确认委派并呈现结果的 Task 用途，不承担 Run 管理或业务执行。创建能力的授权不等于执行原始需求的授权。见[使用说明](meta-data/docs/usage.md#chief-bot-入口)。
-_Avoid_: manager, Bot 能力定义, 业务执行者
+面向用户澄清需求、选择可复用 Behavior、经用户确认委派并呈现结果的 Task 用途，不承担 Run 管理或业务执行。创建能力的授权不等于执行原始需求的授权。见[使用说明](meta-data/docs/usage.md#chief-入口)。
+_Avoid_: manager, Behavior 能力定义, 业务执行者
 
 **当前 chief**:
 同一后端服务在本次运行期间唯一认可的 chief Agent，具有委派与接收报告职责。服务重启清空该身份，新建或明确恢复 chief 对话后重新取得；历史 chief 用途、进程存活或自动重连不授予该身份。见[当前 chief 的后端权威](meta-data/docs/usage.md#当前-chief-的后端权威)。
@@ -163,11 +167,11 @@ Agent 在某次 Run 中承担普通工作 node 的执行身份，由该次 workf
 _Avoid_: node 类型 Task, 节点专用 Task
 
 **Trigger（自动触发）**:
-由一个触发条件和一个动作组成的自动化规则：服务启动时只能调用 Bot，定时或单次触发时可以调用 Bot 或向触发时的当前 chief 发送消息。每次触发只尝试一次，失败不影响其他规则或下次触发。
-_Avoid_: task launch config, Task 预设, Bot 实现
+由一个触发条件和一个动作组成的自动化规则：服务启动时只能调用 Behavior，定时或单次触发时可以调用 Behavior 或向触发时的当前 chief 发送消息。每次触发只尝试一次，失败不影响其他规则或下次触发。
+_Avoid_: task launch config, Task 预设, Behavior 实现
 
 **Trigger 发起配置快照**:
-用户为单条 Trigger 确认的 Bot 执行目标（Task、Map 或脚本）及完整发起参数，不包含目标资源的内容，也不用于恢复历史会话。调用时关联的 Bot 必须存在，执行以快照为准，不随 Bot 改绑、目标默认值或规则其他设置变化；Cutover 只覆盖本次发起的模型与思考级别，不改写快照。
+用户为单条 Trigger 确认的 Behavior 执行目标（Task、Map 或脚本）及完整发起参数，不包含目标资源的内容，也不用于恢复历史会话。调用时关联的 Behavior 必须存在，执行以快照为准，不随 Behavior 改绑、目标默认值或规则其他设置变化；Cutover 只覆盖本次发起的模型与思考级别，不改写快照。
 _Avoid_: 发起镜像, 会话恢复, 完整环境快照
 
 **task launch config（发起配置）**:
@@ -271,11 +275,11 @@ Pi 或 OMP 为某条原生会话维护的名称。Pi-Argonauts 只读取该名�
 _Avoid_: 发起名称, Agent 分组名称
 
 **快捷标题**:
-用户为本次 Agent 输入的可选单行文字，去除首尾空白后非空时在发起名称中代替 Agent 显示编号，允许重名。快捷标题不作为初始指示发送，Rerun 只预填已记录的快捷标题，不从历史名称推断。
+用户为本次 Agent 输入的可选单行文字，允许重名，去除首尾空白后为空视为未填写。快捷标题不作为初始指示发送，Rerun 只预填已记录的快捷标题，不从历史名称推断。
 _Avoid_: 命名规则, 原生会话名称, Agent 备注
 
 **发起名称**:
-发起 Agent 时确定的名称，末项为快捷标题或 Agent 显示编号，不随会话恢复、原生会话改名、来源 Task 修改或 Map 改名而改变。通过 Task 发起 Pi 或 OMP 会话时，主体为「[Task 名称] Dock ID 末段」；Console 中，chief 用「Chief」，管理者用发起时的 Map 名称，普通对话用「Agent」。
+发起 Agent 时确定的名称，不随会话恢复、原生会话改名、来源 Task 修改或 Map 改名而改变。通过 Task 发起 Pi 或 OMP 会话时，有快捷标题用 `[快捷标题] Dock ID 末段`，否则用 `[Task 名称] Dock ID 末段 · Agent 显示编号`；Console 中，chief 用「Chief」、管理者用发起时的 Map 名称、普通对话用「Agent」，后接 ` · ` 和快捷标题或 Agent 显示编号。
 _Avoid_: 原生会话名称, Task 名称
 
 **Harness（宿主）**:
@@ -289,6 +293,30 @@ _Avoid_: Agent, 会话历史, 连接
 **Agent 历史（agent-history）**:
 通过 connect-argo 收录的原生会话及其 Agent 分组目录，尚未分组的会话单独列出。它独立于当前会话登记和 Console 历史目录，不包含原生对话正文。
 _Avoid_: 离线会话列表, 已结束对话列表, 原生对话文件
+
+**最近接入时间**:
+原生会话最近一次通过 connect-argo 成功登记的时间，心跳和状态上报不算重新接入。一个 Agent 的最近接入时间取组内各原生会话最近接入时间的最大值。
+_Avoid_: 最后上报时间, 首次收录时间, 最近活动时间
+
+**viewer（原生会话阅读器）**:
+主界面中用于切换、[阅读和回复 Pi 或 OMP 原生会话](docs/adr/0046-native-session-reader.md)的独立页面。每次只展示所选会话当前分支从起点至今的用户输入与助手回答，包括接入前的消息，不合并同一 Agent 下的其他会话。
+_Avoid_: Agent 历史, Console, 终端镜像
+
+**view 状态**:
+一条原生会话是否在 viewer 临时列表中。用户可主动添加会话，手动发起、重新投递初始指示或 Resume 成功时也会加入对应的原生会话。切换主菜单时保留，刷新页面或关闭浏览器标签页后清空。view 状态独立于当前选择和 connect-argo 接入，移出列表不影响会话登记、运行或历史。
+_Avoid_: 会话登记, Viewer 登记, 当前选中状态, 接入状态
+
+**编号问题**:
+viewer 中一条助手回答里从 Q 题号开始的完整问题，包括题干、选项和推荐答案。题目止于题间分隔线之前；没有分隔线时，止于下一道编号问题之前或本条助手回答末尾。
+_Avoid_: 题号行, 单个问题标题
+
+**viewer 批注**:
+用户在 viewer 中针对某一道编号问题暂存的答案。同一条助手回答可以有多条批注，每题至多一条。批注随该原生会话的 view 状态保留，不属于原生会话正文。汇总时，非空答案连同题号按原文顺序转入可编辑的回复草稿，汇总不等于发送。
+_Avoid_: Agent 备注, 会话备注, 成果批准, 已发送的回复
+
+**连续答题**:
+用户在同一条助手回答内，按问题出现的顺序逐题填写或修改 viewer 批注的过程。退出连续答题会保留当前答案，不会自动汇总。
+_Avoid_: 批量批准, 汇总批注
 
 **Agent 会话记录**:
 归属于一个 Agent 的原生会话记录集合，每项均可单独选择恢复；切换进程或重新连接不产生另一份会话身份。集合不指定哪项代表最新对话，也不承诺完整还原原生分支关系。
@@ -311,7 +339,7 @@ _Avoid_: Agent 身份, chief 授权, 进程存活证明
 _Avoid_: 业务授权, Agent 独占, 无效会话
 
 **业务工具**:
-供会话履行特定业务角色的工具，例如当前 chief 查询可委派的 Bot，或原报告发送者核实自己提交的报告。会话能看到某个工具，不代表它有权调用该工具。
+供会话履行特定业务角色的工具，例如当前 chief 查询可委派的 Behavior，或原报告发送者核实自己提交的报告。会话能看到某个工具，不代表它有权调用该工具。
 _Avoid_: Suite, 角色授权, Agent 管理入口
 
 **业务接入**:
@@ -327,15 +355,15 @@ _Avoid_: connect-argo 断开后的会话, 手动重连, 未分组会话
 _Avoid_: 进程运行实例, 单次 Round, 单个 Map Run
 
 **发起 Map**:
-按本次确认的配置请求执行一张 Map。用户直接发起时新建独立的 durable 编排运行，可为本次管理者 Agent 填写快捷标题；批准 chief 的 Map 型 Bot 委派时，Map 调用归属原有的 durable 编排运行。
+按本次确认的配置请求执行一张 Map。用户直接发起时新建独立的 durable 编排运行，可为本次管理者 Agent 填写快捷标题；批准 chief 的 Map 型 Behavior 委派时，Map 调用归属原有的 durable 编排运行。
 _Avoid_: 创建 Map, 发起管理者 Task, 节点派发
 
 **Map 发起配置**:
-一次 Map 调用采用的管理者 Task、管理者 Dock、本次要求和公开输入。用户可以在确认前调整这些值，不改变 Map 定义，也不改变 chief 委派所选的 Bot 和目标 Map。
+一次 Map 调用采用的管理者 Task、管理者 Dock、本次要求和公开输入。用户可以在确认前调整这些值，不改变 Map 定义，也不改变 chief 委派所选的 Behavior 和目标 Map。
 _Avoid_: Map 定义, 原始委派, 管理者 Task 默认值
 
 **原始 Map 委派**:
-chief 提请用户批准时选定的 Bot、目标 Map、发起配置和交付要求。用户调整本次发起配置不改写原始委派，chief 可对照原始委派与最终采用的配置。
+chief 提请用户批准时选定的 Behavior、目标 Map、发起配置和交付要求。用户调整本次发起配置不改写原始委派，chief 可对照原始委派与最终采用的配置。
 _Avoid_: 最终确认的 Map 发起配置, Map 定义
 
 **Map 发起身份**:
@@ -359,7 +387,7 @@ _Avoid_: Agent 备忘, 聊天消息, Agent 记忆, 备注流水
 _Avoid_: 会话恢复, 节点重试, 继续原对话
 
 **Retro（会话复盘）**:
-以选中的历史原生会话为复盘对象另行发起对话，不是恢复或继续所选会话。复盘上下文是初始指示的一部分，选择「仅启动」时不生成。
+另行发起对话，复盘 Agent 历史中选中的原生会话，或 Console 历史中所选 Agent 的根 conversation。复盘后者时可沿委派和派发关系追查子 conversation 和执行 Agent。复盘上下文属于初始指示，选择「仅启动」时不生成。
 _Avoid_: 会话恢复, 继续原对话
 
 **会话恢复**:
@@ -578,7 +606,23 @@ _Avoid_: 配置编辑器, 业务定义列表
 
 **Service（后台服务）**:
 用户在 Pi-Argonauts 中按名称管理、手动启停的本机服务。一个 Service 可以由多个进程共同提供，启动命令执行完毕不代表服务已经就绪或停止。
-_Avoid_: Progress, 单个进程, 脚本型 Bot, server 入口
+_Avoid_: Progress, 单个进程, 脚本型 Behavior, server 入口
+
+**同机访问**:
+浏览器与 Pi-Argonauts 后端运行在同一台电脑上的访问。即使用局域网地址或主机名打开主界面，也属于同机访问。
+_Avoid_: 回环地址访问, 使用 localhost 访问
+
+**Service 网页入口**:
+用户从主界面打开某个 Service 网页的途径。入口可以提供一个或多个地址，来自固定配置、启动输出或获取链接命令。
+_Avoid_: Service 监听地址, 固定网址
+
+**Service 原始地址**:
+Service 网页入口提供的地址，与用户在哪台设备上打开主界面无关。
+_Avoid_: 访问地址, 固定地址
+
+**Service 访问地址**:
+当前浏览器打开 Service 网页时实际使用的目标地址。同一个原始地址在同机访问和远程访问时可以对应不同的访问地址。
+_Avoid_: 原始地址, 浏览器所在设备的地址
 
 **本次启动的 Service**:
 由当前 Pi-Argonauts 实例在本次运行期间新启动、随该实例退出而停止的 Service。若启动命令只是复用了已在运行的服务，它仍属于外部启动的 Service。
@@ -599,7 +643,7 @@ _Avoid_: 管理中, 未管理, 服务运行状态, 服务健康状态, 在线状
 ## scheduler 与工作定义
 
 **定义数据（meta-data）**:
-可重复用于发起对话或组织流程的定义，包括 Task 预设、Task 选项目录、Suite 包、Brick、Bot 能力定义和 Map 工作定义；定义可由产品提供或由用户维护，不包含 Run 运行事实、Agent 历史或 Dock 登记。
+可重复用于发起对话或组织流程的定义，包括 Task 预设、Task 选项目录、Suite 包、Brick、Behavior 能力定义和 Map 工作定义；定义可由产品提供或由用户维护，不包含 Run 运行事实、Agent 历史或 Dock 登记。
 _Avoid_: 运行数据, 仅手工维护的数据
 
 **运行数据**:
@@ -607,19 +651,19 @@ _Avoid_: 运行数据, 仅手工维护的数据
 _Avoid_: 定义数据, 仅指当前在线状态
 
 **Group（分组）**:
-由同类 Task、Bot 或 Map 定义所标注的相同分组名称形成的平级归类，不是独立维护的定义；每个定义至多属于一个分组，也可以未分组，没有成员的分组不存在。分组名称区分大小写，不得为空或带首尾空白；分组不构成定义间的包含、调用或执行关系。
+Task、Behavior、Map 和 Dock 各自按组名平级归类，同类同名才属于同一组，每个成员至多属于一个组，也可以未分组。组名区分大小写，不得为空或带首尾空白；分组不独立存在，最后一个成员移出后即消失，也不表示成员间的包含、调用或执行关系。
 _Avoid_: Task 类型, Map 下属对象, 嵌套目录
 
 **自举分组**:
-`meta-map`、`meta-bot` 与 `meta-task` 是自举能力定义在对应对象类型下的分组，不是独占引用、自动更新的依赖集合或发布包。归类范围见[Task、Bot 与 Map 分组](meta-data/docs/usage.md#taskbot-与-map-分组)。
+用于创建 Task、Behavior 和 Map 的定义按自身类型分别归入 `meta-task`、`meta-behavior` 和 `meta-map`。分组不代表独占引用，也不随依赖关系自动更新。
 _Avoid_: 运行实例, 自动依赖集合, 已验证的完整发布包
 
-**bot 入口**:
-主界面管理跨 Map 共享的 Bot 能力定义的入口，与 scheduler 中的 Bot 关联访问指向同一组定义；不是 Task 预设或运行中的 Agent 列表。
-_Avoid_: Task 列表, Agent 列表, Bot 执行器
+**Behavior 入口**:
+主界面管理跨 Map 共享的 Behavior 能力定义的入口，与 scheduler 中的 Behavior 关联访问指向同一组定义；不是 Task 预设或运行中的 Agent 列表。
+_Avoid_: Task 列表, Agent 列表, Behavior 执行器
 
 **scheduler 入口**:
-主界面浏览和编辑服务级 Map、依赖图及共享 Bot 能力说明，并显式发起 Map 的 tab；静态定义的保存与实际运行是不同动作。
+主界面浏览和编辑服务级 Map、依赖图及共享 Behavior 能力说明，并显式发起 Map 的 tab；静态定义的保存与实际运行是不同动作。
 _Avoid_: 执行器, 运行监控, Dock 计划
 
 **Map**:
@@ -627,7 +671,7 @@ _Avoid_: 执行器, 运行监控, Dock 计划
 _Avoid_: 运行实例, Agent, 执行路由
 
 **node**:
-某张 Map 内的一项具体工作定义，引用共享 Bot 并给出本次输入、执行位置约定与前置依赖；执行位置可以固定为一个 Dock ID，也可以声明为动态 Dock。同一 Bot 可用于多项不同工作。
+某张 Map 内的一项具体工作定义，引用共享 Behavior 并给出本次输入、执行位置约定与前置依赖；执行位置可以固定为一个 Dock ID，也可以声明为动态 Dock。同一 Behavior 可用于多项不同工作。
 _Avoid_: 执行实例, Task, 运行中的任务
 
 **结束节点（end node）**:
@@ -638,16 +682,24 @@ _Avoid_: 自动完成节点, 最后发起的节点, 已完成节点
 Map 中不预设 Dock ID 的执行位置约定，每次执行由管理者明确指定，或从该节点声明的输入材料取得。选址来源属于工作定义，实际执行位置属于运行事实。派发规则见[运行说明](meta-data/docs/workflow-runtime.md)。
 _Avoid_: 默认 Dock, 自动创建 Dock, 目录路径, Map 配置覆盖
 
-**Bot**:
-面向规划者和调用者的可复用能力接口，以适用性（when）、能力描述（description）、输入摘要（input_rule）及成果摘要（output_rule）帮助发现、选用和组合。可引用 Task、用户维护的 TypeScript 脚本或 Map，三者互斥；未绑定是不可运行的草稿。绑定 chief Task 的 Bot 可由 Trigger 发起 chief Agent，不是普通 Map node 或 chief 委派的工作执行者。四个描述字段可以为空，不决定是否绑定目标；摘要不是 Task 的 task launch config、实际委托、机器校验规则、执行指令或能力已验证的证明。
-_Avoid_: node_template, NodeTemplate, bot_template, 共享节点模板, Task, 通用发起 Agent 动作, Map 内 Bot 副本
+**Behavior**:
+面向规划者和调用者的[可复用业务能力](docs/adr/0045-rename-bot-to-behavior.md)，至多绑定一个执行目标，可以是 Task、Map 或用户维护的 TypeScript 脚本。未绑定的 Behavior 是不可运行的草稿。
+_Avoid_: Bot, node_template, NodeTemplate, bot_template, 共享节点模板, Task, 通用发起 Agent 动作, Map 内 Behavior 副本
 
-**Bot 向 chief 开放**:
-Bot 是否进入 chief 的候选目录并允许 chief 直接委派的约定，也决定关联 Task 在可见列表和发起 Agent 入口中的展示；它不是通用调用权限，不限制规划者选用、Map 内部执行、Trigger 或历史 Agent 恢复。上层 Map 的 Bot 向 chief 开放，不要求其内部 Bot 也向 chief 开放。
-_Avoid_: 全局可见性, Bot 启用状态, 通用调用权限
+**Behavior 能力摘要**:
+说明适用场景、能力、输入和成果，供规划者发现、选择和组合 Behavior。四项都可以为空，不决定目标绑定，也不代表执行指令、校验规则或验证结论。
+_Avoid_: Task 发起配置, 实际委托, 执行契约
 
-**脚本型 Bot**:
-以预先编写、可由用户维护的可复用脚本为执行目标，直接完成相对固定业务工作的 Bot；执行不创建 Agent，也不临时生成脚本，任务需要时包含真实写入而非仅生成执行方案。
+**绑定 chief Task 的 Behavior**:
+可由 Trigger 用来发起 chief Agent 的 Behavior，不能作为普通 Map 节点或 chief 直接委派的工作执行者。
+_Avoid_: 普通工作节点, chief 本身
+
+**Behavior 向 chief 开放**:
+Behavior 是否进入 chief 的候选目录并允许 chief 直接委派的约定，也决定关联 Task 在可见列表和发起 Agent 入口中的展示；它不是通用调用权限，不限制规划者选用、Map 内部执行、Trigger 或历史 Agent 恢复。上层 Map 的 Behavior 向 chief 开放，不要求其内部 Behavior 也向 chief 开放。
+_Avoid_: 全局可见性, Behavior 启用状态, 通用调用权限
+
+**脚本型 Behavior**:
+以预先编写、可由用户维护的可复用脚本为执行目标，直接完成相对固定业务工作的 Behavior；执行不创建 Agent，也不临时生成脚本，任务需要时包含真实写入而非仅生成执行方案。
 _Avoid_: Task 类型, 脚本生成器, 节点 Agent
 
 **节点输入映射**:
@@ -664,7 +716,7 @@ _Avoid_: 数据流, 自动启动连线, 执行状态
 
 **Run（运行）**:
 一张 Map 的一次独立运行，从预启动取得身份，持有本次 Map、发起配置及开始执行后产生的 Agent 关联和运行事实；它不是静态 Map、单个 node 或 Agent 在线状态。
-_Avoid_: Map 实例, Bot 实例, node, Agent
+_Avoid_: Map 实例, Behavior 实例, node, Agent
 
 **Run 预启动**:
 为一次 Run 建立独立身份并准备可编辑的 Map 副本，不启动管理者或节点；待启动期间可以修改本次 Map 和发起配置，来源 Map 与共享引用不随之改变。
@@ -779,7 +831,7 @@ _Avoid_: 已绑定文件, 文件内容快照, 仅最后一份报告的文件
 _Avoid_: 节点文件报告, 管理者重新指定文件, 自动结束 Map 调用
 
 **身份文件**:
-用于定位已保存的 Task、Map、Bot 或脚本的交接文件。父 Map 可以把同一份身份文件作为公开成果和子 Map 的目标引用。它不保存目标的配置快照，也不证明目标已运行或通过验证。
+用于定位已保存的 Task、Map、Behavior 或脚本的交接文件。父 Map 可以把同一份身份文件作为公开成果和子 Map 的目标引用。它不保存目标的配置快照，也不证明目标已运行或通过验证。
 _Avoid_: 配置副本, 执行报告, 验收凭证
 
 **Map 输入准备**:
@@ -860,12 +912,12 @@ _Avoid_: 自动压缩阈值, 上下文窗口上限
 一次 Map 调用中已完成交接的节点数与该调用自身节点总数的对照。子 Map 在父调用中只按所属节点计算，全部节点交接也不表示 Map 调用已结束。
 _Avoid_: 执行成功率, 剩余时间, 整个编排运行的进度
 
-**chief 委派 Task 型 Bot**:
-chief 选用绑定普通 Task 的 Bot，经用户批准后，按该 Task 和本次确认的发起选项发起独立 Agent，不赋予其 Map 节点执行角色。工作失败或受阻时，执行 Agent 在原会话中等待用户介入，不向 chief 报告，也不自动关闭。
+**chief 委派 Task 型 Behavior**:
+chief 选用绑定普通 Task 的 Behavior，经用户批准后，按该 Task 和本次确认的发起选项发起独立 Agent，不赋予其 Map 节点执行角色。工作失败或受阻时，执行 Agent 在原会话中等待用户介入，不向 chief 报告，也不自动关闭。
 _Avoid_: 发起 Task, 用户直接发起 Agent, 派发 Map 节点
 
 **派发并自动完成**:
-chief 直接委派 Task 型 Bot 时，用户仅为本次执行选择自动批准成果，并在成功交付后自动关闭执行 Agent 的受管运行实例。此选择不适用于 Map 型委派，也不改变 Map 内部节点的执行策略。
+chief 直接委派 Task 型 Behavior 时，用户仅为本次执行选择自动批准成果，并在成功交付后自动关闭执行 Agent 的受管运行实例。此选择不适用于 Map 型委派，也不改变 Map 内部节点的执行策略。
 _Avoid_: 自动批准委派, 跳过交付校验, 整张 Map 自动执行
 
 **Task 型委派材料**:
@@ -874,14 +926,14 @@ _Avoid_: Task 固定指示, Map 公开输入, 预期交付文件
 
 **Task 型委派交付要求**:
 本次委派要求 Agent 报告的文件成果名称，用户可在批准前增删修改。chief 和执行 Agent 以用户最终确认的清单为准，报告成功时必须按清单交齐文件。
-_Avoid_: Bot 成果摘要, Map 公开输出, 实际交付地址
+_Avoid_: Behavior 成果摘要, Map 公开输出, 实际交付地址
 
-**Bot 委派审批**:
-用户核对 chief 选用的 Bot 和本次委派内容，决定是否授权这一次委派；Map 型委派以用户最终确认的 Map 发起配置为准。批准不表示执行已启动，也不代表节点成果已获批准。
-_Avoid_: Bot 向 chief 开放, 成果批准, 业务验收
+**Behavior 委派审批**:
+用户核对 chief 选用的 Behavior 和本次委派内容，决定是否授权这一次委派；Map 型委派以用户最终确认的 Map 发起配置为准。批准不表示执行已启动，也不代表节点成果已获批准。
+_Avoid_: Behavior 向 chief 开放, 成果批准, 业务验收
 
 **脚本输出预览**:
-Console 中归属于一次脚本型 Bot 执行的最近五行标准输出与标准错误，包含尚未换行的内容；它是运行观察信息，不是成果报告、实际文件输出或完整日志。
+Console 中归属于一次脚本型 Behavior 执行的最近五行标准输出与标准错误，包含尚未换行的内容；它是运行观察信息，不是成果报告、实际文件输出或完整日志。
 _Avoid_: collect 输出, 成果预览, 完整日志
 
 ## pi-durable
@@ -917,12 +969,32 @@ _Avoid_: 文件同步, 仓库克隆
 _Avoid_: 独立提示词词典, Dock 本机绑定, 用户输入替换, 系统环境变量
 
 **Dock 登记列表**:
-同一 Pi-Argonauts 实例保存的有序 Dock 列表，电脑与手机共享同一顺序。取消登记不删除目录或文件。
+同一 Pi-Argonauts 实例保存的有序 Dock 列表，电脑与手机共享分组归属、组间顺序和组内顺序。取消登记不删除目录或文件。
 _Avoid_: 本机收藏夹, 浏览器目录列表
 
+**Dock 分组**:
+用户在 Dock 登记列表中手动指定的平级归类，与 Git 仓库和来源关系相互独立。创建关联工作树 Dock 时默认沿用来源 Dock 当时的分组，此后两者各自归组。
+_Avoid_: Git 仓库, 工作树层级, 目录层级
+
 **来源 Dock**:
-创建 Git 关联工作树时提供起点的 Dock，它绑定到 Git 工作树根目录，起点是该工作树当前 HEAD 指向的提交。新工作树登记为独立的 Dock，初始位置紧跟来源 Dock，两者没有固定的父子关系。
-_Avoid_: 父 Dock, 主工作树, 默认 Dock
+同一 Git 仓库中为关联工作树 Dock 提供合入目标分支的另一个 Dock，来源关系不能成环。通过 Pi-Argonauts 创建工作树时，直接提供起点的 Dock 是初始来源，用户可随时改选或清除来源，不改变 Git 分支、提交历史或 Dock 排序。
+_Avoid_: 主 Dock, 父 Dock, 主工作树, 默认 Dock
+
+**合入目标分支**:
+来源 Dock 当前检出的本地分支，随来源 Dock 切换分支而改变。来源 Dock 以 Dock ID 识别，取消登记后来源暂不可用，以同一 ID 重新登记到同一仓库后恢复关联。
+_Avoid_: 创建时分支, 仓库默认分支, 远程跟踪分支
+
+**未合入提交数**:
+关联工作树 Dock 的当前提交历史中，尚未出现在合入目标分支历史中的提交数量。只计算这一方向的提交，不包含工作树中尚未提交的文件改动。
+_Avoid_: 未推送提交数, 待提交文件数, 代码差异量
+
+**已同步（关联工作树 Dock）**:
+关联工作树 Dock 的 HEAD 与合入目标分支指向同一个提交。这个状态不表示工作树没有待提交的改动。
+_Avoid_: 文件内容相同, 已推送, 工作树干净
+
+**已合入（关联工作树 Dock）**:
+合入目标分支的历史已包含关联工作树 Dock 的全部提交，但关联工作树 Dock 的 HEAD 仍落后于合入目标分支。
+_Avoid_: 已同步, 已推送
 
 **关联工作树 Dock**:
 本机绑定指向 Git 关联工作树根目录的 Dock，无论该工作树由 Pi-Argonauts 创建还是由用户另行登记。绑定到 Git 主工作树的 Dock 不属于此类。

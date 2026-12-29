@@ -39,7 +39,7 @@ fn read_script(state: &AppState, script: &str) -> Result<PreparedScript, String>
     if relative.extension().and_then(|value| value.to_str()) != Some("ts") || !relative.components().all(|part| matches!(part, Component::Normal(_))) {
         return Err("script 必须是 scripts 目录内的相对 .ts 路径，不得包含父目录。".into());
     }
-    let root = state.bot_directory.parent().ok_or("Bot 目录没有父目录")?.join("scripts").canonicalize().map_err(|error| format!("无法读取 scripts 目录：{error}"))?;
+    let root = state.behavior_directory.parent().ok_or("Behavior 目录没有父目录")?.join("scripts").canonicalize().map_err(|error| format!("无法读取 scripts 目录：{error}"))?;
     let path = root.join(relative).canonicalize().map_err(|error| format!("无法读取脚本 {script}：{error}"))?;
     if !path.starts_with(&root) { return Err("脚本路径逃离 scripts 目录。".into()); }
     if !path.metadata().map_err(|error| error.to_string())?.is_file() { return Err("脚本入口必须是普通文件。".into()); }
@@ -269,7 +269,7 @@ fn execute(state: &AppState, invocation: Invocation<'_>, prepared: PreparedScrip
                     Some("call") if started.is_none() && result.is_none() => {
                         let id = message.get("id").and_then(Value::as_u64).ok_or("无效 host call id")?;
                         let operation = message.get("operation").and_then(Value::as_str).ok_or("缺少 host operation")?;
-                        let response = match runtime.block_on(crate::scheduler::bots::script_host::call(state, invocation.material_dock, &invocation.output_directory, operation, message.get("args").cloned().unwrap_or(Value::Null))) {
+                        let response = match runtime.block_on(crate::scheduler::behaviors::script_host::call(state, invocation.material_dock, &invocation.output_directory, operation, message.get("args").cloned().unwrap_or(Value::Null))) {
                             Ok(value) => json!({"id":id,"ok":true,"value":value}),
                             Err(error) => json!({"id":id,"ok":false,"error":error}),
                         };

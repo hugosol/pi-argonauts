@@ -13,7 +13,7 @@
 
 .app-layout {
   --header-height: 65px;
-  --layout-sidebar: 90px;
+  --layout-sidebar: 160px;
   width: 100%;
   min-width: 0;
   min-height: 100dvh;
@@ -34,6 +34,28 @@
   min-height: calc(100dvh - var(--header-height));
 }
 .layout-content { min-width: 0; }
+.app-layout[data-conversation] {
+  position: fixed;
+  inset-inline: 0;
+  top: var(--conversation-top, 0px);
+  height: var(--conversation-height, 100dvh);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+
+  .layout-header { flex: none; }
+  .layout-shell { flex: 1; min-height: 0; overflow: hidden; }
+  &[data-layout='expanded'] .layout-nav { min-height: 0; overflow-y: auto; contain: size; }
+}
+.layout-content:has(> #panel-viewer:not([hidden])) {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+#panel-viewer { height: 100%; min-height: 0; }
 .layout-nav {
   min-width: 0;
   touch-action: pan-y;
@@ -96,12 +118,15 @@
   padding: 12px 7px;
   border-right: 1px solid var(--nier-line);
 }
+.app-layout[data-layout='expanded'] .layout-nav-group {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .app-layout[data-layout='expanded'] .layout-nav-item {
   position: relative;
   flex-direction: column;
   justify-content: center;
-  min-height: clamp(54px, calc((100dvh - var(--header-height) - 132px) / 10), 74px);
-  padding: 4px 2px;
+  min-height: clamp(47px, calc((100dvh - var(--header-height) - 114px) / 6), 74px);
+  padding: 0 2px;
   gap: 5px;
   font-size: 11px;
 }
@@ -127,17 +152,17 @@
     margin-top: 14px;
     padding-top: 14px;
   }
-  /* Task and Dock share a frame; Suite has four open assembly marks. */
-  :is(#tab-tasks, #tab-files, #tab-suite)::after {
+  .layout-nav-item:nth-child(even)::before { left: auto; right: -7px; }
+  :is(#tab-tasks, #tab-files, #tab-suite, #tab-brick)::after {
     content: '';
     position: absolute;
     pointer-events: none;
     inset: 0;
     border: 1px solid var(--nier-border);
   }
-  #tab-tasks::after { bottom: -3px; border-bottom: 0; }
-  #tab-files::after { top: -3px; border-top: 0; }
-  #tab-suite::after {
+  #tab-tasks::after { right: -3px; border-right: 0; }
+  #tab-files::after { left: -3px; border-left: 0; }
+  :is(#tab-suite, #tab-brick)::after {
     inset: 1px;
     border-color: currentColor;
     mask: linear-gradient(to right, black 9px, transparent 9px calc(100% - 9px), black 0),
@@ -146,6 +171,7 @@
   }
 }
 .nav-disclosure {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -225,7 +251,7 @@ button.nav-disclosure:focus-visible { outline: 2px solid var(--nier-info); }
   }
 }
 
-html:has(.app-layout[data-drawer]), .app-layout[data-drawer]:has(.panel--console) { overflow: hidden; }
+html:has(.app-layout[data-drawer]), .app-layout[data-drawer][data-conversation] { overflow: hidden; }
 .app-layout[data-drawer] {
   .layout-header { z-index: 32; background-color: var(--nier-ground); }
   .layout-shell { position: relative; }
@@ -242,7 +268,7 @@ html:has(.app-layout[data-drawer]), .app-layout[data-drawer]:has(.panel--console
     inset: 0 auto auto 0;
     z-index: 31;
     width: min(76vw, 280px);
-    max-height: calc(100dvh - var(--header-height) - 6px);
+    max-height: calc(var(--conversation-height, 100dvh) - var(--header-height) - 6px);
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 12px;

@@ -55,6 +55,39 @@ pub(super) fn valid_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+pub(crate) async fn retro_input(
+    state: &AppState, agent_id: &str, conversation_id: u64, input: Option<&str>,
+) -> Result<Option<String>, agents::Error> {
+    use agents::Error;
+    use rusqlite::OptionalExtension;
+    use serde_json::json;
+
+    let runtime = &state.pi_durable;
+    let missing = || Error::NotFound("unknown-agent", "找不到所选 Console Agent 的根对话。".into());
+    let config = runtime.config.as_ref().filter(|_| valid_id(agent_id) && conversation_id > 0).ok_or_else(missing)?;
+    let key = agent_id.to_owned();
+    let send = input.is_some();
+    // For a manager, conversation_id is the visible root, not the workflow anchor.
+    let (found, catalog) = runtime.db.call(move |db| {
+        let mut stmt = db.prepare_cached("SELECT conversation_id FROM inner_agents WHERE agent_id=?")?;
+        let root: Option<u64> = stmt.query_row([key], |row| row.get(0)).optional()?;
+        let found = root == Some(conversation_id);
+        let catalog = if found && send { db.path().map(str::to_owned) } else { None };
+        Ok::<_, rusqlite::Error>((found, catalog))
+    }).await.map_err(|error| Error::Internal("history-unreadable", format!("读取 Console 历史失败：{error}")))?;
+    if !found { return Err(missing()); }
+    let Some(input) = input else { return Ok(None); };
+    let catalog = catalog.ok_or_else(|| Error::Internal("history-unreadable", "无法取得历史数据库路径。".into()))?;
+    let directory = &config.data_directory;
+    Ok(Some(format!(
+        "用户补充的复盘方向（不改变目标）：\n{input}\n\n\
+         复盘目标为所选 Console Agent。Agent ID：{agent_id}，根 conversation ID：{conversation_id}。\n\
+         对话数据库：{}\n历史数据库：{}\npi-durable 数据目录：{}\n原生发起记录：{}\n委派记录：{}",
+        json!(directory.join(agent_id).join(DATABASE)), json!(catalog), json!(directory),
+        json!(directory.join(native::LAUNCHES_FILE)), json!(state.delegations.journal_path()),
+    )))
+}
+
 const COLUMNS: &str = "agent_id, conversation_id, anchor_conversation_id, launch_run_id, runtime_kind,
     purpose, name, dock_id, cwd, model, thinking, source_task_id, launch_options, instructions";
 
@@ -248,8 +281,11 @@ pub(super) async fn read(State(state): State<AppState>, AgentPath(id): AgentPath
         check_cli(cli)?;
         let transcript_conversation_id = query.conversation_id.unwrap_or(metadata.conversation_id);
         let models_path = query.context_only.then(|| config.auth_file.with_file_name("models.json"));
-        let transcript = transcript(&executable, cli, &storage, &metadata, transcript_conversation_id, models_path.as_deref())?;
-        let item = HistoryItem { status: status(&runtime, &storage, &id), metadata };
+        let (transcript, cwd) = transcript(&executable, cli, &storage, &metadata, transcript_conversation_id, models_path.as_deref())?;
+        // Match the live execution environment: use the selected agent's cwd when set,
+        // otherwise the launch directory. The catalog itself remains unchanged.
+        let mut item = HistoryItem { status: status(&runtime, &storage, &id), metadata };
+        if let Some(cwd) = cwd { item.metadata.cwd = cwd; }
         Ok(Json(HistoryView { item, transcript_conversation_id, transcript, working: false }).into_response())
     }).await {
         Ok(Ok(response)) => response,
@@ -260,7 +296,7 @@ pub(super) async fn read(State(state): State<AppState>, AgentPath(id): AgentPath
 
 fn transcript(
     executable: &Path, cli: &Path, storage: &Path, agent: &StoredAgent, conversation_id: u64, models_path: Option<&Path>,
-) -> Result<Transcript, Failure> {
+) -> Result<(Transcript, Option<String>), Failure> {
     let mut reader = WindowsOwnedRuntime::spawn(executable, storage, &[cli.as_os_str(), OsStr::new("--history")])
         .map_err(|error| FailureCode::NodeStartFailed.io(error))?;
     let result = read_transcript(&mut reader, storage, agent, conversation_id, models_path);
@@ -274,7 +310,7 @@ fn transcript(
 
 fn read_transcript(
     reader: &mut WindowsOwnedRuntime, storage: &Path, agent: &StoredAgent, conversation_id: u64, models_path: Option<&Path>,
-) -> Result<Transcript, Failure> {
+) -> Result<(Transcript, Option<String>), Failure> {
     let mut stderr = reader.stderr.take().unwrap();
     tokio::task::spawn_blocking(move || io::copy(&mut stderr, &mut io::sink()));
     let run_id = crate::agent_host::secure_id().map_err(|_| FailureCode::ObservationFailed.failure())?;
@@ -300,8 +336,8 @@ fn read_transcript(
             return Err(FailureCode::InvalidProtocol.failure());
         }
         match frame.event {
-            RuntimeEvent::HistoryEnd { conversation_id: ended, context_info } if ended == conversation_id => {
-                return Ok(Transcript { messages, tools, context_info });
+            RuntimeEvent::HistoryEnd { conversation_id: ended, context_info, cwd } if ended == conversation_id => {
+                return Ok((Transcript { messages, tools, context_info }, cwd));
             }
             RuntimeEvent::Conversation { messages: entries, tools: summaries, .. } if models_path.is_none() => {
                 messages.extend(entries);

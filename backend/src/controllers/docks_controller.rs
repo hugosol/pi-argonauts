@@ -1,6 +1,6 @@
 use axum::{Json, body::to_bytes, extract::{Request, State}, http::StatusCode, response::{IntoResponse, Response}};
 use serde::{Deserialize, Serialize};
-use crate::{AppState, docks::{self, RegisteredDock, DockError}};
+use crate::{AppState, docks::{self, GroupChange, RegisteredDock, DockError}, scheduler::JsonObject};
 use super::{rejected_owned, MAX_DOCK_REQUEST_BYTES, extractors::{CommandJson, docks::{DockPathRequest, UnregisterDock}}, responses::HttpError};
 /// Dock 登记列表的响应：当前完整列表（登记与取消登记也返回同一形状）。
 #[derive(Debug, Serialize)]
@@ -25,18 +25,32 @@ struct DockListResponse<'a> {
 #[serde(deny_unknown_fields)]
 pub(crate) struct DockIdRequest { id: String }
 
-/// 新建 Dock 的请求体：只接受一个目录名称，父目录只来自服务端配置。
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RegisterDockRequest {
+    id: String,
+    path: String,
+    group: Option<String>,
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateDockRequest {
     id: String,
     name: String,
+    group: Option<String>,
+}
+
+impl super::extractors::CommandAction for GroupChange {
+    const ACTION: &'static str = "调整 Dock 分组";
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DockOrder {
     ids: Vec<String>,
+    #[serde(default, rename = "move", deserialize_with = "crate::agents::present_value")]
+    movement: Option<JsonObject<GroupChange>>,
 }
 
 impl super::extractors::CommandAction for DockOrder {
@@ -54,13 +68,35 @@ impl super::extractors::CommandAction for NewWorktree {
     const ACTION: &'static str = "创建 Worktree";
 }
 
-pub(crate) async fn reorder_docks(State(state): State<AppState>, input: CommandJson<DockOrder, DockOrder>) -> Response {
-    dock_list_response(&state, state.docks.reorder(input.value.ids))
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct WorktreeSource {
+    id: String,
+    #[serde(deserialize_with = "Option::<String>::deserialize")]
+    source_dock_id: Option<String>,
+}
+
+impl super::extractors::CommandAction for WorktreeSource {
+    const ACTION: &'static str = "设置来源 Dock";
+}
+
+pub(crate) async fn set_dock_group(State(state): State<AppState>, input: CommandJson<JsonObject<GroupChange>, GroupChange>) -> Response {
+    dock_list_response(&state, state.docks.set_group(input.value.0))
+}
+
+pub(crate) async fn reorder_docks(State(state): State<AppState>, input: CommandJson<JsonObject<DockOrder>, DockOrder>) -> Response {
+    let JsonObject(DockOrder { ids, movement }) = input.value;
+    dock_list_response(&state, state.docks.reorder(ids, movement.map(|change| change.0)))
 }
 
 pub(crate) async fn create_worktree(State(state): State<AppState>, input: CommandJson<NewWorktree, NewWorktree>) -> Response {
     let NewWorktree { id, branch } = input.value;
     worktree_response(state, id, docks::worktree::Action::Create { branch }).await
+}
+
+pub(crate) async fn set_worktree_source(State(state): State<AppState>, input: CommandJson<WorktreeSource, WorktreeSource>) -> Response {
+    let WorktreeSource { id, source_dock_id } = input.value;
+    worktree_response(state, id, docks::worktree::Action::SetSource { source_dock_id }).await
 }
 
 pub(crate) async fn delete_worktree(State(state): State<AppState>, input: DockPathRequest) -> Response {
@@ -80,13 +116,14 @@ pub(crate) async fn list_docks(State(state): State<AppState>) -> Response {
 }
 
 /// “登记 dock”：路径必须真实存在且是服务器上的绝对目录；只有持久化成功后返回成功。
-pub(crate) async fn register_dock(State(state): State<AppState>, binding: DockPathRequest) -> Response {
-    dock_list_response(&state, docks::register_dock(&state, &binding.id, &binding.path).await)
+pub(crate) async fn register_dock(State(state): State<AppState>, request: Request) -> Response {
+    let input: RegisterDockRequest = match registration_request(request).await { Ok(input) => input, Err(error) => return error };
+    dock_list_response(&state, docks::register_dock(&state, &input.id, &input.path, input.group).await)
 }
 
 pub(crate) async fn create_dock(State(state): State<AppState>, request: Request) -> Response {
-    let input = match dock_create_name(request).await { Ok(input) => input, Err(error) => return error };
-    match docks::create_dock(&state, input.id, input.name).await {
+    let input: CreateDockRequest = match registration_request(request).await { Ok(input) => input, Err(error) => return error };
+    match docks::create_dock(&state, input.id, input.name, input.group).await {
         Ok(docks) => dock_list_response(&state, Ok(docks)),
         Err(error) => HttpError(error).into_response(),
     }
@@ -100,13 +137,13 @@ pub(crate) async fn unregister_dock(State(state): State<AppState>, input: Comman
 pub(crate) async fn rebind_dock(State(state): State<AppState>, input: DockPathRequest) -> Response {
     dock_list_response(&state, docks::rebind_dock(&state, &input.id, &input.path).await)
 }
-/// 读取新建 Dock 的请求体；请求面同样封闭，父目录不会从请求中接受。
-async fn dock_create_name(request: Request) -> Result<CreateDockRequest, Response> {
+
+async fn registration_request<T: serde::de::DeserializeOwned>(request: Request) -> Result<T, Response> {
     if request.uri().query().is_some_and(|query| !query.is_empty()) {
         return Err(rejected_owned(
             StatusCode::BAD_REQUEST,
             "unexpected-parameters",
-            "新建 Dock 不接受查询参数：名称只来自请求体。".to_string(),
+            "登记 Dock 不接受查询参数：字段只来自请求体。".to_string(),
         ));
     }
 
@@ -115,14 +152,14 @@ async fn dock_create_name(request: Request) -> Result<CreateDockRequest, Respons
         rejected_owned(
             StatusCode::PAYLOAD_TOO_LARGE,
             "payload-too-large",
-            "新建 Dock 的请求体超过 64KB 上限。".to_string(),
+            "登记 Dock 的请求体超过 64KB 上限。".to_string(),
         )
     })?;
-    let body: CreateDockRequest = serde_json::from_slice(&bytes).map_err(|_| {
+    let JsonObject(body) = serde_json::from_slice(&bytes).map_err(|error| {
         rejected_owned(
             StatusCode::BAD_REQUEST,
             "invalid-request",
-            "无法解析新建 Dock 请求：请发送 {\"id\":\"稳定 Dock ID\",\"name\":\"目录名称\"} 形式的 JSON。".to_string(),
+            format!("无法解析登记 Dock 请求：{error}"),
         )
     })?;
     Ok(body)

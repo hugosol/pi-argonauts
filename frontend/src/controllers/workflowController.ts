@@ -19,7 +19,7 @@ export type MapLaunchInput = RunPreflightInput & {
   expectedMapSource: string
   expectedManagerTask: Task
 }
-export type PreflightIssue = { code: string; target: 'map' | 'node' | 'bot' | 'task' | 'manager' | 'dock' | 'file' | 'run-input'; message: string; nodeId?: string; botId?: string; taskId?: string; inputId?: string; variableId?: string; callChain?: string[] }
+export type PreflightIssue = { code: string; target: 'map' | 'node' | 'behavior' | 'task' | 'manager' | 'dock' | 'file' | 'run-input'; message: string; nodeId?: string; behaviorId?: string; taskId?: string; inputId?: string; variableId?: string; callChain?: string[] }
 type LaunchRejection = { kind: 'rejected'; code: string; message: string; issues?: PreflightIssue[]; runId?: string }
 export type MapLaunchResult = { kind: 'native'; runId: string } | { kind: 'console'; agent: ConsoleAgent }
 type MapLaunchReceipt = { kind: 'accepted'; result: MapLaunchResult } | LaunchRejection | { kind: 'uncertain'; message: string }

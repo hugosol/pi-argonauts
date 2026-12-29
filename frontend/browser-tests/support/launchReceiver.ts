@@ -6,16 +6,16 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 // Act only as the remote endpoint. The packaged backend chooses the admission,
 // authenticates the response and publishes the result over HTTP and SSE.
-export function launchReceiver(directory: string): Parameters<typeof startLoopbackHttpServer>[0] {
+export function launchReceiver(directory: string, registrations?: { agentId: string; token: string; sessionId: string; target?: string }[]): Parameters<typeof startLoopbackHttpServer>[0] {
   return async (request, response) => {
     if (request.method !== 'POST' || request.url !== '/input') return response.writeHead(404).end()
     const chunks: Buffer[] = []
     for await (const chunk of request) chunks.push(chunk)
     const packet = Buffer.concat(chunks)
     const nonce = packet.subarray(0, 12)
-    const receipts = fs.readFileSync(path.join(directory, 'agent-registrations.jsonl'), 'utf8').trim().split('\n')
-    for (const record of receipts.reverse()) {
-      const { token, target, agentId, sessionId } = JSON.parse(record)
+    const receipts = registrations ?? fs.readFileSync(path.join(directory, 'agent-registrations.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    for (let i = receipts.length - 1; i >= 0; i--) {
+      const { token, target, agentId, sessionId } = receipts[i]
       const key = createHash('sha256').update(token).digest()
       const open = createDecipheriv('aes-256-gcm', key, nonce)
       open.setAAD(Buffer.from('connect-argo/input/v1'))

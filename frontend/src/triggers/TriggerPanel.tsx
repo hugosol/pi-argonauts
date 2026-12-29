@@ -55,16 +55,16 @@ export function TriggerPanel({ active }: { active: boolean }) {
   const selected = draft ? draft.source : selection && state.kind === 'ready'
     ? state.triggers.find(trigger => trigger.index === selection.index && trigger.id === selection.id) : null
   const editing = !!draft
-  const needBots = draft ? draft.action.type === 'call_bot' : !selected?.invalid && selected?.action?.type === 'call_bot'
+  const needBehaviors = draft ? draft.action.type === 'call_behavior' : !selected?.invalid && selected?.action?.type === 'call_behavior'
   useEffect(() => {
-    if (!active || !needBots) return
+    if (!active || !needBehaviors) return
     const abort = new AbortController()
-    const snapshot = selected?.action?.type === 'call_bot' ? selected.action.snapshot : null
+    const snapshot = selected?.action?.type === 'call_behavior' ? selected.action.snapshot : null
     void readTriggerMetadata(snapshot, editing, abort.signal).then(value => {
       if (!abort.signal.aborted) setMetadata(value)
     })
     return () => { abort.abort(); setMetadata(null) }
-  }, [active, selected, editing, needBots, suiteRevision])
+  }, [active, selected, editing, needBehaviors, suiteRevision])
 
   useLayoutEffect(() => {
     if (selection || editing) heading.current?.focus()
@@ -106,7 +106,7 @@ export function TriggerPanel({ active }: { active: boolean }) {
     const clearMessage = condition.type === 'startup' && draft.action.type === 'send_message'
     const losesTime = previous.type !== condition.type && (previous.type === 'cron' ? previous.expression : previous.type === 'once' && previous.at)
     if ((losesTime || clearMessage) && !window.confirm(clearMessage
-      ? '服务启动时只能调用 Bot。切换将清除当前时间和消息，确认继续？' : '切换触发条件将清除当前时间设置，确认继续？')) return
+      ? '服务启动时只能调用 Behavior。切换将清除当前时间和消息，确认继续？' : '切换触发条件将清除当前时间设置，确认继续？')) return
     change(clearMessage ? { condition, action: emptyAction } : { condition })
   }
 
@@ -123,7 +123,7 @@ export function TriggerPanel({ active }: { active: boolean }) {
       } else if (action === 'save') {
         if (!draft) return
         let saved = draft.action
-        if (saved.type === 'call_bot') {
+        if (saved.type === 'call_behavior') {
           if (!saved.snapshot) return
           const snapshot = saved.snapshot
           if (snapshot.type === 'map' && snapshot.file_inputs.some(file => !file.path)) {
@@ -171,8 +171,8 @@ export function TriggerPanel({ active }: { active: boolean }) {
   </div>
 
   if (draft) {
-    const bot = draft.action.type === 'call_bot' ? draft.action : null
-    const snapshot = bot?.snapshot
+    const behavior = draft.action.type === 'call_behavior' ? draft.action : null
+    const snapshot = behavior?.snapshot
     const missing = snapshot && (!snapshot.dock_id || snapshot.type === 'map' && !snapshot.manager_task_id)
     return <div className="triggers nier-form">{back}
       <form className="nier-sheet trigger-detail" ref={form} aria-labelledby={`${id}-detail`} onSubmit={event => {
@@ -209,7 +209,7 @@ export function TriggerPanel({ active }: { active: boolean }) {
           {notice}
           <p>保存后生效，不会立即执行动作。</p>
           <NierButton disabled={!!busy} onClick={() => leave(false)}>取消编辑</NierButton>
-          <NierButton type="submit" variant="primary" disabled={!!busy || !!bot && (!snapshot || !metadata)}>
+          <NierButton type="submit" variant="primary" disabled={!!busy || !!behavior && (!snapshot || !metadata)}>
             {busy === 'save' ? '正在保存……' : '保存规则'}
           </NierButton>
         </div>
@@ -266,7 +266,7 @@ export function TriggerPanel({ active }: { active: boolean }) {
     {state.kind === 'error' && <p className="dock-error" role="alert">{state.message}</p>}
     {state.kind === 'ready' && (state.triggers.length === 0 ? <div className="nier-sheet nier-empty">
       <h2>没有配置 Trigger。</h2>
-      <p>设置触发时间，自动调用 Bot 或向当前 chief 发送消息。</p>
+      <p>设置触发时间，自动调用 Behavior 或向当前 chief 发送消息。</p>
     </div> : <TriggerCatalog id={id} triggers={state.triggers} busy={!!busy}
       toggling={busy && typeof busy === 'object' ? busy.toggle.index : undefined}
       error={feedback?.index !== undefined ? feedback : null}

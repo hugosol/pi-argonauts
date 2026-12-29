@@ -103,7 +103,7 @@ pub struct AppState {
     /// Service-owned Map root, never derived from dock or request data.
     pub map_directory: PathBuf,
     /// Service-owned shared capability definitions, independent of Map storage.
-    pub bot_directory: PathBuf,
+    pub behavior_directory: PathBuf,
     pub(crate) triggers: Arc<trigger::Runtime>,
     pub run_directory: PathBuf,
     pub run_instructions: PathBuf,
@@ -327,7 +327,7 @@ pub fn try_prepared_app(
         suites,
         database: database.clone(),
         map_directory: std::path::absolute(&config.scheduler.map_directory).expect("resolve Map root"),
-        bot_directory: std::path::absolute(&config.scheduler.bot_directory).expect("resolve Bot root"),
+        behavior_directory: std::path::absolute(&config.scheduler.behavior_directory).expect("resolve Behavior root"),
         triggers: Arc::new(trigger::Runtime::new(&config.base_directory)),
         run_directory: std::path::absolute(&config.scheduler.run_directory).expect("resolve Run root"),
         run_instructions: std::path::absolute(&config.scheduler.run_instructions).expect("resolve Run instructions"),
@@ -381,6 +381,8 @@ pub fn try_prepared_app(
             get(controllers::sessions_controller::sse_observation).post(controllers::sessions_controller::post_session_event),
         )
         // 历史与备注沿用浏览器局域网读写边界；不使用扩展上报的本机来源限制。
+        .route("/api/sessions/conversation", get(controllers::sessions_controller::conversation).post(controllers::sessions_controller::reply))
+        .route("/api/conversation-images", get(controllers::conversation_images_controller::read))
         .route("/api/agents/history", get(controllers::agents_controller::get_history))
         .route("/api/agents/history/memo", axum::routing::put(controllers::agents_controller::put_memo))
         // Dock 登记列表：同一条路径读取与登记，取消登记是另一条明确命令。
@@ -391,6 +393,7 @@ pub fn try_prepared_app(
         .route("/api/suite-definitions/reload", axum::routing::post(controllers::suites_controller::reload))
         .route("/api/suites", get(controllers::suites_controller::list).post(controllers::suites_controller::create))
         .route("/api/bricks/{id}/setup", get(controllers::suites_controller::brick_setup))
+        .route("/api/bricks/{id}/resolved", get(controllers::suites_controller::resolved_brick))
         .route("/api/suites/{id}/removal", get(controllers::suites_controller::removal))
         .route("/api/bricks/{id}/check", axum::routing::post(controllers::suites_controller::check_brick))
         .route("/api/suites/{id}", get(controllers::suites_controller::get).put(controllers::suites_controller::update).delete(controllers::suites_controller::delete))
@@ -404,7 +407,7 @@ pub fn try_prepared_app(
         .route("/api/scheduler/maps", get(controllers::scheduler_controller::list_maps))
         .route("/api/scheduler/maps/{name}", get(controllers::scheduler_controller::get_map))
         .route("/api/scheduler/maps/{name}/group", axum::routing::patch(controllers::scheduler_controller::set_map_group))
-        .route("/api/scheduler/bots/{id}/group", axum::routing::patch(controllers::bots_controller::set_bot_group))
+        .route("/api/scheduler/behaviors/{id}/group", axum::routing::patch(controllers::behaviors_controller::set_behavior_group))
         .route("/api/settings/model-cutover", axum::routing::put(controllers::tasks_controller::set_cutover))
         .route("/api/tasks/{id}/group", axum::routing::patch(controllers::tasks_controller::set_task_group))
         .route("/api/scheduler/maps/{name}/delete", post(controllers::scheduler_controller::delete_map))
@@ -423,16 +426,18 @@ pub fn try_prepared_app(
         .route("/api/scheduler/maps/{name}/nodes/save", post(controllers::scheduler_controller::save_node))
         .route("/api/scheduler/maps/{name}/nodes/check-delete", post(controllers::scheduler_controller::check_delete_node))
         .route("/api/scheduler/maps/{name}/nodes/delete", post(controllers::scheduler_controller::delete_node))
-        .route("/api/scheduler/bots", get(controllers::bots_controller::list_bots))
-        .route("/api/scheduler/bots/new", get(controllers::bots_controller::new_bot))
-        .route("/api/scheduler/bots/edit", post(controllers::bots_controller::edit_bot))
-        .route("/api/scheduler/bots/save", post(controllers::bots_controller::save_bot))
-        .route("/api/scheduler/bots/check-delete", post(controllers::bots_controller::check_bot_delete))
-        .route("/api/scheduler/bots/delete", post(controllers::bots_controller::delete_bot))
+        .route("/api/scheduler/behaviors", get(controllers::behaviors_controller::list_behaviors))
+        .route("/api/scheduler/behaviors/new", get(controllers::behaviors_controller::new_behavior))
+        .route("/api/scheduler/behaviors/edit", post(controllers::behaviors_controller::edit_behavior))
+        .route("/api/scheduler/behaviors/save", post(controllers::behaviors_controller::save_behavior))
+        .route("/api/scheduler/behaviors/check-delete", post(controllers::behaviors_controller::check_behavior_delete))
+        .route("/api/scheduler/behaviors/delete", post(controllers::behaviors_controller::delete_behavior))
         // 新 Dock 只使用配置的父目录与一个直接子目录名，客户端不能提交路径。
         .route("/api/docks/create", post(controllers::docks_controller::create_dock))
         .route("/api/docks/order", axum::routing::put(controllers::docks_controller::reorder_docks))
+        .route("/api/docks/group", axum::routing::put(controllers::docks_controller::set_dock_group))
         .route("/api/docks/worktree", post(controllers::docks_controller::create_worktree).delete(controllers::docks_controller::delete_worktree))
+        .route("/api/docks/worktree/source", axum::routing::put(controllers::docks_controller::set_worktree_source))
         // Task：同一条路径读取列表与新增；单个 Task 按标识读取、编辑与删除。
         // Task 只写入后端存储文件，不执行脚本、不发起 Agent。
         .route(
@@ -535,7 +540,7 @@ mod script_service_origin {
         let clone = Arc::clone(&state);
         let prompts = prompts::PromptDictionary::new(Default::default(), Arc::clone(&state));
         assert_eq!(clone.origin().unwrap_err().kind(), io::ErrorKind::NotConnected);
-        let error = prompts.render(prompts::Field::BotDescription, "${core.values.api_url}").unwrap_err();
+        let error = prompts.render(prompts::Field::BehaviorDescription, "${core.values.api_url}").unwrap_err();
         assert!(error.to_string().contains("core.values.api_url"));
         assert_eq!(prompts.task_definition("$${core.values.api_url}").unwrap().0, "${core.values.api_url}");
 

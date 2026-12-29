@@ -113,7 +113,7 @@ for (const failure of ['missing-identity', 'unreadable-header'] as const) {
     await expect(failed).toContainText('Agent 接入超时', { timeout: 35_000 })
     await expect(failed).toContainText('初始指示尚未提交；不会自动重发')
     await expect(dialog.getByLabel('发起进度')).toContainText('初始化 Harness未确认')
-    await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
+    await expect(dialog).toBeVisible()
     await expect(dialog).not.toContainText(/历史|收录|保存失败/)
     const terminal = await readLaunch(server!, launchId)
     expect(terminal).toMatchObject({ launchId, stage: 'failed', inputSubmitted: false, failure: {
@@ -151,7 +151,7 @@ test('Pi history save failure does not admit the launch or trigger a write retry
   try {
     await report('launch_ready')
     await report.expectHistoryWriteFailure()
-    await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
+    await expect(dialog).toBeVisible()
     const response = await fetch(`${server!.baseURL}/api/agents/history`)
     expect(response.status).toBe(200)
     expect((await response.json()).sessions).toEqual([])

@@ -2,7 +2,6 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
 import { harnessLabels, type BrickList, type Suite, type SuiteList } from '../controllers/suiteController'
-import { BrickCatalog } from './Bricks'
 import type { Capability } from './SuiteCapabilities'
 import { SuiteDialog } from './SuiteDialog'
 import { catalogEntries, HostMark, SuitePlate } from './SuitePlate'
@@ -13,8 +12,9 @@ const hosts = ['omp', 'pi'] as const
 
 type NavigationProps = {
   data: SuiteList
-  brickIssues: BrickList['errors'] | null
-  onReload: () => void
+  brickIssues?: BrickList['errors'] | null
+  reload: ReactNode
+  switchButton: ReactNode
   notice: ReactNode
   current?: string
   workspace: boolean
@@ -25,11 +25,8 @@ type NavigationProps = {
   onBack: () => void
 }
 
-export function SuiteNavigation({ data, brickIssues, notice, current, workspace, busy, onCreate, onSelect, onRepair, onBack, onReload }: NavigationProps) {
+export function SuiteNavigation({ data, brickIssues, notice, current, workspace, busy, onCreate, onSelect, onRepair, onBack, reload, switchButton }: NavigationProps) {
   const issueCount = data.errors.length + (brickIssues?.length ?? 0)
-  const reload = <NierButton variant="quiet" disabled={busy} onClick={onReload}
-    title="从磁盘读取 Suite 和 Brick 资源定义。修改 setup.toml 或 config.toml 后需重启服务。">重新加载定义</NierButton>
-  const [bricks, setBricks] = useState(false)
   const [scope, setScope] = useState<Host | 'all'>('all')
   const [query, setQuery] = useState('')
   const [folded, setFolded] = useState({ omp: false, pi: false })
@@ -83,26 +80,15 @@ export function SuiteNavigation({ data, brickIssues, notice, current, workspace,
 
   const header = <header className="work-actions">
     <h1><NierTitleText>Suite</NierTitleText></h1>
-    {bricks && <h2 className="brick-title">Brick 清单</h2>}
     {reload}
-    <NierButton disabled={busy} aria-label={bricks ? '查看 Suite 列表' : '查看 Brick 清单'} onClick={() => setBricks(!bricks)}>
-      {bricks ? 'Suite' : 'Brick'}
-      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d={bricks ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'} /></svg>
-    </NierButton>
-    {!bricks && <>
-      <label className="suite-fixed-toggle"><input type="checkbox" checked={fixed} onChange={event => setFixed(event.target.checked)} />显示固定 Suite</label>
-      <NierButton variant="primary" disabled={busy} onClick={() => onCreate(scope === 'pi' ? 'pi' : 'omp')} aria-label="创建 Suite"><span aria-hidden="true">＋</span>创建</NierButton>
-    </>}
+    {switchButton}
+    <label className="suite-fixed-toggle"><input type="checkbox" checked={fixed} onChange={event => setFixed(event.target.checked)} />显示固定 Suite</label>
+    <NierButton variant="primary" disabled={busy} onClick={() => onCreate(scope === 'pi' ? 'pi' : 'omp')} aria-label="创建 Suite"><span aria-hidden="true">＋</span>创建</NierButton>
   </header>
-  if (bricks) return <section className="suite-catalog" aria-label="Brick 清单">
-    {header}
-    {notice}
-    <BrickCatalog suites={data} />
-  </section>
   return <section className="suite-catalog" aria-label="Suite 列表">
     {header}
     {notice}
-    {!brickIssues && <p className="suites-alert" role="alert">无法读取 Brick 错误清单，以下仅显示 Suite 错误。</p>}
+    {brickIssues === null && <p className="suites-alert" role="alert">无法读取 Brick 错误清单，以下仅显示 Suite 错误。</p>}
     {issueCount > 0 && <details className="suites-errors" open={errorsOpen} onToggle={event => setErrorsOpen(event.currentTarget.open)}>
       <summary>配置错误 · {issueCount}</summary>
       {brickIssues?.map(error => <div key={error.id}>

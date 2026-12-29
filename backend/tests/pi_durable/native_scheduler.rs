@@ -151,8 +151,8 @@ impl SchedulerFixture {
             {"id":"worker","name":"Worker","harness":"omp","taskType":"normal",
              "model":"default","thinking":"default","skill":null,"prompt":""},
         ]}).to_string()).unwrap();
-        fs::create_dir_all(&config.scheduler.bot_directory).unwrap();
-        fs::write(config.scheduler.bot_directory.join("worker.json"), json!({"id":"worker","name":"Worker",
+        fs::create_dir_all(&config.scheduler.behavior_directory).unwrap();
+        fs::write(config.scheduler.behavior_directory.join("worker.json"), json!({"id":"worker","name":"Worker",
             "when":"","description":"","input_rule":"","output_rule":"","task_id":"worker"}).to_string()).unwrap();
         let map = config.scheduler.map_directory.join("scheduler.json");
         fs::create_dir_all(map.parent().unwrap()).unwrap();
@@ -161,7 +161,7 @@ impl SchedulerFixture {
 
     fn definition(&self, node_request: &str) -> Value {
         json!({"title":"Scheduler map","description":"","variables":[],"nodes":{
-            "work":{"title":"Work","bot_id":"worker","input_message":node_request,"dock":"runtime-dock","blocked_by":[]}
+            "work":{"title":"Work","behavior_id":"worker","input_message":node_request,"dock":"runtime-dock","blocked_by":[]}
         }})
     }
 
@@ -541,7 +541,7 @@ async fn native_scheduler_reports_missing_workflow_file_before_launch() {
 async fn native_scheduler_preflight_checks_targets_and_rechecks_children_after_preview() {
     let setup = SchedulerFixture::new();
     let mut map = setup.definition("Review the brief");
-    map["nodes"]["work"]["bot_id"] = "nested".into();
+    map["nodes"]["work"]["behavior_id"] = "nested".into();
     fs::write(&setup.map, map.to_string()).unwrap();
     let server = setup.start().await;
     let addr = server.addr();
@@ -549,9 +549,9 @@ async fn native_scheduler_preflight_checks_targets_and_rechecks_children_after_p
     let check = "/api/scheduler/maps/scheduler.json/check";
     let rejected = body(post_json_over_tcp(addr, PREVIEW, &request).await, 400);
     assert_eq!(rejected["issues"][0]["code"], "node-target-invalid");
-    assert_eq!(rejected["issues"][0]["botId"], "nested");
+    assert_eq!(rejected["issues"][0]["behaviorId"], "nested");
     let config = Config::load(&setup.source).unwrap();
-    fs::write(config.scheduler.bot_directory.join("nested.json"), json!({
+    fs::write(config.scheduler.behavior_directory.join("nested.json"), json!({
         "id":"nested","name":"Nested Map","when":"","description":"","input_rule":"","output_rule":"","map_file":"nested.json"
     }).to_string()).unwrap();
     map["nodes"]["work"]["manager_task_id"] = json!("manager");
@@ -817,10 +817,10 @@ export default async function(ctx) {
 fn script_fixture() -> SchedulerFixture {
     let setup = SchedulerFixture::with_driver(SCRIPT_DRIVER);
     let config = Config::load(&setup.source).unwrap();
-    let scripts = config.scheduler.bot_directory.parent().unwrap().join("scripts");
+    let scripts = config.scheduler.behavior_directory.parent().unwrap().join("scripts");
     fs::create_dir_all(&scripts).unwrap();
     fs::write(scripts.join("probe.ts"), SCRIPT_PROBE).unwrap();
-    fs::write(config.scheduler.bot_directory.join("script.json"), json!({
+    fs::write(config.scheduler.behavior_directory.join("script.json"), json!({
         "id":"script","name":"Script probe","when":"","description":"","input_rule":"","output_rule":"","script":"probe.ts"
     }).to_string()).unwrap();
     fs::write(&setup.map, json!({"title":"Native script probes","description":"",
@@ -829,9 +829,9 @@ fn script_fixture() -> SchedulerFixture {
             "parent_directory":{"variable":"directory","mode":"text","required":true}},
         "outputs":{"result":"registration"},
         "nodes":{
-            "W1":{"title":"W1","bot_id":"script","auto_approved":true,"input_message":"","dock":"runtime-dock","blocked_by":[],
+            "W1":{"title":"W1","behavior_id":"script","auto_approved":true,"input_message":"","dock":"runtime-dock","blocked_by":[],
                 "inputs":{"github_url":"url","parent_directory":"directory"},"outputs":{"cloned_repository":"checkout"}},
-            "W2":{"title":"W2","bot_id":"script","auto_approved":true,"input_message":"","dock":"runtime-dock","blocked_by":["W1"],
+            "W2":{"title":"W2","behavior_id":"script","auto_approved":true,"input_message":"","dock":"runtime-dock","blocked_by":["W1"],
                 "inputs":{"repository":"checkout"},"outputs":{"registered_dock":"registration"}}
         }
     }).to_string()).unwrap();
@@ -911,7 +911,7 @@ async fn save_trigger(addr: std::net::SocketAddr, definition: &Value, index: Opt
 
 fn map_trigger(map_file: &str, dock: &Path, condition: Value) -> Value {
     json!({"id":"durable-trigger", "enabled":true, "condition":condition, "action":{
-        "type":"call_bot", "bot_id":"trigger", "snapshot":{
+        "type":"call_behavior", "behavior_id":"trigger", "snapshot":{
             "type":"map", "map_file":map_file, "manager_task_id":"manager", "dock_id":"runtime-dock",
             "input":"Trigger input", "file_inputs":[],
             "parameters":{"github_url":"https://github.com/example/repo", "parent_directory":dock}
@@ -923,10 +923,10 @@ fn map_trigger(map_file: &str, dock: &Path, condition: Value) -> Value {
 async fn trigger_validation_accepts_durable_map_parameters() {
     let setup = SchedulerFixture::new();
     let map_dir = setup.map.parent().unwrap();
-    let bot_dir = setup.fixture.path("meta-data/bots");
+    let behavior_dir = setup.fixture.path("meta-data/behaviors");
     let dock = setup.fixture.path("dock");
     fs::write(map_dir.join("trigger.json"), setup.repository_map("Trigger map").to_string()).unwrap();
-    fs::write(bot_dir.join("trigger.json"), json!({"id": "trigger", "name": "Trigger", "when": "", "description": "",
+    fs::write(behavior_dir.join("trigger.json"), json!({"id": "trigger", "name": "Trigger", "when": "", "description": "",
         "input_rule": "", "output_rule": "", "map_file": "trigger.json"}).to_string()).unwrap();
     let server = setup.start().await;
     let rule = map_trigger("trigger.json", &dock, json!({"type":"once", "at":"2099-02-01T00:00:00Z"}));
@@ -962,10 +962,10 @@ async fn trigger_validation_accepts_durable_map_parameters() {
 #[tokio::test]
 async fn durable_trigger_starts_a_manager_map() {
     let setup = SchedulerFixture::new();
-    let bot_dir = setup.fixture.path("meta-data/bots");
+    let behavior_dir = setup.fixture.path("meta-data/behaviors");
     let dock = setup.fixture.path("dock");
     fs::write(&setup.map, setup.repository_map("Trigger map").to_string()).unwrap();
-    fs::write(bot_dir.join("trigger.json"), json!({"id": "trigger", "name": "Trigger", "when": "", "description": "",
+    fs::write(behavior_dir.join("trigger.json"), json!({"id": "trigger", "name": "Trigger", "when": "", "description": "",
         "input_rule": "", "output_rule": "", "map_file": "scheduler.json"}).to_string()).unwrap();
     let editor = setup.start().await;
     let at = chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now() + Duration::from_secs(4)).to_rfc3339();
@@ -973,8 +973,8 @@ async fn durable_trigger_starts_a_manager_map() {
     let saved = body(save_trigger(editor.addr(), &rule, None).await, 200);
     assert_eq!(saved["items"][0]["definition"], rule);
     drop(editor);
-    // The Bot remains present, but now names a Task. Only the saved Map may start.
-    fs::write(bot_dir.join("trigger.json"), json!({"id":"trigger", "name":"Trigger", "when":"", "description":"",
+    // The Behavior remains present, but now names a Task. Only the saved Map may start.
+    fs::write(behavior_dir.join("trigger.json"), json!({"id":"trigger", "name":"Trigger", "when":"", "description":"",
         "input_rule":"", "output_rule":"", "task_id":"worker"}).to_string()).unwrap();
     let server = Backend::start(&setup.fixture, &setup.source).await;
     let deadline = std::time::Instant::now() + Duration::from_secs(8);
@@ -1049,7 +1049,7 @@ async fn cutover_overrides_durable_trigger_choices_without_changing_its_prompt()
         "model":"gpt-6.1-sol","thinking":"low","prompt":"Task default"});
     body(request_json_over_tcp(editor.addr(), "PUT", "/api/tasks/worker", Some(&task.to_string())).await, 200);
     let rule = json!({"id":"boot-durable","enabled":true,"condition":{"type":"startup"},"action":{
-        "type":"call_bot","bot_id":"worker","snapshot":{
+        "type":"call_behavior","behavior_id":"worker","snapshot":{
             "type":"task","task_id":"worker","dock_id":"runtime-dock","input":"","file_inputs":[],
             "launch":{"harness":"pi-durable","model":"gpt-6.3-astra","thinking":"xhigh",
                 "prompt":"Saved instructions","sendInitialMessage":false}
@@ -1087,7 +1087,7 @@ async fn durable_trigger_startup_uses_current_task_role_and_saved_launch_mode() 
     let mut server = setup.start().await;
     fs::write(fixture.path("dock/trigger-ready"), "").unwrap();
     let mut rule = json!({"id":"start-worker", "enabled":true, "condition":{"type":"startup"}, "action":{
-        "type":"call_bot", "bot_id":"worker", "snapshot":{
+        "type":"call_behavior", "behavior_id":"worker", "snapshot":{
             "type":"task", "task_id":"worker", "dock_id":"runtime-dock", "input":"Trigger input", "file_inputs":[],
             "launch":{"harness":"pi-durable", "model":"gpt-6.2-sol", "thinking":"high", "prompt":"Saved instructions",
                 "sendInitialMessage":true}
@@ -1178,12 +1178,12 @@ async fn durable_trigger_launches_and_messages_one_native_chief() {
     let tasks = body(post_json_over_tcp(addr, "/api/tasks", &json!({"name":"Fixture Chief", "taskType":"chief",
         "harness":"pi-durable", "model":"gpt-6.2-sol", "thinking":"high", "prompt":"not the snapshotted prompt"}).to_string()).await, 200);
     let task = tasks["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "Fixture Chief").unwrap();
-    fs::write(config.scheduler.bot_directory.join("chief.json"), json!({"id":"chief", "name":"Chief", "when":"",
+    fs::write(config.scheduler.behavior_directory.join("chief.json"), json!({"id":"chief", "name":"Chief", "when":"",
         "description":"", "input_rule":"", "output_rule":"", "task_id":task["id"]}).to_string()).unwrap();
     let manual = json!({"taskId":task["id"], "dockId":"runtime-dock", "purpose":"chief"}).to_string();
     let brief = fixture.path("dock").join("brief.txt");
     fs::write(&brief, "real named material").unwrap();
-    let call = |text| json!({"type":"call_bot", "bot_id":"chief", "snapshot":{
+    let call = |text| json!({"type":"call_behavior", "behavior_id":"chief", "snapshot":{
         "type":"task", "task_id":task["id"], "dock_id":"runtime-dock", "input":text,
         "file_inputs":[{"id":"brief", "dock_id":"runtime-dock", "path":"brief.txt"}],
         "launch":{"harness":"pi-durable", "model":"gpt-6.2-sol", "thinking":"high", "prompt":"Scheduled instructions",
@@ -1297,9 +1297,9 @@ async fn durable_trigger_launches_and_messages_one_native_chief() {
         await Bun.write('control.json', JSON.stringify(input));
         return {status:'success'};
     }"#).unwrap();
-    fs::write(config.scheduler.bot_directory.join("control.json"), json!({"id":"control", "name":"Control", "when":"",
+    fs::write(config.scheduler.behavior_directory.join("control.json"), json!({"id":"control", "name":"Control", "when":"",
         "description":"", "input_rule":"", "output_rule":"", "script":"control.ts"}).to_string()).unwrap();
-    let control = rule("control", 5, json!({"type":"call_bot", "bot_id":"control", "snapshot":{
+    let control = rule("control", 5, json!({"type":"call_behavior", "behavior_id":"control", "snapshot":{
         "type":"script", "script":"control.ts", "dock_id":"runtime-dock", "input":"still starting", "file_inputs":[]}}));
     fs::write(fixture.path("meta-data/triggers.json"), json!([pending, control, replacement]).to_string()).unwrap();
     body(post_json_over_tcp(addr, "/api/triggers/reload", "{}").await, 200);

@@ -37,7 +37,6 @@ export type AgentLaunch = {
   name: string
   dock: string
   taskId: string
-  stage: AgentLaunchStage
   progress?: {
     nativeIdentity: boolean
     registered: boolean
@@ -47,13 +46,16 @@ export type AgentLaunch = {
     retryCount?: number
     lastError?: string
   }
-  canResend?: boolean
   harnessStartOutcome?: HarnessStartOutcome
   admissionTimedOut?: boolean
   inputSubmitted: boolean
   inputOutcome?: 'not-submitted' | 'rejected' | 'unknown'
   failure?: AgentLaunchFailure
-}
+} & (
+  | { stage: 'succeeded'; session: SessionIdentity; canResend?: false }
+  | { stage: 'failed'; session: SessionIdentity; canResend: true }
+  | { stage: Exclude<AgentLaunchStage, 'succeeded'>; session?: SessionIdentity; canResend?: false }
+)
 
 /**
  * 一次 Agent 请求在页面一侧的可能归宿。
@@ -99,6 +101,12 @@ const FAILURE_STAGES: AgentFailureStage[] = ['workspace', 'tab', 'start', 'submi
 export function isAgentLaunch(value: unknown): value is AgentLaunch {
   if (typeof value !== 'object' || value === null) return false
   const launch = value as Record<string, unknown>
+  const session = launch.session
+  if (session === undefined) {
+    if (launch.stage === 'succeeded' || launch.canResend) return false
+  } else if (!session || typeof session !== 'object' || !('harness' in session) ||
+    (session.harness !== 'pi' && session.harness !== 'omp') ||
+    !('sessionId' in session) || !isString(session.sessionId) || !session.sessionId.trim()) return false
   const progress = launch.progress as Record<string, unknown> | undefined
   if (progress !== undefined && (typeof progress !== 'object' || progress === null ||
     typeof progress.nativeIdentity !== 'boolean' || typeof progress.registered !== 'boolean' ||
@@ -125,7 +133,7 @@ export function isAgentLaunch(value: unknown): value is AgentLaunch {
     STAGES.includes(launch.stage as AgentLaunchStage) &&
     (launch.harnessStartOutcome === undefined || launch.harnessStartOutcome === 'started' || launch.harnessStartOutcome === 'not_started' || launch.harnessStartOutcome === 'unknown') &&
     (launch.admissionTimedOut === undefined || typeof launch.admissionTimedOut === 'boolean') &&
-    (launch.canResend === undefined || typeof launch.canResend === 'boolean') &&
+    (launch.canResend === undefined || launch.canResend === false || (launch.stage === 'failed' && launch.canResend === true)) &&
     typeof launch.inputSubmitted === 'boolean' &&
     (launch.inputOutcome === undefined || launch.inputOutcome === 'not-submitted' || launch.inputOutcome === 'rejected' || launch.inputOutcome === 'unknown') &&
     failureShape
@@ -192,7 +200,7 @@ export function launchAgent(input: {
   skillArgs?: string
   sendInitialMessage?: boolean
   prompt?: string
-  retro?: NativeRecordSelector
+  retro?: RetroSelector
 } & Partial<TaskSelection>): Promise<AgentResult<AgentLaunch>> {
   return request('/api/agents', jsonInit('POST', input), isAgentLaunch)
 }
@@ -238,7 +246,16 @@ export async function launchConsoleAgent(input: {
   return { kind: 'unreachable' }
 }
 
-type ConsoleMessage = { entryId: number; role: 'user' | 'assistant'; text: string; timestamp?: number }
+type ConversationContent = {
+  role: 'user' | 'assistant'
+  text: string
+  images?: { offset: number; src: string }[]
+}
+
+type ConsoleMessage = ConversationContent & {
+  entryId: number
+  timestamp?: number
+}
 
 const CONSOLE_STATUSES = ['ready', 'aborting', 'releasing', 'released', 'release-unconfirmed', 'failed'] as const
 
@@ -276,7 +293,7 @@ export type ScriptOutputObservation = {
 // shape is projected; the page never reads the child Agent.
 export type ConsoleToolTarget = {
   kind: 'task' | 'map'
-  botId?: string
+  behaviorId?: string
   callId?: string
   taskId?: string
   agentId?: string
@@ -290,8 +307,8 @@ type DelegationInput = Pick<MapFileInput, 'id' | 'mode' | 'required' | 'descript
 
 // The original delegation, not the editable form draft or an authorization payload.
 export type ConsoleDelegation = {
-  botId: string
-  botName: string
+  behaviorId: string
+  behaviorName: string
   dockId: string
   dockSource: DelegationSource
   cwd: string
@@ -359,6 +376,7 @@ export type ConsoleWorkflow = {
       status: 'pending' | 'planning' | 'accepted' | 'launched' | 'succeeded' | 'failed' | 'unknown' | 'waiting-child' | 'completed'
       attemptId?: string
       execution?: ConsoleNodeExecution
+      inputFailure?: { message: string }
       approved?: 'auto' | 'manual' | null
       collected?: boolean
       files?: WorkflowFiles
@@ -378,6 +396,7 @@ export type ConsoleContextInfo = {
 }
 
 export type ConsoleSnapshot = {
+  cwd?: string
   contextInfo?: ConsoleContextInfo
   workflow?: ConsoleWorkflow
   phases?: ConsoleConversationPhase[]
@@ -407,7 +426,7 @@ function isToolTarget(value: unknown): value is ConsoleToolTarget {
   if (!value || typeof value !== 'object') return false
   const target = value as Record<string, unknown>
   return (target.kind === 'task' || target.kind === 'map') &&
-    isNullableString(target.botId) && isNullableString(target.callId) &&
+    isNullableString(target.behaviorId) && isNullableString(target.callId) &&
     isNullableString(target.taskId) && isNullableString(target.agentId)
 }
 
@@ -465,9 +484,10 @@ function isContextInfo(value: unknown): value is ConsoleContextInfo {
 function isTranscript(value: unknown): value is ConsoleTranscript {
   if (typeof value !== 'object' || value === null) return false
   const view = value as Record<string, unknown>
-  return (view.contextInfo === undefined || isContextInfo(view.contextInfo)) &&
+  return isNullableString(view.cwd) && (view.contextInfo === undefined || isContextInfo(view.contextInfo)) &&
     Array.isArray(view.messages) && view.messages.every(message => message && Number.isSafeInteger(message.entryId) &&
-    (message.role === 'user' || message.role === 'assistant') && isString(message.text) &&
+    isString(message.text) && validImages(message.images, message.text) &&
+    (message.role === 'user' || message.role === 'assistant') &&
     (message.timestamp === undefined || (Number.isSafeInteger(message.timestamp) && Math.abs(message.timestamp) <= 8.64e15))) &&
     (view.tools === undefined || (Array.isArray(view.tools) && view.tools.every(isConsoleTool)))
 }
@@ -504,6 +524,8 @@ function isConsoleWorkflow(value: unknown): value is ConsoleWorkflow {
       (node.request === undefined || isString(node.request)) &&
       isString(node.status) && nodeStatuses.includes(node.status) && isNullableString(node.attemptId) &&
       (node.execution === undefined || isNodeExecution(node.execution)) &&
+      (node.inputFailure === undefined || (node.inputFailure && typeof node.inputFailure === 'object' &&
+        'message' in node.inputFailure && isString(node.inputFailure.message))) &&
       (node.approved == null || node.approved === 'auto' || node.approved === 'manual') &&
       (node.collected === undefined || typeof node.collected === 'boolean') &&
       isOptionalWorkflowFiles(node.files) && isOptionalWorkflowFiles(node.outputs) &&
@@ -524,7 +546,7 @@ function isDelegationInput(value: unknown): value is DelegationInput {
 function isConsoleDelegation(value: unknown): value is ConsoleDelegation {
   if (!value || typeof value !== 'object') return false
   const item = value as Record<string, unknown>
-  if (!isString(item.botId) || !isString(item.botName) || !isString(item.dockId) || !isString(item.cwd) ||
+  if (!isString(item.behaviorId) || !isString(item.behaviorName) || !isString(item.dockId) || !isString(item.cwd) ||
     (item.dockSource !== 'chief' && item.dockSource !== 'default') || !isString(item.userInput) ||
     !Array.isArray(item.materials) || !item.materials.every(file => file && isString(file.id) && isString(file.path) && isString(file.dockId)) ||
     item.files === undefined || !isOptionalWorkflowFiles(item.files) || !Array.isArray(item.outputRule) ||
@@ -582,7 +604,7 @@ export type ConsoleHistoryItem = ConsoleHistoryMetadata & {
   thinking: string
 }
 export type ConsoleHistoryQuery = { page: number; q: string; purpose?: ConsoleHistoryItem['purpose'] | 'normal' }
-export type ConsoleTranscript = Pick<ConsoleSnapshot, 'messages' | 'tools' | 'contextInfo'>
+export type ConsoleTranscript = Pick<ConsoleSnapshot, 'messages' | 'tools' | 'contextInfo' | 'cwd'>
 export type ConsoleHistoryTranscript = ConsoleHistoryMetadata & ConsoleTranscript & { transcriptConversationId?: number }
 
 function isHistoryItem(value: unknown): value is Omit<ConsoleHistoryMetadata, 'dockId'> {
@@ -803,14 +825,76 @@ export async function resendInitialInput(launchId: string): Promise<ResendStatus
 
 export type NativeRecordSelector = { agentId: string; sessionId: string; harness: 'omp' | 'pi' }
 
-export type NativeSessionRecord = {
+export type SessionIdentity = Pick<NativeRecordSelector, 'harness' | 'sessionId'>
+export type SessionTarget = SessionIdentity & { displayName: string }
+export type SessionMessage = ConversationContent & {
+  id: string
+  timestamp?: string | number | null
+}
+export type SessionConversation = { messages: SessionMessage[]; hasMore: boolean; cwd: string }
+
+const conversationUrl = '/api/sessions/conversation'
+
+export function isEmbeddedImage(src: unknown): src is string {
+  return isString(src) && /^data:image\/(?:png|apng|jpeg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon|svg\+xml);base64,[a-z0-9+/]+=*$/i.test(src)
+}
+
+function validImages(images: unknown, text: string) {
+  if (images === undefined) return true
+  if (!Array.isArray(images)) return false
+  let previous = 0
+  for (const image of images) {
+    if (!image || !isString(image.src) || (!isEmbeddedImage(image.src) && !/^(?:[a-z]:[\\/]|\/(?![\\/]))/i.test(image.src)) ||
+        !Number.isSafeInteger(image.offset) ||
+        image.offset < previous || image.offset > text.length) return false
+    previous = image.offset
+  }
+  return true
+}
+
+function isSessionConversation(value: unknown): value is SessionConversation {
+  if (typeof value !== 'object' || value === null || !('messages' in value) || !Array.isArray(value.messages) ||
+      !('hasMore' in value) || typeof value.hasMore !== 'boolean' || !('cwd' in value) || !isString(value.cwd)) return false
+  return value.messages.every(message => message && isString(message.id) && message.id !== '' &&
+    (message.role === 'user' || message.role === 'assistant') && isString(message.text) &&
+    validImages(message.images, message.text) &&
+    (message.timestamp == null || isString(message.timestamp) || typeof message.timestamp === 'number'))
+}
+
+export function fetchSessionConversation({ harness, sessionId }: SessionIdentity, limit: number, from: string | undefined, signal: AbortSignal) {
+  const query = new URLSearchParams({ harness, sessionId, limit: String(limit) })
+  if (from !== undefined) query.set('from', from)
+  return request(`${conversationUrl}?${query}`, { signal, cache: 'no-store' }, isSessionConversation)
+}
+
+export async function replyToSession({ harness, sessionId }: SessionIdentity, text: string): Promise<ResendStatus> {
+  try {
+    const response = await fetch(conversationUrl, {
+      ...jsonInit('POST', { harness, sessionId, text }), signal: AbortSignal.timeout(30000),
+    })
+    const body: unknown = await response.json()
+    if (typeof body !== 'object' || body === null || !('status' in body)) return 'unknown'
+    if (body.status === 'rejected' || body.status === 'unavailable') return body.status
+    return response.ok && body.status === 'submitted' ? 'submitted' : 'unknown'
+  } catch {
+    // A lost receipt does not tell us whether the Harness accepted the input.
+    return 'unknown'
+  }
+}
+
+export type RetroSelector =
+  | (NativeRecordSelector & { conversationId?: never })
+  | (Pick<ConsoleHistoryItem, 'agentId' | 'conversationId'> & { harness?: never; sessionId?: never })
+
+type HistoryTimes = { firstRecordedAt: number; lastConnectedAt?: number }
+
+export type NativeSessionRecord = HistoryTimes & {
   sessionId: string
   harness: string
   cwd: string | null
   displayName: string
   sessionName?: string | null
   launchTitle?: string
-  firstRecordedAt: number
   sessionFile?: string
   sourceTaskId?: string
   launchOptions?: HistoryLaunchOptions
@@ -830,16 +914,15 @@ export type HistoryLaunchOptions = {
   input?: string | null
   skillArgs?: string
   sendInitialMessage?: boolean
-  retro?: NativeRecordSelector | null
+  retro?: RetroSelector | null
 }
 
-export type HistoryAgent = {
+export type HistoryAgent = HistoryTimes & {
   agentId?: string
   root?: Pick<NativeSessionRecord, 'harness' | 'sessionId'>
   title: string
   harness?: string | null
   memo?: string
-  firstRecordedAt: number
   records: NativeSessionRecord[]
 }
 
@@ -872,10 +955,9 @@ export async function saveAgentMemo(directory: HistoryDirectory, agentId: string
 }
 
 export type AgentResumeResult = {
-  failed: boolean
   message: string
   stages?: string
-}
+} & ({ failed: true } | { failed: false; sessionId: string })
 
 export async function resumeAgent(record: NativeRecordSelector): Promise<AgentResumeResult> {
   const response = await fetch('/api/agents/resume', jsonInit('POST', record))
@@ -893,7 +975,11 @@ export async function resumeAgent(record: NativeRecordSelector): Promise<AgentRe
     : 'admissionTimedOut' in body && body.admissionTimedOut === true ? 'Agent 接入超时' : 'Agent 接入未确认'
   const stages = start === 'started' || start === 'not_started' || start === 'unknown'
     ? `${startLabel(start)}；${admission}；恢复不重发初始指示。${'admissionTimedOut' in body && body.admissionTimedOut === true ? '请检查终端和 connect-argo 扩展。' : ''}` : undefined
-  return { failed: !response.ok || outcome !== 'restored', message: body.message, stages }
+  if (!response.ok || outcome !== 'restored') return { failed: true, message: body.message, stages }
+  if (!('sessionId' in body) || !isString(body.sessionId) || !body.sessionId.trim()) {
+    throw new Error('unconfirmed restored session')
+  }
+  return { failed: false, sessionId: body.sessionId, message: body.message, stages }
 }
 
 export function startLabel(start?: HarnessStartOutcome) {

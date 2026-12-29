@@ -33,9 +33,9 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 [Map 变量](./meta-data/docs/scheduler.md#map-公开输入与输出规则)引用文件。不同节点可用各自的名称接收同一份文件。原地修改时只需传入文件。要保留原稿，就另存一份并报告新成果。
 
-用 [Trigger](./meta-data/docs/usage.md#trigger-页面) 在服务启动时、指定时刻或按 Cron 周期调用 Bot。单次和定时触发也可以[向当前 chief 发送消息](./meta-data/docs/usage.md#trigger-消息动作)，启动时只能调用 Bot。
+用 [Trigger](./meta-data/docs/usage.md#trigger-页面) 在服务启动时、指定时刻或按 Cron 周期调用 Behavior。单次和定时触发也可以[向当前 chief 发送消息](./meta-data/docs/usage.md#trigger-消息动作)，启动时只能调用 Behavior。
 
-例如，用 pi-durable Task [创建启动规则](./meta-data/docs/usage.md#启动时发起普通对话)，选择 **仅启动**，就能在 Console 中新建对话，等你发送第一条消息。以后即使 Bot 改绑，规则仍按保存的目标和参数执行。
+例如，用 pi-durable Task [创建启动规则](./meta-data/docs/usage.md#启动时发起普通对话)，选择 **仅启动**，就能在 Console 中新建对话，等你发送第一条消息。以后即使 Behavior 改绑，规则仍按保存的目标和参数执行。
 
 ## 为什么用 Web？
 
@@ -57,15 +57,15 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 | Suite | 为 Pi 或 OMP 选择要加载的资源和 Brick。每套工具集只适用于其中一种宿主。 |
 | Brick | 把可复用的资源（例如 MCP 服务和配套 Skill）与所需的依赖声明、配置说明放在一起。 |
 | Dock | 在哪里工作。登记本机目录，管理其中的 Git 仓库，发起会话时用它作为工作目录。 |
-| Bot | 哪些能力可以复用。把 Task、TypeScript 脚本或工作流封装成 Bot，既能单独调用，也能组合成流程。 |
-| Scheduler | 多个 Bot 如何协作。用一张 **Map** 定义步骤、依赖和交接方式。Map 还可以调用另一张 Map。 |
-| Console | 在哪里对话和调度。你可以让 **chief** 先问清需求、推荐合适的 Bot，经你确认后再委派工作，在这里跟进进展。 |
+| Behavior | 哪些能力可以复用。把 Task、TypeScript 脚本或工作流封装成 Behavior，既能单独调用，也能组合成流程。 |
+| Scheduler | 多个 Behavior 如何协作。用一张 **Map** 定义步骤、依赖和交接方式。Map 还可以调用另一张 Map。 |
+| Console | 在哪里对话和调度。你可以让 **chief** 先问清需求、推荐合适的 Behavior，经你确认后再委派工作，在这里跟进进展。 |
 
 ## 可中断、可恢复的调度
 
 工作流不用一直开着。**pi-durable** 会保存调度链，包括嵌套的 Map。你可以随时关闭服务，之后重新启动，在 **Console → 历史** 点 **Resume** 接着做。想看某个步骤进行到了哪里，可以进入子 Map 查看，再回到上一级。
 
-例如，[创建 Task](./meta-data/workflow-maps/create-task-v2.json) 会调用[创建 Bot](./meta-data/workflow-maps/create-bot-v2.json)，让其他工作流也能使用这个新 Task。即使你在中途改了 Map，恢复时，已经发起的调用仍沿用当时的定义。
+例如，[创建 Task](./meta-data/workflow-maps/create-task-v2.json) 会调用[创建 Behavior](./meta-data/workflow-maps/create-behavior-v2.json)，让其他工作流也能使用这个新 Task。即使你在中途改了 Map，恢复时，已经发起的调用仍沿用当时的定义。
 
 ## 自举
 
@@ -80,7 +80,7 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 想把 pstack 的配置分享给别人？把 [`pstack-grilling-suite-omp/`](./meta-data/suites/pstack-grilling-suite-omp/) 整个目录复制到对方的 `meta-data/suites/` 下，再将 `suite.json` 引用的各个 Feature Brick 连同已有的 `setup.toml` 和 `setup.md` 复制到 `meta-data/bricks/` 下。Builtin Brick 随产品交付。保留目录名，遇到同名目录先对照内容，不要直接覆盖。对方自行安装工具并填写本机配置，包括 Suite 自有资源直接使用的设置。
 
-要分享整条流程，可以把 [Map 和配套材料](./meta-data/workflow-maps/)、引用的 [Bot](./meta-data/bots/)、[脚本](./meta-data/scripts/) 和 Suite 一起放进 Git 仓库或压缩包。只附上包内 `tasks.json` 没有的[根 Task](./meta-data/tasks.json)，每个 ID 只保留一份。列出需要登记的 Dock ID 和外部依赖。
+要分享整条流程，可以把 [Map 和配套材料](./meta-data/workflow-maps/)、引用的 [Behavior](./meta-data/behaviors/)、[脚本](./meta-data/scripts/) 和 Suite 一起放进 Git 仓库或压缩包。只附上包内 `tasks.json` 没有的[根 Task](./meta-data/tasks.json)，每个 ID 只保留一份。列出需要登记的 Dock ID 和外部依赖。
 
 分享前检查命令、提示词和敏感信息。不要打包自己的 `config.toml`、`config.local.toml`、`.data/` 或认证文件。详见[复制一个 Suite 到另一台机器](./docs/usage.md#复制一个-suite-到另一台机器)。
 
@@ -92,23 +92,26 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 将 `pi-argonauts-<版本>-windows-x64.zip` 解压到空目录。双击 `pi-argonauts.exe` 生成 `config.toml`，打开 **Config**，按[安装与初始化指南](./docs/GETTING-STARTED.md)配置要用的功能。未指定 `--config` 时，服务先查找 EXE 旁的 `pi-argonauts.toml`，文件不存在时再查找当前工作目录。发布版默认使用 Direct，只监听 `127.0.0.1:18787`。EXE 旁也有同一份 `GETTING-STARTED.md`。
 
-另装支持原生 TypeScript 的 Node.js。安装包已含 pi-durable 及其 npm 依赖。终端会话需另装 Pi 或 OMP，接入扩展由安装包提供。运行 OMP 和脚本型 Bot 也需要 Bun。运行时支持下限见 [pi-argonauts.toml](./pi-argonauts.toml) 的 `toolchain.node.minimum_version` 和 `toolchain.bun.version`。服务启动时若 Node.js 低于下限，会警告并继续尝试运行。发起 OMP 和运行脚本型 Bot 时不检查 Bun 版本。Direct 不依赖 Herdr，App 需要 `herdr-app` 和 `hc`，TUI 需要 `herdr`。Git 操作需要安装 Git。
+另装支持原生 TypeScript 的 Node.js。安装包已含 pi-durable 及其 npm 依赖。终端会话需另装 Pi 或 OMP，接入扩展由安装包提供。运行 OMP 和脚本型 Behavior 也需要 Bun。运行时支持下限见 [pi-argonauts.toml](./pi-argonauts.toml) 的 `toolchain.node.minimum_version` 和 `toolchain.bun.version`。服务启动时若 Node.js 低于下限，会警告并继续尝试运行。发起 OMP 和运行脚本型 Behavior 时不检查 Bun 版本。Direct 不依赖 Herdr，App 需要 `herdr-app` 和 `hc`，TUI 需要 `herdr`。Git 操作需要安装 Git。
 
-升级前停服，备份安装目录、定义和运行数据，按指南[离线迁移依赖声明](./docs/GETTING-STARTED.md#离线迁移依赖声明)。新版不读取 Suite 目录中的配置声明和说明。只用 `pi-argonauts-<版本>-windows-x64-update.zip` 更新产品文件，保留 `config.toml`、`meta-data/` 和 `.data/`。详见[升级并保留数据](./docs/GETTING-STARTED.md#升级并保留数据)。
+先结束工作并处理待审批委派。停服后，备份安装目录、定义和运行数据，离线迁移 [Suite 依赖声明](./docs/GETTING-STARTED.md#离线迁移依赖声明)。新版不恢复旧版编排状态，也不读取 Suite 目录中的配置声明和说明。只用 `pi-argonauts-<版本>-windows-x64-update.zip` 更新产品文件，保留 `config.toml`、`meta-data/` 和 `.data/`。详见[升级并保留数据](./docs/GETTING-STARTED.md#升级并保留数据)。
 
 ### 在 Windows 上编译
 
 安装 Git、支持 [Rust 2024 edition](./backend/Cargo.toml) 的工具链、Bun 和带 npm 的 Node.js。构建和测试以 [pi-argonauts.toml](./pi-argonauts.toml) 的 `toolchain.node.version`、`toolchain.bun.version` 为基准。低于基准时停止，主版本更高时警告并继续。打包的 JavaScript 始终以 Node.js 基准版本为编译目标。用 `node scripts/check-toolchain.mjs` 单独检查当前环境。
 
-在 PowerShell 中准备 Git 仓库和依赖：
+准备包含 [piBabelCommit](./extensions/package.json) 指定提交的本地 Pi-Babel 仓库。默认使用与 Pi-Argonauts 同级的 `pi-babel`。如果仓库在其他位置，先在 PowerShell 设置 `$env:PI_BABEL_REPO = 'D:\src\pi-babel'`。已有本地仓库时跳过对应的克隆命令。
 
 ```powershell
 git clone https://github.com/hugosol/pi-argonauts.git
+git clone https://github.com/hugosol/pi-babel.git
 cd pi-argonauts
 bun install --cwd=frontend --frozen-lockfile
 npm --prefix pi-durable ci --engine-strict
 npm --prefix extensions ci --engine-strict
 ```
+
+开发和发布构建都用 `git archive` 和 `tar` 读取锁定的 Pi-Babel 提交，不读取工作区修改，也不要求先推送。切换版本时，更新 `extensions/package.json` 中的 `piBabelCommit` 为完整提交号，核对 npm 依赖后重新构建。其他构建机也需要该提交。
 
 要生成安装包和升级包，在仓库根目录执行：
 
@@ -145,7 +148,7 @@ npm --prefix extensions run build
 | --- | --- |
 | 在 Console 里直接对话 | `auth_file` 默认是 `${core.agent.harnesses.pi}/auth.json`，请确认它指向已有的 [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证)。普通对话不依赖 Herdr。 |
 | 在终端里运行 Pi 或 OMP | 安装并登录要用的 Harness，在 `core.agent.harnesses` 下填好对应目录。`connect-argo` 随产品交付。只有使用外部 Pi-Babel 资源时才需配置 `core.agent.toolkit`。再按下方说明选择终端宿主。 |
-| 使用 chief 或 Map | 配好 pi-durable 即可使用[随包编排模块](./docs/usage.md#console-中的-chief-与-map-编排)。Pi 和 OMP 节点仍需要终端宿主。脚本 Bot 需要 `PATH` 中有 Bun。 |
+| 使用 chief 或 Map | 配好 pi-durable 即可使用[随包编排模块](./docs/usage.md#console-中的-chief-与-map-编排)。Pi 和 OMP 节点仍需要终端宿主。脚本 Behavior 需要 `PATH` 中有 Bun。 |
 
 在 `[core.agent_host]` 中选择[终端宿主](./docs/usage.md#选择-herdr-宿主)。源码版默认使用 App。
 

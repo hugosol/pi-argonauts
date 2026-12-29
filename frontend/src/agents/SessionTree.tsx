@@ -22,7 +22,7 @@ export function directTasks(tools: ConsoleTool[] | undefined, rootId: number) {
   for (const tool of tools) {
     if (tool.conversationId !== rootId || tool.name !== 'chief_delegate' || tool.target?.kind !== 'task') continue
     tasks ??= new Map()
-    tasks.set(tool.callId, tool.target.botId ?? tool.target.taskId ?? '委派')
+    tasks.set(tool.callId, tool.target.behaviorId ?? tool.target.taskId ?? '委派')
   }
   return tasks
 }

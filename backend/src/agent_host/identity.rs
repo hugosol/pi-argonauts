@@ -19,6 +19,7 @@ pub struct NativeSession {
     pub cwd: String,
     pub session_file: Option<String>,
     pub(crate) startup_identity_path: Option<String>,
+    pub(crate) awaiting_file: bool,
 }
 
 pub(crate) async fn read_existing_native(path: &str, kind: &str) -> Result<Option<NativeSession>, HostError> {
@@ -152,7 +153,7 @@ fn read_native_metadata(path: PathBuf, allow_title_metadata: bool, deadline: tok
                 let id = nonempty(metadata.get("id")).ok_or_else(|| native_error("native header has no ID"))?;
                 let cwd = nonempty(metadata.get("cwd")).ok_or_else(|| native_error("native header has no cwd"))?;
                 let continuation = allow_title_metadata.then(|| nonempty(metadata.get("continuationOf"))).flatten().map(str::to_owned);
-                return Ok((NativeHeader::Present(NativeSession { session_id: id.to_owned(), cwd: cwd.to_owned(), session_file: Some(path.to_string_lossy().into_owned()), startup_identity_path: None }), continuation));
+                return Ok((NativeHeader::Present(NativeSession { session_id: id.to_owned(), cwd: cwd.to_owned(), session_file: Some(path.to_string_lossy().into_owned()), startup_identity_path: None, awaiting_file: false }), continuation));
             }
             _ => return Err(native_error("expected native session header, not conversation content")),
         }

@@ -344,10 +344,10 @@ fn read_map_catalog(access: &FileAccess, directory: &Path) -> Result<MapCatalog,
     Ok(MapCatalog { files, titles, groups })
 }
 pub(crate) async fn delete_map(state: crate::AppState, name: String) -> Result<MapCatalog, DirectoryError> {
-    match tokio::task::spawn_blocking(move || with_definitions(&[state.map_directory.clone(), state.bot_directory.clone()], "map-delete-failed", |access| {
+    match tokio::task::spawn_blocking(move || with_definitions(&[state.map_directory.clone(), state.behavior_directory.clone()], "map-delete-failed", |access| {
         // Broken JSON can still be removed if it is an identifiable Map file.
         let path = map_file_path(access, &state.map_directory, &name)?;
-        check_map_references(access, &state.bot_directory, &name)?;
+        check_map_references(access, &state.behavior_directory, &name)?;
         if !read_files(access, &state.map_directory)?.files.contains(&name) {
             return Err(edit_error("map-delete-failed", "删除只接受列表中的确切 Map 文件名。"));
         }

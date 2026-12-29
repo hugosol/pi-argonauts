@@ -5,7 +5,7 @@
   "nodes": {
     "A": {
       "title": "上海出行天气",
-      "bot_id": "destination-weather",
+      "behavior_id": "destination-weather",
       "input_message": "城市：上海\n日期：2026-11-01\n偏好：步行；带伞。",
       "auto_approved": true,
       "dock": "example/travel",
@@ -13,7 +13,7 @@
     },
     "B": {
       "title": "北京出行天气",
-      "bot_id": "destination-weather",
+      "behavior_id": "destination-weather",
       "input_message": "城市：北京\n日期：2026-11-02",
       "auto_approved": true,
       "dock": "example/travel",
@@ -21,7 +21,7 @@
     },
     "C": {
       "title": "汇总出行准备",
-      "bot_id": "trip-summary",
+      "behavior_id": "trip-summary",
       "input_message": "范围：上海与北京的出行准备\n核对主题：天气、随身物品。材料位置由管理者明确提供。",
       "auto_approved": false,
       "dock": "example/travel",
@@ -29,7 +29,7 @@
     },
     "D": {
       "title": "独立额度估算",
-      "bot_id": "quota-estimate",
+      "behavior_id": "quota-estimate",
       "input_message": "账户：人工示例账户\n人工观察的剩余额度：25%\n观察时间：未知。",
       "auto_approved": true,
       "dock": "example/travel",

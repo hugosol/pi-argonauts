@@ -1,7 +1,7 @@
 {
   "title": "创建task-script type",
   "group": "meta-map",
-  "description": "创建 TypeScript 脚本及绑定该脚本的 Bot。在本次要求中说明脚本的业务目标，可附约束、参考资料路径与交付要求。",
+  "description": "创建 TypeScript 脚本及绑定该脚本的 Behavior。在本次要求中说明脚本的业务目标，可附约束、参考资料路径与交付要求。",
   "default_manager_task_id": "task-18ee08eb121a3bd4-0",
   "default_dock": "default/bot-playground",
   "variables": [
@@ -11,23 +11,23 @@
     },
     {
       "id": "target_type",
-      "description": "创建bot-V2 的目标类型。",
+      "description": "创建Behavior-V2 的目标类型。",
       "default": {"text": "script"}
     },
     {
-      "id": "created_bot",
-      "description": "已创建 Bot 的身份文件，沿用创建bot-V2 的 created_bot 公开输出，用于读取或引用该 Bot。"
+      "id": "created_behavior",
+      "description": "已创建 Behavior 的身份文件，沿用创建Behavior-V2 的 created_behavior 公开输出，用于读取或引用该 Behavior。"
     }
   ],
   "inputs": {},
   "outputs": {
-    "created_bot": "created_bot",
+    "created_behavior": "created_behavior",
     "created_script": "created_script"
   },
   "nodes": {
-    "create_bot_v2": {
-      "title": "调用创建bot-V2绑定脚本",
-      "bot_id": "bot-map-create-bot-v2",
+    "create_behavior_v2": {
+      "title": "调用创建Behavior-V2绑定脚本",
+      "behavior_id": "bot-map-create-bot-v2",
       "manager_task_id": "task-18ee08eb121a3bd4-0",
       "input_message": "",
       "inputs": {
@@ -35,7 +35,7 @@
         "target_ref": "created_script"
       },
       "outputs": {
-        "created_bot": "created_bot"
+        "created_behavior": "created_behavior"
       },
       "auto_approved": true,
       "auto_close": true,
@@ -47,7 +47,7 @@
     },
     "create_script": {
       "title": "对话创建脚本",
-      "bot_id": "create-typescript-script",
+      "behavior_id": "create-typescript-script",
       "input_message": "写入身份文件前，读取 ${core.roots.meta_data}/workflow-maps/create-task-script-type/materials.md「created_script」和「材料写入授权」。",
       "inputs": {},
       "outputs": {

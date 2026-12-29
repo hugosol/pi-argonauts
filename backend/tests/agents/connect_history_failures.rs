@@ -209,8 +209,9 @@ async fn session_identity_fork_groups_explicit_retry_allocates_only_the_first_sa
     let after = history(&restarted).await;
     assert_eq!(after["sessions"], json!([{
         "agentId":agent.agent_id, "firstRecordedAt":1_700_000_002_000u64, "root":{"harness":"omp","sessionId":"native-id"},
-        "title":"Recovered update", "harness":"omp",
-        "records":[{"sessionId":"native-id","sessionName":"Recovered update","displayName":"Recovered update","harness":"omp","cwd":"C:/literal/project","firstRecordedAt":1_700_000_002_000u64}]
+        "title":"Recovered update", "harness":"omp", "lastConnectedAt":1_700_000_002_000u64,
+        "records":[{"sessionId":"native-id","sessionName":"Recovered update","displayName":"Recovered update","harness":"omp",
+            "cwd":"C:/literal/project","firstRecordedAt":1_700_000_002_000u64,"lastConnectedAt":1_700_000_002_000u64}]
     }]));
 }
 
@@ -293,6 +294,57 @@ async fn session_identity_fork_groups_root_write_failure_preserves_prior_unresol
     let row = &after["sessions"][0];
     assert_eq!(row["agentId"], retry.agent_id);
     assert_eq!(row["root"], json!({"harness":"omp","sessionId":"last-unsolved"}));
-    assert_eq!(row["records"], before["sessions"][0]["records"]);
+    let mut expected = before["sessions"][0]["records"].clone();
+    expected[0]["lastConnectedAt"] = json!(row["lastConnectedAt"].as_u64().unwrap());
+    assert_eq!(row["records"], expected);
     assert!(!common::history_snapshot(&config.data_directory).to_string().contains(&retry.token));
+}
+
+#[tokio::test]
+async fn managed_connection_write_failure_rejects_the_launch_without_granting_access() {
+    let root = TempDir::new("managed history connection failure");
+    let launch = ManagedLaunch::start(&root).await;
+    let db = rusqlite::Connection::open(launch.data_directory.join("pi-argonauts.db")).unwrap();
+    db.execute_batch("
+        CREATE TRIGGER deny_connection BEFORE UPDATE OF last_connected_at ON sessions
+        BEGIN SELECT RAISE(ABORT, 'cannot save connection'); END;
+    ").unwrap();
+    let addr = launch.server.addr();
+    denied(&post_json_over_tcp(addr, "/api/sessions/events", &launch.registration("root")).await, 500, "history-save-failed");
+    launch.failed("history-save-failed").await;
+    let collected = history(&launch.server).await;
+    let group = &collected["sessions"][0];
+    assert_eq!(group["records"][0]["sessionId"], ManagedLaunch::SESSION);
+    assert!(group.get("lastConnectedAt").is_none());
+    assert!(group["records"][0].get("lastConnectedAt").is_none());
+}
+
+#[tokio::test]
+async fn failed_connection_time_write_does_not_grant_or_publish_a_registration() {
+    let root = TempDir::new("history connection write failure");
+    let config = config(&root);
+    let clock = Arc::new(ServerClock(AtomicU64::new(1_700_000_001_000)));
+    let sessions = Arc::new(pi_argonauts::sessions::SessionsState::with_policy_and_clock(config.sessions.policy(), clock.clone()));
+    let server = TestServer::start_app(pi_argonauts::app_with_sessions(&config, Arc::new(NeverPowerOff), sessions)).await;
+    let first = AgentCredentials::from_registration(&register(&server, "native", "Saved", "root").await);
+    assert_eq!(first.event(server.addr(), "unregister", None).await.status, 200);
+    let before = history(&server).await;
+    let mut feed = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
+    assert_eq!(feed.next_event("snapshot").await.json()["sessions"], json!([]));
+    clock.0.store(1_700_000_002_000, Ordering::SeqCst);
+    let db = rusqlite::Connection::open(config.data_directory.join("pi-argonauts.db")).unwrap();
+    db.execute_batch("
+        CREATE TRIGGER deny_connection BEFORE UPDATE OF last_connected_at ON sessions
+        BEGIN SELECT RAISE(ABORT, 'cannot save connection'); END;
+    ").unwrap();
+    denied(&register(&server, "native", "Saved", "root").await, 500, "history-save-failed");
+    let mut fresh = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
+    assert_eq!(fresh.next_event("snapshot").await.json()["sessions"], json!([]));
+    assert_eq!(history(&server).await, before);
+    db.execute_batch("DROP TRIGGER deny_connection").unwrap();
+    clock.0.store(1_700_000_003_000, Ordering::SeqCst);
+    let retry = AgentCredentials::from_registration(&register(&server, "native", "Retry", "root").await);
+    assert_eq!(retry.agent_id, first.agent_id);
+    assert_eq!(feed.next_event("upsert").await.json()["session"]["displayName"], "Retry");
+    assert_eq!(history(&server).await["sessions"][0]["lastConnectedAt"], 1_700_000_003_000u64);
 }

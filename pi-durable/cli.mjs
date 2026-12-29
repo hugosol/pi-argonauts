@@ -16,7 +16,7 @@ const command = await input.next();
 if (command.done) process.exit(1);
 const init = JSON.parse(command.value);
 const { agentId, runId, cwd, authFile, database, model, thinking, managerConversationId } = init;
-const MAX_FRAME = 4 * 1024 * 1024;
+const MAX_FRAME = 8 * 1024 * 1024;
 const encode = frame => `${JSON.stringify({ agentId, runId, ...frame })}\n`;
 const write = line => new Promise((resolve, reject) => {
   process.stdout.write(line, error => error ? reject(error) : resolve());
@@ -30,8 +30,8 @@ function messageText(content) {
   return text;
 }
 
-async function sendConversation(conversationId, { messages, tools }, streamingText = '', working = false, contextInfo) {
-  const flags = { type: 'conversation', conversationId, streamingText, working, contextInfo };
+async function sendConversation(conversationId, { messages, tools }, streamingText = '', working = false, contextInfo, directory) {
+  const flags = { type: 'conversation', conversationId, streamingText, working, contextInfo, cwd: directory };
   const line = encode({ ...flags, messages, tools });
   if (Buffer.byteLength(line) < MAX_FRAME) return write(line);
   const interim = { ...flags, streamingText: '' };
@@ -101,7 +101,7 @@ async function existingDatabase({ expectedAgent, receiptOnly = false } = {}) {
     if (schema?.version !== CURRENT_SQLITE_SCHEMA_VERSION || !metadata) throw new StorageError('storage-incomplete');
     const native = init.nativeWorkflow || init.runtimeKind === 'native';
     const state = native ? await storedDocument(db, 'durable-workflow.state', undefined, 1) : undefined;
-    if (native && state && state.deployment?.version !== 5 && !(readOnly && state.deployment?.version === 4)) {
+    if (native && state && state.deployment?.version !== 6) {
       throw new StorageError('workflow-incompatible');
     }
     if (receiptOnly) return { db, state };
@@ -244,18 +244,21 @@ try {
     failure = 'storage-corrupt';
     const { db, historyId } = await existingDatabase();
     let contextInfo;
+    let agent;
     try {
-      const agent = await storedDocument(db, 'pi.agent', historyId);
+      agent = await storedDocument(db, 'pi.agent', historyId);
       if (!agent) throw new StorageError('storage-incomplete');
       contextInfo = await historyContext(db, historyId, agent, models);
     } finally {
       db.close();
     }
-    await send({ type: 'historyEnd', conversationId: historyId, contextInfo });
+    await send({ type: 'historyEnd', conversationId: historyId, contextInfo, cwd: agent.cwd });
   } else if (process.argv[2] === '--history') {
     failure = 'storage-corrupt';
     const { db, historyId } = await existingDatabase();
+    let directory;
     try {
+      directory = (await storedDocument(db, 'pi.agent', historyId))?.cwd;
       const rows = db.prepare('SELECT record FROM entries WHERE conversation_id = ? ORDER BY id').iterate(historyId);
       const native = init.runtimeKind === 'native';
       let taskIds;
@@ -278,7 +281,7 @@ try {
     } finally {
       db.close();
     }
-    await send({ type: 'historyEnd', conversationId: historyId });
+    await send({ type: 'historyEnd', conversationId: historyId, cwd: directory });
   } else if (process.argv[2] === '--map-launch' || process.argv[2] === '--delegation-receipt') {
     failure = 'storage-corrupt';
     const { launchId, commandId, confirmationId, requestId } = init;
@@ -318,7 +321,7 @@ async function run() {
     import('@earendil-works/pi-durable/storage/sqlite/node'), import('#pi-core/model-runtime.js'),
     import('@earendil-works/pi-ai'), import('@earendil-works/pi-durable/env/node'), import('@earendil-works/pi-durable/tools'),
   ]);
-  const { createRegistry, Harness, LiveDoc } = sdk;
+  const { createRegistry, Harness, AgentDoc, LiveDoc } = sdk;
   const { nativeWorkflow: nativeConfig, nativeMap, conversationId } = init;
   const resumed = conversationId !== undefined;
   if (nativeMap && (!nativeConfig || nativeMap.launchId !== agentId || (!resumed && managerConversationId !== undefined))) {
@@ -440,6 +443,7 @@ async function run() {
     let focusEpoch = 0;
     let focusedSend = Promise.resolve();
     const liveOf = value => value.docs?.[LiveDoc.definition.kind];
+    const cwdOf = value => value.docs[AgentDoc.definition.kind].cwd ?? cwd;
     function queueFocusedSend(epoch, task) {
       focusedSend = focusedSend.then(async () => {
         if (focused?.epoch !== epoch) return;
@@ -461,7 +465,7 @@ async function run() {
         return () => {
           const live = liveOf(visibleRevision);
           const projected = toolTranscript(visible.id, { native: Boolean(native) })(visibleRevision.entries, live);
-          return sendConversation(visible.id, projected, messageText(live?.generation?.message?.content), live?.run !== undefined, visibleInfo);
+          return sendConversation(visible.id, projected, messageText(live?.generation?.message?.content), live?.run !== undefined, visibleInfo, cwdOf(visibleRevision));
         };
       }
       if (!native) return undefined;
@@ -493,7 +497,7 @@ async function run() {
       const epoch = ++focusEpoch;
       focused = { watch: focusedWatch, epoch, conversationId: conversation.id };
       return async () => {
-        await sendConversation(conversation.id, projected, focusedText, focusedWorking, focusedInfo);
+        await sendConversation(conversation.id, projected, focusedText, focusedWorking, focusedInfo, cwdOf(focusedWatch.value));
         focusedWatch.start(async call => {
           if (focused?.epoch !== epoch) return;
           if (call.kind === 'failed') {
@@ -510,7 +514,7 @@ async function run() {
             focusedText = streamingText;
             focusedWorking = working;
             focusedInfo = info;
-            queueFocusedSend(epoch, () => sendConversation(conversation.id, projected, streamingText, working, info));
+            queueFocusedSend(epoch, () => sendConversation(conversation.id, projected, streamingText, working, info, cwdOf(call.value)));
           }
         });
       };
@@ -522,7 +526,7 @@ async function run() {
       }
     }
     await send({ type: 'ready', conversationId: root.id, ...(visible.id !== root.id && { managerConversationId: visible.id }),
-      pid: process.pid, contextInfo: visibleInfo });
+      pid: process.pid, contextInfo: visibleInfo, cwd: cwdOf(visibleRevision) });
     if (native) stopWorkflow = observeNativeWorkflow(harness, native, encode, write,
       { liveDoc: LiveDoc, context, rootConversationId: root.id });
     watch.start(async call => {
@@ -543,7 +547,7 @@ async function run() {
         previousWorking = working;
         // A final native commit replaces the partial and appends the committed
         // message in one snapshot, with no transient duplicate assistant row.
-        await sendConversation(visible.id, projected, streamingText, working, info);
+        await sendConversation(visible.id, projected, streamingText, working, info, cwdOf(call.value));
       }
     });
     if (!resumed && native) harness.resume();

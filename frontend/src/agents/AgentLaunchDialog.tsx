@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type SubmitEvent } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type SubmitEvent } from 'react'
 import { createPortal } from 'react-dom'
 
 import {
@@ -10,15 +10,17 @@ import {
   type ConsoleAgent,
   previewAgent,
   type AgentLaunch,
+  type SessionIdentity,
   type AgentPreview,
   type NativeSessionRecord,
-  type NativeRecordSelector,
+  type RetroSelector,
 } from '../controllers/agentController'
+import { LaunchView } from '../sessions/useViewer'
 import { isAdmitted, LaunchStages } from './LaunchStages'
-import { botTaskUse, listBots } from '../controllers/botController'
+import { behaviorTaskUse, listBehaviors } from '../controllers/behaviorController'
 import { fetchTasks, missingTaskReason, type Task, type TaskOptions, type TaskSelection } from '../controllers/taskController'
 import { modelCompatibility } from '../tasks/TaskModelControls'
-import { indexBotsByTask, isTaskVisible } from '../tasks/taskVisibility'
+import { indexBehaviorsByTask, isTaskVisible } from '../tasks/taskVisibility'
 import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompatibility } from '../tasks/TaskSelectionControls'
 import { fetchDocks, type DockRegistration } from '../controllers/dockController'
 import { NierButton } from '../app/NierButton'
@@ -68,20 +70,21 @@ function failureOutcomeText(launch: AgentLaunch): string | null {
 
 const resendMessages = {
   pending: '正在重新投递……',
-  submitted: '重新投递：初始指示已提交。处理结果请查看终端。',
   rejected: '重新投递：接收端已拒绝。',
   unavailable: '重新投递：原接收端不可用。',
   unknown: '重新投递结果未确认，可能已发送。请先检查终端，避免重复投递。',
 }
 
-function InitialInputResend({ launchId }: { launchId: string }) {
-  const [status, setStatus] = useState<ResendStatus | 'pending'>()
+function InitialInputResend({ launchId, onSubmitted }: { launchId: string; onSubmitted: () => void }) {
+  const [status, setStatus] = useState<Exclude<ResendStatus, 'submitted'> | 'pending'>()
   async function resend() {
     setStatus('pending')
-    setStatus(await resendInitialInput(launchId))
+    const result = await resendInitialInput(launchId)
+    if (result === 'submitted') onSubmitted()
+    else setStatus(result)
   }
   return <div className="agent-resend">
-    <NierButton disabled={status === 'pending' || status === 'submitted'} onClick={resend}>重新投递初始指示</NierButton>
+    <NierButton disabled={status === 'pending'} onClick={resend}>重新投递初始指示</NierButton>
     <span role="status">{status && resendMessages[status]}</span>
   </div>
 }
@@ -91,7 +94,7 @@ type ManualLaunch = {
   consoleOnly?: boolean
   onConsoleLaunched?: (agent: ConsoleAgent) => void
   chief?: boolean
-  retro?: { selector: NativeRecordSelector; cwd: string | null; sessionFile?: string }
+  retro?: { selector: RetroSelector; cwd?: string | null; sessionFile?: string }
   rerun?: NativeSessionRecord
 }
 
@@ -124,12 +127,14 @@ export function AgentLaunchDialog({
   chief = false, dock: initialDock = chief ? 'default/bot-playground' : '', initialTaskId = chief ? 'durable-chief-bot' : '',
   useTaskDefaultDock = false, consoleOnly = false, retro, rerun, onClose, onConsoleLaunched, review, active = true,
 }: LaunchProps) {
+  const view = useContext(LaunchView)
   const original = review?.delegation
   const reviewing = original !== undefined
   const allowConsole = onConsoleLaunched !== undefined && !retro && !rerun
   const history = rerun?.launchOptions
   const startingTaskId = original?.taskId ?? (rerun === undefined ? initialTaskId : rerun.sourceTaskId ?? '')
   const retroSelector = retro?.selector ?? history?.retro ?? undefined
+  const incompatibleRetroTask = retroSelector && (retroSelector.conversationId === undefined ? 'task-retro-pi-durable' : 'task-retro')
   const initialCwd = retro?.cwd
   const groupRevision = useGroupRefresh()
   const [tasks, setTasks] = useState<Task[] | null>(null)
@@ -223,14 +228,14 @@ export function AgentLaunchDialog({
       setTasks(null)
       setLoadError(null)
     }
-    void Promise.all([fetchTasks(), reviewing ? null : listBots()]).then(([result, catalog]) => {
+    void Promise.all([fetchTasks(), reviewing ? null : listBehaviors()]).then(([result, catalog]) => {
       if (cancelled) return
       if (result.kind === 'ok') {
         setOptions(result.options)
         setOverride(current => current ?? launchOverride(result.options.cutover, history))
         if (!catalog) {
           const task = result.tasks.find(task => task.id === startingTaskId)
-          if (!task || botTaskUse(task) !== 'worker') {
+          if (!task || behaviorTaskUse(task) !== 'worker') {
             setTasks([])
             setLoadError(task ? '只能委派 Pi 或 OMP 的普通 Task。'
               : missingTaskReason(result, startingTaskId) ?? `委派的 Task「${startingTaskId}」不存在。`)
@@ -242,12 +247,12 @@ export function AgentLaunchDialog({
           setTasks([task])
           return
         }
-        const botsByTask = indexBotsByTask(catalog.bots)
+        const behaviorsByTask = indexBehaviorsByTask(catalog.behaviors)
         const available = result.tasks.filter(task =>
-          (chief
+          task.id !== incompatibleRetroTask && (chief
             ? task.taskType === 'chief' && task.harness === 'pi-durable'
             : task.taskType === 'normal' && (task.harness === 'pi-durable' ? allowConsole : !consoleOnly)) &&
-          (chief || isTaskVisible(botsByTask.get(task.id))),
+          (chief || isTaskVisible(behaviorsByTask.get(task.id))),
         )
         setTasks(available)
         setTaskId(current => {
@@ -267,12 +272,12 @@ export function AgentLaunchDialog({
     }).catch((error: unknown) => {
       if (cancelled) return
       setTasks(null)
-      setLoadError(error instanceof Error ? error.message : '无法读取 Bot 目录。')
+      setLoadError(error instanceof Error ? error.message : '无法读取 Behavior 目录。')
     })
     return () => {
       cancelled = true
     }
-  }, [active, groupRevision, suiteRevision, chief, consoleOnly, allowConsole, startingTaskId, reviewing, taskRevision, history])
+  }, [active, groupRevision, suiteRevision, chief, consoleOnly, allowConsole, startingTaskId, incompatibleRetroTask, reviewing, taskRevision, history])
 
   useEffect(() => {
     if (!active) return
@@ -384,48 +389,42 @@ export function AgentLaunchDialog({
     setOverride(current => ({ ...current, ...patch }))
   }
 
-  useEffect(() => {
-    if (launch?.stage === 'succeeded') rememberLaunch(launch.taskId, dock)
-  }, [launch, dock])
+  function openSession(session: SessionIdentity, name: string) {
+    const foreground = !!dialog.current
+    view?.viewer.open({ ...session, displayName: name }, foreground ? 'foreground' : 'background')
+    if (foreground) {
+      onClose()
+      view?.onView()
+    }
+  }
 
-  // 已接受的发起由后端继续；页面只观察同一次发起，直到成功或失败。
-  useEffect(() => {
-    if (launch === null || launch.stage === 'succeeded' || launch.stage === 'failed') {
+  // Observation belongs to this submission, even if the user dismisses its dialog.
+  function observe(current: AgentLaunch) {
+    if (current.stage === 'succeeded') {
+      rememberLaunch(current.taskId, dock)
+      openSession(current.session, current.name)
       return
     }
-    let cancelled = false
-    const timer = setTimeout(() => {
-      void fetchAgentLaunch(launch.launchId).then((result) => {
-        if (cancelled) return
-        if (result.kind === 'ok') {
-          setLaunch(result.value)
-        } else {
-          setObservationError(
-            result.kind === 'rejected'
-              ? result.message
-              : '无法确认发起状态：请求没有得到可用响应。',
-          )
-        }
-      })
+    if (dialog.current) setLaunch(current)
+    if (current.stage === 'failed') return
+    window.setTimeout(async () => {
+      const result = await fetchAgentLaunch(current.launchId)
+      if (result.kind === 'ok') observe(result.value)
+      else if (dialog.current) setObservationError(result.kind === 'rejected'
+        ? result.message : '无法确认发起状态：请求没有得到可用响应。')
     }, 250)
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-    }
-  }, [launch])
+  }
 
   const quickTitle = title.trim() || undefined
-  const prefix = preview ? preview.name.slice(0, -preview.agentNo.length) : ''
-  const suffix = quickTitle ?? preview?.agentNo ?? ''
-  const name = prefix + suffix
+  const name = !preview || !quickTitle ? preview?.name ?? ''
+    : durable ? preview.name.slice(0, -preview.agentNo.length) + quickTitle
+    : `[${quickTitle}] ${preview.dockName}`
   const validName = !/[\r\n]/.test(name)
 
   const placementFailed = launch?.stage === 'failed' && (launch.failure?.stage === 'workspace' ||
     launch.failure?.stage === 'tab' && launch.harnessStartOutcome === 'not_started')
   const failureOutcome = launch?.stage === 'failed' ? failureOutcomeText(launch) : null
-  const running = launch !== null && launch.stage !== 'succeeded' && launch.stage !== 'failed'
-  const finished = launch !== null && !running && !placementFailed
-  const disabled = submitting || running || finished || !!review?.busy
+  const disabled = submitting || (launch !== null && !placementFailed) || !!review?.busy
   const issue = reviewing ? handoffIssue(handoff) : null
   const modified = original && selectedTask && selection && (
     original.dockId !== dock || original.userInput !== input || !!quickTitle || !!skillArgs ||
@@ -495,8 +494,8 @@ export function AgentLaunchDialog({
       retro: retroSelector,
     })
     if (result.kind === 'ok') {
-      setLaunch(result.value)
-    } else {
+      observe(result.value)
+    } else if (dialog.current) {
       setSubmittedHarness(undefined)
       setRequestError(
         result.kind === 'rejected'
@@ -509,7 +508,7 @@ export function AgentLaunchDialog({
     }
   }
 
-  const reviewTitle = original && `确认委派 · ${original.botName}`
+  const reviewTitle = original && `确认委派 · ${original.behaviorName}`
   const titleField = <input aria-label="快捷标题" data-testid="agent-quick-title" className="agent-quick-title" type="text"
     value={title} placeholder="快捷标题（可选）" disabled={disabled}
     onChange={event => setTitle(event.target.value)} onBlur={() => setTitle(title.trim())}
@@ -550,7 +549,7 @@ export function AgentLaunchDialog({
           <div className="agent-dialog__body" ref={fields}>
             {original && <>
               <dl className="agent-result" aria-label="委派目标">
-                <div><dt>Bot</dt><dd>{original.botName} · {original.botId}</dd></div>
+                <div><dt>Behavior</dt><dd>{original.behaviorName} · {original.behaviorId}</dd></div>
                 <div><dt>Task</dt><dd>{selectedTask?.name ?? original.taskName} · {taskId}</dd></div>
               </dl>
               {tasks === null && !loadError && <p role="status">正在读取委派的 Task……</p>}
@@ -563,10 +562,15 @@ export function AgentLaunchDialog({
             )}
             {rerun && <p>重新发起来源：{rerun.harness} · <code>{rerun.sessionId}</code>。不继承原 workflow 执行。</p>}
             {retroSelector !== undefined && <dl className="agent-result" aria-label="复盘记录">
-              <div><dt>原生会话</dt><dd>{retroSelector.harness} · <code>{retroSelector.sessionId}</code></dd></div>
-              {retro !== undefined && <>
-                <div><dt>历史目录</dt><dd>{retro.cwd ?? '未记录'}</dd></div>
-                {retro.sessionFile && <div><dt>原生会话文件</dt><dd>{retro.sessionFile}</dd></div>}
+              {retroSelector.conversationId !== undefined ? <>
+                <div><dt>Agent ID</dt><dd><code>{retroSelector.agentId}</code></dd></div>
+                <div><dt>根 conversation</dt><dd><code>{retroSelector.conversationId}</code></dd></div>
+              </> : <>
+                <div><dt>原生会话</dt><dd>{retroSelector.harness} · <code>{retroSelector.sessionId}</code></dd></div>
+                {retro !== undefined && <>
+                  <div><dt>历史目录</dt><dd>{retro.cwd ?? '未记录'}</dd></div>
+                  {retro.sessionFile && <div><dt>原生会话文件</dt><dd>{retro.sessionFile}</dd></div>}
+                </>}
               </>}
             </dl>}
 
@@ -735,17 +739,12 @@ export function AgentLaunchDialog({
                 {failureOutcome && <p>{failureOutcome}</p>}
               </div>
             )}
-            {launch?.stage === 'failed' && launch.canResend && <InitialInputResend launchId={launch.launchId} />}
+            {launch?.stage === 'failed' && launch.canResend && <InitialInputResend launchId={launch.launchId} onSubmitted={() => openSession(launch.session, launch.name)} />}
           </div>
         </div>}
         {submitting && submittedHarness === 'pi-durable' && <div className="agent-stage" data-kind="pending">
           <span role="status" data-testid="agent-launch-stage">正在提交发起请求</span>
           <progress aria-label="发起进度" aria-valuetext="正在提交发起请求" />
-        </div>}
-        {launch?.stage === 'succeeded' && <div className="agent-stage" data-kind="success">
-          <span role="status" data-testid="agent-launch-success">
-            {launch.inputSubmitted ? '发起成功，初始指示已提交' : '发起成功，无需发送初始指示'}
-          </span>
         </div>}
         {review ? <DelegationActions review={review} disabled={!canSubmit} /> : <div className="dock-dialog__actions">
           <NierButton

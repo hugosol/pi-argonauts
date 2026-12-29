@@ -9,10 +9,10 @@ import {
   activate,
   clickMainTab,
   expectDialogInsideViewport,
+  expectLaunchViewer,
   expectNoHorizontalOverflow,
   jsonPost,
   saveTask,
-  scrollToDialogAction,
   selectAgentOption,
   switchToTaskList,
   dockRowFor,
@@ -174,12 +174,9 @@ test('局域网地址可管理共享 Task 并从 Dock 发起 Agent，不额外�
   await expect(progress).toContainText('正在提交初始指示', {
     timeout: 10_000,
   })
-  await expect(launch.getByTestId('agent-launch-success')).toHaveText(
-    '发起成功，初始指示已提交',
-    { timeout: 10_000 },
-  )
-  await expect(launch.getByTestId('agent-result-name')).toHaveText(previewName)
-  await expectDialogInsideViewport(launch)
+  const reader = await expectLaunchViewer(page, { harness: 'omp', receiver: server }, 10_000)
+  await expect(reader.getByRole('heading', { level: 1 })).toHaveText(previewName)
+  await expect(reader).toBeInViewport()
   await expectNoHorizontalOverflow(page)
 
   const tabs = server.herdrTabs()
@@ -190,12 +187,7 @@ test('局域网地址可管理共享 Task 并从 Dock 发起 Agent，不额外�
   expect(prompts).toHaveLength(1)
   expect(prompts[0].input).toBe(INPUT)
 
-  // 关闭后仍在文件列表；删除 Task 经局域网地址完成，独立客户端确认已不可用。
-  const close = launch.getByTestId('agent-launch-close')
-  await scrollToDialogAction(launch, close)
-  await close.tap()
-  await expect(page.getByTestId('agent-launch-dialog')).toHaveCount(0)
-
+  // 从 viewer 返回 Task 页，经局域网删除，独立客户端确认已不可用。
   await clickMainTab(page, 'task', true)
   await page.getByTestId('task-item').getByTestId('task-delete').first().tap()
   await page.getByTestId('task-delete-confirm').tap()

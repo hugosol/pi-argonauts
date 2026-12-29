@@ -59,11 +59,27 @@ function bounded(value, limit) {
   return [text, truncated];
 }
 
-function messageText(content) {
-  if (typeof content === 'string') return content;
+const imageType = /^image\/(?:png|apng|jpeg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon|svg\+xml)$/i;
+
+function appendMessage(messages, entryId, { role, content, timestamp }) {
   let text = '';
-  for (const part of content ?? []) if (part.type === 'text') text += part.text;
-  return text;
+  let images;
+  if (typeof content === 'string') {
+    text = content;
+  } else {
+    for (const part of content ?? []) {
+      if (part.type === 'text') text += part.text;
+      if (part.type === 'image' && imageType.test(part.mimeType) && typeof part.data === 'string' && /^[a-z0-9+/]+=*$/i.test(part.data)) {
+        (images ??= []).push({ offset: text.length, src: `data:${part.mimeType};base64,${part.data}` });
+      }
+    }
+  }
+  if (!text && !images) return;
+  const projected = { entryId, role, text };
+  if (images) projected.images = images;
+  // Keep only Unix milliseconds in the range supported by Date.
+  if (Number.isInteger(timestamp) && timestamp >= 0 && timestamp <= 8_640_000_000_000_000) projected.timestamp = timestamp;
+  messages.push(projected);
 }
 
 function line(value) {
@@ -72,7 +88,7 @@ function line(value) {
   return short.replace(/[\r\n\u2028\u2029]+[ \t]*/g, ' ').trim();
 }
 
-const definitionKinds = { bots: 'Bot', maps: 'Map', tasks: 'Task', docks: '位置' };
+const definitionKinds = { behaviors: 'Behavior', maps: 'Map', tasks: 'Task', docks: '位置' };
 const targetKinds = { map: 'Map', task: 'Task', agent: 'Agent', script: '脚本' };
 const dispatchStatuses = { accepted: '已接纳', launched: '已启动', succeeded: '执行成功', failed: '派发失败', unknown: '派发结果未确认' };
 const notificationStatuses = { submitted: '投递已提交', failed: '投递失败', uncertain: '投递未确认', 'not-attempted': '未投递' };
@@ -88,7 +104,7 @@ function label(labels, key) {
 function summarize(name, args) {
   switch (name) {
     case 'chief_definitions': return join('查询', label(definitionKinds, args.kind) ?? args.kind, args.id);
-    case 'chief_delegate': return join('Bot', args.botId, args.dockId);
+    case 'chief_delegate': return join('Behavior', args.behaviorId, args.dockId);
     case 'run': {
       const nodes = Array.isArray(args.nodes) ? args.nodes : [];
       const nodeLabels = nodes.slice(0, 4).map(line).filter(Boolean).join(', ');
@@ -157,7 +173,7 @@ function delegationTarget(tool, message, args) {
     const { agentId } = result;
     return {
       kind: 'task',
-      ...(typeof args?.botId === 'string' ? { botId: args.botId } : {}),
+      ...(typeof args?.behaviorId === 'string' ? { behaviorId: args.behaviorId } : {}),
       ...(typeof result.taskId === 'string' ? { taskId: result.taskId } : {}),
       ...(typeof agentId === 'string' ? { agentId } : {}),
     };
@@ -206,9 +222,12 @@ function projectResult(tool, message, args, dispatch) {
       else if (typeof result.agentId === 'string' || Number.isSafeInteger(result.conversationId)) delete projected.dispatchAttempt;
     }
   }
-  const payload = details === undefined
-    ? (typeof content === 'string' || content?.length === 1 ? firstText ?? content : content)
-    : { content, details };
+  const detail = Array.isArray(content) && content.some(part => part.type === 'image')
+    ? content.filter(part => part.type !== 'image') : content;
+  const payload = details !== undefined ? { content: detail, details }
+    : typeof detail === 'string' ? detail
+    : detail?.length === 1 ? detail[0].text ?? detail
+    : detail?.length ? detail : undefined;
   if (payload !== undefined) {
     const [text, truncated] = bounded(payload, isError ? ERROR_LIMIT : DETAIL_LIMIT);
     if (isError) {
@@ -267,13 +286,7 @@ export function toolTranscript(conversationId, { native = false, taskIds } = {})
         }
         if (message.role !== 'user' && message.role !== 'assistant') continue;
         if (message.stopReason === 'error' || message.stopReason === 'aborted') continue;
-        const text = messageText(message.content);
-        if (!text) continue;
-        const projected = { entryId: entry.id, role: message.role, text };
-        const { timestamp } = message;
-        // Keep only Unix milliseconds in the range supported by Date.
-        if (Number.isInteger(timestamp) && timestamp >= 0 && timestamp <= 8_640_000_000_000_000) projected.timestamp = timestamp;
-        messages.push(projected);
+        appendMessage(messages, entry.id, message);
       }
     }
     for (const slot of live?.tools ?? []) {

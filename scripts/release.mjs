@@ -63,7 +63,7 @@ try {
     run('git', ['archive', '--format=tar', '-o', defaults, 'HEAD', '--',
         'pi-argonauts.toml', 'setup.toml', 'setup.md', 'docs/GETTING-STARTED.md',
         'meta-data/tasks.json', 'meta-data/task-options.toml', 'meta-data/triggers.json',
-        'meta-data/bots', 'meta-data/workflow-maps', 'meta-data/suites', 'meta-data/bricks', 'meta-data/scripts', 'meta-data/docs']);
+        'meta-data/behaviors', 'meta-data/workflow-maps', 'meta-data/suites', 'meta-data/bricks', 'meta-data/scripts', 'meta-data/docs']);
     run(join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-xf', defaults], dir);
     renameSync(join(dir, 'docs/GETTING-STARTED.md'), join(dir, 'GETTING-STARTED.md'));
     rmSync(join(dir, 'docs'), { recursive: true });

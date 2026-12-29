@@ -23,12 +23,12 @@
 .trigger-identity h2 { min-width: 0; }
 .trigger-id > span { flex: none; white-space: nowrap; }
 .trigger-detail :is(code, .trigger-id) { font: 14px/1.55 var(--nier-code-font); }
-.trigger-id, .trigger-text-label, .trigger-toggle, .trigger-enabled, .trigger-bot-title, .trigger-section-title {
+.trigger-id, .trigger-text-label, .trigger-toggle, .trigger-enabled, .trigger-behavior-title, .trigger-section-title {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.trigger-id, .trigger-text-label, .trigger-fields dt, .trigger-toggle, .trigger-bot-title { color: var(--nier-muted); }
+.trigger-id, .trigger-text-label, .trigger-fields dt, .trigger-toggle, .trigger-behavior-title { color: var(--nier-muted); }
 .trigger-id { gap: 0; }
 .trigger-id code { min-width: 0; }
 .trigger-detail-heading > .trigger-id { margin-inline-start: auto; }
@@ -57,8 +57,8 @@
 .trigger-section-title { justify-content: space-between; }
 .trigger-section-title .trigger-reset { margin-block: -10px; color: var(--nier-muted); }
 .trigger-lead { font-size: 19px; font-variant-numeric: tabular-nums; }
-.trigger-bot-title { font-size: 14px; flex-wrap: wrap; gap: 12px; }
-.trigger-bot-title strong { color: var(--nier-ink); font-size: 21px; font-weight: 600; }
+.trigger-behavior-title { font-size: 14px; flex-wrap: wrap; gap: 12px; }
+.trigger-behavior-title strong { color: var(--nier-ink); font-size: 21px; font-weight: 600; }
 .trigger-kind { border: var(--nier-panel-edge); background: var(--nier-surface); padding: 1px 8px; border-radius: 4px; font-size: 13px; }
 .trigger-fields {
   display: grid;

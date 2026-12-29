@@ -3,7 +3,7 @@ import { NierButton } from '../../app/NierButton'
 import { checkMap, type MapCheckResult } from '../../controllers/schedulerController'
 
 type Check = { kind: 'checking' } | { kind: 'failed'; message: string } | { kind: 'ready'; result: MapCheckResult }
-const locations = { nodeId: '节点', botId: 'Bot', taskId: 'Task', inputId: '输入', outputId: '输出', variableId: '变量' } as const
+const locations = { nodeId: '节点', behaviorId: 'Behavior', taskId: 'Task', inputId: '输入', outputId: '输出', variableId: '变量' } as const
 
 export function MapCheck({ file }: { file: string }) {
   const [check, setCheck] = useState<Check | null>(null)

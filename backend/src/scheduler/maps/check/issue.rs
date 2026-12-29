@@ -28,7 +28,7 @@ pub(crate) struct Issue {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub node_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub bot_id: Option<String>,
+    pub behavior_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -45,13 +45,13 @@ pub(crate) struct Issue {
 
 impl Issue {
     fn location(&self) -> impl Ord + '_ {
-        (&self.call_chain, &self.node_id, &self.bot_id, &self.task_id, &self.input_id,
+        (&self.call_chain, &self.node_id, &self.behavior_id, &self.task_id, &self.input_id,
             &self.output_id, &self.variable_id, self.code, &self.sources, &self.message)
     }
 
     pub(crate) fn launch(code: &'static str, target: &'static str, message: impl Into<String>) -> Self {
         Self { code, target, message: message.into(), severity: "error", suggestion: "", file: None,
-            node_id: None, bot_id: None, task_id: None, input_id: None, output_id: None, variable_id: None,
+            node_id: None, behavior_id: None, task_id: None, input_id: None, output_id: None, variable_id: None,
             call_chain: Vec::new(), sources: Vec::new() }
     }
 
@@ -94,7 +94,7 @@ impl Issue {
     }
 
     pub(super) fn target(reason: impl Into<String>) -> Self {
-        Self::error("node-target-invalid", "map", reason.into(), "修正 Bot、Task 执行目标和节点职责。")
+        Self::error("node-target-invalid", "map", reason.into(), "修正 Behavior、Task 执行目标和节点职责。")
     }
 
     pub(super) fn duplicate(id: &str) -> Self {

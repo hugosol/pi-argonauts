@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
-import { BOT_TARGETS } from '../controllers/botController'
+import { BEHAVIOR_TARGETS } from '../controllers/behaviorController'
 import { describeCron, parseCron } from './cronSchedule'
 import { OnceTime } from './TriggerCatalog'
-import { mapName, taskName, type CallBot, type Trigger, type TriggerCondition, type TriggerFile, type TriggerMetadata } from './triggerModel'
+import { mapName, taskName, type CallBehavior, type Trigger, type TriggerCondition, type TriggerFile, type TriggerMetadata } from './triggerModel'
 import { copy } from '../app/copy'
 
 function CopyButton({ label, text }: { label: string; text: string }) {
@@ -58,15 +58,15 @@ function Files({ files }: { files: TriggerFile[] }) {
   </div>)}</dl>
 }
 
-function BotDetails({ action, metadata }: { action: CallBot; metadata: TriggerMetadata | null }) {
-  const { snapshot, bot_id } = action
-  const bot = metadata?.bots.get(bot_id)
+function BehaviorDetails({ action, metadata }: { action: CallBehavior; metadata: TriggerMetadata | null }) {
+  const { snapshot, behavior_id: behavior_id } = action
+  const behavior = metadata?.behaviors.get(behavior_id)
   const launch = snapshot.type === 'task' ? snapshot.launch : null
   const sending = launch?.sendInitialMessage !== false
   return <>
-    <div className="trigger-bot-title"><span>调用 Bot</span>
-      <strong>{bot?.name || bot_id}{metadata && !bot && '（不可用）'}</strong>
-      <span className="trigger-kind">{BOT_TARGETS.find(target => target.kind === snapshot.type)?.name}</span>
+    <div className="trigger-behavior-title"><span>调用 Behavior</span>
+      <strong>{behavior?.name || behavior_id}{metadata && !behavior && '（不可用）'}</strong>
+      <span className="trigger-kind">{BEHAVIOR_TARGETS.find(target => target.kind === snapshot.type)?.name}</span>
     </div>
     <dl className="trigger-fields">
       {snapshot.type === 'task' && <div><dt>目标 Task</dt><dd>{taskName(snapshot.task_id, metadata)}</dd></div>}
@@ -113,7 +113,7 @@ export function TriggerDetails({ trigger, metadata }: { trigger: Trigger; metada
     </section>
     <section className="trigger-section" aria-label="动作">
       <h3>动作</h3>
-      {action.type === 'call_bot' ? <BotDetails action={action} metadata={metadata} /> : <>
+      {action.type === 'call_behavior' ? <BehaviorDetails action={action} metadata={metadata} /> : <>
         <p className="trigger-lead">向当前 chief 发送消息</p>
         <TextValue label="消息正文" text={action.input} />
       </>}

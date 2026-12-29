@@ -99,8 +99,7 @@ async fn cross_source_write_failures_preserve_keep_alive_monitoring_and_countdow
         event(&server, &agent, "state", Some(json!({"value":"working"}))).await;
         post(&server, "/api/shutdown/monitor", json!({"agentId":agent.agent_id,"selected":true})).await;
         let mut managed_ids = Vec::new();
-        for (round, task, name) in [(1,first,"[Cross source] dock · Cross-source launch"),
-            (2,renamed,"[Cross source renamed] dock · Cross-source launch")] {
+        for (round, task) in [(1, first), (2, renamed)] {
             let release = root.path().join(format!("release-{round}"));
             let managed_native = format!("{id}-managed-{round}");
             fixture.set_behavior(json!({"native_session":{"source":format!("herdr:{harness}"),"agent":harness,"kind":"id","value":managed_native},"native_session_gate":{"wait_for_file":release,"timeout_ms":40000}}));
@@ -149,7 +148,8 @@ async fn cross_source_write_failures_preserve_keep_alive_monitoring_and_countdow
             assert_eq!(saved["total"], 1 + round);
             assert_eq!(*by_agent(&saved, &agent.agent_id), original);
             let saved_managed = by_agent(&saved, &managed.agent_id);
-            assert_eq!(saved_managed["records"][0]["launchTitle"], name);
+            assert_eq!(saved_managed["records"][0]["launchTitle"], "[Cross-source launch] dock");
+            assert_eq!(saved_managed["records"][0]["sourceTaskId"], task);
             assert_eq!(saved_managed["records"].as_array().unwrap().len(), 1);
             assert_eq!(saved_managed["records"][0]["sessionId"], managed_native);
             assert_eq!(saved_managed["records"][0]["harness"], harness);

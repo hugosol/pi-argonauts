@@ -13,7 +13,11 @@ const tasks: Task[] = (['omp', 'pi', 'pi-durable'] as const).flatMap(harness =>
     model: 'default', thinking: 'default', skill: null, prompt: '',
   }))).concat([{ id: 'pi-durable-manager-2', name: 'pi-durable manager 2', harness: 'pi-durable', taskType: 'manager',
     model: 'default', thinking: 'default', skill: null, prompt: '' }])
-const docks = [{ id: 'test/work', path: 'C:/work' }, { id: 'test/files', path: 'E:\\files' }, { id: 'test/other', path: 'D:/other/' }]
+const docks = [
+  { id: 'test/work', path: 'C:/work', group: 'Zulu' },
+  { id: 'test/files', path: 'E:\\files', group: 'Alpha' },
+  { id: 'test/other', path: 'D:/other/' },
+]
 const file = 'example.json'
 const map: WorkflowMap = {
   title: '仓库探索', description: '', nodes: {}, default_manager_task_id: 'pi-durable-manager', default_dock: 'test/work',
@@ -30,7 +34,7 @@ const map: WorkflowMap = {
     { id: 'notes' },
   ],
 }
-const props = { file, active: true, onClose: vi.fn(), onNode: vi.fn(), onBot: vi.fn(), onTask: vi.fn(), onDocks: vi.fn(), onConsoleLaunched: vi.fn() }
+const props = { file, active: true, onClose: vi.fn(), onNode: vi.fn(), onBehavior: vi.fn(), onTask: vi.fn(), onDocks: vi.fn(), onConsoleLaunched: vi.fn() }
 const preview = `/api/scheduler/maps/${file}/launch-preview`
 const commit = '/api/workflow/launches/owned-preview/commit'
 const approved = { previewId: 'owned-preview', title: '确认 Map 发起', message: '参数预览', expiresAt: null }
@@ -97,6 +101,11 @@ it('submits text, explicit empty text and selected files once without supplying 
   await user.click(button('不提供 omit'))
   expect(screen.getByRole('group', { name: '参数 omit' })).toHaveTextContent('未提供')
   await user.click(button('选择文件 source'))
+  const browse = screen.getByRole('combobox', { name: '浏览 Dock' })
+  for (const select of [dock(), browse]) {
+    expect(within(select).getAllByRole('group').map(group => group.getAttribute('label'))).toEqual(['组：Zulu', '组：Alpha', '未分组'])
+    expect(select).toHaveValue('test/work')
+  }
   await user.click(await screen.findByRole('button', { name: 'docs/' }))
   await user.click(await screen.findByRole('button', { name: 'brief.txt' }))
   expect(textbox('文件输入 source')).toHaveValue('C:/work/docs/brief.txt')
@@ -302,7 +311,7 @@ it('keeps chief input edits in memory across dismissal and approves only the fin
   const calls = serve()
   const review: DelegationReview<'map'> = {
     busy: false, error: null, onApprove: vi.fn(), onReject: vi.fn(), onDismiss: vi.fn(),
-    delegation: { kind: 'map', botName: '仓库助手', botId: 'explore', mapName: map.title, mapFile: file,
+    delegation: { kind: 'map', behaviorName: '仓库助手', behaviorId: 'explore', mapName: map.title, mapFile: file,
       managerTaskId: 'pi-durable-manager-2', managerTaskName: 'pi-durable manager 2', managerSource: 'chief',
       dockId: 'test/other', dockSource: 'chief', cwd: 'D:/other/', userInput: '检查原文', parameters: { target: 'chief 的仓库' },
       materials: [{ id: 'brief', dockId: 'test/files', path: 'brief.md' }], files: [{ id: 'brief', dockId: 'test/files', path: 'E:/files/brief.md' }],

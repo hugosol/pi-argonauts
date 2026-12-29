@@ -33,9 +33,9 @@ Combine TypeScript scripts and agent sessions into a workflow you can launch in 
 
 [Map variables](./meta-data/docs/scheduler.md#map-公开输入与输出规则) refer to files. Steps can use different local names for the same file. To edit it in place, pass it as an input. To keep the original, save a second file and report it as a new output.
 
-Use [Trigger](./meta-data/docs/usage.md#trigger-页面) to call a Bot at startup, at a specific time, or on a cron schedule. One-time and recurring rules can also [message the current chief](./meta-data/docs/usage.md#trigger-消息动作). Startup rules can only call a Bot.
+Use [Trigger](./meta-data/docs/usage.md#trigger-页面) to call a Behavior at startup, at a specific time, or on a cron schedule. One-time and recurring rules can also [message the current chief](./meta-data/docs/usage.md#trigger-消息动作). Startup rules can only call a Behavior.
 
-[Create a startup rule](./meta-data/docs/usage.md#启动时发起普通对话) with a pi-durable Task and choose **仅启动** to open a fresh conversation in Console and wait for your first message. The rule keeps the target and settings you saved, even if you later rebind the Bot.
+[Create a startup rule](./meta-data/docs/usage.md#启动时发起普通对话) with a pi-durable Task and choose **仅启动** to open a fresh conversation in Console and wait for your first message. The rule keeps the target and settings you saved, even if you later rebind the Behavior.
 
 ## Why a web interface?
 
@@ -57,15 +57,15 @@ Once you've allowed LAN access, open `http://pi-argonauts.local:18787/` or use t
 | Suite | Choose resources and Bricks for one harness, either Pi or OMP. |
 | Brick | Group reusable resources, such as an MCP server and its skills, with their dependency declarations and setup instructions. |
 | Dock | Where to work. Register a local directory, manage its Git repository and use it as the session's working directory. |
-| Bot | A reusable capability backed by a Task, a TypeScript script or a workflow. Call it on its own or use it as a step. |
-| Scheduler | How Bots work together. Define a workflow as a **Map** of steps, dependencies and handoffs. A Map can call another Map. |
-| Console | Where you talk to Agents and follow workflows. Ask the **chief** to clarify a request, propose a Bot and delegate the work with your approval. |
+| Behavior | A reusable capability backed by a Task, a TypeScript script or a workflow. Call it on its own or use it as a step. |
+| Scheduler | How Behaviors work together. Define a workflow as a **Map** of steps, dependencies and handoffs. A Map can call another Map. |
+| Console | Where you talk to Agents and follow workflows. Ask the **chief** to clarify a request, propose a Behavior and delegate the work with your approval. |
 
 ## Durable orchestration
 
 You don't have to leave a workflow running until it finishes. **pi-durable** saves the chain of calls, including nested Maps. You can shut down the service, start it again later and choose **Resume** in the Console history. Open a child Map to see where it left off, then return to its parent.
 
-For example, [Create Task](./meta-data/workflow-maps/create-task-v2.json) calls [Create Bot](./meta-data/workflow-maps/create-bot-v2.json) to make the new Task available to other workflows. When you resume, calls that already started keep the definitions they started with.
+For example, [Create Task](./meta-data/workflow-maps/create-task-v2.json) calls [Create Behavior](./meta-data/workflow-maps/create-behavior-v2.json) to make the new Task available to other workflows. When you resume, calls that already started keep the definitions they started with.
 
 ## Bootstrapping
 
@@ -80,7 +80,7 @@ You can work on Pi-Argonauts itself, too. Register its checkout as a Dock and ru
 
 To share a Suite, copy its directory, such as [`pstack-grilling-suite-omp/`](./meta-data/suites/pstack-grilling-suite-omp/), into `meta-data/suites/` on the other machine. Copy each referenced Feature Brick into `meta-data/bricks/` with its `setup.toml` and `setup.md` if present. Builtin Bricks ship with Pi-Argonauts. Keep the directory names and compare any existing definitions before replacing them. The recipient installs the tools and supplies local settings, including those used directly by the Suite.
 
-For a whole workflow, put the [Map and its supporting files](./meta-data/workflow-maps/), referenced [Bots](./meta-data/bots/), [scripts](./meta-data/scripts/) and Suites in a Git repository or archive. Include entries from the [root Task file](./meta-data/tasks.json) only if they are not already in a Suite’s `tasks.json`. Keep each Task ID in exactly one file. List the Dock IDs and dependencies they'll need to configure.
+For a whole workflow, put the [Map and its supporting files](./meta-data/workflow-maps/), referenced [Behaviors](./meta-data/behaviors/), [scripts](./meta-data/scripts/) and Suites in a Git repository or archive. Include entries from the [root Task file](./meta-data/tasks.json) only if they are not already in a Suite’s `tasks.json`. Keep each Task ID in exactly one file. List the Dock IDs and dependencies they'll need to configure.
 
 Review commands, prompts and credentials before sharing. Keep `config.toml`, `config.local.toml`, `.data/` and authentication files private. See [how to copy a Suite](./docs/usage.md#复制一个-suite-到另一台机器).
 
@@ -92,23 +92,26 @@ Review commands, prompts and credentials before sharing. Keep `config.toml`, `co
 
 Extract `pi-argonauts-<version>-windows-x64.zip` into an empty folder. Double-click `pi-argonauts.exe` to generate `config.toml`. Open **Config** and follow [setup.md](./setup.md) for the capabilities you use. An explicit `--config` takes priority. Otherwise, the service looks for `pi-argonauts.toml` beside the EXE first and in the working directory only if that file is absent. The release defaults to Direct and listens on `127.0.0.1:18787`. Follow the [installation guide in Chinese](./docs/GETTING-STARTED.md), also included as `GETTING-STARTED.md` beside the EXE.
 
-Install Node.js with native TypeScript support. The release includes pi-durable and its npm dependencies. For terminal sessions, install Pi or OMP. OMP and script Bots also need Bun at runtime. See `toolchain.node.minimum_version` and `toolchain.bun.version` in [pi-argonauts.toml](./pi-argonauts.toml) for the minimum supported versions. At startup, Pi-Argonauts warns and tries to run on older Node.js versions. It does not check the Bun version when launching OMP or running a script Bot. Direct doesn't need Herdr. App needs `herdr-app` and `hc`, TUI needs `herdr`, and Git operations need Git.
+Install Node.js with native TypeScript support. The release includes pi-durable and its npm dependencies. For terminal sessions, install Pi or OMP. OMP and script Behaviors also need Bun at runtime. See `toolchain.node.minimum_version` and `toolchain.bun.version` in [pi-argonauts.toml](./pi-argonauts.toml) for the minimum supported versions. At startup, Pi-Argonauts warns and tries to run on older Node.js versions. It does not check the Bun version when launching OMP or running a script Behavior. Direct doesn't need Herdr. App needs `herdr-app` and `hc`, TUI needs `herdr`, and Git operations need Git.
 
-Stop all writers and back up the installation, definitions, and runtime data. Before you upgrade, [migrate old Suite declarations offline](./docs/GETTING-STARTED.md#离线迁移依赖声明). Startup ignores setup files in Suite directories. Use only `pi-argonauts-<version>-windows-x64-update.zip` to replace product files. It preserves `config.toml`, `meta-data/` and `.data/`. See [how to upgrade and preserve your data](./docs/GETTING-STARTED.md#升级并保留数据).
+Finish active work and resolve pending delegations before you stop the service. Stop all writers and back up the installation, definitions, and runtime data. Migrate [old Suite declarations](./docs/GETTING-STARTED.md#离线迁移依赖声明) offline. The new version does not resume old workflows or read setup files in Suite directories. Use only `pi-argonauts-<version>-windows-x64-update.zip` to replace product files. It preserves `config.toml`, `meta-data/`, and `.data/`. See [how to upgrade and preserve your data](./docs/GETTING-STARTED.md#升级并保留数据).
 
 ### Build on Windows
 
 Install Git, a [Rust toolchain with edition 2024 support](./backend/Cargo.toml), Bun, and Node.js with npm. Builds and tests use `toolchain.node.version` and `toolchain.bun.version` in [pi-argonauts.toml](./pi-argonauts.toml) as baselines. Older versions fail the check. A newer major version produces a warning but can proceed. JavaScript bundles always target the configured Node.js baseline. Run `node scripts/check-toolchain.mjs` to check your environment.
 
-In PowerShell, prepare a Git checkout:
+The build needs a local Pi-Babel repository containing the [piBabelCommit](./extensions/package.json) revision. By default, `pi-babel` sits next to `pi-argonauts`. For a different location, set `$env:PI_BABEL_REPO = 'D:\src\pi-babel'` in PowerShell. Skip the clone command for any repository you already have.
 
 ```powershell
 git clone https://github.com/hugosol/pi-argonauts.git
+git clone https://github.com/hugosol/pi-babel.git
 cd pi-argonauts
 bun install --cwd=frontend --frozen-lockfile
 npm --prefix pi-durable ci --engine-strict
 npm --prefix extensions ci --engine-strict
 ```
+
+Development and release builds use `git archive` and `tar` to read the pinned Pi-Babel commit. Local edits are excluded. You don't need to push first. To change versions, set `piBabelCommit` in `extensions/package.json` to the full commit ID, check the npm dependencies, and rebuild. Other build machines also need that commit.
 
 To produce both ZIPs, run this command in the checkout:
 
@@ -147,7 +150,7 @@ Open [Config](http://127.0.0.1:18787/). First launch creates `config.toml` from 
 | --- | --- |
 | Console in the browser | `auth_file` defaults to `${core.agent.harnesses.pi}/auth.json`. Check that it points to your existing [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证). A plain conversation doesn't require Herdr. |
 | Pi or OMP in a terminal | Install and sign in to Pi or OMP. Point the matching entry in `core.agent.harnesses` at its data directory. The release includes `connect-argo`. Only external Pi-Babel tools need `core.agent.toolkit`. Choose a host below. |
-| Chief or Maps | Configure pi-durable. It uses the [bundled workflow module](./docs/usage.md#console-中的-chief-与-map-编排). Pi and OMP steps need their terminal host. Script Bots need Bun on `PATH`. |
+| Chief or Maps | Configure pi-durable. It uses the [bundled workflow module](./docs/usage.md#console-中的-chief-与-map-编排). Pi and OMP steps need their terminal host. Script Behaviors need Bun on `PATH`. |
 
 Select a [terminal host](./docs/usage.md#选择-herdr-宿主) in `[core.agent_host]`. The source checkout defaults to App.
 

@@ -47,10 +47,10 @@ impl Fixture {
         let herdr = HerdrFixture::new("chief delegation CLI");
         let mut config = common::config(root.path());
         config.tasks.storage_file = root.path().join("tasks.json");
-        config.scheduler.bot_directory = root.path().join("bots");
+        config.scheduler.behavior_directory = root.path().join("behaviors");
         config.scheduler.map_directory = root.path().join("maps");
         config.agent_host = crate::common::tui(herdr.executable());
-        for dir in ["bots", "work", "materials"] { fs::create_dir(root.path().join(dir)).unwrap(); }
+        for dir in ["behaviors", "work", "materials"] { fs::create_dir(root.path().join(dir)).unwrap(); }
         fs::write(root.path().join("materials/brief.txt"), "Independent source material 731").unwrap();
         let server = TestServer::start(&config).await;
         for (id, dir) in [("work-dock", "work"), ("material-dock", "materials")] {
@@ -59,7 +59,7 @@ impl Fixture {
         let worker = post(&server, "/api/tasks", json!({"name":"worker","taskType":"normal",
             "harness":"pi","model":"default","prompt":"Worker preset"})).await;
         let worker = worker["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "worker").unwrap().clone();
-        fs::write(root.path().join("bots/worker.json"), json!({"id":"brief-bot","name":"Brief analyst","when":"Summarize a brief",
+        fs::write(root.path().join("behaviors/worker.json"), json!({"id":"brief-bot","name":"Brief analyst","when":"Summarize a brief",
             "description":"Use supplied material","input_rule":"Do not invent findings","output_rule":"","task_id":worker["id"]}).to_string()).unwrap();
         let fixture = Self { root, herdr, config, server, worker };
         fixture.identity("worker-a");

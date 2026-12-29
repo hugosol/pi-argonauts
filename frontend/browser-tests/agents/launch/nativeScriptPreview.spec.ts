@@ -48,7 +48,7 @@ async function json(response: APIResponse) {
   return JSON.parse(text)
 }
 
-test('shows bounded live Script Bot output and recovers saved previews without exposing logs to the model', async ({ page }, info) => {
+test('shows bounded live Script Behavior output and recovers saved previews without exposing logs to the model', async ({ page }, info) => {
   const requests: string[] = []
   const provider = await startLoopbackHttpServer(async (request, response) => {
     if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== `Bearer ${fixtureKey}`) {
@@ -80,12 +80,12 @@ test('shows bounded live Script Bot output and recovers saved previews without e
     fs.mkdirSync(dock)
     const gate = (mode: Mode, step: string) => fs.writeFileSync(path.join(dock, `${mode}-${step}`), '')
     const definitions = path.join(server.cwd, 'meta-data')
-    for (const folder of ['scripts', 'bots', 'workflow-maps']) fs.mkdirSync(path.join(definitions, folder), { recursive: true })
+    for (const folder of ['scripts', 'behaviors', 'workflow-maps']) fs.mkdirSync(path.join(definitions, folder), { recursive: true })
     fs.writeFileSync(path.join(definitions, 'scripts', 'preview.ts'), source)
-    fs.writeFileSync(path.join(definitions, 'bots', 'preview.json'), JSON.stringify({ id: 'preview', name: 'Preview Script Bot',
+    fs.writeFileSync(path.join(definitions, 'behaviors', 'preview.json'), JSON.stringify({ id: 'preview', name: 'Preview Script Behavior',
       when: '', description: '', input_rule: '', output_rule: '', script: 'preview.ts' }))
     for (const mode of modes) fs.writeFileSync(path.join(definitions, 'workflow-maps', `${mode}.json`), JSON.stringify({
-      title: mapName(mode), description: '', variables: [], nodes: { work: { title: 'Work', bot_id: 'preview', input_message: '', dock: 'preview-dock',
+      title: mapName(mode), description: '', variables: [], nodes: { work: { title: 'Work', behavior_id: 'preview', input_message: '', dock: 'preview-dock',
         blocked_by: [], auto_approved: true } },
     }))
     fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: fixtureKey } }))

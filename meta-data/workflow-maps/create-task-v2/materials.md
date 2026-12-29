@@ -4,7 +4,7 @@
 
 将本次创建并完整读回的真实 Task ID 原样写入 `created_task`。使用 UTF-8 纯文本，不加引号、字段名或末尾换行。
 
-这份身份文件同时是流程交付和创建bot-V2 的 `target_ref`。下游按 ID 读取当前 Task 配置及其引用资料。
+这份身份文件同时是流程交付和创建Behavior-V2 的 `target_ref`。下游按 ID 读取当前 Task 配置及其引用资料。
 
 ## 材料写入授权
 

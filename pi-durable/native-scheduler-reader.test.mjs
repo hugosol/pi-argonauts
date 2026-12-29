@@ -16,7 +16,7 @@ const launchId = 'scheduler-launch';
 const callId = 'scheduler:scheduler-launch';
 const requestText = 'Use the approved scheduler input.';
 
-async function fixture(t, version = 5, approvals = {}) {
+async function fixture(t, version = 6, approvals = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'native-scheduler-reader-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const database = join(directory, 'data.sqlite');
@@ -57,8 +57,8 @@ function read(mode, database, fields = {}, { status = 0, agentId = launchId } = 
   return child.stdout.trim().split('\n').map(line => JSON.parse(line));
 }
 
-for (const version of [4, 5]) test(`native v${version} map receipt can be read after close without a provider or workflow module`, async t => {
-  const { database, receipt } = await fixture(t, version);
+test(`native map receipt can be read after close without a provider or workflow module`, async t => {
+  const { database, receipt } = await fixture(t);
   const before = await readFile(database);
   const lookup = id => read('--map-launch', database, { launchId: id, commandId: 2 });
   assert.deepEqual(lookup(launchId), [{ agentId: launchId, runId: 'reader-run', type: 'mapLaunchResult', commandId: 2, launchId, receipt }]);
@@ -70,7 +70,7 @@ for (const version of [4, 5]) test(`native v${version} map receipt can be read a
 test('offline delegation receipts distinguish a refusal from an unconfirmed request without rewriting history', async t => {
   const requestId = 'a'.repeat(32);
   const confirmationId = 'approval:3';
-  const { database } = await fixture(t, 5, {
+  const { database } = await fixture(t, 6, {
     [confirmationId]: { tool: 'chief_delegate', status: 'refused', decision: { requestId, approved: false, feedback: 'Revise' } },
   });
   const before = await readFile(database);
@@ -100,7 +100,7 @@ test('old storage schema is rejected without rewriting the database', async t =>
   assert.deepEqual(await readFile(database), before);
 });
 
-for (const version of [2, 3]) {
+for (const version of [2, 3, 4, 5]) {
   test(`workflow v${version} rejects history and launch lookup without rewriting storage`, async t => {
     const { database, receipt } = await fixture(t, version);
     const before = await readFile(database);

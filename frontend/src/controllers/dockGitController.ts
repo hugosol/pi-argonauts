@@ -238,17 +238,25 @@ export type SyncAccepted = {
   steps: { step: string; outcome: string }[]
 }
 
-/** 文件列表上的角标概览；不可访问的项带 `error`，普通目录没有待提交数量。 */
+export type SourceCandidate = { id: string; branch?: string }
+
+export type WorktreeMerge =
+  | { kind: 'unset' | 'unavailable' | 'noBranch' }
+  | { kind: 'synced' | 'merged'; branch: string }
+  | { kind: 'unmerged'; branch: string; count: number }
+
+/** 关联工作树在列表中比较来源 Dock 的当前分支，其他 Dock 显示远程同步事实。 */
 export type DockSummary = {
   path: string
   repository: boolean
-  linkedWorktree?: boolean
   branch?: string | null
   pendingCount?: number
   conflict: boolean
   error?: string
-  sync?: SyncFacts
-}
+} & (
+  | { linkedWorktree?: false; sync?: SyncFacts }
+  | { linkedWorktree: true; sourceDockId?: string; sourceCandidates: SourceCandidate[]; merge: WorktreeMerge }
+)
 
 /**
  * 一次 Git 请求在页面一侧的归宿。
@@ -386,6 +394,21 @@ function isSyncAccepted(value: unknown): value is SyncAccepted {
   )
 }
 
+function isSourceCandidate(value: unknown): value is SourceCandidate {
+  return typeof value === 'object' && value !== null &&
+    'id' in value && typeof value.id === 'string' &&
+    (!('branch' in value) || typeof value.branch === 'string')
+}
+
+function isWorktreeMerge(value: unknown): value is WorktreeMerge {
+  if (typeof value !== 'object' || value === null || !('kind' in value)) return false
+  if (value.kind === 'unset' || value.kind === 'unavailable' || value.kind === 'noBranch') return true
+  if (!('branch' in value) || typeof value.branch !== 'string') return false
+  if (value.kind === 'synced' || value.kind === 'merged') return true
+  return value.kind === 'unmerged' && 'count' in value && typeof value.count === 'number' &&
+    Number.isSafeInteger(value.count) && value.count > 0
+}
+
 function isDockSummary(value: unknown): value is DockSummary {
   if (typeof value !== 'object' || value === null) return false
   if (!('path' in value) || typeof value.path !== 'string') return false
@@ -405,10 +428,14 @@ function isDockSummary(value: unknown): value is DockSummary {
   if ('error' in value && value.error !== undefined && typeof value.error !== 'string') {
     return false
   }
-  if ('sync' in value && value.sync !== undefined && !isSyncFacts(value.sync)) {
-    return false
+  if ('linkedWorktree' in value && value.linkedWorktree) {
+    if (!('merge' in value) || !isWorktreeMerge(value.merge)) return false
+    if (value.merge.kind === 'unset') {
+      if ('sourceDockId' in value) return false
+    } else if (!('sourceDockId' in value) || typeof value.sourceDockId !== 'string') return false
+    return 'sourceCandidates' in value && Array.isArray(value.sourceCandidates) && value.sourceCandidates.every(isSourceCandidate)
   }
-  return true
+  return !('sync' in value) || value.sync === undefined || isSyncFacts(value.sync)
 }
 
 /** 概览响应是带 `docks` 数组的对象；形状不符时返回 null，而不是猜一个空列表。 */

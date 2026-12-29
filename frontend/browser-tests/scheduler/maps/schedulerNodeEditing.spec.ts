@@ -7,11 +7,11 @@ import { startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
-const audit = { title: '独立审计', bot_id: 'missing-audit-template', input_message: JSON.stringify({ id: 'business-id', extra: { list: [1, null, { approved: false }] }, dock: 'unregistered-dock', bot: 'unregistered-bot' }), dock: 'unregistered-dock', blocked_by: [] as string[] }
+const audit = { title: '独立审计', behavior_id: 'missing-audit-template', input_message: JSON.stringify({ id: 'business-id', extra: { list: [1, null, { approved: false }] }, dock: 'unregistered-dock', behavior: 'unregistered-behavior' }), dock: 'unregistered-dock', blocked_by: [] as string[] }
 const original = { title: '保留 Map 标题', description: '保留 Map 说明', variables: [], nodes: {
-  B: { title: '保留的工作', bot_id: 'other', input_message: JSON.stringify({ nested: { order: ['keep', null, 7], enabled: true } }), dock: 'unregistered-dock', blocked_by: [] as string[] },
-  C: { title: '保留的后继', bot_id: 'summary', input_message: JSON.stringify({ untouched: [{ count: 9 }, null] }), dock: 'unregistered-dock', blocked_by: ['B'] },
-  D: { title: '保留的独立工作', bot_id: 'independent', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] as string[] },
+  B: { title: '保留的工作', behavior_id: 'other', input_message: JSON.stringify({ nested: { order: ['keep', null, 7], enabled: true } }), dock: 'unregistered-dock', blocked_by: [] as string[] },
+  C: { title: '保留的后继', behavior_id: 'summary', input_message: JSON.stringify({ untouched: [{ count: 9 }, null] }), dock: 'unregistered-dock', blocked_by: ['B'] },
+  D: { title: '保留的独立工作', behavior_id: 'independent', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] as string[] },
 } }
 const nodeContent = (node: Record<string, unknown>) => Object.fromEntries(Object.entries({ inputs: {}, outputs: {}, ...node }).filter(([key]) => !['dock', 'auto_approved', 'auto_close', 'end_node'].includes(key)))
 const inventory = (root: string) => Object.fromEntries(fs.readdirSync(root).sort().map(name => [name, fs.readFileSync(path.join(root, name), 'utf8')]))
@@ -261,15 +261,15 @@ test('input-driven dynamic dock accepts unresolved names for checking and lets t
 // eager installation on opening, ignored edits, or updating only details not the graph.
 test('node creation starts with a disposable draft and saves changed content into the current Map immediately', async ({ page }) => {
   const root = await setup(page), before = inventory(root)
-  const bots = path.join(server!.cwd, 'meta-data/bots'), botsBefore = inventory(bots)
+  const behaviors = path.join(server!.cwd, 'meta-data/behaviors'), behaviorsBefore = inventory(behaviors)
   await page.getByRole('button', { name: '新增 node', exact: true }).click()
   const id = page.getByLabel('node_id', { exact: true }), json = (await openNodeJson(page))
   await expect(id).toHaveValue('')
   expect(inventory(root)).toEqual(before)
-  expect(inventory(bots)).toEqual(botsBefore)
+  expect(inventory(behaviors)).toEqual(behaviorsBefore)
   await page.getByRole('button', { name: '放弃编辑', exact: true }).click()
   expect(inventory(root)).toEqual(before)
-  expect(inventory(bots)).toEqual(botsBefore)
+  expect(inventory(behaviors)).toEqual(behaviorsBefore)
   await page.getByRole('button', { name: '新增 node', exact: true }).click()
   await id.fill('A/independent:id')
   await page.getByRole('textbox', { name: 'Dock', exact: true }).fill(audit.dock)
@@ -279,14 +279,14 @@ test('node creation starts with a disposable draft and saves changed content int
   await expect(page.locator('[data-map-file="work.JSON"]')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '独立审计 A/independent:id', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('complementary', { name: '节点检查器', exact: true })).toContainText('business-id')
-  await expect(page.getByRole('region', { name: 'node 详情', exact: true }).getByRole('alert')).toHaveText('缺失共享 Bot：missing-audit-template')
+  await expect(page.getByRole('region', { name: 'node 详情', exact: true }).getByRole('alert')).toHaveText('缺失共享 Behavior：missing-audit-template')
   await expect(page.getByRole('group', { name: 'Map 依赖图', exact: true })).toContainText('独立审计')
   await expect(page.getByRole('img', { name: 'B → A/independent:id', exact: true })).toHaveCount(1)
   const created = await readMap(page)
   expect(created).toMatchObject({ ...original, nodes: { ...original.nodes, 'A/independent:id': { ...audit, blocked_by: ['B'] } } })
   expect(Object.keys(created.nodes).sort()).toEqual(['A/independent:id', 'B', 'C', 'D'])
   expect(inventory(root)['untouched.json']).toBe(before['untouched.json'])
-  expect(inventory(bots)).toEqual(botsBefore)
+  expect(inventory(behaviors)).toEqual(behaviorsBefore)
   expect(server!.herdrCalls()).toEqual([])
 })
 
@@ -302,7 +302,7 @@ test('editing a real node keeps identity, open parameters and all non-target def
   await expect(id).toHaveAttribute('readonly', '')
   expect(JSON.parse(await (await openNodeJson(page)).inputValue())).toEqual(nodeContent(audit))
   await expect(page.getByRole('textbox', { name: 'Dock', exact: true })).toHaveValue(audit.dock)
-  const changed = { title: '审计新版本', bot_id: '', input_message: JSON.stringify({ id: 'edited-business-id', undeclared: { children: [null, true, { amount: 13 }] }, dock: 'unknown', bot: 'absent' }), dock: 'unregistered-dock', blocked_by: ['C'] }
+  const changed = { title: '审计新版本', behavior_id: '', input_message: JSON.stringify({ id: 'edited-business-id', undeclared: { children: [null, true, { amount: 13 }] }, dock: 'unknown', behavior: 'absent' }), dock: 'unregistered-dock', blocked_by: ['C'] }
   await (await openNodeJson(page)).fill(JSON.stringify(nodeContent(changed), null, 3))
   await page.getByRole('button', { name: '保存 node', exact: true }).click()
   await expect(page.getByRole('form', { name: 'node 编辑', exact: true })).toHaveCount(0)
@@ -320,17 +320,17 @@ test('editing a real node keeps identity, open parameters and all non-target def
   expect(server!.herdrCalls()).toEqual([])
 })
 
-// P16: a registered bot declares an input the node deliberately omits.
-// A conditional inputs validator could pass the missing-bot cases above,
+// P16: a registered behavior declares an input the node deliberately omits.
+// A conditional inputs validator could pass the missing-behavior cases above,
 // but must fail this literal expectation. No parameter defaults may appear.
-test('registered Bot Markdown guidance does not constrain, complete or validate node input', async ({ page }) => {
+test('registered Behavior Markdown guidance does not constrain, complete or validate node input', async ({ page }) => {
   const root = await setup(page), before = inventory(root)
-  const bots = path.join(server!.cwd, 'meta-data/bots')
-  fs.writeFileSync(path.join(bots, 'known.json'), JSON.stringify({ id: 'declared-inputs', name: '已登记能力', when: '', description: '说明不是校验规则', input_rule: '# 必须填写城市\n这是工作指引，不是必填规则。', output_rule: '' }))
-  const botsBefore = inventory(bots)
+  const behaviors = path.join(server!.cwd, 'meta-data/behaviors')
+  fs.writeFileSync(path.join(behaviors, 'known.json'), JSON.stringify({ id: 'declared-inputs', name: '已登记能力', when: '', description: '说明不是校验规则', input_rule: '# 必须填写城市\n这是工作指引，不是必填规则。', output_rule: '' }))
+  const behaviorsBefore = inventory(behaviors)
   await page.getByRole('button', { name: '刷新全部', exact: true }).click()
   await page.getByRole('button', { name: '新增 node', exact: true }).click()
-  const content = { ...audit, bot_id: 'declared-inputs', input_message: '' }
+  const content = { ...audit, behavior_id: 'declared-inputs', input_message: '' }
   await page.getByLabel('node_id', { exact: true }).fill('open-parameters')
   await page.getByRole('textbox', { name: 'Dock', exact: true }).fill(content.dock)
   await (await openNodeJson(page)).fill(JSON.stringify(nodeContent(content)))
@@ -346,7 +346,7 @@ test('registered Bot Markdown guidance does not constrain, complete or validate 
   expect(edited).toMatchObject({ ...original, nodes: { ...original.nodes, 'open-parameters': { ...content, input_message: JSON.stringify({}) } } })
   expect(Object.keys(edited.nodes).sort()).toEqual(['B', 'C', 'D', 'open-parameters'])
   expect(inventory(root)['untouched.json']).toBe(before['untouched.json'])
-  expect(inventory(bots)).toEqual(botsBefore)
+  expect(inventory(behaviors)).toEqual(behaviorsBefore)
 })
 
 // P7 P14 P17: independent malformed inputs must fail for both creation and
@@ -370,7 +370,7 @@ test('strict node JSON rejects top-level identity, missing fields, wrong types a
     const missing: Record<string, unknown> = { ...audit }; delete missing[key]
     cases.push({ raw: JSON.stringify(missing), diagnostic: key })
   }
-  for (const [key, value] of [['title', null], ['title', 5], ['bot_id', []], ['input_message', []], ['input_message', null], ['dock', 7], ['dock', null], ['blocked_by', null], ['blocked_by', {}], ['blocked_by', [7]]] as const) {
+  for (const [key, value] of [['title', null], ['title', 5], ['behavior_id', []], ['input_message', []], ['input_message', null], ['dock', 7], ['dock', null], ['blocked_by', null], ['blocked_by', {}], ['blocked_by', [7]]] as const) {
     cases.push({ raw: JSON.stringify({ ...audit, [key]: value }), diagnostic: key })
   }
   for (const item of cases) {
@@ -396,7 +396,7 @@ test('strict node JSON rejects top-level identity, missing fields, wrong types a
       expect(inventory(root)).toEqual(before)
     }
   }
-  const validEmpty = { title: '', bot_id: '', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] }
+  const validEmpty = { title: '', behavior_id: '', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] }
   await (await openNodeJson(page)).fill(JSON.stringify(nodeContent(validEmpty)))
   await page.getByRole('button', { name: '保存 node', exact: true }).click()
   await expect(page.getByRole('form', { name: 'node 编辑', exact: true })).toHaveCount(0)
@@ -481,7 +481,7 @@ test('node saves preserve unknown, self and cyclic dependencies until explicitly
     { value: { ...original, title: null }, diagnostic: 'title' },
     { value: { ...original, description: [] }, diagnostic: 'description' },
     { value: { ...original, nodes: [] }, diagnostic: 'nodes' },
-    { value: { ...original, nodes: { B: ['title', 'bot', {}, []] } }, diagnostic: 'B' },
+    { value: { ...original, nodes: { B: ['title', 'behavior', {}, []] } }, diagnostic: 'B' },
     { value: { ...original, nodes: { ...original.nodes, D: { ...original.nodes.D, input_message: [] } } }, diagnostic: 'input_message' },
   ]
   for (const key of Object.keys(original)) {
@@ -595,7 +595,7 @@ test('modified node drafts confirm return, Map and page switches, application re
     await page.setViewportSize({ width: create ? 1280 : 390, height: create ? 900 : 844 })
     const menu = page.getByRole('button', { name: '展开导航' })
     if (!create) await expect(menu).toBeVisible()
-    for (const action of ['map', 'file', 'bot-tab', 'refresh', 'tab', 'keyboard-tab', 'service', 'browser']) {
+    for (const action of ['map', 'file', 'behavior-tab', 'refresh', 'tab', 'keyboard-tab', 'service', 'browser']) {
       await clickMainTab(page, 'scheduler')
       const back = page.getByRole('button', { name: '返回 Map', exact: true })
       if (await back.isVisible()) await back.click()
@@ -629,7 +629,7 @@ test('modified node drafts confirm return, Map and page switches, application re
           if (action === 'keyboard-tab') await pressMainTab(page, 'task')
           else if (action === 'tab') await clickMainTab(page, 'console')
           else if (action === 'service') await clickMainTab(page, 'service')
-          else if (action === 'bot-tab') await clickMainTab(page, 'bot')
+          else if (action === 'behavior-tab') await clickMainTab(page, 'behavior')
           else if (action === 'file') await page.locator('[data-map-file="untouched.json"]').click()
           else await page.getByRole('button', { name: ({ map: '返回 Map', refresh: '刷新全部' } as Record<string, string>)[action], exact: true }).click()
         }
@@ -646,7 +646,7 @@ test('modified node drafts confirm return, Map and page switches, application re
         await exit()
         await expect(page.getByRole('form', { name: 'node 编辑', exact: true })).toHaveCount(0)
         if (action === 'file') await expect(page.locator('[data-map-file="untouched.json"]')).toHaveAttribute('aria-pressed', 'true')
-        else if (action === 'bot-tab') await expect(page.getByRole('region', { name: '共享 Bot 列表', exact: true })).toBeVisible()
+        else if (action === 'behavior-tab') await expect(page.getByRole('region', { name: '共享 Behavior 列表', exact: true })).toBeVisible()
         else if (action === 'tab') await expect(page.getByTestId('tab-console')).toHaveAttribute('aria-selected', 'true')
         else if (action === 'keyboard-tab') await expect(page.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
         else if (action === 'service') await expect(page.getByTestId('panel-service')).toBeVisible()

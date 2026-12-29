@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { BotCatalog } from '../../../controllers/botController'
+import type { BehaviorCatalog } from '../../../controllers/behaviorController'
 import { loadMap, type MapNode, type WorkflowMap } from '../../../controllers/schedulerController'
 import { parseError, project, workKey, type Child, type Flow, type FlowFile, type Group } from './projection'
 import { FlowCanvas } from './FlowCanvas'
@@ -11,7 +11,7 @@ function useFlow(level: Level, targets: Map<string, string>) {
   const calls = useMemo(() => {
     const result = new Map<string, Child>()
     for (const [id, node] of Object.entries(level.map.nodes)) {
-      const file = targets.get(node.bot_id)
+      const file = targets.get(node.behavior_id)
       if (!file) continue
       const cyclic = file === level.file || level.ancestors.includes(file)
       result.set(id, cyclic ? { file, error: `循环引用：${file}` } : { file })
@@ -43,7 +43,7 @@ function useFlow(level: Level, targets: Map<string, string>) {
         if (signal.aborted) return
         const cycles = new Map<string, string>()
         for (const [id, node] of Object.entries(map.nodes)) {
-          const target = targets.get(node.bot_id)
+          const target = targets.get(node.behavior_id)
           if (target && (target === file || target === level.file || level.ancestors.includes(target))) cycles.set(id, target)
         }
         settle({ file, map, cycles })
@@ -143,11 +143,11 @@ function FlowLevel({ level, targets, descend, focusNode }: {
 }
 
 export function FileFlow({ file, map, catalog, focusNode }: {
-  file: string; map: WorkflowMap; catalog: BotCatalog; focusNode?: string
+  file: string; map: WorkflowMap; catalog: BehaviorCatalog; focusNode?: string
 }) {
   const targets = useMemo(() => {
     const result = new Map<string, string>()
-    for (const bot of catalog.bots) if (bot.map_file) result.set(bot.id, bot.map_file)
+    for (const behavior of catalog.behaviors) if (behavior.map_file) result.set(behavior.id, behavior.map_file)
     return result
   }, [catalog])
   const [path, setPath] = useState<Level[]>([{ file, map, ancestors: [] }])

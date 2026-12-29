@@ -24,7 +24,7 @@ type RecordedCall = { url: string; method: string; body: string | null }
 
 function mockFetch(
   reply: (url: string, method: string, body: string | null) => Promise<Response> | Response,
-  loadBots: () => Promise<Response> | Response = () => jsonResponse(200, { bots: [] }),
+  loadBehaviors: () => Promise<Response> | Response = () => jsonResponse(200, { behaviors: [] }),
   activeAgents: readonly unknown[] = [],
 ) {
   const calls: RecordedCall[] = []
@@ -34,7 +34,8 @@ function mockFetch(
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, method, body })
     if (url === '/api/agents/console' && method === 'GET') return jsonResponse(200, { agents: activeAgents })
-    return url === '/api/scheduler/bots' ? loadBots() : reply(url, method, body)
+    if (url.startsWith('/api/sessions/conversation?')) return jsonResponse(200, { cwd: PREVIEW.dock, messages: [], hasMore: false })
+    return url === '/api/scheduler/behaviors' ? loadBehaviors() : reply(url, method, body)
   })
   vi.stubGlobal('fetch', fetchMock)
   return { calls, fetchMock }
@@ -63,8 +64,21 @@ function launch(stage: string, extra: Record<string, unknown> = {}) {
     taskId: 'tpl-1',
     stage,
     inputSubmitted: stage === 'succeeded',
+    ...(stage === 'succeeded' || extra.canResend ? { session: { harness: 'omp', sessionId: 'native-session' } } : {}),
     ...extra,
   }
+}
+
+async function expectViewerSession(harness: 'pi' | 'omp', name = PREVIEW.name) {
+  const viewer = await screen.findByRole('tabpanel', { name: 'viewer' })
+  expect(screen.queryByTestId('agent-launch-dialog')).toBeNull()
+  const reader = viewer.querySelector('.session-reader')
+  expect(reader).toHaveAttribute('data-harness', harness)
+  expect(reader).toHaveAttribute('data-session-id', 'native-session')
+  expect(within(viewer).getByRole('heading', { level: 1 }).textContent).toBe(name)
+  const list = within(within(viewer).getByRole('navigation', { name: '会话列表' }))
+  expect(list.getByRole('button', { current: 'page' })).toHaveTextContent(name, { normalizeWhitespace: false })
+  return list
 }
 
 afterEach(() => {
@@ -92,31 +106,21 @@ async function openDialog(user: UserEvent, rowIndex = 1) {
   return screen.getByTestId('agent-launch-dialog')
 }
 
-/** 打开弹窗后发起立即进入指定的失败结果；用于检查页面侧的失败表述。 */
+function mockNativeLaunch(reply: Parameters<typeof mockFetch>[0]) {
+  return mockFetch((url, method, body) => {
+    if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
+    if (url === '/api/docks/overview?offset=0') return dockOverview(PREVIEW.dock)
+    if (url === '/api/tasks') return jsonResponse(200, { tasks: [{ ...TASK, defaultDock: 'test/alpha' }], options: RERUN_OPTIONS })
+    if (url === '/api/agents/preview') return jsonResponse(200, { ...PREVIEW, harness: JSON.parse(body!).harness })
+    return reply(url, method, body)
+  })
+}
+
 function mockLaunchFailure(failed: Record<string, unknown>, resend?: () => Response | Promise<Response>) {
-  return mockFetch((url, method) => {
+  return mockNativeLaunch((url, method) => {
     if (resend && url === '/api/agents/bc-1/resend' && method === 'POST') return resend()
-    if (url === '/api/docks' && method === 'GET') {
-      return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
-    }
-    if (url === '/api/docks/overview?offset=0' && method === 'GET') {
-      return dockOverview(PREVIEW.dock)
-    }
-    if (url === '/api/tasks' && method === 'GET') {
-      return jsonResponse(200, {
-        tasks: [TASK],
-        options: { harnesses: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] },
-      })
-    }
-    if (url === '/api/agents/preview' && method === 'POST') {
-      return jsonResponse(200, PREVIEW)
-    }
-    if (url === '/api/agents' && method === 'POST') {
-      return jsonResponse(202, launch('starting'))
-    }
-    if (url === '/api/agents/bc-1' && method === 'GET') {
-      return jsonResponse(200, failed)
-    }
+    if (url === '/api/agents' && method === 'POST') return jsonResponse(202, launch('starting'))
+    if (url === '/api/agents/bc-1' && method === 'GET') return jsonResponse(200, failed)
     return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
   })
 }
@@ -334,7 +338,7 @@ it('console:auth_errors displays a failed startup in the launch alert, not as an
   await vi.waitFor(() => expect(dialog.getByTestId('agent-name-preview')).toHaveTextContent('Agent · a7f3c2'))
   await user.click(dialog.getByTestId('agent-launch-submit'))
   expect(await dialog.findByTestId('agent-request-error')).toHaveTextContent('指定的 Pi 认证文件没有所选 provider 的凭据。')
-  expect(dialog.queryByTestId('agent-launch-success')).not.toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: 'task' })).toHaveAttribute('aria-selected', 'true')
 })
 
 const RERUN_OPTIONS: TaskOptions = {
@@ -380,7 +384,7 @@ it.each(['normal', 'chief'] as const)('Cutover allows one-off pi-durable %s choi
   expect(calls.filter(call => call.url === '/api/tasks' && call.method !== 'GET')).toEqual([])
 })
 
-describe('chief 委派 Task 型 Bot', () => {
+describe('chief 委派 Task 型 Behavior', () => {
   function openReview(baseOptions = RERUN_OPTIONS) {
     const task: Task = { ...TASK, prompt: '固定检查范围', suite: 'audit', defaultDock: 'test/other' }
     const options: TaskOptions = {
@@ -403,7 +407,7 @@ describe('chief 委派 Task 型 Bot', () => {
     })
     const review = {
       delegation: {
-        kind: 'task' as const, taskId: task.id, taskName: task.name, botId: 'audit-bot', botName: '审查员',
+        kind: 'task' as const, taskId: task.id, taskName: task.name, behaviorId: 'audit-behavior', behaviorName: '审查员',
         dockId: 'test/alpha', dockSource: 'chief' as const, cwd: 'C:/alpha', userInput: '检查变更',
         materials: [{ id: 'brief', dockId: 'test/alpha', path: 'brief.txt' }],
         files: [{ id: 'brief', dockId: 'test/alpha', path: 'C:/alpha/brief.txt' }], outputRule: [{ id: 'summary' }],
@@ -545,7 +549,7 @@ describe('chief 委派 Task 型 Bot', () => {
   })
 })
 
-it('Task 候选按关联 Bot 聚合可见性，不按 Bot 名称或顺序判断', async () => {
+it('Task 候选按关联 Behavior 聚合可见性，不按 Behavior 名称或顺序判断', async () => {
   const cases = [
     { id: 'hidden', flags: [false] },
     { id: 'unbound', flags: [] },
@@ -555,13 +559,13 @@ it('Task 候选按关联 Bot 聚合可见性，不按 Bot 名称或顺序判断'
     { id: 'all-hidden', flags: [false, false] },
   ]
   const tasks = cases.map(({ id }) => ({ ...TASK, id, name: id }))
-  const bots = cases.flatMap(({ id, flags }) => flags.map((visible, index) => ({
+  const behaviors = cases.flatMap(({ id, flags }) => flags.map((visible, index) => ({
     id: id + index, name: 'unbound', task_id: id, visible,
     when: '', description: '', input_rule: '', output_rule: '',
   })))
   mockFetch(url => url === '/api/tasks'
     ? jsonResponse(200, { tasks, options: RERUN_OPTIONS })
-    : jsonResponse(200, { docks: [] }), () => jsonResponse(200, { bots }))
+    : jsonResponse(200, { docks: [] }), () => jsonResponse(200, { behaviors }))
   render(<AgentLaunchDialog onClose={() => {}} />)
   expect(screen.queryByRole('button', { name: '派发并自动完成' })).not.toBeInTheDocument()
   const select = screen.getByRole('combobox', { name: 'Task' })
@@ -575,7 +579,7 @@ it('Task 候选按关联 Bot 聚合可见性，不按 Bot 名称或顺序判断'
 it('普通发起入口不选中隐藏的默认 Task', async () => {
   mockFetch(url => url === '/api/tasks'
     ? jsonResponse(200, { tasks: [{ ...TASK, taskType: 'normal' }], options: RERUN_OPTIONS })
-    : jsonResponse(200, { docks: [] }), () => jsonResponse(200, { bots: [{
+    : jsonResponse(200, { docks: [] }), () => jsonResponse(200, { behaviors: [{
       id: 'hidden', name: 'hidden', task_id: TASK.id, visible: false,
       when: '', description: '', input_rule: '', output_rule: '',
     }] }))
@@ -588,25 +592,29 @@ it('普通发起入口不选中隐藏的默认 Task', async () => {
   expect(screen.getByTestId('agent-launch-submit')).toBeDisabled()
 })
 
-it('Bot 目录失败不会把 Task 当作无关联 Bot 放行', async () => {
+it('Behavior 目录失败不会把 Task 当作无关联 Behavior 放行', async () => {
   mockFetch(url => url === '/api/tasks'
     ? jsonResponse(200, { tasks: [TASK], options: RERUN_OPTIONS })
-    : jsonResponse(200, { docks: [] }), () => jsonResponse(503, { message: 'Bot 目录读取失败' }))
+    : jsonResponse(200, { docks: [] }), () => jsonResponse(503, { message: 'Behavior 目录读取失败' }))
   render(<AgentLaunchDialog onClose={() => {}} />)
-  expect(await screen.findByTestId('agent-load-error')).toHaveTextContent('Bot 目录读取失败')
+  expect(await screen.findByTestId('agent-load-error')).toHaveTextContent('Behavior 目录读取失败')
   expect(screen.getByRole('combobox', { name: 'Task' })).toBeDisabled()
   expect(screen.getByRole('combobox', { name: 'Task' })).toHaveValue('')
   expect(screen.getByTestId('agent-launch-submit')).toBeDisabled()
 })
 
+function historyPage(history: Partial<NativeSessionRecord>) {
+  return jsonResponse(200, {
+    sessions: [{ agentId: 'past-agent', title: '历史会话', harness: history.harness ?? 'pi', firstRecordedAt: 1_700_000_000_000, records: [
+      { sessionId: 'own-native-history', harness: 'pi', firstRecordedAt: 1_700_000_000_000, displayName: '历史会话', cwd: null, ...history },
+    ] }],
+    page: 1, pageSize: 50, total: 1, totalPages: 1,
+  })
+}
+
 function mockHistoryLaunch(history: Partial<NativeSessionRecord>, getTasks: () => Task[] = () => [TASK], options = RERUN_OPTIONS) {
   return mockFetch((url, method, body) => {
-    if (url === '/api/agents/history?page=1') return jsonResponse(200, {
-      sessions: [{ agentId: 'past-agent', title: '历史会话', harness: history.harness ?? 'pi', firstRecordedAt: 1_700_000_000_000, records: [
-        { sessionId: 'own-native-history', harness: 'pi', firstRecordedAt: 1_700_000_000_000, displayName: '历史会话', cwd: null, ...history },
-      ] }],
-      page: 1, pageSize: 50, total: 1, totalPages: 1,
-    })
+    if (url === '/api/agents/history?page=1') return historyPage(history)
     if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
     if (url === '/api/tasks' && method === 'GET') return jsonResponse(200, { tasks: getTasks(), options })
     if (url === '/api/agents/preview' && method === 'POST') {
@@ -615,8 +623,8 @@ function mockHistoryLaunch(history: Partial<NativeSessionRecord>, getTasks: () =
       if (task) return jsonResponse(200, { ...PREVIEW, taskId, harness, taskName: task.name, name: `[${task.name}] alpha · a7f3c2` })
     }
     if (url === '/api/agents' && method === 'POST') {
-      const { expectedName, taskId, sendInitialMessage } = JSON.parse(body!)
-      return jsonResponse(202, launch('succeeded', { name: expectedName, taskId, inputSubmitted: sendInitialMessage !== false }))
+      const { expectedName, taskId, harness, sendInitialMessage } = JSON.parse(body!)
+      return jsonResponse(202, launch('succeeded', { name: expectedName, taskId, session: { harness, sessionId: 'native-session' }, inputSubmitted: sendInitialMessage !== false }))
     }
     return jsonResponse(404, {})
   })
@@ -700,7 +708,7 @@ it('AH19 Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择�
   expect(promptText.textContent).toBe(prompt)
   expect(promptText.querySelector('script')).toBeNull()
   expect(dialog.getByRole('textbox', { name: '快捷标题' })).toHaveValue('Rerun {harness} {agent.no}')
-  await vi.waitFor(() => expect(dialog.getByTestId('agent-name-preview')).toHaveTextContent('[审查] alpha · Rerun {harness} {agent.no}'))
+  await vi.waitFor(() => expect(dialog.getByTestId('agent-name-preview')).toHaveTextContent('[Rerun {harness} {agent.no}] alpha'))
   await showLaunchOptions(user)
   expect(dialog.getByTestId('task')).toHaveValue(TASK.id)
   expect(dialog.getByTestId('agent-harness')).toHaveValue('pi')
@@ -714,15 +722,15 @@ it('AH19 Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择�
   taskName = '已分组的 Task'
   act(() => announceGroupChange())
   await vi.waitFor(() => expect(dialog.getByTestId('task')).toHaveTextContent('已分组的 Task'))
-  await vi.waitFor(() => expect(dialog.getByTestId('agent-name-preview')).toHaveTextContent('[已分组的 Task] alpha · Rerun {harness} {agent.no}'))
+  await vi.waitFor(() => expect(dialog.getByTestId('agent-name-preview')).toHaveTextContent('[Rerun {harness} {agent.no}] alpha'))
   expect(dialog.getByTestId('agent-thinking')).toHaveValue('high')
   expect(promptText.textContent).toBe(prompt)
   const submit = dialog.getByTestId('agent-launch-submit')
   await vi.waitFor(() => expect(submit).toBeEnabled())
   await user.click(submit)
-  expect(await dialog.findByTestId('agent-launch-success')).toBeVisible()
+  await expectViewerSession('pi', '[Rerun {harness} {agent.no}] alpha')
   expect(JSON.parse(calls.find(call => call.url === '/api/agents')!.body!)).toEqual({
-    dock: 'test/alpha', taskId: TASK.id, agentNo: 'a7f3c2', expectedName: '[已分组的 Task] alpha · Rerun {harness} {agent.no}',
+    dock: 'test/alpha', taskId: TASK.id, agentNo: 'a7f3c2', expectedName: '[Rerun {harness} {agent.no}] alpha',
     quickTitle: 'Rerun {harness} {agent.no}', input: '历史输入\n第二行',
     harness: 'pi', suite: null, model: 'pi-model', thinking: 'high', skill: null, prompt,
   })
@@ -740,7 +748,7 @@ it.each([{}, { quickTitle: null }])('Rerun 未记录快捷标题时不从旧名�
   await vi.waitFor(() => expect(dialog.getByTestId('agent-name-preview')).toHaveTextContent(PREVIEW.name))
   expect(dialog.getByRole('textbox', { name: '快捷标题' })).toHaveValue('')
   await user.click(dialog.getByTestId('agent-launch-submit'))
-  expect(await dialog.findByTestId('agent-launch-success')).toBeVisible()
+  await expectViewerSession('omp')
   const body = JSON.parse(calls.find(call => call.url === '/api/agents')!.body!)
   expect(body.expectedName).toBe(PREVIEW.name)
   expect(body).not.toHaveProperty('quickTitle')
@@ -783,8 +791,7 @@ it('AH07 AH13 Rerun 继承仅启动，参数独立于草稿且不执行失效的
   await user.click(only)
   await vi.waitFor(() => expect(start).toBeEnabled())
   await user.click(start)
-  expect(await dialog.findByTestId('agent-launch-success')).toHaveTextContent('发起成功，无需发送初始指示')
-  expect(dialog.getByLabelText('发起进度')).not.toHaveTextContent('提交初始指示')
+  await expectViewerSession('omp')
   expect(JSON.parse(calls.find(call => call.url === '/api/agents')!.body!)).toMatchObject({
     dock: 'test/alpha', taskId: TASK.id, sendInitialMessage: false, input: '', skill: 'removed-skill', skillArgs: '--old  保留', prompt: '历史固定指示',
   })
@@ -810,7 +817,7 @@ it('没有启动快照的历史会话可以手动补齐并发起', async () => {
   await pickLaunchOption(user, dock, 'test/alpha')
   await vi.waitFor(() => expect(submit).toBeEnabled())
   await user.click(submit)
-  expect(await dialog.findByTestId('agent-launch-success')).toBeVisible()
+  await expectViewerSession('omp')
   expect(JSON.parse(calls.find(call => call.url === '/api/agents')!.body!)).toEqual({
     dock: 'test/alpha', taskId: TASK.id, agentNo: 'a7f3c2', expectedName: PREVIEW.name,
     input: '',
@@ -855,10 +862,31 @@ it('来源 Task 删除后可手动补齐，保留空 prompt 与原先的 Retro �
   const submit = dialog.getByTestId('agent-launch-submit')
   await vi.waitFor(() => expect(submit).toBeEnabled())
   await user.click(submit)
-  expect(await dialog.findByTestId('agent-launch-success')).toBeVisible()
+  await expectViewerSession('pi', '[历史复盘] alpha')
   expect(JSON.parse(calls.find(call => call.url === '/api/agents')!.body!)).toMatchObject({
-    taskId: TASK.id, dock: 'test/alpha', harness: 'pi', prompt: '', retro, quickTitle: '历史复盘', expectedName: '[审查] alpha · 历史复盘',
+    taskId: TASK.id, dock: 'test/alpha', harness: 'pi', prompt: '', retro, quickTitle: '历史复盘', expectedName: '[历史复盘] alpha',
   })
+})
+
+it('Rerun 仅启动时仍显示并保留原 Console 复盘记录', async () => {
+  const user = userEvent.setup()
+  const retro = { agentId: 'console-source', conversationId: 42 }
+  const { calls } = mockHistoryLaunch({
+    sourceTaskId: TASK.id,
+    launchOptions: { harness: 'omp', dockId: 'test/alpha', retro, sendInitialMessage: false },
+  })
+  const dialog = await openHistoryRerun(user)
+  const source = within(dialog.getByLabelText('复盘记录'))
+  expect(source.getByText('console-source')).toBeVisible()
+  expect(source.getByText('42')).toBeVisible()
+  expect(dialog.getByRole('radio', { name: '仅启动' })).toBeChecked()
+  const submit = dialog.getByTestId('agent-launch-submit')
+  await vi.waitFor(() => expect(submit).toBeEnabled())
+  await user.click(submit)
+  await expectViewerSession('omp')
+  const body = JSON.parse(calls.find(call => call.url === '/api/agents')!.body!)
+  expect(body.retro).toEqual(retro)
+  expect(body.sendInitialMessage).toBe(false)
 })
 
 it('Rerun 切换 Task 后保留快捷标题，其他选项使用新 Task 的默认值', async () => {
@@ -878,9 +906,9 @@ it('Rerun 切换 Task 后保留快捷标题，其他选项使用新 Task 的默�
   const submit = dialog.getByTestId('agent-launch-submit')
   await vi.waitFor(() => expect(submit).toBeEnabled())
   await user.click(submit)
-  expect(await dialog.findByTestId('agent-launch-success')).toBeVisible()
+  await expectViewerSession('omp', '[历史名称] alpha')
   const body = JSON.parse(calls.find(call => call.url === '/api/agents')!.body!)
-  expect(body).toMatchObject({ taskId: other.id, harness: 'omp', quickTitle: '历史名称', expectedName: '[另一 Task] alpha · 历史名称' })
+  expect(body).toMatchObject({ taskId: other.id, harness: 'omp', quickTitle: '历史名称', expectedName: '[历史名称] alpha' })
   expect(body).not.toHaveProperty('prompt')
 })
 
@@ -926,9 +954,25 @@ it('保留不可用的历史选项，修正每项后才允许预览和发起', a
   await user.selectOptions(harness, 'omp')
   await vi.waitFor(() => expect(submit).toBeEnabled())
   await user.click(submit)
-  expect(await dialog.findByTestId('agent-launch-success')).toBeVisible()
+  await expectViewerSession('omp')
   expect(JSON.parse(calls.find(call => call.url === '/api/agents')!.body!)).toMatchObject({
     dock: 'test/alpha', harness: 'omp', model: 'default', thinking: 'default', skill: null, suite: null,
+  })
+})
+
+it('历史 Retro 使用所选 Pi 记录发起，成功后打开新的 OMP 会话', async () => {
+  const user = userEvent.setup()
+  const { calls } = mockHistoryLaunch({ harness: 'pi', cwd: PREVIEW.dock }, () => [{ ...TASK, id: 'task-retro' }])
+  render(<App />)
+  await clickMainTab(user, 'agent')
+  await user.click(screen.getByRole('button', { name: '查看 Agent 历史' }))
+  await user.click(await screen.findByRole('button', { name: 'Retro' }))
+  const submit = screen.getByTestId('agent-launch-submit')
+  await vi.waitFor(() => expect(submit).toBeEnabled())
+  await user.click(submit)
+  await expectViewerSession('omp')
+  expect(JSON.parse(calls.find(call => call.url === '/api/agents')!.body!).retro).toEqual({
+    agentId: 'past-agent', harness: 'pi', sessionId: 'own-native-history',
   })
 })
 
@@ -976,7 +1020,7 @@ it.each(['code-review', ''])('本次 Skill %s 可替换或取消，切换 Task �
       const task = taskId === second.id ? second : TASK
       return jsonResponse(200, { ...PREVIEW, taskId, harness, taskName: task.name, name: `[${task.name}] alpha · a7f3c2` })
     }
-    if (url === '/api/agents' && method === 'POST') return jsonResponse(202, launch('succeeded'))
+    if (url === '/api/agents' && method === 'POST') return jsonResponse(202, launch('succeeded', { name: '[本次名称 · {harness}] alpha' }))
     return jsonResponse(404, {})
   })
   render(<App />)
@@ -994,7 +1038,7 @@ it.each(['code-review', ''])('本次 Skill %s 可替换或取消，切换 Task �
   await user.click(title)
   await user.paste('本次名称 · {harness}')
   await user.selectOptions(harness, 'pi')
-  await vi.waitFor(() => expect(preview).toHaveTextContent('[审查] alpha · 本次名称 · {harness}'))
+  await vi.waitFor(() => expect(preview).toHaveTextContent('[本次名称 · {harness}] alpha'))
   await user.selectOptions(suite, 'pi-tools')
   await user.selectOptions(model, 'pi-model')
   await user.selectOptions(thinking, 'minimal')
@@ -1015,12 +1059,10 @@ it.each(['code-review', ''])('本次 Skill %s 可替换或取消，切换 Task �
   await user.type(within(dialog).getByTestId('agent-input'), '本次输入')
   await vi.waitFor(() => expect(within(dialog).getByTestId('agent-launch-submit')).toBeEnabled())
   await user.click(within(dialog).getByTestId('agent-launch-submit'))
-  expect(await within(dialog).findByTestId('agent-launch-success')).toBeVisible()
-  expect(skill).toBeDisabled()
+  await expectViewerSession('omp', '[本次名称 · {harness}] alpha')
   const body = JSON.parse(calls.find(call => call.url === '/api/agents')?.body ?? '{}')
   expect(body).toMatchObject({ taskId: TASK.id, skill: choice || null, input: '本次输入' })
   expect(calls.filter(call => call.url.startsWith('/api/tasks') && call.method !== 'GET')).toEqual([])
-  await user.click(within(dialog).getByTestId('agent-launch-close'))
   savedSkill = 'code-review'
   dialog = await openDialog(user, 0)
   expect(within(dialog).getByRole('textbox', { name: '快捷标题' })).toHaveValue('')
@@ -1042,7 +1084,8 @@ it.each(['working', ''])('默认 Suite 无法组合时保留 Task，只按手选
     if (url === '/api/agents' && method === 'POST') return jsonResponse(202, launch('succeeded'))
     return jsonResponse(404, {})
   })
-  render(<AgentLaunchDialog dock="test/alpha" initialTaskId={task.id} onClose={() => {}} />)
+  const onClose = vi.fn()
+  render(<AgentLaunchDialog dock="test/alpha" initialTaskId={task.id} onClose={onClose} />)
   const suite = await screen.findByRole('combobox', { name: 'Suite' })
   expect(suite).toHaveValue('broken')
   expect(within(suite).getByRole('option', { name: /broken.*保留引用/ })).toBeDisabled()
@@ -1052,7 +1095,7 @@ it.each(['working', ''])('默认 Suite 无法组合时保留 Task，只按手选
   await user.selectOptions(suite, choice)
   await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent(PREVIEW.name))
   await user.click(submit)
-  expect(await screen.findByTestId('agent-launch-success')).toBeVisible()
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
   const requests = calls.filter(call => call.url === '/api/agents/preview' || call.url === '/api/agents')
   expect(requests.map(call => call.url)).toEqual(['/api/agents/preview', '/api/agents'])
   for (const request of requests) expect(JSON.parse(request.body!)).toMatchObject({ taskId: task.id, suite: choice || null })
@@ -1080,10 +1123,11 @@ it.each(['pi-tools', ''])('切换 harness 保留不兼容的 Suite，显式选�
       const { harness } = JSON.parse(body!)
       return jsonResponse(200, { ...PREVIEW, harness })
     }
-    if (url === '/api/agents' && method === 'POST') return jsonResponse(202, launch('succeeded'))
+    if (url === '/api/agents' && method === 'POST') return jsonResponse(202, launch('succeeded', { session: { harness: 'pi', sessionId: 'native-session' } }))
     return jsonResponse(404, {})
   })
-  render(<AgentLaunchDialog dock="test/alpha" onClose={() => {}} />)
+  const onClose = vi.fn()
+  render(<AgentLaunchDialog dock="test/alpha" onClose={onClose} />)
   const preview = screen.getByTestId('agent-name-preview')
   await vi.waitFor(() => expect(preview).toHaveTextContent(PREVIEW.name))
   await showLaunchOptions(user)
@@ -1118,7 +1162,7 @@ it.each(['pi-tools', ''])('切换 harness 保留不兼容的 Suite，显式选�
   await user.selectOptions(model, 'pi-model')
   await user.selectOptions(thinking, 'minimal')
   await user.click(submit)
-  expect(await screen.findByTestId('agent-launch-success')).toBeVisible()
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
   expect(JSON.parse(calls.filter(call => call.url === '/api/agents/preview').at(-1)!.body!)).toEqual({
     dock: 'test/alpha', taskId: TASK.id, harness: 'pi', suite: choice || null,
   })
@@ -1128,8 +1172,79 @@ it.each(['pi-tools', ''])('切换 harness 保留不兼容的 Suite，显式选�
   expect(calls.filter(call => call.url.startsWith('/api/tasks') && call.method !== 'GET')).toEqual([])
 })
 
+it.each(['succeeded', 'failed'])('在发起请求返回前关闭，保留新草稿且仅在成功后为原本为空的 viewer 选中会话：%s', async stage => {
+  const user = userEvent.setup()
+  const post = Promise.withResolvers<Response>()
+  const poll = Promise.withResolvers<Response>()
+  const { calls } = mockNativeLaunch(url => {
+    if (url === '/api/agents') return post.promise
+    if (url === '/api/agents/bc-1') return poll.promise
+    return jsonResponse(404, {})
+  })
+  render(<App />)
+  const first = await submitLaunch(user)
+  await user.click(within(first).getByTestId('agent-launch-close'))
+  const next = within(await openDialog(user, 0))
+  const draft = next.getByTestId('agent-input')
+  await user.type(draft, '下一次发起')
+  await act(() => post.resolve(jsonResponse(202, launch('starting'))))
+  await vi.waitFor(() => expect(calls.some(call => call.url === '/api/agents/bc-1')).toBe(true))
+  const result = stage === 'succeeded' ? launch('succeeded') : launch('failed', {
+    agentId: 'connected', harnessStartOutcome: 'started', inputOutcome: 'unknown', canResend: true,
+    failure: { stage: 'submit', code: 'herdr-timeout', message: '原始回执丢失' },
+  })
+  await act(() => poll.resolve(jsonResponse(200, result)))
+  expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
+  expect(draft).toBeVisible()
+  expect(draft).toHaveValue('下一次发起')
+  await user.click(next.getByTestId('agent-launch-close'))
+  await clickMainTab(user, 'viewer')
+  if (stage === 'succeeded') await expectViewerSession('omp')
+  else expect(screen.getByText('viewer 暂无会话')).toBeVisible()
+  expect(calls.filter(call => call.url === '/api/agents')).toHaveLength(1)
+})
+
+it.each([false, true])('关闭后的 OMP 发起不抢占后发的 Pi 会话，按原生身份去重，已手动打开：%s', async alreadyOpen => {
+  const user = userEvent.setup()
+  const poll = Promise.withResolvers<Response>()
+  const { calls } = mockNativeLaunch((url, method, body) => {
+    if (url === '/api/agents' && method === 'POST') {
+      if (JSON.parse(body!).harness === 'omp') return jsonResponse(202, launch('starting'))
+      return jsonResponse(202, launch('succeeded', {
+        launchId: 'bc-2', name: '[Pi] alpha', session: { harness: 'pi', sessionId: 'native-session' },
+      }))
+    }
+    if (url === '/api/agents/bc-1') return poll.promise
+    if (url === '/api/agents/history?page=1') return historyPage({ harness: 'omp', sessionId: 'native-session', displayName: PREVIEW.name })
+    return jsonResponse(404, {})
+  })
+  render(<App />)
+  const first = await submitLaunch(user)
+  await vi.waitFor(() => expect(calls.some(call => call.url === '/api/agents/bc-1')).toBe(true))
+  await user.click(within(first).getByTestId('agent-launch-close'))
+  if (alreadyOpen) {
+    await clickMainTab(user, 'agent')
+    await user.click(screen.getByRole('button', { name: '查看 Agent 历史' }))
+    await user.click(await screen.findByRole('button', { name: 'view' }))
+    await expectViewerSession('omp')
+  }
+  await clickMainTab(user, 'task')
+  await user.click(await screen.findByTestId('task-launch-agent'))
+  await showLaunchOptions(user)
+  await user.selectOptions(screen.getByTestId('agent-harness'), 'pi')
+  await user.type(screen.getByRole('textbox', { name: '快捷标题' }), 'Pi')
+  await vi.waitFor(() => expect(screen.getByTestId('agent-launch-submit')).toBeEnabled())
+  await user.click(screen.getByTestId('agent-launch-submit'))
+  await expectViewerSession('pi', '[Pi] alpha')
+  await act(() => poll.resolve(jsonResponse(200, launch('succeeded'))))
+  const list = await expectViewerSession('pi', '[Pi] alpha')
+  expect(list.getAllByRole('button', { name: /^移出 / })).toHaveLength(2)
+  await user.click(list.getByRole('button', { name: /OMP ·/ }))
+  await expectViewerSession('omp')
+})
+
 describe('从 Dock 发起 Agent：名称预览与阶段', () => {
-  it('从 Dock 行发起 Agent，快捷标题只替换编号，按字面实时预览且不再请求编号', async () => {
+  it('从 Dock 行发起 Agent，快捷标题取代 Task 名称和编号，按字面实时预览且不再请求编号', async () => {
     const user = userEvent.setup()
     const beta = { ...PREVIEW, dock: 'D:\work\checkout', dockName: 'beta', name: '[审查] beta · a7f3c2' }
     const { calls } = mockFetch((url, method) => {
@@ -1171,7 +1286,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     const requestCount = calls.length
     await user.click(title)
     await user.paste('  发布  {agent.no} · {harness}  ')
-    expect(preview.textContent).toBe('[审查] beta · 发布  {agent.no} · {harness}')
+    expect(preview.textContent).toBe('[发布  {agent.no} · {harness}] beta')
     await user.keyboard('{Enter}')
     expect(title).not.toHaveFocus()
     expect(title).toHaveValue('发布  {agent.no} · {harness}')
@@ -1190,7 +1305,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     })
   })
 
-  it('切换 Task 保留快捷标题并更新预览，拒绝后仍可用本次编辑重试', async () => {
+  it('切换 Task 保留快捷标题和预览名称，拒绝后仍可用本次编辑重试', async () => {
     const user = userEvent.setup()
     const second = { ...TASK, id: 'tpl-2', name: '发布', harness: 'pi' }
     const secondPreview = { ...PREVIEW, taskId: second.id, taskName: second.name, harness: second.harness, agentNo: 'b8c9d0', name: '[发布] alpha · b8c9d0' }
@@ -1204,7 +1319,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
         attempts += 1
         return attempts === 1
           ? jsonResponse(409, { code: 'name-conflict', message: '名称已过期，请重试。' })
-          : jsonResponse(202, launch('succeeded'))
+          : jsonResponse(202, launch('succeeded', { name: '[发布  {agent.no}] alpha', taskId: second.id, session: { harness: 'pi', sessionId: 'native-session' } }))
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
     })
@@ -1216,7 +1331,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     await vi.waitFor(() => expect(preview).toHaveTextContent(PREVIEW.name))
     await user.type(title, '临时名称')
     await pickLaunchOption(user, within(dialog).getByTestId('task'), second.id)
-    await vi.waitFor(() => expect(preview).toHaveTextContent('[发布] alpha · 临时名称'))
+    await vi.waitFor(() => expect(preview).toHaveTextContent('[临时名称] alpha'))
     expect(title).toHaveValue('临时名称')
     const requestCount = calls.length
     await user.clear(title)
@@ -1227,21 +1342,20 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     await user.click(submit)
     expect(JSON.parse(calls.find((call) => call.url === '/api/agents')?.body ?? '{}')).toEqual({
       dock: 'test/alpha', taskId: second.id, agentNo: secondPreview.agentNo,
-      quickTitle: '发布  {agent.no}', expectedName: '[发布] alpha · 发布  {agent.no}', input: '',
+      quickTitle: '发布  {agent.no}', expectedName: '[发布  {agent.no}] alpha', input: '',
       harness: 'pi', suite: null, model: 'default', thinking: 'default', skill: null,
     })
     expect(await within(dialog).findByTestId('agent-request-error')).toHaveTextContent('名称已过期')
     await vi.waitFor(() => expect(submit).toBeEnabled())
-    expect(preview.textContent).toBe('[发布] alpha · 发布  {agent.no}')
+    expect(preview.textContent).toBe('[发布  {agent.no}] alpha')
     expect(title).toBeEnabled()
     await user.click(submit)
-    expect(await within(dialog).findByTestId('agent-launch-success')).toBeVisible()
-    expect(title).toBeDisabled()
+    await expectViewerSession('pi', '[发布  {agent.no}] alpha')
     expect(calls.filter((call) => call.url === '/api/agents/preview')).toHaveLength(3)
     expect(calls.slice(beforeDialog).filter((call) => call.url === '/api/tasks')).toHaveLength(1)
   })
 
-  it('AH19 输入就绪早于身份和接入时独立更新，提交确认后才显示成功并保留在弹窗', async () => {
+  it('AH19 输入就绪早于身份和接入时独立更新，提交确认后才关闭弹窗并打开原生会话', async () => {
     const user = userEvent.setup()
     const progress = { nativeIdentity: false, registered: false, admitted: false, inputReady: false, inputRequired: null }
     const ready = { ...progress, inputReady: true }
@@ -1307,16 +1421,9 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     expect(panel).not.toHaveTextContent('上报超时')
     expect(panel).toHaveTextContent('初始化 Harness已完成原生会话身份已确认')
     expect(panel).toHaveTextContent('Agent 已接入')
-    expect(within(dialog).queryByTestId('agent-launch-success')).toBeNull()
-    expect(await within(dialog).findByText('发起成功，初始指示已提交')).toBeVisible()
-    expect(panel).toHaveTextContent('已发起原生调用')
-    expect(panel).not.toHaveTextContent(/正在重试|最近失败/)
-    expect(within(dialog).queryByRole('button', { name: '重新投递初始指示' })).toBeNull()
-    // 结果留在发起弹窗，文件列表仍是当前 tab；只有用户关闭才收起。
     expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByTestId('agent-launch-dialog')).toBeVisible()
-    await user.click(within(dialog).getByTestId('agent-launch-close'))
-    expect(screen.queryByTestId('agent-launch-dialog')).toBeNull()
+    expect(dialog).toBeVisible()
+    await expectViewerSession('omp')
 
     const launchCall = calls.find((call) => call.url === '/api/agents')
     const body = JSON.parse(launchCall?.body ?? '{}')
@@ -1364,7 +1471,8 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
       }
       return jsonResponse(404, {})
     })
-    render(<AgentLaunchDialog dock="test/alpha" onClose={() => {}} />)
+    const onClose = vi.fn()
+    render(<AgentLaunchDialog dock="test/alpha" onClose={onClose} />)
     const dialog = screen.getByTestId('agent-launch-dialog')
     const title = within(dialog).getByRole('textbox', { name: '快捷标题' })
     const input = within(dialog).getByTestId('agent-input')
@@ -1372,7 +1480,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     await vi.waitFor(() => expect(submit).toBeEnabled())
     await user.type(input, '保留我的初始指示')
     const quickTitle = '保留名称 {agent.no}'
-    const expectedName = '[审查] alpha · 保留名称 {agent.no}'
+    const expectedName = '[保留名称 {agent.no}] alpha'
     await user.click(title)
     await user.paste(quickTitle)
     expect(title).toHaveValue(quickTitle)
@@ -1395,7 +1503,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     resolveRetry(jsonResponse(202, launch('starting', { launchId: 'bc-2' })))
     expect(await within(dialog).findByText('正在启动')).toBeVisible()
     expect(submit).toBeDisabled()
-    expect(await within(dialog).findByTestId('agent-launch-success')).toBeVisible()
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
     const bodies = calls.filter((call) => call.url === '/api/agents').map((call) => JSON.parse(call.body ?? '{}'))
     expect(bodies).toEqual([
       { dock: 'test/alpha', taskId: TASK.id, agentNo: PREVIEW.agentNo,
@@ -1472,11 +1580,10 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     const failure = await within(dialog).findByTestId('agent-launch-failure')
     expect(failure).toHaveTextContent('启动 harness')
     expect(failure).toHaveTextContent('harness 没有在时限内就绪。')
-    expect(within(dialog).queryByTestId('agent-launch-success')).toBeNull()
     expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
   })
 
-  it('AH07 空正文仍须输入就绪，成功后省略提交步骤', async () => {
+  it('AH07 空正文仍须输入就绪，成功后打开原生会话', async () => {
     const user = userEvent.setup()
     const progress = { nativeIdentity: true, registered: true, admitted: false, inputReady: false, inputRequired: null }
     const { calls } = mockFetch((url, method) => {
@@ -1521,11 +1628,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     const panel = within(dialog).getByLabelText('发起进度')
     expect(panel).toHaveTextContent('已登记，等待确认')
     expect(panel).toHaveTextContent('输入就绪等待就绪')
-    expect(await within(dialog).findByTestId('agent-launch-success')).toHaveTextContent('无需发送初始指示')
-    expect(panel).toHaveTextContent('Agent 已接入')
-    expect(panel).toHaveTextContent('输入就绪已就绪')
-    expect(panel).not.toHaveTextContent('提交初始指示')
-    expect(within(dialog).queryByTestId('agent-launch-failure')).toBeNull()
+    await expectViewerSession('omp')
     const launchCall = calls.find(
       (call) => call.url === '/api/agents' && call.method === 'POST',
     )
@@ -1567,10 +1670,10 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     expect(facts.getByText('harness 已启动', { exact: true })).toBeVisible()
     expect(facts.getByText('Agent 接入未确认', { exact: true })).toBeVisible()
     expect(facts.getByText('初始指示未提交', { exact: true })).toBeVisible()
-    expect(dialog.queryByTestId('agent-launch-success')).not.toBeInTheDocument()
+    expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
   })
 
-  it('AH07 手动重新投递只向原发起提交一次，单独显示结果，关闭后不再提供入口', async () => {
+  it.each([false, true])('AH07 手动重新投递只向原发起提交一次，成功时加入 viewer，提前关闭：%s', async dismissed => {
     const user = userEvent.setup()
     const pending = Promise.withResolvers<Response>()
     const { calls } = mockLaunchFailure(launch('failed', {
@@ -1592,13 +1695,16 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     expect(resend).toBeDisabled()
     expect(dialog.getByRole('status')).toHaveTextContent('正在重新投递')
     await user.click(resend)
-    await act(() => pending.resolve(jsonResponse(200, { status: 'submitted' })))
-    expect(dialog.getByRole('status')).toHaveTextContent('重新投递：初始指示已提交')
     expect(dialog.getByTestId('agent-launch-failure').textContent).toBe(failure)
     expect(progress).toHaveTextContent('初始指示被拒绝')
-    expect(dialog.queryByTestId('agent-launch-success')).toBeNull()
     expect(dialog.getByTestId('agent-launch-submit')).toBeDisabled()
-    await user.click(dialog.getByTestId('agent-launch-close'))
+    if (dismissed) await user.click(dialog.getByTestId('agent-launch-close'))
+    await act(() => pending.resolve(jsonResponse(200, { status: 'submitted' })))
+    if (dismissed) {
+      expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
+      await clickMainTab(user, 'viewer')
+    }
+    await expectViewerSession('omp')
     const reopened = within(await openDialog(user, 0))
     await reopened.findByText(PREVIEW.name)
     expect(reopened.queryByRole('button', { name: '重新投递初始指示' })).toBeNull()
@@ -1630,6 +1736,10 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     expect(calls.filter(call => call.url.endsWith('/resend'))).toHaveLength(1)
     await user.click(resend)
     expect(calls.filter(call => call.url.endsWith('/resend'))).toHaveLength(2)
+    expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
+    await user.click(dialog.getByTestId('agent-launch-close'))
+    await clickMainTab(user, 'viewer')
+    expect(screen.getByText('viewer 暂无会话')).toBeVisible()
   })
 
   it('AH07 AH13 接入后明确拒绝初始 Skill，说明原因且不会自动重发', async () => {
@@ -1655,7 +1765,6 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     expect(within(dialog).getByTestId('agent-result')).toHaveTextContent('初始指示被拒绝')
     expect(failure).not.toHaveTextContent('投递结果未确认')
     expect(within(dialog).queryByRole('button', { name: '重新投递初始指示' })).toBeNull()
-    expect(within(dialog).queryByTestId('agent-launch-success')).toBeNull()
     expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
   })
 
@@ -1683,7 +1792,6 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     )
     expect(failure).not.toHaveTextContent('确定未发送')
     expect(within(dialog).getByTestId('agent-result')).not.toHaveTextContent('Herdr Pane')
-    expect(within(dialog).queryByTestId('agent-launch-success')).toBeNull()
     expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
   })
 })

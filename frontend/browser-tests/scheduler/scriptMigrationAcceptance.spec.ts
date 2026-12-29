@@ -3,18 +3,18 @@ import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { installShippedSuite, startServer } from '../support/support'
 import { clickMainTab } from '../support/ui'
-import { installCreateBot, mapFile, release, stages } from './bots/createBot'
+import { installCreateBehavior, mapFile, release, stages } from './behaviors/createBehavior'
 
 test.use({ launchOptions: process.env.RUST_SCRIPT_CHROME ? { executablePath: process.env.RUST_SCRIPT_CHROME } : {} })
 
-test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定义，浏览不启动 Run', async ({ page, browser, request }, info) => {
+test('P23 创建 Behavior V2：核对两阶段材料交接、Task 绑定及完整定义，浏览不启动 Run', async ({ page, browser, request }, info) => {
   const server = await startServer({ separateCwd: true, herdr: {} })
   const record: Record<string, unknown> = { browser: browser.version(), passed: false, processesExited: false }
   try {
     fs.copyFileSync(path.join(release, 'tasks.json'), server.storageFile)
     installShippedSuite(server, 'codebase-exploration-omp')
     await server.restart()
-    installCreateBot(server)
+    installCreateBehavior(server)
 
     const response = await request.get(`${server.baseURL}/api/scheduler/maps/${mapFile}`)
     expect(response.status()).toBe(200)
@@ -27,16 +27,16 @@ test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定�
       target_ref: { variable: 'target_ref', mode: 'text', required: true },
     })
     expect(map.variables).not.toContainEqual(expect.objectContaining({ id: 'request' }))
-    expect(map.outputs).toEqual({ created_bot: 'created_bot' })
+    expect(map.outputs).toEqual({ created_behavior: 'created_behavior' })
     expect(Object.keys(map.nodes).sort()).toEqual(stages.map(stage => stage.node))
     const target = { target_type: 'target_type', target_ref: 'target_ref' }
     expect(map.nodes.align_requirements.inputs).toEqual(target)
-    expect(map.nodes.design_and_create.inputs).toEqual({ ...target, bot_requirements: 'bot_requirements' })
+    expect(map.nodes.design_and_create.inputs).toEqual({ ...target, behavior_requirements: 'behavior_requirements' })
     expect(map.nodes.align_requirements).toMatchObject({
-      blocked_by: [], outputs: { bot_requirements: 'bot_requirements' },
+      blocked_by: [], outputs: { behavior_requirements: 'behavior_requirements' },
     })
     expect(map.nodes.design_and_create).toMatchObject({
-      blocked_by: ['align_requirements'], outputs: { created_bot: 'created_bot' },
+      blocked_by: ['align_requirements'], outputs: { created_behavior: 'created_behavior' },
     })
 
     await page.goto(server.baseURL)
@@ -45,7 +45,7 @@ test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定�
     const preview = page.getByRole('region', { name: 'Map 预览', exact: true })
     await preview.getByRole('tab', { name: '文件流转' }).click()
     const files = preview.getByRole('region', { name: '文件变量列表' })
-    await expect(files.getByRole('button', { name: /created_bot/ })).toContainText('流程交付')
+    await expect(files.getByRole('button', { name: /created_behavior/ })).toContainText('流程交付')
     const file = preview.getByRole('complementary', { name: '文件详情' })
     for (const id of ['target_type', 'target_ref']) {
       await files.getByRole('button', { name: new RegExp(`^${id}`) }).click()
@@ -55,9 +55,9 @@ test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定�
     await preview.getByRole('tab', { name: '节点视图' }).click()
     const nodes = preview.getByRole('region', { name: '节点列表' })
     const details = preview.getByRole('region', { name: 'node 详情' })
-    for (const { node, bot } of stages) {
+    for (const { node, behavior } of stages) {
       const definition = map.nodes[node]
-      expect(definition).toMatchObject({ bot_id: bot, auto_approved: false, end_node: false })
+      expect(definition).toMatchObject({ behavior_id: behavior, auto_approved: false, end_node: false })
       await nodes.getByRole('button', { name: `${definition.title} ${node}`, exact: true }).click()
       await expect(details.getByTestId('node-input')).toHaveText(definition.input_message)
       await expect(details.getByRole('region', { name: 'Task.prompt' })).toBeVisible()
@@ -74,7 +74,7 @@ test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定�
     }
     await page.screenshot({ path: info.outputPath(`${mapFile}.png`), fullPage: true })
     await page.setViewportSize({ width: 390, height: 740 })
-    const dialog = page.getByRole('dialog', { name: '发起 Map · 创建bot-V2', exact: true })
+    const dialog = page.getByRole('dialog', { name: '发起 Map · 创建Behavior-V2', exact: true })
     await expect(dialog.getByRole('button', { name: '确认发起' })).toBeInViewport()
     await expect(fields.getByRole('textbox', { name: '文本输入 target_type' })).toBeVisible()
     await expect(fields.getByRole('textbox', { name: '文本输入 target_ref' })).toBeVisible()
@@ -85,36 +85,36 @@ test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定�
     const { tasks } = await server.getTasks()
     const definitions: Record<string, unknown> = {}
     record.expected = definitions
-    for (const { file, bot, task } of stages) {
-      const shipped = JSON.parse(fs.readFileSync(path.join(release, 'bots', file), 'utf8'))
-      expect(shipped).toMatchObject({ id: bot, task_id: task })
+    for (const { file, behavior, task } of stages) {
+      const shipped = JSON.parse(fs.readFileSync(path.join(release, 'behaviors', file), 'utf8'))
+      expect(shipped).toMatchObject({ id: behavior, task_id: task })
       const target = tasks.find(item => item.id === task)
       expect(target).toMatchObject({ taskType: 'normal' })
-      const edit = await request.post(`${server.baseURL}/api/scheduler/bots/edit`, { data: { id: bot } })
+      const edit = await request.post(`${server.baseURL}/api/scheduler/behaviors/edit`, { data: { id: behavior } })
       expect(edit.status()).toBe(200)
       const actual = await edit.json()
-      definitions[bot] = actual
+      definitions[behavior] = actual
       expect(JSON.parse(actual.revision.original)).toEqual(shipped)
       const { id, ...content } = shipped
       expect(actual.content).toEqual(content)
 
       await page.goto(server.baseURL)
-      await clickMainTab(page, 'bot')
-      await page.getByRole('button', { name: '仅显示 visible Bot', pressed: true }).click()
+      await clickMainTab(page, 'behavior')
+      await page.getByRole('button', { name: '仅显示 visible Behavior', pressed: true }).click()
       await page.getByRole('button', { name: `${shipped.name} · ${id}`, exact: true }).click()
-      const botPreview = page.getByRole('region', { name: 'Bot 预览', exact: true })
-      await expect(botPreview.getByRole('button', { name: `打开 Task：${target!.name}`, exact: true })).toBeEnabled()
+      const behaviorPreview = page.getByRole('region', { name: 'Behavior 预览', exact: true })
+      await expect(behaviorPreview.getByRole('button', { name: `打开 Task：${target!.name}`, exact: true })).toBeEnabled()
       for (const field of ['when', 'description', 'input_rule', 'output_rule']) {
-        const region = botPreview.getByRole('region', { name: field, exact: true })
+        const region = behaviorPreview.getByRole('region', { name: field, exact: true })
         await expect(region).toHaveText(shipped[field])
         if (shipped[field]) await expect(region).toBeVisible()
-        else await expect(botPreview.getByRole('status').filter({ hasText: `当前 ${field}：空文本` })).toBeVisible()
+        else await expect(behaviorPreview.getByRole('status').filter({ hasText: `当前 ${field}：空文本` })).toBeVisible()
       }
       await page.screenshot({ path: info.outputPath(`${id}.png`), fullPage: true })
-      await page.getByRole('button', { name: '编辑 Bot', exact: true }).click()
+      await page.getByRole('button', { name: '编辑 Behavior', exact: true }).click()
       await expect(page.getByRole('combobox', { name: 'Task', exact: true })).toHaveValue(`task:${task}`)
       const { group: _group, ...editable } = content
-      expect(JSON.parse(await page.getByLabel('Bot 内容 JSON', { exact: true }).inputValue())).toEqual(editable)
+      expect(JSON.parse(await page.getByLabel('Behavior 内容 JSON', { exact: true }).inputValue())).toEqual(editable)
     }
     record.calls = server.herdrCalls()
     record.tabs = server.herdrTabs()

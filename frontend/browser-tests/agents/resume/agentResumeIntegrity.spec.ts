@@ -5,6 +5,7 @@ import { expect, test, type Page, type TestInfo, type Locator } from '@playwrigh
 import { fixtureAgentId, startServer, type E2EServer } from '../../support/support'
 import { clickMainTab } from '../../support/ui'
 import { historyAgent, historySnapshot, seedHistory } from '../../support/history'
+import { expectOnlyConnectionTimeChanged } from './resumeHistory'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -110,9 +111,9 @@ for (const harness of ['pi', 'omp'] as const) {
       expect(effects.slice(2, -1).map(c => c.kind)).toEqual(expect.arrayContaining(['agent_get']))
       expect(effects.slice(2, -1).every(c => c.kind === 'agent_get')).toBe(true)
       expect(effects.at(-1)?.kind).toBe('agent_focus')
-      expect(historySnapshot(server!)).toEqual(historyBefore)
+      expectOnlyConnectionTimeChanged(server!, historyBefore, harness, s.id)
       expect(fs.readFileSync(s.native)).toEqual(nativeBefore)
-      await saveEvidence(page, info, `${harness}-${policy}-combined`, { result, calls, historyUnchanged: true, nativeUnchanged: true })
+      await saveEvidence(page, info, `${harness}-${policy}-combined`, { result, calls, onlyConnectionTimeChanged: true, nativeUnchanged: true })
     })
   }
 }
@@ -157,9 +158,10 @@ for (const harness of ['pi', 'omp'] as const) {
         expect(result.progress).toEqual({ startSubmitted: true, conversationConfirmed: false, focused: false })
         expect(calls.some(c => c.kind === 'agent_focus')).toBe(false)
       }
-      expect(historySnapshot(server!)).toEqual(historyBefore)
+      if (fault === 'focus') expectOnlyConnectionTimeChanged(server!, historyBefore, harness, s.id)
+      else expect(historySnapshot(server!)).toEqual(historyBefore)
       expect(fs.readFileSync(s.native)).toEqual(nativeBefore)
-      await saveEvidence(page, info, `${harness}-managed-${fault}`, { result, calls, retainedTabs: server!.herdrTabs(), historyUnchanged: true, nativeUnchanged: true })
+      await saveEvidence(page, info, `${harness}-managed-${fault}`, { result, calls, retainedTabs: server!.herdrTabs(), historyUnchanged: fault !== 'focus', nativeUnchanged: true })
     })
   }
 }

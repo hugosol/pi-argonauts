@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 const DOCKS: &str = "/api/docks";
 const WORKTREE: &str = "/api/docks/worktree";
+const SOURCE: &str = "/api/docks/worktree/source";
 
 fn repository(dir: &TempDir) -> PathBuf {
     let main = dir.path().join("main checkout");
@@ -89,6 +90,8 @@ async fn creates_from_each_sources_head_and_inserts_newest_first_after_that_dock
     assert!(!first.join("local.txt").exists());
     assert!(git_stdout(&first, &["status", "--porcelain"]).is_empty());
 
+    let before = get(&server, "/api/docks/overview").await;
+    assert_eq!(overview_entry(&before, &first)["sourceCandidates"], json!([{ "id":source, "branch":"main" }]));
     let second_id = "team\\project-second";
     let second = parent.join("project-second");
     let result = change(&server, "POST", WORKTREE, json!({"id":source, "branch":"second"})).await;
@@ -105,6 +108,10 @@ async fn creates_from_each_sources_head_and_inserts_newest_first_after_that_dock
         (first_id, &first), ("team\\project-feature-one-two-next", &third),
         ("last", &parent), (second_id, &second), (source, &main),
     ]);
+    assert_eq!(result["docks"][0]["sourceDockId"], source);
+    assert_eq!(result["docks"][1]["sourceDockId"], first_id);
+    assert_eq!(result["docks"][3]["sourceDockId"], source);
+    assert!(result["docks"][4].get("sourceDockId").is_none());
     assert_eq!(git_stdout(&third, &["rev-parse", "HEAD"]), linked_head);
     assert_eq!(git_stdout(&main, &["rev-parse", "refs/heads/next"]), linked_head);
     assert_eq!(git_stdout(&main, &["status", "--porcelain"]), original_status);
@@ -112,9 +119,151 @@ async fn creates_from_each_sources_head_and_inserts_newest_first_after_that_dock
 
     let overview = get(&server, "/api/docks/overview").await;
     assert_ne!(overview_entry(&overview, &main)["linkedWorktree"], true);
+    let parent_row = overview_entry(&overview, &first);
+    assert_eq!(parent_row["merge"], json!({"kind":"unmerged", "branch":"main", "count":1}));
+    assert!(parent_row.get("sync").is_none());
+    assert_eq!(parent_row["sourceCandidates"], json!([
+        {"id":second_id, "branch":"second"}, {"id":source, "branch":"main"}
+    ]));
+    assert_eq!(overview_entry(&overview, &third)["merge"], json!({"kind":"synced", "branch":"feature/one/two"}));
     for linked in [&first, &second, &third] {
         assert_eq!(overview_entry(&overview, linked)["linkedWorktree"], true);
     }
+}
+
+#[tokio::test]
+async fn worktrees_inherit_the_current_group_once_and_source_changes_keep_their_group() {
+    let dir = TempDir::new("dock worktree groups");
+    let main = repository(&dir);
+    let server = start(&dir, Some(dir.path())).await;
+    change(&server, "POST", DOCKS, json!({"id":"main", "path":main, "group":"Team"})).await;
+    change(&server, "POST", WORKTREE, json!({"id":"main", "branch":"first"})).await;
+    let list = change(&server, "POST", WORKTREE, json!({"id":"main", "branch":"second"})).await;
+    let first = dir.path().join("main-first");
+    let second = dir.path().join("main-second");
+    assert_bindings(&list, &[("main", &main), ("main-second", &second), ("main-first", &first)]);
+    assert!(list["docks"].as_array().unwrap().iter().all(|dock| dock["group"] == "Team"));
+
+    change(&server, "PUT", "/api/docks/group", json!({"id":"main", "group":"Next"})).await;
+    let list = change(&server, "POST", WORKTREE, json!({"id":"main", "branch":"third"})).await;
+    let third = dir.path().join("main-third");
+    let expected: [(&str, &Path); 4] = [("main-second", &second), ("main-first", &first), ("main", &main), ("main-third", &third)];
+    assert_bindings(&list, &expected);
+    assert_eq!(list["docks"][0]["group"], "Team");
+    assert_eq!(list["docks"][1]["group"], "Team");
+    assert_eq!(list["docks"][1]["sourceDockId"], "main");
+    assert_eq!(list["docks"][3]["group"], "Next");
+    for source in [Some("main-first"), None] {
+        let input = json!({"id":"main-third", "sourceDockId":source});
+        let list = change(&server, "PUT", SOURCE, input).await;
+        assert_bindings(&list, &expected);
+        assert_eq!(list["docks"][3]["group"], "Next");
+        assert_eq!(list["docks"][3]["sourceDockId"], json!(source));
+    }
+}
+
+#[tokio::test]
+async fn manual_worktree_source_survives_restart_and_reregistration_until_cleared() {
+    let dir = TempDir::new("dock worktree source");
+    let main = repository(&dir);
+    let linked = dir.path().join("manual");
+    git(&main, &["worktree", "add", "-b", "manual", linked.to_str().unwrap()]);
+    let server = start(&dir, Some(dir.path())).await;
+    let main_dock = json!({"id":"main", "path":main});
+    change(&server, "POST", DOCKS, main_dock.clone()).await;
+    let list = change(&server, "POST", DOCKS, json!({"id":"manual", "path":linked})).await;
+    assert!(list["docks"][1].get("sourceDockId").is_none());
+    change(&server, "POST", WORKTREE, json!({"id":"main", "branch":"review"})).await;
+    let review = dir.path().join("main-review");
+    git(&review, &["switch", "--detach"]);
+    let original = git_stdout(&main, &["worktree", "list", "--porcelain"]);
+    let list = change(&server, "PUT", SOURCE, json!({"id":"manual", "sourceDockId":"main-review"})).await;
+    assert_bindings(&list, &[("main", &main), ("main-review", &review), ("manual", &linked)]);
+    assert_eq!(list["docks"][2]["sourceDockId"], "main-review");
+    let list = change(&server, "PUT", SOURCE, json!({"id":"manual", "sourceDockId":"main"})).await;
+    assert_eq!(list["docks"][2]["sourceDockId"], "main");
+    let missing = change(&server, "DELETE", DOCKS, json!({"id":"main"})).await;
+    drop(server);
+
+    let server = start(&dir, Some(dir.path())).await;
+    let restored = get(&server, DOCKS).await;
+    assert_eq!(restored, missing);
+    assert_bindings(&restored, &[("main-review", &review), ("manual", &linked)]);
+    for entry in restored["docks"].as_array().unwrap() {
+        assert_eq!(entry["sourceDockId"], "main");
+    }
+    let overview = get(&server, "/api/docks/overview").await;
+    assert_eq!(overview_entry(&overview, &linked)["merge"]["kind"], "unavailable");
+    let revived = change(&server, "POST", DOCKS, main_dock).await;
+    assert_eq!(revived["docks"][1]["sourceDockId"], "main");
+    let overview = get(&server, "/api/docks/overview").await;
+    assert_eq!(overview_entry(&overview, &linked)["merge"], json!({"kind":"synced", "branch":"main"}));
+    let cleared = change(&server, "PUT", SOURCE, json!({"id":"main-review", "sourceDockId":null})).await;
+    assert!(cleared["docks"][0].get("sourceDockId").is_none());
+    assert_eq!(cleared["docks"][1]["sourceDockId"], "main");
+    let stored: Value = serde_json::from_slice(&fs::read(dir.path().join("docks.json")).unwrap()).unwrap();
+    assert_eq!(stored["docks"], cleared["docks"]);
+    assert_eq!(git_stdout(&main, &["worktree", "list", "--porcelain"]), original);
+}
+
+#[tokio::test]
+async fn rejects_invalid_sources_and_cycles_without_losing_the_previous_source() {
+    let dir = TempDir::new("dock invalid source");
+    let main = repository(&dir);
+    let other = dir.path().join("unrelated");
+    init_repository(&other);
+    git(&other, &["commit", "--quiet", "--allow-empty", "-m", "other"]);
+    let server = start(&dir, Some(dir.path())).await;
+    for (id, path) in [("main", &main), ("other", &other), ("subdir", &main.join("src"))] {
+        change(&server, "POST", DOCKS, json!({"id":id, "path":path})).await;
+    }
+    for (id, branch) in [("main", "a"), ("main-a", "b"), ("main-a-b", "c")] {
+        change(&server, "POST", WORKTREE, json!({"id":id, "branch":branch})).await;
+    }
+    let before = get(&server, DOCKS).await;
+    for (request, status, code) in [
+        (json!({"id":"main-a"}), 400, "invalid-request"),
+        (json!({"id":"main-a", "sourceDockId":false}), 400, "invalid-request"),
+        (json!({"id":"main-a", "sourceDockId":null, "path":main}), 400, "invalid-request"),
+        (json!({"id":"missing", "sourceDockId":null}), 404, "not-registered"),
+        (json!({"id":"main-a", "sourceDockId":"missing"}), 404, "not-registered"),
+        (json!({"id":"main", "sourceDockId":null}), 409, "worktree-blocked"),
+        (json!({"id":"main", "sourceDockId":"main-a"}), 409, "worktree-blocked"),
+        (json!({"id":"main-a", "sourceDockId":"other"}), 409, "worktree-blocked"),
+        (json!({"id":"main-a", "sourceDockId":"subdir"}), 409, "worktree-blocked"),
+        (json!({"id":"main-a", "sourceDockId":"main-a-b-c"}), 409, "worktree-source-cycle"),
+    ] {
+        let response = request_json_over_tcp(server.addr(), "PUT", SOURCE, Some(&request.to_string())).await;
+        assert_eq!(response.status, status, "{request}: {}", response.body);
+        assert_eq!(body(&response)["code"], code, "{request}");
+        assert_eq!(get(&server, DOCKS).await, before, "{request}");
+    }
+    let same = json!({"id":"main-a", "sourceDockId":"main-a"});
+    let response = request_json_over_tcp(server.addr(), "PUT", SOURCE, Some(&same.to_string())).await;
+    assert_eq!(response.status, 409, "{}", response.body);
+    assert_eq!(get(&server, DOCKS).await, before);
+}
+
+#[tokio::test]
+async fn creating_a_worktree_cannot_reuse_a_missing_source_id_to_close_a_cycle() {
+    let dir = TempDir::new("dock reused source id");
+    let main = repository(&dir);
+    let linked = dir.path().join("linked");
+    git(&main, &["worktree", "add", "-b", "linked", linked.to_str().unwrap()]);
+    let server = start(&dir, Some(dir.path())).await;
+    change(&server, "POST", DOCKS, json!({"id":"draft-next", "path":main})).await;
+    change(&server, "POST", DOCKS, json!({"id":"draft", "path":linked})).await;
+    change(&server, "PUT", SOURCE, json!({"id":"draft", "sourceDockId":"draft-next"})).await;
+    change(&server, "DELETE", DOCKS, json!({"id":"draft-next"})).await;
+    let refs = git_stdout(&main, &["show-ref", "--heads"]);
+    let request = json!({"id":"draft", "branch":"next"});
+    reject_worktree(&server, "POST", request.clone()).await;
+    assert_eq!(git_stdout(&main, &["show-ref", "--heads"]), refs);
+    assert!(!dir.path().join("draft-next").exists());
+    change(&server, "PUT", SOURCE, json!({"id":"draft", "sourceDockId":null})).await;
+    let list = change(&server, "POST", WORKTREE, request).await;
+    assert_eq!(list["docks"][1]["id"], "draft-next");
+    assert_eq!(list["docks"][1]["sourceDockId"], "draft");
 }
 
 #[tokio::test]

@@ -1,16 +1,67 @@
 use std::convert::Infallible;
-use axum::{Json, extract::State, http::HeaderMap, response::{IntoResponse, Response, sse::{Event, KeepAlive, Sse}}};
+use axum::{Json, extract::{Query, State}, http::{HeaderMap, StatusCode}, response::{IntoResponse, Response, sse::{Event, KeepAlive, Sse}}};
 use futures_util::StreamExt;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use crate::sessions::{conversation, input::InputError, reader::ReadError};
 use super::{extractors::system::{LocalSessionSource, SessionEventBody}, responses::HttpError};
 use crate::{AppState, sessions::{self, SessionView, observation::{Observation, ObservationEvent}}, shutdown::ShutdownView};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ConversationQuery {
+    harness: String,
+    session_id: String,
+    limit: Option<usize>,
+    from: Option<String>,
+}
+
+pub(crate) async fn conversation(State(state): State<AppState>, Query(query): Query<ConversationQuery>) -> Response {
+    use conversation::Error::{Pending, Read, Unknown, Unlocated};
+    let limit = query.limit.unwrap_or(40).max(1);
+    let result = conversation::read(&state, query.harness, query.session_id, limit, query.from).await;
+    let response = match result {
+        Ok(page) => Json(page).into_response(),
+        Err(error) => {
+            let (status, code, message) = match error {
+                Unknown => (StatusCode::NOT_FOUND, "unknown", "未找到这条原生会话记录。"),
+                Unlocated => (StatusCode::NOT_FOUND, "unlocated", "未记录可核验的原生会话文件路径。"),
+                Pending => (StatusCode::NOT_FOUND, "pending", "启动时尚未落盘，当前找不到会话文件。请在终端产生消息后刷新，或检查文件是否已移动。"),
+                Read(ReadError::Missing) => (StatusCode::NOT_FOUND, "missing", "原生会话文件不存在或已移动。"),
+                Read(ReadError::Unreadable) => (StatusCode::UNPROCESSABLE_ENTITY, "unreadable", "无法读取原生会话记录，请检查文件和访问权限。"),
+                Read(ReadError::Identity) => (StatusCode::CONFLICT, "identity", "原生会话身份与保存的记录不符。"),
+                Read(ReadError::Invalid) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid", "原生会话文件损坏，无法解析完整记录。"),
+                Read(ReadError::Branch) => (StatusCode::UNPROCESSABLE_ENTITY, "branch", "原生会话分支异常，无法还原完整对话。"),
+            };
+            super::rejected(status, code, message)
+        }
+    };
+    ([(axum::http::header::CACHE_CONTROL, "no-store")], response).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Reply {
+    harness: String,
+    session_id: String,
+    text: String,
+}
+
+pub(crate) async fn reply(State(state): State<AppState>, Json(request): Json<Reply>) -> Response {
+    let status = match conversation::reply(&state, request.harness, request.session_id, &request.text).await {
+        Ok(()) => "submitted",
+        Err(InputError::Rejected) => "rejected",
+        Err(InputError::Unknown) => "unknown",
+        Err(InputError::Unavailable) => "unavailable",
+    };
+    Json(serde_json::json!({"status": status})).into_response()
+}
 
 pub(crate) async fn post_session_event(State(state): State<AppState>, _: LocalSessionSource, headers: HeaderMap, SessionEventBody(event): SessionEventBody) -> Response {
     let credentials = match super::extractors::system::credentials(&headers) {
         Ok(credentials) => credentials,
         Err(error) => return HttpError(error).into_response(),
     };
-    match sessions::accept_event(&state, event, credentials).await {
+    match sessions::accept_event(state, event, credentials).await {
         Ok(accepted) => ([(axum::http::header::CACHE_CONTROL, "no-store")], Json(accepted)).into_response(),
         Err(error) => HttpError(error).into_response(),
     }
