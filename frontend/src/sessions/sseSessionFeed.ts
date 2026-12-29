@@ -184,8 +184,8 @@ export function createSseSessionFeed(options: SseSessionFeedOptions = {}): Sessi
       if (sessions === null) return
       const shutdown = toShutdownView(payload.shutdown, Date.now())
       if (shutdown === null) return
-      const refresh = snapshot.connection === 'interrupted' || sessions.length !== snapshot.sessions.length ||
-        sessions.some((session, index) => !sameHistoryEntry(snapshot.sessions[index], session))
+      // A replacement snapshot can cover a missed remove and re-registration of the same native session.
+      const refresh = snapshot !== EMPTY_SESSION_FEED.getSnapshot() || sessions.length > 0
       publish({ sessions, connection: 'live', shutdown, historyRevision: snapshot.historyRevision + Number(refresh) })
       return
     }

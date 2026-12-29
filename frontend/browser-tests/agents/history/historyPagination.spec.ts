@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { appendFileSync } from 'node:fs'
-import { postAsAgent, registerAgent, startServer, type E2EServer } from '../../support/support'
-import { blockHistoryReads, historyAgent, seedConsoleHistory } from '../../support/history'
+import { postAsAgent, registerAgent, retireAgent, startServer, type E2EServer } from '../../support/support'
+import { blockHistoryReads, historyAgent, seedConsoleHistory, seedHistory } from '../../support/history'
 import { clickMainTab } from '../../support/ui'
 
 // Approved seams: S1 real delivered browser and S2 independent HTTP client.
@@ -258,6 +258,69 @@ for (const width of [1280, 390]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   })
 }
+
+test('Agent history refreshes a filtered second page on reconnect and keeps the displaced memo draft', async ({ page }, info) => {
+  const host = server = await startServer()
+  const original = await register('original', 'Original')
+  await retireAgent(host, original)
+  await page.goto(host.baseURL)
+  const fork = await registerAgent(host, 'fork', {
+    harness: 'omp', cwd: 'C:/updated', sessionName: 'Conversation fork',
+    forkSources: [{ kind: 'fork', sessionId: 'fork', parentSessionId: 'original' }],
+  })
+  expect(fork.agentId).toBe(original.agentId)
+  await retireAgent(host, fork)
+  const group = async () => {
+    const response = await page.request.get(`${host.baseURL}/api/agents/history?agentId=${original.agentId}`)
+    expect(response.ok()).toBe(true)
+    return (await response.json()).sessions[0]
+  }
+  const before = await group()
+  expect(before.records).toMatchObject([{ sessionId: 'fork' }, { sessionId: 'original' }])
+  const history = conversations(52)
+  history[51].title = history[51].sessionName = 'Unrelated'
+  // Place the two-session Agent just beyond a page of later legacy entries.
+  history.forEach((record, index) => { record.firstRecordedAt = before.lastConnectedAt + index + 1 })
+  await expect.poll(Date.now, { intervals: [10] }).toBeGreaterThan(history[51].firstRecordedAt)
+  seedHistory(host, history)
+  await clickMainTab(page, 'agent')
+  await page.getByRole('button', { name: '查看 Agent 历史' }).click()
+  const search = page.getByRole('searchbox', { name: '搜索历史' })
+  await search.fill('  conversation  ')
+  await expect(pager(page)).toContainText('第 1 / 2 页 · 共 52 条')
+  await pager(page).getByRole('button', { name: '下一页' }).click()
+  await names(page, ['Conversation 1', 'Conversation fork'])
+  const row = page.getByRole('row').filter({ has: page.getByRole('cell', { name: 'Conversation fork', exact: true }) })
+  const records = row.getByRole('listitem')
+  await expect(records.locator('strong')).toHaveText(['Conversation fork', 'Original'])
+  await row.getByRole('button', { name: '新增备注' }).click()
+  const draft = row.getByRole('textbox')
+  await draft.fill('Keep this draft')
+  const reconnected = await register('original', 'Original')
+  expect(reconnected.agentId).toBe(original.agentId)
+  await names(page, ['Conversation 2', 'Conversation 1', 'Conversation fork'])
+  await expect(pager(page)).toContainText('第 2 / 2 页 · 共 52 条')
+  await expect(search).toHaveValue('  conversation  ')
+  await expect(row).toContainText('此 Agent 已不在当前页')
+  await expect(draft).toHaveValue('Keep this draft')
+  await page.screenshot({ path: info.outputPath('reconnected-draft.png'), fullPage: true })
+  await row.getByRole('button', { name: '取消', exact: true }).click()
+  await names(page, ['Conversation 2', 'Conversation 1'])
+  await pager(page).getByRole('button', { name: '首页' }).click()
+  await names(page, ['Conversation fork', ...range(51, 3)])
+  await expect(records.locator('strong')).toHaveText(['Original', 'Conversation fork'])
+  const after = await group()
+  expect(after.lastConnectedAt).toBeGreaterThan(before.lastConnectedAt)
+  expect(after.records[0]).toMatchObject({ sessionId: 'original', lastConnectedAt: after.lastConnectedAt })
+  const connected = new Date(after.lastConnectedAt).toISOString()
+  await expect(row.getByRole('cell').nth(2).locator('time')).toHaveAttribute('datetime', connected)
+  await expect(records.first().getByText(/^最近接入：/).locator('time')).toHaveAttribute('datetime', connected)
+  await records.first().getByText('会话详情').click()
+  const recorded = records.first().getByText(/^首次收录时间：/).locator('time')
+  await expect(recorded).toBeVisible()
+  await expect(recorded).toHaveAttribute('datetime', new Date(before.records[1].firstRecordedAt).toISOString())
+  await page.screenshot({ path: info.outputPath('reconnected-dates.png') })
+})
 
 // P16: a registration refreshes the current page once. Status changes and maintenance must not poll history.
 test('history follows membership changes without polling and reopens with fresh durable results', { tag: '@time-contract' }, async ({ page }) => {

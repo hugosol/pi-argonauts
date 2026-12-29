@@ -163,6 +163,12 @@ pub(crate) enum SessionEventError {
 }
 
 impl SessionEventError {
+    fn reject_launch(&self, admission: Option<&crate::agent_host::launch::Admission>) {
+        if let Some(admission) = admission && let Some((code, message)) = self.launch_denial() {
+            admission.reject(HostError::AgentAdmission { code, message });
+        }
+    }
+
     pub(crate) fn launch_denial(&self) -> Option<(&'static str, &'static str)> {
         match self {
             Self::SessionOccupied => Some(("session-occupied", "该原生会话仍有登记。")),
@@ -176,7 +182,7 @@ impl SessionEventError {
 
 }
 
-pub(crate) async fn accept_event(state: &AppState, event: SessionEvent, credentials: Option<Credentials<'_>>) -> Result<SessionEventAccepted, SessionEventError> {
+pub(crate) async fn accept_event(state: AppState, event: SessionEvent, credentials: Option<Credentials<'_>>) -> Result<SessionEventAccepted, SessionEventError> {
     let launch = match event {
         SessionEvent::LaunchIdentity { session_id, data } => (session_id, data, Phase::Identity),
         SessionEvent::LaunchReady { session_id, data } => (session_id, data, Phase::Ready),
@@ -187,7 +193,7 @@ pub(crate) async fn accept_event(state: &AppState, event: SessionEvent, credenti
         }
         event => {
             let credentials = credentials.ok_or(SessionEventError::InvalidCredentials)?;
-            apply(state, event, credentials).await?;
+            apply(&state, event, credentials).await?;
             state.shutdown.sessions_changed().await;
             return Ok(SessionEventAccepted::Accepted { outcome: "accepted" });
         }
@@ -212,10 +218,18 @@ async fn verify_launch_role(state: &AppState, agent_id: &str, role: LaunchRole, 
 }
 
 async fn register(
-    state: &AppState, credentials: Option<Credentials<'_>>, session_id: String, data: RegisterData, snapshot: Option<ReportSnapshot>,
+    state: AppState, credentials: Option<Credentials<'_>>, session_id: String, data: RegisterData, snapshot: Option<ReportSnapshot>,
 ) -> Result<SessionEventAccepted, SessionEventError> {
     // First admission is not a way for an old connection to get a new token.
     if credentials.is_some() { return Err(SessionEventError::InvalidCredentials); }
+    // A dropped HTTP response must not cancel publication after SQLite accepts the connection.
+    tokio::spawn(async move { register_native(&state, session_id, data, snapshot).await })
+        .await.expect("session registration task panicked")
+}
+
+async fn register_native(
+    state: &AppState, session_id: String, data: RegisterData, snapshot: Option<ReportSnapshot>,
+) -> Result<SessionEventAccepted, SessionEventError> {
     let RegisterData { native, input_port, launch, fork_sources, extra, business } = data;
     if !extra.is_empty() { return Err(SessionEventError::InvalidNativeSession); }
     native.validate(&session_id)?;
@@ -232,10 +246,7 @@ async fn register(
             return Err(SessionEventError::LaunchMismatch);
         }
         if state.sessions.inner.lock().await.rows.values().any(|row| row.is_native(&native.harness, &session_id)) {
-            if let Some(admission) = &admission {
-                let (code, message) = SessionEventError::SessionOccupied.launch_denial().expect("native occupancy denial");
-                admission.reject(HostError::AgentAdmission { code, message });
-            }
+            SessionEventError::SessionOccupied.reject_launch(admission.as_ref());
             return Err(SessionEventError::SessionOccupied);
         }
         let qualified = async {
@@ -255,25 +266,37 @@ async fn register(
             let token = secure_id().map_err(|_| SessionEventError::EntropyUnavailable)?;
             Ok((agent_id, token, session_name, launch_title))
         }.await;
-        let (agent_id, token, session_name, launch_title) = qualified.inspect_err(|error| {
-            if let Some(admission) = &admission && let Some((code, message)) = error.launch_denial() {
-                admission.reject(HostError::AgentAdmission { code, message });
+        let (agent_id, token, session_name, launch_title) = qualified.inspect_err(|error| error.reject_launch(admission.as_ref()))?;
+        let stamp = {
+            let mut inner = state.sessions.inner.lock().await;
+            let generation = inner.next_generation;
+            inner.next_generation += 1;
+            super::AgentStamp { generation, native_revision: 0 }
+        };
+        // Collection may precede admission. Only a confirmed registration advances its time.
+        let chief = admission.as_ref().filter(|a| a.restores_chief()).map(|_| state.chief.clone());
+        let clock = state.sessions.clock();
+        let (native, session_id, agent_id, managed) = state.database.call_raw(move |db| {
+            let tx = crate::agents::history::stage_connection(db, &native.harness, &session_id, clock.as_ref())
+                .map_err(|_| SessionEventError::HistorySaveFailed)
+                .inspect_err(|error| error.reject_launch(admission.as_ref()))?;
+            let managed = admission.map(|a| a.confirm(&agent_id, stamp).ok_or(SessionEventError::LaunchMismatch)).transpose()?;
+            let save = || tx.commit().map_err(|_| SessionEventError::HistorySaveFailed);
+            let saved = match chief {
+                Some(chief) => chief.register_after(&agent_id, save)
+                    .map_err(|error| SessionEventError::Chief(Box::new(error))).and_then(|result| result),
+                None => save(),
+            };
+            if let Err(error) = saved {
+                if let Some(registration) = managed { registration.revoke(); }
+                return Err(error);
             }
-        })?;
+            Ok((native, session_id, agent_id, managed))
+        }).await.map_err(|_| SessionEventError::HistorySaveFailed)??;
         let mut inner = state.sessions.inner.lock().await;
         let now = state.sessions.now();
-        let stamp = super::AgentStamp { generation: inner.next_generation, native_revision: 0 };
-        inner.next_generation += 1;
-        let mut registration = match admission {
-            Some(admission) => {
-                let restores_chief = admission.restores_chief();
-                let managed = admission.confirm(&agent_id, stamp).ok_or(SessionEventError::LaunchMismatch)?;
-                if restores_chief {
-                    state.chief.register(&agent_id).map_err(|error| {
-                        managed.revoke();
-                        SessionEventError::Chief(Box::new(error))
-                    })?;
-                }
+        let mut registration = match managed {
+            Some(managed) => {
                 if let Some(pid) = native.pid { inner.retired_targets.remove(&pid); }
                 managed
             }

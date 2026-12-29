@@ -4,6 +4,7 @@ import path from 'node:path'
 import { fixtureAgentConnection, registerAgent, retireAgent, startServer, type E2EServer } from '../../support/support'
 import { clickMainTab } from '../../support/ui'
 import { historyAgent, historySnapshot, seedHistory } from '../../support/history'
+import { expectOnlyConnectionTimeChanged } from './resumeHistory'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -92,13 +93,15 @@ for (const kind of ['pi', 'omp'] as const) {
     const restored = await restoredReply.json()
     expect(restored.outcome).toBe('restored')
     await expect(row.getByRole('status')).toContainText('默认环境')
+    await expect(row.getByRole('button', { name: 'view', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByTestId('panel-agent')).toBeVisible()
 
     const started = JSON.parse(fs.readFileSync(path.join(root, 'herdr', 'started.jsonl'), 'utf8').trim())
     expect(restored.target).toBeUndefined()
     expect(JSON.parse(fs.readFileSync(path.join(root, 'herdr', 'focused.json'), 'utf8')).pane_id).toBe(started.pane_id)
     expect(server.herdrCalls().some(call => call.kind === 'agent_prompt')).toBe(false)
-    await readHistory()
-    expect(historySnapshot(server)).toEqual(before)
+    expect((await readHistory()).sessions[0].agentId).toBe(agentId)
+    expectOnlyConnectionTimeChanged(server, before, kind, selected)
 
     const connection = fixtureAgentConnection(server, { agentId })
     const direct = () => fetch(`${server!.baseURL}/api/agents/resume`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agentId, sessionId: selected, harness: kind }) })
@@ -126,6 +129,7 @@ for (const kind of ['pi', 'omp'] as const) {
     expect(pageFailure.status()).toBe(502)
     expect(await pageFailure.json()).toMatchObject({ outcome: 'failed', stage: 'focus' })
     await expect(row.getByRole('alert')).toHaveText('会话已恢复，但无法定位到对应终端。请手动检查终端。')
+    await expect(row.getByRole('button', { name: 'view', exact: true })).toHaveAttribute('aria-pressed', 'false')
     await expect(row.getByRole('status')).toHaveCount(0)
     expect(server.herdrTabs()).toHaveLength(2)
     expect(server.herdrCalls().filter(c => c.kind === 'agent_start')).toHaveLength(2)

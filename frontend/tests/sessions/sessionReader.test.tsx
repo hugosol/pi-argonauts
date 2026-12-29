@@ -331,6 +331,20 @@ it('deletes notes explicitly and confirms removal of an annotated Session even w
   expect(button('汇总批注 (0)')).toBeDisabled()
 })
 
+it('preserves user soft breaks without doubling Markdown breaks or changing assistant prose, code and galleries', async () => {
+  const text = '第一行\r\n**第二行**  \r\n第三行\n\n```text\na\nb\n```\n\n![甲](a.png)\n![乙](b.png)'
+  mount(() => Response.json({ cwd: pi.cwd, messages: [{ ...prompt, text }, { ...answer, text }], hasMore: false }))
+  const user = await reader().findByRole('article', { name: '用户' })
+  const assistant = reader().getByRole('article', { name: '助手' })
+  expect(user.querySelectorAll('p br')).toHaveLength(2)
+  expect(assistant.querySelectorAll('p br')).toHaveLength(1)
+  for (const message of [user, assistant]) {
+    expect(message.querySelector('p strong')).toHaveTextContent('第二行')
+    expect(message.querySelector('pre')?.textContent).toBe('a\nb')
+    expect(message.querySelectorAll('.reader-gallery img')).toHaveLength(2)
+  }
+})
+
 it('keeps repeated user pictures in place and resolves the reply again when the runtime directory changes', async () => {
   const blob = 'C:\\agent\\blobs\\' + 'a'.repeat(64)
   const question = { ...prompt, images: [{ offset: 0, src: blob }, { offset: 0, src: blob }] }

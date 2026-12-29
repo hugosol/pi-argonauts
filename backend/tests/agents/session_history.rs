@@ -50,6 +50,10 @@ fn row_for<'a>(catalog: &'a Value, id: &str, harness: &str) -> &'a Value {
         .any(|record| record["sessionId"] == id && record["harness"] == harness)).unwrap()
 }
 
+fn record<'a>(group: &'a Value, id: &str) -> &'a Value {
+    group["records"].as_array().unwrap().iter().find(|r| r["sessionId"] == id).unwrap()
+}
+
 // P03: no source is not a root. A random Agent or a session kept only in memory
 // would fail the independent history and observation readbacks.
 #[tokio::test]
@@ -134,8 +138,9 @@ async fn latest_recorded_name_follows_its_own_updates_even_when_initially_unname
         let catalog = history(&server).await;
         let group = row_for(&catalog, "latest", "pi");
         assert_eq!(group["title"], expected);
-        assert_eq!(group["records"][1]["displayName"], expected);
-        assert_eq!(group["records"][2]["displayName"], "Reopened");
+        assert_eq!(record(group, "latest")["displayName"], expected);
+        assert_eq!(record(group, "earlier-tie")["displayName"], "Earlier tie");
+        assert_eq!(record(group, "older")["displayName"], "Reopened");
     }
     assert_eq!(agent.event(addr, "unregister", None).await.status, 200);
     let data = json!({"harness":"pi","cwd":"C:/work"});
@@ -165,13 +170,22 @@ async fn session_identity_fork_groups_keeps_composite_identity_and_known_members
     assert_eq!(one.event(server.addr(), "unregister", None).await.status, 200);
     let returned = AgentCredentials::from_registration(&register(&server, "native-a", "omp", conflict.clone()).await);
     assert_eq!(returned.agent_id, one.agent_id);
+    let reconnected = history(&server).await;
     drop(server);
     let server = start(&config).await;
-    assert_eq!(history(&server).await, before);
+    assert_eq!(history(&server).await, reconnected);
     let after_restart = AgentCredentials::from_registration(&register(&server, "native-a", "omp", conflict).await);
     assert_eq!(after_restart.agent_id, one.agent_id);
     let catalog = history(&server).await;
-    assert_eq!(catalog, before);
+    for (id, harness) in [("native-b", "omp"), ("native-a", "pi")] {
+        assert_eq!(row_for(&catalog, id, harness), row_for(&before, id, harness));
+    }
+    let mut original = row_for(&before, "native-a", "omp").clone();
+    let resumed = row_for(&catalog, "native-a", "omp");
+    let connected = resumed["lastConnectedAt"].as_u64().unwrap();
+    original["lastConnectedAt"] = json!(connected);
+    original["records"][0]["lastConnectedAt"] = json!(connected);
+    assert_eq!(resumed, &original);
     assert_eq!(catalog["total"], 3);
     for (id, harness, agent) in [("native-a", "omp", &one), ("native-b", "omp", &two), ("native-a", "pi", &pi)] {
         let row = row_for(&catalog, id, harness);
@@ -258,7 +272,9 @@ async fn session_identity_fork_groups_follows_unregistered_middle_but_stops_at_k
     let group = &catalog["sessions"][0];
     assert_eq!(group["agentId"], owner.agent_id);
     assert_eq!(group["root"], json!({"harness":"omp","sessionId":"root"}));
-    assert_eq!(group["records"].as_array().unwrap().iter().map(|r| r["sessionId"].as_str().unwrap()).collect::<Vec<_>>(), ["root", "known", "leaf"]);
+    let mut ids: Vec<_> = group["records"].as_array().unwrap().iter().map(|r| r["sessionId"].as_str().unwrap()).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["known", "leaf", "root"]);
 }
 
 // P05/P06: concurrent independent HTTP requests with one known root must all
@@ -326,8 +342,9 @@ async fn session_identity_fork_groups_a_confirmed_root_joins_its_previously_unre
     let group = row_for(&after, "parent", "pi");
     assert_eq!(group["agentId"], leaf.agent_id);
     assert_eq!(group["root"], json!({"harness":"pi","sessionId":"parent"}));
-    assert_eq!(group["records"][0], *original);
-    assert_eq!(group["records"][1]["sessionId"], "leaf");
+    assert_eq!(group["records"].as_array().unwrap().len(), 2);
+    assert_eq!(record(group, "parent"), original);
+    assert!(record(group, "leaf")["lastConnectedAt"].is_u64());
     assert_eq!(after["total"], 1);
 }
 
@@ -560,9 +577,9 @@ async fn session_identity_fork_groups_refreshes_only_the_selected_session_metada
     let row = row_for(&current, "second-fork", "omp");
     assert_eq!(row["title"], "Second fork");
     assert!(row.get("cwd").is_none());
-    assert_eq!(row["records"][1]["cwd"], "C:/root");
-    assert_eq!(row["records"][2]["cwd"], "C:/second");
-    let fork = &row["records"][2];
+    assert_eq!(record(row, "root")["cwd"], "C:/root");
+    let fork = record(row, "second-fork");
+    assert_eq!(fork["cwd"], "C:/second");
     assert_eq!(fork["sessionName"], "Second fork");
     assert_eq!(second.event(server.addr(), "unregister", None).await.status, 200);
     let refreshed = AgentCredentials::register(server.addr(), "root",
@@ -573,10 +590,10 @@ async fn session_identity_fork_groups_refreshes_only_the_selected_session_metada
     let durable = history(&restarted).await;
     let row = row_for(&durable, "root", "omp");
     assert_eq!(row["title"], "Second fork");
-    assert_eq!(row["records"][1]["displayName"], "Root renamed");
+    assert_eq!(record(row, "root")["displayName"], "Root renamed");
     assert!(row.get("cwd").is_none());
-    assert_eq!(row["records"][0]["cwd"], "C:/first");
-    assert_eq!(row["records"][1]["cwd"], "C:/renamed");
+    assert_eq!(record(row, "first-fork")["cwd"], "C:/first");
+    assert_eq!(record(row, "root")["cwd"], "C:/renamed");
     assert!(row.get("originalWorkspaceId").is_none());
-    assert_eq!(row["records"][2], *fork);
+    assert_eq!(record(row, "second-fork"), fork);
 }

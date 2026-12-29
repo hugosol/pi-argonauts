@@ -146,13 +146,14 @@ impl Authority {
             Ok(())
         })
     }
-    pub fn register(&self, agent_id: &str) -> Result<(),Error> {
+    pub fn register_after<E>(&self, agent_id: &str, save: impl FnOnce() -> Result<(), E>) -> Result<Result<(), E>, Error> {
         self.with(|current, ledger, _| {
             if !ledger.known.contains(agent_id) { return Err(Error::NotCurrent); }
             let claim = current.as_mut().filter(|claim| claim.agent_id.as_deref() == Some(agent_id))
                 .ok_or(Error::NotCurrent)?;
-            claim.phase = "registered".into();
-            Ok(())
+            let result = save();
+            if result.is_ok() { claim.phase = "registered".into(); }
+            Ok(result)
         })
     }
     pub fn release(&self, claim_id:&str) -> Result<Claim,Error> {

@@ -37,7 +37,7 @@ test('AH19 Resume ignores retired placement and selects by cwd after restart', a
   const sessionFile = record.getByText(native, { exact: true })
   const sessionId = record.getByText('pi-workspace-browser-001', { exact: true })
   await expect(record.getByText(cwd, { exact: true })).toBeVisible()
-  await expect(record.locator('time')).toBeVisible()
+  await expect(record.locator('time:visible')).toBeVisible()
   for (const field of [sessionFile, sessionId]) await expect(field).toBeHidden()
   await details.click()
   for (const field of [sessionFile, sessionId]) await expect(field).toBeVisible()

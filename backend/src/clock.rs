@@ -29,7 +29,7 @@ pub trait Clock: Send + Sync + 'static {
     /// Updates for clocks that do not advance with the runtime timer.
     fn updates(&self) -> Option<watch::Receiver<Instant>> { None }
 
-    /// Wall-clock server time used only when first persisting history metadata.
+    /// Server wall time for history collection and successful connections.
     /// Lifecycle and countdown decisions continue to use monotonic `now`.
     fn unix_millis(&self) -> u64 {
         std::time::SystemTime::now()

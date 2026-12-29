@@ -61,7 +61,7 @@ pub(crate) async fn post_session_event(State(state): State<AppState>, _: LocalSe
         Ok(credentials) => credentials,
         Err(error) => return HttpError(error).into_response(),
     };
-    match sessions::accept_event(&state, event, credentials).await {
+    match sessions::accept_event(state, event, credentials).await {
         Ok(accepted) => ([(axum::http::header::CACHE_CONTROL, "no-store")], Json(accepted)).into_response(),
         Err(error) => HttpError(error).into_response(),
     }

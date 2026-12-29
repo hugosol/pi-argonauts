@@ -60,9 +60,10 @@ it('refreshes the selected history page on names, membership and reconnect witho
       records: [page.sessions[0].records[0], { ...page.sessions[0].records[2], displayName }],
     }] })
   }
-  const responses = [history('Independent Pi record'), stale.promise, history('fork-native'), Response.error(), history('Reconnected name')]
+  const responses = [history('Independent Pi record'), stale.promise, history('fork-native'), Response.error(), history('Reconnected name'),
+    Response.json({ ...page, page: 2, totalPages: 2, sessions: [{ ...page.sessions[0], lastConnectedAt: now + 60_000 }] })]
   mockHistoryFetch(async url => {
-    if (url === '/api/agents/resume') return Response.json({ outcome: 'restored', message: '已恢复会话。' })
+    if (url === '/api/agents/resume') return Response.json({ outcome: 'restored', sessionId: 'original-native', message: '已恢复会话。' })
     if (url === '/api/agents/history?page=1') return Response.json(page)
     if (url === '/api/agents/history?page=1&q=ORIGINAL+VERSION') return Response.json({ ...page, total: 51, totalPages: 2 })
     reads.push(url)
@@ -105,7 +106,12 @@ it('refreshes the selected history page on names, membership and reconnect witho
   expect(screen.getByRole('searchbox')).toHaveValue('ORIGINAL VERSION')
   expect(screen.getByLabelText('Reconnected name的备注')).toHaveValue('保留草稿')
   expect(screen.getByText('已恢复会话。')).toBeVisible()
-  expect(reads).toEqual(Array(5).fill('/api/agents/history?page=2&q=ORIGINAL+VERSION'))
+  // A lagged stream can miss both admission and retirement, leaving the same live list.
+  await act(async () => source.emit('snapshot', { sessions: [], shutdown }))
+  const row = screen.getByRole('cell', { name: 'Independent Pi record' }).closest('tr')!
+  expect(row.querySelector('time')).toHaveAttribute('datetime', '2023-11-14T22:14:20.000Z')
+  expect(within(row).getByRole('textbox')).toHaveValue('保留草稿')
+  expect(reads).toEqual(Array(6).fill('/api/agents/history?page=2&q=ORIGINAL+VERSION'))
 })
 
 it('keeps the effective keyword across pages, drops drafts only on navigation and resets to page one on change or clear', async () => {
@@ -280,10 +286,11 @@ it('uses an exact Agent ID instead of a keyword for history links', async () => 
 it('AH19 keeps distinguishing record facts visible and collapses independent configuration by default', async () => {
   const group = {
     ...page.sessions[0],
+    lastConnectedAt: now + 7_200_000,
     title: 'Edited version', originalWorkspaceId: 'root-workspace-id', originalWorkspaceName: 'Shared workspace', memo: 'Review both versions',
     records: [
       {
-        ...page.sessions[0].records[0], cwd: 'C:/root', sessionFile: 'C:/history/root.jsonl', sourceTaskId: 'task-root',
+        ...page.sessions[0].records[0], lastConnectedAt: now + 7_200_000, cwd: 'C:/root', sessionFile: 'C:/history/root.jsonl', sourceTaskId: 'task-root',
         originalWorkspaceId: 'root-workspace-id', originalWorkspaceName: 'Shared workspace',
         launchOptions: { harness: 'omp', suite: 'suite-root', trigger: { model: 'root-model', thinking: 'high', skill: 'root-skill' } },
       },
@@ -322,7 +329,12 @@ it('AH19 keeps distinguishing record facts visible and collapses independent con
   const editedTime = editedItem.querySelector('time')
   expect(originalTime).toBeVisible()
   expect(editedTime).toBeVisible()
-  expect(originalTime).toHaveAttribute('datetime', '2023-11-14T22:13:20.000Z')
+  expect(within(table).getByRole('columnheader', { name: '最近接入时间' })).toBeVisible()
+  expect(rows[0].getAllByRole('cell')[2].querySelector('time')).toHaveAttribute('datetime', '2023-11-15T00:13:20.000Z')
+  expect(rows[1].getAllByRole('cell')[2]).toHaveTextContent('首次收录')
+  expect(original.getByText('最近接入：')).toBeVisible()
+  expect(edited.getByText('首次收录：')).toBeVisible()
+  expect(originalTime).toHaveAttribute('datetime', '2023-11-15T00:13:20.000Z')
   expect(editedTime).toHaveAttribute('datetime', '2023-11-14T23:13:20.000Z')
   expect(editedTime?.textContent).not.toBe(originalTime?.textContent)
   expect(edited.getByText('Edited version')).toBeVisible()
@@ -336,6 +348,9 @@ it('AH19 keeps distinguishing record facts visible and collapses independent con
   expect(edited.getByText('fork-model')).not.toBeVisible()
   expect(original.getByRole('button', { name: 'Resume' })).toBeEnabled()
   await user.click(original.getByText('会话详情'))
+  const firstRecorded = original.getByText('首次收录时间：').querySelector('time')
+  expect(firstRecorded).toBeVisible()
+  expect(firstRecorded).toHaveAttribute('datetime', '2023-11-14T22:13:20.000Z')
   for (const text of rootDetails) expect(original.getByText(text)).toBeVisible()
   expect(edited.getByText('fork-model')).not.toBeVisible()
   await user.click(edited.getByText('会话详情'))
@@ -371,7 +386,7 @@ it('shows normal Agent metadata without assigning it to branch actions', async (
       const selected = JSON.parse(String(init?.body))
       resumeRequests.push(selected)
       if (selected.sessionId === 'left') throw new TypeError('network error')
-      return Response.json({ outcome: 'restored', message: '已恢复会话。' })
+      return Response.json({ outcome: 'restored', sessionId: 'right', message: '已恢复会话。' })
     }
     throw new Error(`Unexpected request ${url}`)
   })
@@ -395,6 +410,9 @@ it('shows normal Agent metadata without assigning it to branch actions', async (
   await user.click(branches[0].getByRole('button', { name: 'Resume' }))
   expect(await branches[0].findByRole('alert')).toHaveTextContent(/^无法获取恢复结果，请先检查 Herdr，避免重复启动。$/)
   expect(resumeRequests).toEqual([{ agentId, sessionId: 'right', harness: 'pi' }, { agentId, sessionId: 'left', harness: 'omp' }])
+  expect(table).toBeVisible()
+  expect(branches[1].getByRole('button', { name: 'view' })).toHaveAttribute('aria-pressed', 'true')
+  expect(branches[0].getByRole('button', { name: 'view' })).toHaveAttribute('aria-pressed', 'false')
 })
 
 it('shows resolved rootless and ungrouped harness types, leaving the harness unknown for an empty Agent', async () => {
@@ -511,6 +529,33 @@ it('AH21 AH33 Resume 接入超时仍可检查终端和历史，不重放初始�
   expect(screen.queryByTestId('session-card')).not.toBeInTheDocument()
 })
 
+it('Resume adds the restored session once without leaving history or replacing the viewer draft', async () => {
+  mockHistoryFetch(async url => {
+    if (url === '/api/agents/history?page=1') return Response.json(page)
+    if (url === '/api/agents/resume') return Response.json({ outcome: 'restored', sessionId: 'fork-native', message: '已恢复会话。' })
+    if (url.startsWith('/api/sessions/conversation?')) return Response.json({ cwd, messages: [], hasMore: false })
+    throw new Error('Unexpected request ' + url)
+  })
+  render(<App />)
+  const user = await openHistory()
+  const [, omp, pi] = (await screen.findAllByRole('listitem')).map(item => within(item))
+  await user.click(pi.getByRole('button', { name: 'view' }))
+  await user.type(screen.getByRole('textbox', { name: '回复' }), 'Pi 草稿')
+  await clickMainTab(user, 'agent')
+  for (let i = 0; i < 2; i++) {
+    await user.click(omp.getByRole('button', { name: 'Resume' }))
+    expect(await omp.findByRole('status')).toHaveTextContent('已恢复会话。')
+    expect(omp.getByRole('button', { name: 'view' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('panel-agent')).toBeVisible()
+  }
+  await clickMainTab(user, 'viewer')
+  expect(screen.getByRole('textbox', { name: '回复' })).toHaveValue('Pi 草稿')
+  const list = within(screen.getByRole('navigation', { name: '会话列表' }))
+  expect(list.getAllByRole('button', { name: /^移出 / })).toHaveLength(2)
+  expect(list.getByRole('button', { name: /PI ·/ })).toHaveAttribute('aria-current', 'page')
+  expect(list.getByRole('button', { name: /OMP ·/ })).toHaveTextContent('Edited version')
+})
+
 it('opens each historical Session without Resume and returns to the same history list', async () => {
   const requests: string[] = []
   mockHistoryFetch(async url => {
@@ -580,6 +625,7 @@ it('AH31 offers actions per record, blocks Resume during retained registration a
   const feedback = await edited.findByRole('alert')
   expect(feedback).toBeVisible()
   expect(feedback).toHaveTextContent(/^恢复结果未确认，请先检查 Herdr，避免重复启动。$/)
+  expect(edited.getByRole('button', { name: 'view' })).toHaveAttribute('aria-pressed', 'false')
   expect(records[1]).not.toHaveTextContent(/workspace-5|tab-6|pane-7|startup-name|harness 启动名称/)
   expect(original.queryByRole('alert')).not.toBeInTheDocument()
   expect(resumeRequests).toEqual([{ agentId, sessionId: 'fork-native', harness: 'omp' }])

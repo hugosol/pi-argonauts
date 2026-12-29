@@ -886,14 +886,15 @@ export type RetroSelector =
   | (NativeRecordSelector & { conversationId?: never })
   | (Pick<ConsoleHistoryItem, 'agentId' | 'conversationId'> & { harness?: never; sessionId?: never })
 
-export type NativeSessionRecord = {
+type HistoryTimes = { firstRecordedAt: number; lastConnectedAt?: number }
+
+export type NativeSessionRecord = HistoryTimes & {
   sessionId: string
   harness: string
   cwd: string | null
   displayName: string
   sessionName?: string | null
   launchTitle?: string
-  firstRecordedAt: number
   sessionFile?: string
   sourceTaskId?: string
   launchOptions?: HistoryLaunchOptions
@@ -916,13 +917,12 @@ export type HistoryLaunchOptions = {
   retro?: RetroSelector | null
 }
 
-export type HistoryAgent = {
+export type HistoryAgent = HistoryTimes & {
   agentId?: string
   root?: Pick<NativeSessionRecord, 'harness' | 'sessionId'>
   title: string
   harness?: string | null
   memo?: string
-  firstRecordedAt: number
   records: NativeSessionRecord[]
 }
 
@@ -955,10 +955,9 @@ export async function saveAgentMemo(directory: HistoryDirectory, agentId: string
 }
 
 export type AgentResumeResult = {
-  failed: boolean
   message: string
   stages?: string
-}
+} & ({ failed: true } | { failed: false; sessionId: string })
 
 export async function resumeAgent(record: NativeRecordSelector): Promise<AgentResumeResult> {
   const response = await fetch('/api/agents/resume', jsonInit('POST', record))
@@ -976,7 +975,11 @@ export async function resumeAgent(record: NativeRecordSelector): Promise<AgentRe
     : 'admissionTimedOut' in body && body.admissionTimedOut === true ? 'Agent 接入超时' : 'Agent 接入未确认'
   const stages = start === 'started' || start === 'not_started' || start === 'unknown'
     ? `${startLabel(start)}；${admission}；恢复不重发初始指示。${'admissionTimedOut' in body && body.admissionTimedOut === true ? '请检查终端和 connect-argo 扩展。' : ''}` : undefined
-  return { failed: !response.ok || outcome !== 'restored', message: body.message, stages }
+  if (!response.ok || outcome !== 'restored') return { failed: true, message: body.message, stages }
+  if (!('sessionId' in body) || !isString(body.sessionId) || !body.sessionId.trim()) {
+    throw new Error('unconfirmed restored session')
+  }
+  return { failed: false, sessionId: body.sessionId, message: body.message, stages }
 }
 
 export function startLabel(start?: HarnessStartOutcome) {

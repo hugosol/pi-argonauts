@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import type { E2EServer } from './support'
 
 type Session = {
@@ -83,7 +83,12 @@ function insertHistory(db: DatabaseSync, records: HistoryFixture[]) {
   db.exec('COMMIT')
 }
 
-export function historySnapshot(server: E2EServer) {
+export type HistorySnapshot = {
+  agents: Record<string, SQLOutputValue>[]
+  sessions: Record<string, SQLOutputValue>[]
+}
+
+export function historySnapshot(server: E2EServer): HistorySnapshot {
   return usingDatabase(server.dataDirectory, db => {
     db.exec('BEGIN')
     const agents = db.prepare('SELECT * FROM agents ORDER BY rowid').all()

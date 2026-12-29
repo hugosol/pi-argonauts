@@ -9,7 +9,9 @@ const PAGE_SIZE: usize = 50;
 
 // A match selects the whole group. Never search display-name fallbacks: those can be IDs.
 const DIRECTORY: &str = "
-    SELECT agent_id, first_recorded_at, NULL AS harness, NULL AS session_id FROM agents AS c
+    SELECT agent_id, first_recorded_at, NULL AS harness, NULL AS session_id,
+           (SELECT max(last_connected_at) FROM sessions WHERE agent_id=c.agent_id) AS last_connected_at
+    FROM agents AS c
     WHERE (?1 IS NULL OR agent_id=?1) AND (
         ?2='' OR instr(lower(title),?2) OR instr(lower(memo),?2) OR EXISTS (
             SELECT 1 FROM sessions WHERE agent_id=c.agent_id AND
@@ -17,7 +19,7 @@ const DIRECTORY: &str = "
         )
     )
     UNION ALL
-    SELECT NULL, first_recorded_at, harness, session_id FROM sessions
+    SELECT NULL, first_recorded_at, harness, session_id, last_connected_at FROM sessions
     WHERE agent_id IS NULL AND ?1 IS NULL AND (
         ?2='' OR instr(lower(session_name),?2) OR instr(lower(launch_title),?2)
     )";
@@ -45,6 +47,8 @@ struct Group {
     #[serde(skip_serializing_if = "Option::is_none")]
     harness: Option<String>,
     first_recorded_at: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_connected_at: Option<u64>,
     records: Vec<Session>,
 }
 
@@ -67,6 +71,8 @@ struct Session {
     launch_title: Option<String>,
     first_recorded_at: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
+    last_connected_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     session_file: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source_task_id: Option<String>,
@@ -84,6 +90,7 @@ impl Group {
             root,
             harness,
             first_recorded_at: row.get(1)?,
+            last_connected_at: row.get(15)?,
             title: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
             memo: row.get(3)?,
             records: Vec::new(),
@@ -107,6 +114,8 @@ impl Group {
                 .unwrap_or_default()
                 .to_owned();
         }
+        // Resolve title ties in insertion order before reordering the displayed records.
+        self.records.sort_by_key(|r| std::cmp::Reverse(r.last_connected_at.unwrap_or(r.first_recorded_at)));
     }
 }
 
@@ -130,19 +139,19 @@ fn read_page(db: &mut Connection, query: HistoryQuery) -> Result<Page> {
     let page = query.page.unwrap_or(1).clamp(1, total_pages);
     let mut sessions = Vec::<Group>::with_capacity(total.min(PAGE_SIZE));
     if total != 0 {
-        // Limit directory entries before joining their members. The rowid tie-breaker preserves
-        // original member insertion order, including simultaneous registrations and imported forks.
+        // Rank entire groups before pagination, including members that did not match the search.
         let mut statement = tx.prepare_cached(&format!(
             "
-            WITH page AS ({DIRECTORY}
-                ORDER BY first_recorded_at DESC, agent_id, harness, session_id LIMIT ?3 OFFSET ?4)
+            WITH directory AS ({DIRECTORY}), page AS (
+                SELECT *, coalesce(last_connected_at, first_recorded_at) AS sort_time FROM directory
+                ORDER BY sort_time DESC, agent_id, harness, session_id LIMIT ?3 OFFSET ?4)
             SELECT p.agent_id, p.first_recorded_at, c.title, c.memo, c.root_harness, c.root_session_id,
                    s.session_id, s.harness, s.cwd, s.session_name, s.launch_title, s.first_recorded_at,
-                   s.session_file, s.source_task_id, s.launch_options
+                   s.session_file, s.source_task_id, s.launch_options, p.last_connected_at, s.last_connected_at
             FROM page p LEFT JOIN agents c ON c.agent_id=p.agent_id
             LEFT JOIN sessions s ON s.agent_id=p.agent_id OR
                 (p.agent_id IS NULL AND s.harness=p.harness AND s.session_id=p.session_id)
-            ORDER BY p.first_recorded_at DESC, p.agent_id, p.harness, p.session_id, s.rowid"
+            ORDER BY p.sort_time DESC, p.agent_id, p.harness, p.session_id, s.rowid"
         ))?;
         let mut rows = statement.query(params![query.agent_id, search, PAGE_SIZE, (page - 1) * PAGE_SIZE])?;
         while let Some(row) = rows.next()? {
@@ -162,6 +171,7 @@ fn read_page(db: &mut Connection, query: HistoryQuery) -> Result<Page> {
                 harness: row.get(7)?,
                 cwd: row.get(8)?,
                 first_recorded_at: row.get(11)?,
+                last_connected_at: row.get(16)?,
                 session_file: row.get(12)?,
                 source_task_id: row.get(13)?,
                 launch_options: row.get_ref(14)?.as_str_or_null()?.map(serde_json::from_str).transpose()?,

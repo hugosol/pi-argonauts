@@ -2,7 +2,11 @@ import { useState } from 'react'
 import { NierButton } from '../app/NierButton'
 import { resumeAgent, type AgentResumeResult, type NativeRecordSelector } from '../controllers/agentController'
 
-export function ResumeAgent({ record, disabled = false }: { record: NativeRecordSelector; disabled?: boolean }) {
+export function ResumeAgent({ record, disabled = false, onRestored }: {
+  record: NativeRecordSelector
+  disabled?: boolean
+  onRestored: (sessionId: string) => void
+}) {
   const [pending, setPending] = useState(false)
   const [result, setResult] = useState<AgentResumeResult | null>(null)
   async function resume() {
@@ -10,7 +14,9 @@ export function ResumeAgent({ record, disabled = false }: { record: NativeRecord
     setPending(true)
     setResult(null)
     try {
-      setResult(await resumeAgent(record))
+      const receipt = await resumeAgent(record)
+      setResult(receipt)
+      if (!receipt.failed) onRestored(receipt.sessionId)
     } catch {
       setResult({ failed: true, message: '无法获取恢复结果，请先检查 Herdr，避免重复启动。' })
     } finally { setPending(false) }

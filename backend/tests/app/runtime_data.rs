@@ -423,7 +423,7 @@ async fn missing_database_starts_empty_without_importing_or_restoring_history() 
         assert_eq!(common::history_snapshot(&data), json!({"version":1,"agents":[],"sessions":[]}));
         let db = rusqlite::Connection::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-        assert_eq!(version, 9);
+        assert_eq!(version, 10);
         assert_eq!(body(get_over_tcp(panel.addr, "/api/services").await), json!({"services":[]}));
         let settings: i64 = db.query_row("SELECT count(*) FROM settings", [], |row| row.get(0)).unwrap();
         assert_eq!(settings, 0);
@@ -512,6 +512,7 @@ fn startup_rejects_damaged_or_incompatible_database_without_replacing_it() {
     let diagnostic = rejected();
     assert!(diagnostic.contains("数据库结构版本 1"), "{diagnostic}");
     for damage in [
+        "DROP INDEX sessions_by_agent; ALTER TABLE sessions DROP COLUMN last_connected_at",
         "DROP TABLE settings",
         "DROP TABLE services",
         "ALTER TABLE services DROP COLUMN use_proxy",
@@ -525,7 +526,7 @@ fn startup_rejects_damaged_or_incompatible_database_without_replacing_it() {
         rusqlite::Connection::open(&database).unwrap().execute_batch(damage).unwrap();
         rejected();
     }
-    for version in [2, 3, 4, 5, 6, 7, 8, 10] {
+    for version in [2, 3, 4, 5, 6, 7, 8, 9, 11] {
         rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", version).unwrap();
         let diagnostic = rejected();
         assert!(diagnostic.contains(&format!("数据库结构版本 {version}")), "{diagnostic}");

@@ -121,10 +121,12 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
       '::::tabs\n:::tab 读取\n优先读取缓存。\n:::\n:::tab 写入\n写入时失效。\n:::\n::::',
       '### 确认回收时间', '❓ **Q1** - **缓存策略**：需要设置过期时间吗？', '➡️ 建议采用 5 分钟的过期时间。',
     ].join('\n\n')
-    await join('pi', entry('q', null, '如何在 **TypeScript** 中实现用户查询缓存？', 'user') + entry('a', 'q', text))
+    await join('pi', entry('q', null, '如何在 **TypeScript** 中实现用户查询缓存？\n请给出示例。', 'user') + entry('a', 'q', text))
     await open(page, touch)
     const body = viewer(page).getByRole('region', {name:'对话正文'})
     const answer = body.getByRole('article', {name:'助手'})
+    const question = body.getByRole('article', {name:'用户'}).locator('p')
+    await expect(question).toHaveJSProperty('innerText', '如何在 TypeScript 中实现用户查询缓存？\n请给出示例。')
     await expect(answer.locator('.katex')).toHaveCount(2)
     await expect(answer.locator('pre .token.keyword').first()).toHaveText('const')
     await expect(answer.locator('[data-reader-signal="recommendation"]')).toContainText('建议采用')

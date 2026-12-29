@@ -3,6 +3,7 @@
 //! native extension loading by an installed harness.
 #[path = "../common/mod.rs"]
 mod common;
+mod reconnected;
 use common::{AgentCredentials, HerdrFixture, TempDir, agent_selection, get_over_tcp, post_json_over_tcp, request_json_over_tcp};
 use serde_json::{Value, json};
 use std::{fs, io::{BufRead, BufReader}, net::SocketAddr, path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::mpsc, time::Duration};
@@ -594,7 +595,7 @@ async fn intake_orders_and_concurrent_writes_preserve_each_agents_source_time_an
         let other_managed = herdr.agent_registration(other_id);
         assert_ne!(other_managed.agent_id, managed.agent_id);
         assert_ne!(other_managed.agent_id, manual.agent_id);
-        let before = history(&panel, 3).await;
+        let mut before = history(&panel, 3).await;
         drop(panel);
 
         let panel = Panel::start(root.path(), &herdr);
@@ -619,8 +620,10 @@ async fn intake_orders_and_concurrent_writes_preserve_each_agents_source_time_an
             }
             assert_eq!(herdr.agent_registration(id).agent_id, agent.agent_id);
             assert!(!calls[offset..].iter().any(|call| call["kind"] == "connect_input"));
+            let after = read(&panel, "/api/agents/history").await;
+            reconnected::assert_reconnected(before, &after, "omp", id);
+            before = after;
         }
-        assert_eq!(read(&panel, "/api/agents/history").await, before);
         assert_eq!(fs::read(&file).unwrap(), original_native);
         assert_eq!(fs::read_to_string(&manual_file).unwrap(), manual_bytes);
     }

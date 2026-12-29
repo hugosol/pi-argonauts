@@ -346,6 +346,18 @@ fn persist(
     }))
 }
 
+pub(crate) fn stage_connection<'db>(
+    db: &'db mut Connection, harness: &str, session_id: &str, clock: &dyn Clock,
+) -> Result<rusqlite::Transaction<'db>> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let updated = tx.execute(
+        "UPDATE sessions SET last_connected_at=? WHERE harness=? AND session_id=?",
+        params![clock.unix_millis(), harness, session_id],
+    )?;
+    ensure!(updated == 1, "connected session missing from history");
+    Ok(tx)
+}
+
 // Only follow the supplied ancestry; a root can be known without ever having registered.
 fn resolve_group(
     db: &Connection,

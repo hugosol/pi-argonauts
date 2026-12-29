@@ -1,6 +1,8 @@
 //! Approved S2/S3 seams: HTTP, isolated SQLite storage and the production CLI adapter.
 #[path = "../common/mod.rs"]
 mod common;
+mod reconnected;
+use reconnected::assert_reconnected;
 use common::{AgentCredentials, HerdrFixture, TempDir, TestServer, agent_selection, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -168,30 +170,31 @@ async fn ah19_normal_launch_and_connect_keep_identity_without_location() {
     for row in after["sessions"].as_array().unwrap() {
         if row["agentId"] == first.agent_id { assert_eq!(row["memo"], "  shared note\n第二行  "); }
         else { assert!(row.get("memo").is_none()); }
-        assert!(row["records"][0].get("originalWorkspaceId").is_none());
-        assert_eq!(row["records"][0]["sessionId"], if row["agentId"] == second.agent_id { "native-full-002" } else if row["agentId"] == external.agent_id { "other-native-same-title" } else { "native-full-001" });
+        let records = row["records"].as_array().unwrap();
+        let id = if row["agentId"] == second.agent_id { "native-full-002" } else if row["agentId"] == external.agent_id { "other-native-same-title" } else { "native-full-001" };
+        let original = records.iter().find(|record| record["sessionId"] == id).unwrap();
+        assert!(original.get("originalWorkspaceId").is_none());
         assert_eq!(row["title"], SHARED_TITLE);
-        assert_eq!(row["records"][0]["cwd"], json!(root.path()));
+        assert_eq!(original["cwd"], json!(root.path()));
         assert_eq!(row["harness"], "pi");
         if row["agentId"] == first.agent_id {
-            assert_eq!(row["records"].as_array().unwrap().len(), 2);
-            let fork = &row["records"][1];
-            assert_eq!(fork["sessionId"], "managed-fork");
+            assert_eq!(records.len(), 2);
+            let fork = records.iter().find(|record| record["sessionId"] == "managed-fork").unwrap();
             assert_eq!(fork["sessionName"], "Fork title");
             for field in ["launchTitle", "sourceTaskId", "launchOptions", "originalWorkspaceId"] {
                 assert!(fork.get(field).is_none(), "fork must not inherit {field}");
             }
         } else {
-            assert_eq!(row["records"].as_array().unwrap().len(), 1);
+            assert_eq!(records.len(), 1);
         }
         let title = if row["agentId"] == external.agent_id { "sessionName" } else { "launchTitle" };
-        assert_eq!(row["records"][0][title], SHARED_TITLE);
+        assert_eq!(original[title], SHARED_TITLE);
     }
     let restored = post(&server, "/api/agents/resume", second.selection("native-full-002", "pi")).await;
     assert_eq!(restored["outcome"], "restored");
     assert_eq!(restored["fallback"], false);
     assert_eq!(herdr.tabs().last().unwrap()["workspace"], "w-target");
-    assert_eq!(get(&server, "/api/agents/history").await, after);
+    assert_reconnected(after, &get(&server, "/api/agents/history").await, "pi", "native-full-002");
 }
 
 #[tokio::test]
@@ -266,10 +269,11 @@ async fn migrated_history_remains_readable_and_resumable_without_rewriting() {
         assert!(group.get(key).is_none(), "unexpected group field {key}");
     }
     assert_eq!(group["records"].as_array().unwrap().len(), 2);
-    assert_eq!(group["records"][0]["sessionName"], "Legacy");
-    assert_eq!(group["records"][0]["harness"], "pi");
-    assert_eq!(group["records"][0]["cwd"], json!(root.path()));
-    assert_eq!(group["records"][1]["sessionName"], "Different title");
+    assert!(group.get("lastConnectedAt").is_none());
+    assert_eq!(group["records"][0]["sessionName"], "Different title");
+    assert_eq!(group["records"][1]["sessionName"], "Legacy");
+    assert_eq!(group["records"][1]["harness"], "pi");
+    assert_eq!(group["records"][1]["cwd"], json!(root.path()));
     for record in group["records"].as_array().unwrap() {
         for field in ["originalWorkspaceId", "originalWorkspaceName", "sourceTaskId", "launchOptions"] {
             assert!(record.get(field).is_none(), "record must not inherit {field}");
@@ -284,13 +288,14 @@ async fn migrated_history_remains_readable_and_resumable_without_rewriting() {
     let calls = herdr.calls();
     let tab = calls.iter().find(|call| call["kind"] == "tab_create").unwrap();
     assert_eq!(tab["label"], "Legacy");
+    let mut expected = get(&server, "/api/agents/history").await;
+    assert_reconnected(before, &expected, "pi", "legacy-native-001");
     assert_eq!(common::history_snapshot(&config.data_directory), migrated);
     let memo = json!({"agentId":"migrated-agent","memo":"After save"});
     let response = common::request_json_over_tcp(server.addr(), "PUT", "/api/agents/history/memo", Some(&memo.to_string())).await;
     assert_eq!(response.status, 200, "{}", response.body);
     drop(server);
     let server = start(&config).await;
-    let mut expected = before;
     expected["sessions"][0]["memo"] = json!("After save");
     assert_eq!(wait_identities(&server, &["migrated-agent"]).await, expected);
 }
@@ -386,7 +391,7 @@ async fn deleted_original_falls_back_without_overwriting_history_even_after_rest
     assert_eq!(result["fallback"], false);
     assert_eq!(result["message"], "未记录会话环境配置，已使用默认环境恢复。");
     assert_eq!(herdr.tabs()[0]["workspace"], "w-target");
-    assert_eq!(get(&server, "/api/agents/history").await, before);
+    assert_reconnected(before, &get(&server, "/api/agents/history").await, "pi", "native-full-001");
     assert_eq!(common::history_snapshot(&config.data_directory), saved);
     drop(server);
     let server = start(&config).await;
@@ -423,6 +428,6 @@ async fn ah19_connect_history_uses_cwd_for_placement_after_restart() {
     assert_eq!(result["outcome"], "restored");
     assert_eq!(result["fallback"], false);
     assert_eq!(herdr.tabs()[0]["workspace"], "w-same-label");
-    assert_eq!(get(&server, "/api/agents/history").await, before);
+    assert_reconnected(before, &get(&server, "/api/agents/history").await, "pi", "native-full-001");
     assert_eq!(common::history_snapshot(&config.data_directory), saved);
 }

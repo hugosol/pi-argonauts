@@ -1,5 +1,6 @@
 import { createContext, lazy, memo, Suspense, type ComponentType, type ReactNode, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Markdown, { defaultUrlTransform, type Components, type ExtraProps } from 'react-markdown'
+import remarkBreaks from 'remark-breaks'
 import remarkMath from 'remark-math'
 import type { PluggableList } from 'unified'
 import { CopyButton } from './CopyButton'
@@ -137,7 +138,11 @@ function groupPictures(nodes: BlockNode[]) {
     if (paragraph.type !== 'paragraph' || !paragraph.children?.every(child =>
       child.type === 'image' || (child.type === 'text' && !child.value?.trim()))) {
       previous = undefined
-    } else if (previous) {
+      continue
+    }
+    // Whitespace between pictures separates gallery items, not lines of prose.
+    if (paragraph.children.length > 1) paragraph.children = paragraph.children.filter(child => child.type === 'image')
+    if (previous) {
       previous.children!.push(...paragraph.children)
       nodes.splice(index--, 1)
     } else previous = paragraph
@@ -273,6 +278,7 @@ export const ConsoleMarkdown = memo(function ConsoleMarkdown({ text, cwd, prose:
   }, [Prose, offset, user, text])
   const plugins = useMemo<PluggableList>(() => Prose
     ? [remarkGfm, remarkMath, [standaloneMedia, { user, reader: true }], remarkReaderDirectives,
+      ...(user ? [remarkBreaks] : []),
       [remarkReaderSemantics, { assistant: !user, continuedQuestion }]]
     : [remarkGfm, standaloneMedia], [user, Prose, continuedQuestion])
   const renderers = useMemo(() => {
