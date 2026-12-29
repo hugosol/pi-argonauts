@@ -1,23 +1,29 @@
-/* From Uiverse.io by ashish-yadv - https://uiverse.io/ashish-yadv/hungry-otter-20
-   MIT License, Copyright (c) ashish-yadv (Ashish Yadav) */
+/* From Uiverse.io by JkHuger - https://uiverse.io/JkHuger/ugly-shrimp-50
+   MIT License, Copyright (c) JkHuger (JkHuger) */
 .session-reader-working {
-  display: flex;
-  gap: .6em;
-  padding: 9px 13px;
-  background: var(--nier-ink);
-  border-radius: var(--nier-control-radius);
+  display: grid;
+  flex: none;
+  width: 1.5em;
+  aspect-ratio: 1;
+  grid-template: repeat(3, 1fr) / repeat(3, 1fr);
+  gap: .3em;
 }
 .session-reader-working > span {
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  background: #fff;
-  animation: session-reader-dot .6s infinite ease-in-out;
+  background: var(--nier-muted);
+  animation: session-reader-square 675ms ease-in-out infinite;
 }
-.session-reader-working > span:nth-child(2) { animation-delay: .3s; }
-.session-reader-working > span:nth-child(3) { animation-delay: .6s; }
-@keyframes session-reader-dot {
-  50% { opacity: 0; transform: translateY(-.3em); }
+.session-reader-working > span:nth-child(-n+2) { animation-direction: alternate; }
+.session-reader-working > span:nth-child(2) { animation-delay: 75ms; }
+.session-reader-working > span:nth-child(3) { animation-delay: 150ms; }
+.session-reader-working > span:nth-child(4) { animation-delay: 225ms; }
+.session-reader-working > span:nth-child(5) { animation-delay: 300ms; }
+.session-reader-working > span:nth-child(6) { animation-delay: 375ms; }
+.session-reader-working > span:nth-child(7) { animation-delay: 450ms; }
+.session-reader-working > span:nth-child(8) { animation-delay: 525ms; }
+.session-reader-working > span:nth-child(9) { animation-delay: 600ms; }
+@keyframes session-reader-square {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
   .session-reader-working > span { animation: none; }

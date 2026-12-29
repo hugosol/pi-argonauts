@@ -108,6 +108,8 @@ export const Transcript = memo(function Transcript({
     <div className="session-reader-navigation">
       {working && <span className="session-reader-working" role="status" aria-label="会话工作中">
         <span /><span /><span />
+        <span /><span /><span />
+        <span /><span /><span />
       </span>}
       <NierButton variant="quiet" onClick={() => setSeeking(true)} disabled={loading || (lastUser < 0 && !page?.hasMore)}>
         <span aria-hidden="true">↑</span>回到上次用户回复
