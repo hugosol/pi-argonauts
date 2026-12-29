@@ -86,6 +86,41 @@ test('Service saves proxy opt-in across desktop and mobile and reports a missing
   }
 })
 
+test('Service previews the deduplicated local destination and opens the complete URL on mobile', async ({ browser }) => {
+  const server = await startServer({ safeShutdown: true })
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
+  try {
+    const { port } = new URL(server.baseURL)
+    const path = '/api/config/mode?token=fixture#section'
+    const created = await page.request.post(`${server.baseURL}/api/services`, { data: {
+      name: 'Streaming', description: '', workingDirectory: server.cwd, useProxy: false, startCommand: 'echo started',
+      stopCommand: '', urlMode: 'fixed', urls: ['my-streaming.local', 'localhost'].map(host => `http://${host}:${port}${path}`),
+      urlCommand: '', urlPattern: '',
+    } })
+    expect(created.ok()).toBe(true)
+    await page.goto(server.baseURL)
+    await clickMainTab(page, 'service', true)
+    const card = page.getByRole('article', { name: 'Streaming' })
+    const preview = card.getByRole('button', { name: '预览网址' })
+    await preview.tap()
+    const choices = card.getByRole('group', { name: '选择网页' })
+    await expect(choices).toContainText(`http://127.0.0.1:${port}/api/config/mode?token=***`)
+    await expect(choices.getByRole('button', { name: /^地址 / })).toHaveCount(1)
+    await expect(choices).not.toContainText('fixture')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    await preview.tap()
+    await expect(choices).toBeHidden()
+    const opened = page.waitForEvent('popup')
+    await card.getByRole('button', { name: '打开' }).tap()
+    const tab = await opened
+    await expect(tab).toHaveURL(`http://127.0.0.1:${port}${path}`)
+    await tab.close()
+  } finally {
+    await page.close()
+    await server.cleanup()
+  }
+})
+
 test('Service shares owned descendants across desktop and mobile without exposing generated login links', async ({ page, browser }) => {
   const server = await startServer({ safeShutdown: true })
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
@@ -106,7 +141,7 @@ test('Service shares owned descendants across desktop and mobile without exposin
     await clickMainTab(mobile, 'service', true)
     const phoneCard = mobile.getByRole('article', { name: 'Local preview' })
     await expect(phoneCard).toBeVisible()
-    const actionPositions = () => Promise.all(['启动', '停止', '打开'].map(name =>
+    const actionPositions = () => Promise.all(['启动', '停止', '获取网址'].map(name =>
       phoneCard.getByRole('button', { name, exact: true }).boundingBox()))
     const before = await actionPositions()
     await desktopCard.getByRole('button', { name: '启动' }).click()
@@ -124,8 +159,13 @@ test('Service shares owned descendants across desktop and mobile without exposin
     await editor.getByLabel('服务说明').fill('来自手机')
     await editor.getByRole('button', { name: '保存' }).tap()
     await expect(desktopCard.getByText('来自手机')).toBeVisible()
+    await desktopCard.getByRole('button', { name: '获取网址' }).click()
+    const choices = desktopCard.getByRole('group', { name: '选择网页' })
+    await expect(choices).toContainText(server.baseURL)
+    await expect(choices).not.toContainText('fixture-link')
+    await expect(phoneCard.getByRole('group', { name: '选择网页' })).toHaveCount(0)
     const opened = page.waitForEvent('popup')
-    await desktopCard.getByRole('button', { name: '打开' }).click()
+    await choices.getByRole('button', { name: /^地址 1/ }).click()
     const tab = await opened
     await expect(tab).toHaveURL(`${server.baseURL}/api/config/mode#fixture-link`)
     await tab.close()

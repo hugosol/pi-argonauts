@@ -1,5 +1,6 @@
 use std::{
     io::{self, BufRead, BufReader, PipeReader, Read},
+    net::IpAddr,
     sync::{Arc, LazyLock, Mutex, mpsc},
     time::Duration,
 };
@@ -19,6 +20,25 @@ pub(super) fn valid(url: &str) -> bool {
     matches!(uri.scheme_str(), Some("http" | "https"))
         && uri.host().is_some_and(|s| !s.is_empty())
         && !url.contains(['\\', '\r', '\n', '\t', ' '])
+}
+
+// Only disclose interface addresses that already occur in the requested links.
+pub(super) fn local_ips(urls: &[String]) -> Vec<IpAddr> {
+    let mut interfaces = None;
+    let mut local = Vec::new();
+    for url in urls {
+        let Some(ip) = url.split('#').next().and_then(|s| s.parse::<Uri>().ok())
+            .and_then(|uri| uri.host()?.trim_matches(['[', ']']).parse::<IpAddr>().ok())
+        else { continue };
+        if ip.is_loopback() || ip.is_unspecified() || local.contains(&ip) {
+            continue;
+        }
+        let addresses = interfaces.get_or_insert_with(|| if_addrs::get_if_addrs().unwrap_or_default());
+        if addresses.iter().any(|interface| interface.ip() == ip) {
+            local.push(ip);
+        }
+    }
+    local
 }
 
 pub(super) fn pattern(value: &str) -> Result<Regex> {
