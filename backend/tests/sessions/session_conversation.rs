@@ -1,0 +1,263 @@
+#[path = "../common/mod.rs"]
+mod common;
+#[path = "../common/input_receiver.rs"]
+mod input_receiver;
+
+use std::{fs, net::SocketAddr, path::Path};
+use axum::{body::{Body, to_bytes}, extract::connect_info::MockConnectInfo, http::Request};
+use common::{AgentCredentials, HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
+use input_receiver::Receiver;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+const URL: &str = "/api/sessions/conversation";
+const SELECT: &str = "harness=pi&sessionId=shared";
+
+fn header(id: &str) -> String {
+    format!("{}\n", json!({"type":"session","version":3,"id":id,"cwd":"C:/work"}))
+}
+
+fn message(id: &str, parent: Option<&str>, role: &str, text: &str) -> String {
+    format!("{}\n", json!({"type":"message","id":id,"parentId":parent,"message":{"role":role,"content":[{"type":"text","text":text}]}}))
+}
+
+async fn read(addr: SocketAddr, query: &str) -> HttpResponse {
+    get_over_tcp(addr, &format!("{URL}?{query}")).await
+}
+
+fn body(response: HttpResponse, status: u16) -> Value {
+    assert_eq!(response.status, status);
+    serde_json::from_str(&response.body).unwrap()
+}
+
+async fn texts(addr: SocketAddr, query: &str) -> Vec<String> {
+    let page = body(read(addr, query).await, 200);
+    page["messages"].as_array().unwrap().iter().map(|m| m["text"].as_str().unwrap().to_owned()).collect()
+}
+
+async fn register(addr: SocketAddr, path: &Path, port: u16) -> AgentCredentials {
+    AgentCredentials::register(addr, "shared", json!({"harness":"pi","cwd":"C:/work","sessionFile":path,"inputPort":port})).await
+}
+
+#[tokio::test]
+async fn reads_only_known_exact_native_files_even_ungrouped_and_after_restart() {
+    let root = TempDir::new("reader-catalog");
+    let config = common::config(root.path());
+    let server = TestServer::start(&config).await;
+    let pi = root.path().join("one.jsonl");
+    let omp = root.path().join("two.jsonl");
+    let contents = header("shared") + &message("p", None, "user", "before admission");
+    fs::write(&pi, &contents).unwrap();
+    fs::write(&omp, format!("{{\"type\":\"title\",\"title\":\"other\"}}\n{}{}", header("shared"), message("q", None, "user", "OMP only"))).unwrap();
+    let addr = server.addr();
+    let unknown = read(addr, SELECT).await;
+    assert_eq!(unknown.status, 404);
+    let event = json!({"kind":"register","sessionId":"shared","data":{"harness":"pi","cwd":"C:/work","sessionFile":pi}});
+    assert_eq!(body(post_json_over_tcp(addr, "/api/sessions/events", &event.to_string()).await, 409)["code"], "session-ungrouped");
+    AgentCredentials::register(addr, "shared", json!({"harness":"omp","cwd":"C:/work","sessionFile":omp})).await;
+    assert_eq!(texts(addr, SELECT).await, ["before admission"]);
+    assert_eq!(texts(addr, "harness=omp&sessionId=shared").await, ["OMP only"]);
+    assert_eq!(read(addr, &format!("{SELECT}&sessionFile=two.jsonl")).await.status, 400);
+    assert_eq!(fs::read_to_string(&pi).unwrap(), contents);
+    drop(server);
+    let server = TestServer::start(&config).await;
+    let addr = server.addr();
+    assert_eq!(texts(addr, SELECT).await, ["before admission"]);
+    fs::rename(&pi, root.path().join("newer.jsonl")).unwrap();
+    assert_eq!(body(read(addr, SELECT).await, 404)["code"], "missing");
+    assert!(!pi.exists());
+    fs::write(&pi, header("wrong") + &message("secret", None, "user", "NEVER READ")).unwrap();
+    let denied = body(read(addr, SELECT).await, 409);
+    assert_eq!(denied["code"], "identity");
+    assert!(!denied.to_string().contains("NEVER READ"));
+    let db = fs::read(config.data_directory.join("pi-argonauts.db")).unwrap();
+    assert!(!db.windows(b"before admission".len()).any(|w| w == b"before admission"));
+}
+
+#[tokio::test]
+async fn replaces_open_pages_on_branch_change_and_rejects_broken_files_as_a_whole() {
+    let root = TempDir::new("reader-branch");
+    let server = TestServer::start(&common::config(root.path())).await;
+    let addr = server.addr();
+    let file = root.path().join("session.jsonl");
+    let data = json!({"harness":"pi","cwd":"C:/work","sessionFile":file});
+    AgentCredentials::register(addr, "shared", data).await;
+    let base = header("shared") + &message("a", None, "user", "same") + &message("b", Some("a"), "user", "same");
+    let old = base.clone() + &message("c", Some("b"), "assistant", "old");
+    fs::write(&file, &old).unwrap();
+    let page = body(read(addr, &format!("{SELECT}&limit=2")).await, 200);
+    assert_eq!(page["hasMore"], true);
+    assert_eq!(page["messages"][0]["id"], "b");
+    assert_eq!(page["messages"][1]["text"], "old");
+    assert_eq!(texts(addr, &format!("{SELECT}&limit=2&from=a")).await, ["same","same","old"]);
+    let fresh = message("d", Some("a"), "assistant", "new");
+    fs::write(&file, format!("{old}{}", &fresh[..12])).unwrap();
+    assert_eq!(texts(addr, SELECT).await, ["same","same","old"]);
+    fs::write(&file, format!("{old}{fresh}")).unwrap();
+    assert_eq!(texts(addr, &format!("{SELECT}&limit=4&from=b")).await, ["same","new"]);
+    fs::write(&file, base.replace("same", "edit")).unwrap();
+    assert_eq!(texts(addr, SELECT).await, ["edit","edit"]);
+    fs::write(&file, &base).unwrap();
+    assert_eq!(texts(addr, SELECT).await, ["same","same"]);
+    for (line, error) in [("{broken\n".to_owned(), "invalid"), (message("c", Some("missing"), "user", "bad"), "branch"),
+        (message("c", Some("d"), "user", "cycle") + &message("d", Some("c"), "assistant", "cycle"), "branch")] {
+        let broken = format!("{base}{line}");
+        fs::write(&file, &broken).unwrap();
+        let rejected = body(read(addr, SELECT).await, 422);
+        assert_eq!(rejected["code"], error);
+        assert!(rejected.get("messages").is_none());
+        assert_eq!(fs::read_to_string(&file).unwrap(), broken);
+    }
+}
+
+#[tokio::test]
+async fn distinguishes_missing_unlocated_unreadable_and_verified_empty_files() {
+    let root = TempDir::new("reader-unavailable");
+    let config = common::config(root.path());
+    let file = root.path().join("missing.jsonl");
+    common::seed_history(&config.data_directory, json!({"agents":[],"sessions":[
+        {"harness":"pi","sessionId":"shared","cwd":"C:/work","sessionFile":file,"startupIdentityPath":file,"firstRecordedAt":1},
+        {"harness":"pi","sessionId":"none","cwd":"C:/work","firstRecordedAt":2},
+        {"harness":"pi","sessionId":"directory","cwd":"C:/work","sessionFile":root.path(),"firstRecordedAt":3}
+    ]}));
+    let server = TestServer::start(&config).await;
+    let addr = server.addr();
+    assert_eq!(body(read(addr, "harness=pi&sessionId=none").await, 404)["code"], "unlocated");
+    assert_eq!(body(read(addr, "harness=pi&sessionId=directory").await, 422)["code"], "unreadable");
+    assert_eq!(body(read(addr, SELECT).await, 404)["code"], "pending");
+    fs::write(&file, header("shared")).unwrap();
+    assert_eq!(body(read(addr, SELECT).await, 200), json!({"messages":[],"hasMore":false}));
+}
+
+#[tokio::test]
+async fn omp_leaf_projects_only_visible_ancestry_through_compaction_and_reset() {
+    let root = TempDir::new("reader-omp");
+    let server = TestServer::start(&common::config(root.path())).await;
+    let addr = server.addr();
+    let file = root.path().join("omp.jsonl");
+    AgentCredentials::register(addr, "shared", json!({"harness":"omp","cwd":"C:/work","sessionFile":file})).await;
+    let select = "harness=omp&sessionId=shared";
+    let journal = header("shared") + r#"{"type":"message","id":"q","parentId":null,"message":{"role":"user","content":"原始问题","timestamp":1770000000000}}
+{"type":"message","id":"a","parentId":"q","message":{"role":"assistant","content":[{"type":"thinking","thinking":"SECRET"},{"type":"text","text":"回答\n"},{"type":"toolCall","name":"SECRET"},{"type":"text","text":"下文"}]}}
+{"type":"message","id":"tool","parentId":"a","message":{"role":"toolResult","content":"SECRET"}}
+{"type":"compaction","id":"c","parentId":"tool","summary":"SECRET"}
+{"type":"context_reset","id":"r","parentId":"c"}
+{"type":"message","id":"i","parentId":"r","message":{"role":"user","synthetic":true,"content":"SECRET"}}
+{"type":"custom_message","id":"x","parentId":"i","customType":"skill-prompt","attribution":"agent","content":"SECRET"}
+{"type":"custom_message","id":"s","parentId":"x","customType":"skill-prompt","attribution":"user","details":{"name":"check","args":"补充"},"content":"SECRET"}
+{"type":"custom_message","id":"p","parentId":"s","customType":"collab-prompt","attribution":"user","content":"协作"}
+{"type":"message","id":"b","parentId":"p","message":{"role":"assistant","content":"新回答"}}
+"#;
+    for prefix in ["", "{\"type\":\"title\",\"title\":\"OMP\"}\n"] {
+        let source = format!("{prefix}{journal}");
+        fs::write(&file, &source).unwrap();
+        let page = body(read(addr, select).await, 200);
+        assert!(!page.to_string().contains("SECRET"));
+        assert_eq!(page["messages"][0], json!({"role":"user","text":"原始问题","id":"q","timestamp":1770000000000u64}));
+        assert_eq!(page["messages"][1]["role"], "assistant");
+        assert!(page["messages"][1]["timestamp"].is_null());
+        assert_eq!(texts(addr, select).await, ["原始问题","回答\n下文","/skill:check 补充","协作","新回答"]);
+        for (leaf, expected) in [(json!("a"), vec!["原始问题", "回答\n下文"]), (Value::Null, vec![]),
+            (json!("gone"), vec!["原始问题","回答\n下文","/skill:check 补充","协作","新回答"])] {
+            let activation = json!({"type":"session_activation","id":"late","parentId":"b","activeLeafId":leaf});
+            fs::write(&file, format!("{source}{activation}\n")).unwrap();
+            assert_eq!(texts(addr, select).await, expected);
+        }
+    }
+}
+
+#[tokio::test]
+async fn retained_offline_registration_cannot_receive_even_without_an_expiry_scan() {
+    use pi_argonauts::{clock::ManualClock, sessions::SessionsState, SessionPolicy};
+    use std::{sync::Arc, time::Duration};
+    let root = TempDir::new("reader-expiry");
+    let clock = Arc::new(ManualClock::new());
+    let sessions = SessionsState::with_policy_and_clock(SessionPolicy::default(), clock.clone());
+    let app = pi_argonauts::app_with_sessions(&common::config(root.path()), Arc::new(pi_argonauts::SystemPowerOff), Arc::new(sessions));
+    let server = TestServer::start_app(app).await;
+    let addr = server.addr();
+    let mut peer = Receiver::start().await;
+    let path = root.path().join("session.jsonl");
+    fs::write(&path, header("shared") + &message("u", None, "user", "仍可阅读")).unwrap();
+    let agent = register(addr, &path, peer.port()).await;
+    clock.advance(Duration::from_secs(11));
+    let payload = json!({"harness":"pi","sessionId":"shared","text":"追问"}).to_string();
+    assert_eq!(body(post_json_over_tcp(addr, URL, &payload).await, 200)["status"], "unavailable");
+    peer.assert_empty();
+    assert_eq!(texts(addr, SELECT).await, ["仍可阅读"]);
+    assert_eq!(agent.event(addr, "heartbeat", None).await.status, 200);
+    let (response, packet) = tokio::join!(post_json_over_tcp(addr, URL, &payload), async { peer.next().await.accept(&agent) });
+    assert_eq!(packet["input"], "追问");
+    assert_eq!(body(response, 200)["status"], "submitted");
+}
+
+#[tokio::test]
+async fn web_reply_rechecks_exact_identity_and_never_retries_or_invents_a_message() {
+    let root = TempDir::new("reader-send");
+    let config = common::config(root.path());
+    let app = pi_argonauts::app(&config);
+    let server = TestServer::start_app(app.clone()).await;
+    let addr = server.addr();
+    let lan = app.layer(MockConnectInfo("192.0.2.123:49152".parse::<SocketAddr>().unwrap()));
+    let mut peer = Receiver::start().await;
+    let other = Receiver::start().await;
+    let path = root.path().join("session.jsonl");
+    let agent = register(addr, &path, peer.port()).await;
+    let fork = AgentCredentials::register(addr, "fork", json!({"harness":"pi","cwd":"C:/work","inputPort":other.port(),
+        "forkSources":[{"kind":"fork","sessionId":"fork","parentSessionId":"shared"}]})).await;
+    assert_eq!(agent.agent_id, fork.agent_id);
+    AgentCredentials::register(addr, "shared", json!({"harness":"omp","cwd":"C:/work","inputPort":other.port()})).await;
+    let text = "  行一\n行二\n";
+    let payload = json!({"harness":"pi","sessionId":"shared","text":text}).to_string();
+    let send = || post_json_over_tcp(addr, URL, &payload);
+    assert_eq!(body(send().await, 200)["status"], "unavailable");
+    let saved = header("shared") + &message("a", None, "user", "saved");
+    fs::write(&path, &saved).unwrap();
+    let response = lan.clone().oneshot(Request::get(format!("{URL}?{SELECT}")).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let page = String::from_utf8(to_bytes(response.into_body(), 8192).await.unwrap().to_vec()).unwrap();
+    assert!(page.contains("saved") && !page.contains(&agent.token));
+    for bad in [header("someone-else"), format!("{saved}bad\n")] {
+        fs::write(&path, bad).unwrap();
+        assert_eq!(body(send().await, 200)["status"], "unavailable");
+    }
+    peer.assert_empty();
+    fs::write(&path, &saved).unwrap();
+    assert_eq!(agent.event(addr, "state", Some(json!({"value":"working","roundSequence":1}))).await.status, 200);
+    let request = Request::post(URL).header("content-type", "application/json").body(Body::from(payload.clone())).unwrap();
+    let (response, packet) = tokio::join!(lan.oneshot(request), async { peer.next().await.accept(&agent) });
+    assert_eq!(packet, json!({"agentId":agent.agent_id,"harness":"pi","sessionId":"shared","input":text}));
+    let result = to_bytes(response.unwrap().into_body(), 1024).await.unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&result).unwrap(), json!({"status":"submitted"}));
+    assert_eq!(texts(addr, SELECT).await, ["saved"]);
+    for (receipt, expected) in [(r#"{"status":"rejected","reason":"busy","retryable":true}"#, "rejected"), ("garbled", "unknown")] {
+        let (response, packet) = tokio::join!(send(), async { peer.next().await.respond(&agent, receipt.as_bytes()) });
+        assert_eq!(packet["input"], text);
+        assert_eq!(body(response, 200)["status"], expected);
+    }
+    let (response, held) = tokio::join!(send(), async {
+        let request = peer.next().await;
+        tokio::time::pause();
+        tokio::time::advance(std::time::Duration::from_secs(21)).await;
+        request
+    });
+    tokio::time::resume();
+    assert_eq!(body(response, 200)["status"], "unknown");
+    drop(held);
+    peer.assert_empty();
+    let (response, ()) = tokio::join!(send(), async { drop(peer.next().await) });
+    assert_eq!(body(response, 200)["status"], "unknown");
+    assert_eq!(agent.event(addr, "unregister", None).await.status, 200);
+    assert_eq!(body(send().await, 200)["status"], "unavailable");
+    assert_eq!(texts(addr, SELECT).await, ["saved"]);
+    let registered = AgentCredentials::register(addr, "shared", json!({"harness":"pi","cwd":"C:/work","sessionFile":path})).await;
+    assert_eq!(body(send().await, 200)["status"], "unavailable");
+    assert_eq!(registered.event(addr, "unregister", None).await.status, 200);
+    let current = register(addr, &path, peer.port()).await;
+    assert_eq!(agent.event(addr, "heartbeat", None).await.status, 401);
+    let (response, _) = tokio::join!(send(), async { peer.next().await.accept(&current) });
+    assert_eq!(body(response, 200)["status"], "submitted");
+    peer.assert_empty();
+    other.assert_empty();
+    assert_eq!(fs::read_to_string(path).unwrap(), saved);
+}

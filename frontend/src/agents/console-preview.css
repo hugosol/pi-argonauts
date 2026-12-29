@@ -1,0 +1,11 @@
+.console-preview {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: clamp(10rem, 24vh, 20rem);
+  min-height: 5rem;
+  max-height: 65vh;
+  margin: 12px 0 16px;
+  border: 1px solid var(--nier-line);
+  background: white;
+}

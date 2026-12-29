@@ -5,8 +5,10 @@ export async function copy(text: string) {
     const field = document.createElement('textarea');
     field.value = text;
     field.style.cssText = 'position:fixed;inset:0;opacity:0;pointer-events:none';
-    document.body.append(field);
+    const container = previous?.closest('dialog[open]') ?? document.body;
+    container.append(field);
     try {
+        field.focus({ preventScroll: true });
         field.select();
         if (!document.execCommand('copy')) throw new Error('copy failed');
     } finally {

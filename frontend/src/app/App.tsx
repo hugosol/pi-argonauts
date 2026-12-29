@@ -11,11 +11,12 @@ import { TasksPanel } from '../tasks/TasksPanel'
 import { SuitesPanel } from '../suites/SuitesPanel'
 import { DocksPanel } from '../docks/DocksPanel'
 import { AgentPanel, selectedHistoryAgentId } from '../agents/AgentPanel'
+import { SessionReader } from '../sessions/SessionReader'
 import { ChiefEntry } from '../agents/ChiefEntry'
 import { AgentLaunchDialog } from '../agents/AgentLaunchDialog'
 import { ConsoleAgentWorkspace } from '../agents/ConsoleAgentWorkspace'
 import { ConsoleAgentHistory } from '../agents/ConsoleAgentHistory'
-import { fetchActiveConsoleAgents, type ConsoleAgent } from '../controllers/agentController'
+import { fetchActiveConsoleAgents, type ConsoleAgent, type SessionTarget } from '../controllers/agentController'
 import { SchedulerPanel } from '../scheduler/SchedulerPanel'
 import { TriggerPanel } from '../triggers/TriggerPanel'
 import { ConfigPanel } from '../config/ConfigPanel'
@@ -71,6 +72,7 @@ export default function App({
   dockWatchFeed?: DockWatchFeed
 } = {}) {
   const [historyAgentId, setHistoryAgentId] = useState(selectedHistoryAgentId)
+  const [reader, setReader] = useState<SessionTarget | null>(null)
   const [initialReader] = useState(selectedReaderLocation)
   const initialTab: TabKey = initialReader ? 'files' : historyAgentId !== null ? 'agent' : TAB_GROUPS[0][0]
   const [tab, setTab] = useState<TabKey>(initialTab)
@@ -387,7 +389,7 @@ export default function App({
         data-testid="panel-agent"
         hidden={tab !== 'agent'}
       >
-        <AgentPanel feed={sessionFeed} historyAgentId={historyAgentId ?? undefined} onCloseHistoryLink={() => { window.location.hash = '' }} />
+        <AgentPanel feed={sessionFeed} onRead={setReader} historyAgentId={historyAgentId ?? undefined} onCloseHistoryLink={() => { window.location.hash = '' }} />
       </div>
 
       <div
@@ -449,6 +451,8 @@ export default function App({
       <div id="panel-service" role="tabpanel" aria-labelledby="tab-service" className="tabpanel" data-testid="panel-service" hidden={tab !== 'service'}>
         {tab === 'service' && <ServicePanel disabled={shutdownTakeover} onShutdown={() => setConfirmingShutdown(true)} />}
       </div>
+
+      <SessionReader feed={sessionFeed} target={reader} onSelect={setReader} />
 
       {/* 关机提醒始终可见，手动入口只在 Service 显示。 */}
       <ShutdownControl

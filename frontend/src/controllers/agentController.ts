@@ -806,6 +806,47 @@ export async function resendInitialInput(launchId: string): Promise<ResendStatus
 
 export type NativeRecordSelector = { agentId: string; sessionId: string; harness: 'omp' | 'pi' }
 
+type SessionIdentity = Pick<NativeRecordSelector, 'harness' | 'sessionId'>
+export type SessionTarget = SessionIdentity & { displayName: string }
+export type SessionMessage = {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  timestamp?: string | number | null
+}
+export type SessionConversation = { messages: SessionMessage[]; hasMore: boolean }
+
+const conversationUrl = '/api/sessions/conversation'
+
+function isSessionConversation(value: unknown): value is SessionConversation {
+  if (typeof value !== 'object' || value === null || !('messages' in value) || !Array.isArray(value.messages) ||
+      !('hasMore' in value) || typeof value.hasMore !== 'boolean') return false
+  return value.messages.every(message => message && isString(message.id) && message.id !== '' &&
+    (message.role === 'user' || message.role === 'assistant') && isString(message.text) &&
+    (message.timestamp == null || isString(message.timestamp) || typeof message.timestamp === 'number'))
+}
+
+export function fetchSessionConversation({ harness, sessionId }: SessionIdentity, limit: number, from: string | undefined, signal: AbortSignal) {
+  const query = new URLSearchParams({ harness, sessionId, limit: String(limit) })
+  if (from !== undefined) query.set('from', from)
+  return request(`${conversationUrl}?${query}`, { signal, cache: 'no-store' }, isSessionConversation)
+}
+
+export async function replyToSession({ harness, sessionId }: SessionIdentity, text: string): Promise<ResendStatus> {
+  try {
+    const response = await fetch(conversationUrl, {
+      ...jsonInit('POST', { harness, sessionId, text }), signal: AbortSignal.timeout(30000),
+    })
+    const body: unknown = await response.json()
+    if (typeof body !== 'object' || body === null || !('status' in body)) return 'unknown'
+    if (body.status === 'rejected' || body.status === 'unavailable') return body.status
+    return response.ok && body.status === 'submitted' ? 'submitted' : 'unknown'
+  } catch {
+    // A lost receipt does not tell us whether the Harness accepted the input.
+    return 'unknown'
+  }
+}
+
 export type RetroSelector =
   | (NativeRecordSelector & { conversationId?: never })
   | (Pick<ConsoleHistoryItem, 'agentId' | 'conversationId'> & { harness?: never; sessionId?: never })

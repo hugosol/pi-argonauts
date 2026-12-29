@@ -31,6 +31,8 @@
 //! [`crate::sessions::observation`] 提供类型化快照与变化，controllers/sessions_controller.rs
 //! 负责 HTTP 解析、响应映射与 SSE 帧；关机安排仍在 [`crate::shutdown`]。
 
+pub(crate) mod conversation;
+pub(crate) mod reader;
 pub mod input;
 pub mod observation;
 

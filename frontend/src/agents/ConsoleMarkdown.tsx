@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { copy } from '../app/copy'
 import { NierButton } from '../app/NierButton'
 import { HighlightedCode } from '../docks/browser/CodePreview'
+import { ConsolePreview } from './ConsolePreview'
 
 const Source = createContext('')
 
@@ -42,7 +43,35 @@ function Block({ node, children, code, language }: ExtraProps & { children: Reac
   </div>
 }
 
+// CommonMark 把独立 SVG 解析为段落或 HTML 块，遇到空行还会拆块。只合并边界完整的顶层图形。
+function standaloneSvg() {
+  type BlockNode = { type: string; position?: NonNullable<ExtraProps['node']>['position'] }
+  return ({ children }: { children: BlockNode[] }, file: { toString(): string }) => {
+    const source = file.toString()
+    let first = -1
+    for (let index = 0; index < children.length; index++) {
+      const { type, position } = children[index]
+      if (!position || (type !== 'html' && type !== 'paragraph')) {
+        first = -1
+        continue
+      }
+      const block = source.slice(position.start.offset, position.end.offset).trim()
+      if (/^<svg[\s>]/i.test(block)) first = index
+      if (first < 0 || !/<\/svg\s*>/i.test(block)) continue
+      if (/<\/svg\s*>$/i.test(block)) {
+        const start = children[first].position!.start
+        const value = source.slice(start.offset, position.end.offset).trim()
+        const graphic = { type: 'code', lang: 'svg', value, position: { start, end: position.end } }
+        children.splice(first, index - first + 1, graphic)
+        index = first
+      }
+      first = -1
+    }
+  }
+}
+
 const components: Components = {
+  img: ({ alt }) => alt || null,
   h1: 'h3', h2: 'h3',
   a: ({ node, href, ...props }) => /^(?:https?:)?\/\//i.test(href ?? '')
     ? <a {...props} href={href} target="_blank" rel="noopener noreferrer" />
@@ -59,6 +88,8 @@ const components: Components = {
     const text = code.children[0]
     const language = String(code.properties.className ?? '').replace(/^language-/, '')
     const content = text?.type === 'text' ? text.value.replace(/\n$/, '') : ''
+    const format = language.toLowerCase()
+    if (format === 'html' || format === 'svg') return <ConsolePreview language={format} content={content} />
     return <Block node={node} code={content} language={language}>
       <HighlightedCode language={language} content={content} />
     </Block>
@@ -69,7 +100,7 @@ export const ConsoleMarkdown = memo(function ConsoleMarkdown({ text }: { text: s
   const id = useId()
   return <div className="console-markdown dock-syntax">
     <Source value={text}>
-      <Markdown skipHtml remarkPlugins={[remarkGfm]} components={components}
+      <Markdown skipHtml remarkPlugins={[remarkGfm, standaloneSvg]} components={components}
         remarkRehypeOptions={{ clobberPrefix: `${id}-`, footnoteLabel: '脚注', footnoteBackLabel: '返回正文' }}>
         {text}
       </Markdown>

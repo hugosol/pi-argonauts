@@ -218,6 +218,10 @@ name = "runtime_data"
 path = "tests/app/runtime_data.rs"
 
 [[test]]
+name = "session_conversation"
+path = "tests/sessions/session_conversation.rs"
+
+[[test]]
 name = "session_events"
 path = "tests/sessions/session_events.rs"
 

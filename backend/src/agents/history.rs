@@ -151,11 +151,27 @@ pub(crate) enum Entry {
 pub struct History {
     db: tokio_rusqlite::Connection,
     clock: Arc<dyn Clock>,
+    pub(crate) reader: Arc<crate::sessions::reader::Reader>,
+}
+
+pub(crate) struct NativeFile {
+    pub path: Option<String>,
+    pub startup_identity: bool,
 }
 
 impl History {
     pub(crate) fn new(db: tokio_rusqlite::Connection, clock: Arc<dyn Clock>) -> Self {
-        Self { db, clock }
+        Self { db, clock, reader: Arc::default() }
+    }
+
+    pub(crate) async fn native_file(&self, harness: String, session_id: String) -> Result<Option<NativeFile>> {
+        self.db.call_raw(move |db| {
+            db.prepare_cached("SELECT session_file, COALESCE(session_file = startup_identity_path, 0)
+                FROM sessions WHERE harness=? AND session_id=?")?
+                .query_row(params![harness, session_id], |row| Ok(NativeFile {
+                    path: row.get(0)?, startup_identity: row.get(1)?,
+                })).optional()
+        }).await?.map_err(Into::into)
     }
 
     pub(crate) async fn selection(&self, selector: &RecordSelector) -> Result<Option<HistorySelection>> {

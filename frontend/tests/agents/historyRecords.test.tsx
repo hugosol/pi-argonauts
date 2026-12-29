@@ -511,6 +511,31 @@ it('AH21 AH33 Resume 接入超时仍可检查终端和历史，不重放初始�
   expect(screen.queryByTestId('session-card')).not.toBeInTheDocument()
 })
 
+it('opens each historical Session without Resume and returns to the same history list', async () => {
+  const requests: string[] = []
+  mockHistoryFetch(async url => {
+    if (url === '/api/agents/history?page=1') return Response.json(page)
+    requests.push(url)
+    const query = new URL(url, location.href).searchParams
+    return Response.json({ messages: [{ id: 'input', role: 'user', text: `${query.get('harness')} / ${query.get('sessionId')}` }], hasMore: false })
+  })
+  render(<App />)
+  await openHistory()
+  const records = await screen.findAllByRole('listitem')
+  const before = location.href
+  for (const [index, identity] of ['omp / original-native', 'omp / fork-native', 'pi / fork-native', 'pi / ungrouped'].entries()) {
+    fireEvent.click(within(records[index]).getByRole('button', { name: '对话' }))
+    const reader = within(screen.getByRole('dialog', { name: '原生会话阅读器' }))
+    expect(await reader.findByText(identity)).toBeVisible()
+    expect(reader.getByRole('button', { name: '发送' })).toBeDisabled()
+    expect(location.href).toBe(before)
+    fireEvent.click(reader.getByRole('button', { name: '返回' }))
+    expect(records[index]).toBeVisible()
+  }
+  expect(requests).toHaveLength(4)
+  expect(requests.every(request => request.startsWith('/api/sessions/conversation?'))).toBe(true)
+})
+
 it('AH31 offers actions per record, blocks Resume during retained registration and sends only the selected record afterward', async () => {
   const resumeRequests: unknown[] = []
   mockHistoryFetch(async (url: string, init?: RequestInit) => {

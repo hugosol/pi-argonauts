@@ -237,8 +237,10 @@ async function browserListenAddress(address: string): Promise<string> {
   throw new Error('无法为浏览器夹具分配安全的动态端口')
 }
 
+export type LoopbackServer = { baseURL: string; close: () => Promise<void> }
+
 /** A controlled HTTP dependency for browser scenarios, never exposed off-machine. */
-export async function startLoopbackHttpServer(listener: RequestListener) {
+export async function startLoopbackHttpServer(listener: RequestListener): Promise<LoopbackServer> {
   const address = await browserListenAddress('127.0.0.1:0')
   const port = Number(address.slice(address.lastIndexOf(':') + 1))
   const server = createServer(listener)
@@ -423,7 +425,7 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
   const metadataFile = path.join(directory, 'task-options.toml')
   const herdrDirectory = path.join(directory, 'herdr')
   let herdrExecutable: string | undefined
-  let receiver: Awaited<ReturnType<typeof startLoopbackHttpServer>> | undefined
+  let receiver: LoopbackServer | undefined
   let running: ServerProcess | null = null
 
   const cwd = options.separateCwd ? path.join(directory, 'process-cwd') : directory

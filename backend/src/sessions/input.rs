@@ -51,6 +51,7 @@ impl std::io::Write for Envelope {
 enum Destination<'a> {
     Current(Recipient<'a>),
     Launch(AgentStamp),
+    Conversation(AgentStamp, Option<&'a str>),
 }
 
 #[derive(Serialize)]
@@ -153,6 +154,8 @@ impl SessionsState {
         // or an ambiguous group must never fall through to another session.
         match destination {
             Destination::Launch(stamp) => inner.rows.get(&stamp.generation).filter(|row| row.stamp == stamp),
+            Destination::Conversation(stamp, file) => inner.rows.get(&stamp.generation)
+                .filter(|row| row.stamp == stamp && row.session_file.as_deref() == file),
             Destination::Current(recipient) => match recipient {
                 Recipient::Agent(id) => inner.target_row(id),
                 Recipient::Business(id) => inner.business_row(id),
@@ -173,7 +176,15 @@ impl SessionsState {
 
     /// Commit role authorization only after connecting and rechecking the exact registration.
     pub(crate) async fn send_input_if(&self, recipient: Recipient<'_>, text: &str, authorize: impl FnOnce() -> bool) -> Result<(), InputError> {
-        match self.send(Destination::Current(recipient), Input::Text(text), authorize).await? {
+        self.send_text(Destination::Current(recipient), text, authorize).await
+    }
+
+    pub(super) async fn reply(&self, stamp: AgentStamp, file: Option<&str>, text: &str) -> Result<(), InputError> {
+        self.send_text(Destination::Conversation(stamp, file), text, || true).await
+    }
+
+    async fn send_text(&self, destination: Destination<'_>, text: &str, authorize: impl FnOnce() -> bool) -> Result<(), InputError> {
+        match self.send(destination, Input::Text(text), authorize).await? {
             Receipt::Submitted => Ok(()),
             Receipt::Rejected { .. } => Err(InputError::Rejected),
             Receipt::Unknown => Err(InputError::Unknown),
