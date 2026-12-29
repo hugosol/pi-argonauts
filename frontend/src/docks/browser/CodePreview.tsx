@@ -87,23 +87,17 @@ function sourceLanguage(language: string | undefined, content: string, numbers?:
   if (lines <= MAX_HIGHLIGHT_LINES && longest <= MAX_LINE_CHARS) return Highlight
 }
 
-export function HighlightedCode({ language, content }: { language: string; content: string }) {
-  const Highlight = sourceLanguage(language, content)
-  const plain = <PlainCode content={content} />
-  return Highlight ? <Suspense fallback={plain}><Highlight content={content} /></Suspense> : plain
+export function HighlightedCode({ language, content, renderLines }: Source & { language: string }) {
+  const Highlight = content && sourceLanguage(language, content)
+  const plain = <PlainCode content={content} renderLines={renderLines} />
+  return Highlight ? <Suspense fallback={plain}><Highlight content={content} renderLines={renderLines} /></Suspense> : plain
 }
 
 type CodeFile = { path: string; content: string }
 
 /** 按完整源文件分词，以便折叠后的代码仍具有正确的多行注释等语境。 */
 export function HighlightedLines({ path, content, children }: CodeFile & { children: RenderLines }) {
-  const Highlight = content && sourceLanguage(fileExtension(path), content)
-  if (!Highlight) return children(undefined)
-  return (
-    <Suspense key={path} fallback={<PlainCode content={content} renderLines={children} />}>
-      <Highlight content={content} renderLines={children} />
-    </Suspense>
-  )
+  return <HighlightedCode key={path} language={fileExtension(path) ?? ''} content={content} renderLines={children} />
 }
 
 export const CodePreview = memo(function CodePreview({ path, content }: CodeFile) {

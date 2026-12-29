@@ -1,0 +1,138 @@
+.console-block.reader-code {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--reader-line);
+  border-radius: 8px;
+  color: var(--reader-ink);
+  background: var(--reader-block);
+  overflow: clip;
+}
+.reader-code.console-block[data-kind='pre'] > .console-block-bar {
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px 6px 3px 14px;
+  border-color: var(--reader-line);
+  background: color-mix(in srgb, var(--reader-block), var(--reader-line) 38%);
+  color: var(--reader-muted);
+  font-family: inherit;
+  user-select: none;
+}
+.reader-code[data-view='closed'] > .console-block-bar { border-bottom-width: 0; }
+.reader-code-language {
+  min-width: 3ch;
+  max-width: 38%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 600 14px/1.5 var(--nier-code-font);
+  color: var(--reader-teal);
+}
+.reader-code-count {
+  margin-inline: 8px auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+.reader-code.console-block .console-block-bar button,
+.reader-code .nier-button.reader-code-more {
+  min-height: 34px;
+  margin: 0;
+  padding: 4px 8px;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--reader-muted);
+}
+.reader-code .console-block-bar button:is([aria-pressed='true'], :enabled:hover),
+.reader-code .reader-code-more:enabled:hover {
+  background: color-mix(in srgb, var(--reader-teal) 10%, transparent);
+  color: var(--reader-teal);
+}
+.reader-code.console-block[data-kind='pre'] > .console-block-bar .console-block-copy { color: var(--reader-teal); opacity: 1; }
+.reader-code .reader-code-toggle svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.reader-code .nier-button.reader-code-more {
+  width: 100%;
+  border-top: 1px solid var(--reader-line);
+  border-radius: 0;
+  color: var(--reader-teal);
+}
+.reader-code :is(pre, button):focus-visible { outline: 2px solid var(--reader-teal); outline-offset: -2px; }
+
+/* Both the entire block and the continuation after line 30 fold to their
+   natural height, including wrapped lines. Only the pre scrolls sideways. */
+.reader-code-fold { display: grid; grid-template-rows: 1fr; }
+.reader-code-fold > :first-child { min-width: 0; min-height: 0; overflow: hidden; }
+.reader-code[data-view='closed'] > .reader-code-fold,
+.reader-code[data-view='preview'] code > .reader-code-fold { grid-template-rows: 0fr; visibility: hidden; }
+.reader-code.console-block pre {
+  margin: 0;
+  padding: 10px 0;
+  background: transparent;
+  font: 14px/24px var(--nier-code-font);
+  tab-size: 4;
+  white-space: pre;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--reader-line) transparent;
+}
+.reader-code.console-block pre code {
+  --gutter: calc(max(2, var(--digits)) * 1ch + 20px);
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  font: inherit;
+  counter-reset: source-line;
+}
+.reader-code[data-wrap='true'] pre code { width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.reader-code-line {
+  display: block;
+  position: relative;
+  padding-inline: calc(var(--gutter) + 12px) 14px;
+  min-height: 1lh;
+  counter-increment: source-line;
+}
+.reader-code-line::before {
+  content: counter(source-line) / '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  box-sizing: border-box;
+  width: var(--gutter);
+  padding-right: 10px;
+  border-right: 1px solid var(--reader-line);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--reader-muted);
+  -webkit-user-select: none;
+  user-select: none;
+}
+.reader-code-line[data-change='file'] { font-weight: 600; }
+.reader-code-line[data-change='hunk'] { color: var(--reader-blue); }
+.reader-code-line[data-change='added'] { color: #236446; background: #dce9d9; }
+.reader-code-line[data-change='removed'] { color: #913d3f; background: #f2deda; }
+.reader-code .reader-code-line .token:is(.comment, .prolog, .doctype) { color: var(--reader-muted); }
+.reader-code .reader-code-line .token:is(.keyword, .tag, .important, .bold) { color: var(--reader-plum); }
+.reader-code .reader-code-line .token:is(.function, .selector, .title, .property) { color: var(--reader-blue); }
+.reader-code .reader-code-line .token:is(.class-name, .builtin, .attr-name, .variable) { color: #624d8e; }
+.reader-code .reader-code-line .token:is(.number, .boolean, .constant, .symbol) { color: var(--reader-amber); }
+.reader-code .reader-code-line .token:is(.string, .char, .attr-value, .regex, .inserted) { color: var(--reader-teal); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .reader-code-fold { transition: grid-template-rows 180ms ease-out, visibility 180ms; }
+  .reader-code .nier-button { transition: background-color 140ms, color 140ms; }
+}
+@media (max-width: 900px) {
+  .reader-code.console-block[data-kind='pre'] > .console-block-bar { padding: 0 4px 0 10px; gap: 0; }
+  .reader-code.console-block .console-block-bar button,
+  .reader-code .nier-button.reader-code-more { min-height: 44px; min-width: 44px; padding-inline: 5px; }
+  .reader-code .reader-code-toggle span { display: none; }
+  .reader-code-count { margin-left: 5px; }
+  .reader-code-line { padding-inline: calc(var(--gutter) + 8px) 8px; }
+}

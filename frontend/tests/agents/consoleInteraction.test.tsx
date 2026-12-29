@@ -690,7 +690,9 @@ it('console:images keeps history and live pictures in order when tool details ar
   act(() => agentSource(alpha).open())
   const body = within(screen.getByRole('list', { name: '对话正文' }))
   const question = await body.findByRole('listitem', { name: '用户' })
-  expect(question).toHaveTextContent('see this')
+  const input = within(question)
+  expect(input.getByText('see')).toAppearBefore(input.getByRole('img'))
+  expect(input.getByRole('img')).toAppearBefore(input.getByText('this'))
   const pictures = () => body.getAllByRole('img').map(image => image.getAttribute('src'))
   const ordered = [src, '/api/conversation-images?src=result.gif&cwd=C%3A%5Coriginal']
   expect(pictures()).toEqual(ordered)

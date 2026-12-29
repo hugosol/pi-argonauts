@@ -125,7 +125,10 @@ it('reads just the selected Session, preserves repeated input and replaces the e
   const { reads } = mount(() => responses.shift()!)
   expect(await reader().findByRole('heading', { name: '旧回答' })).toBeVisible()
   const input = reader().getByRole('article', { name: '用户' })
-  expect(input.querySelector('p')!.textContent).toBe(prompt.text)
+  expect(within(input).getByRole('heading', { name: '原文' })).toBeVisible()
+  expect(within(input).getByText('继续')).toBeVisible()
+  fireEvent.click(within(input).getByRole('button', { name: '原文' }))
+  expect(input.querySelector('pre')!.textContent).toBe(prompt.text)
   expect(input.querySelector('time')).toHaveAttribute('datetime', '2026-01-03T00:00:00.000Z')
   expect(reader().getByRole('article', { name: '助手' }).querySelector('time')).toHaveAttribute('datetime', '2023-11-14T22:13:20.000Z')
   expect(selected()).toHaveTextContent('甲')
@@ -180,7 +183,7 @@ it('recognizes only assistant question blocks and collects by source position ra
   const messages = [{ ...prompt, text: 'Q7：用户输入' }, answer, { ...questions, id: 'many', text },
     { ...answer, id: 'later', text: 'Q9：后续回答' }]
   const { posts } = mount(() => Response.json({ cwd: pi.cwd, messages, hasMore: false }))
-  await reader().findByText('Q9：后续回答')
+  await reader().findByText(/后续回答/)
   expect(reader().getAllByRole('button', { name: / 批注$/ }).map(item => item.getAttribute('aria-label')))
     .toEqual(['Q9 批注', 'Q12 批注', 'Q3 批注', 'Q01 批注', 'Q9 批注'])
   annotate('补充说明', reader().getAllByRole('button', { name: 'Q9 批注' })[1])
@@ -221,7 +224,7 @@ it('keeps editing and saved answers after the recommendation and before the next
 it('starts midway, protects IME and multiline editing, saves on upward navigation and skips empty answers', async () => {
   const text = 'Q1：最早\n\nQ2：中间\n\nQ3：最后'
   const { posts } = mount(() => Response.json({ cwd: pi.cwd, messages: [{ ...answer, text }], hasMore: false }))
-  await reader().findByText('Q3：最后')
+  await reader().findByRole('button', { name: 'Q3 批注' })
   fireEvent.click(button('Q2 批注'))
   expect(note()).toHaveValue('是')
   expect(note()).toHaveFocus()
@@ -253,10 +256,10 @@ it('keeps repeated question numbers on either side of an image independent', asy
   const before = 'Q1：图片之前\n\n'
   const message = { ...answer, text: before + 'Q1：图片之后', images: [{ offset: before.length, src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }] }
   mount(() => Response.json({ cwd: pi.cwd, messages: [message], hasMore: false }))
-  await reader().findByText('Q1：图片之后')
+  await reader().findByText(/图片之后/)
   fireEvent.click(reader().getAllByRole('button', { name: 'Q1 批注' })[0])
   expect(reader().getByRole('img', { name: '会话图片' })).toAppearBefore(note())
-  expect(note()).toAppearBefore(reader().getByText('Q1：图片之后'))
+  expect(note()).toAppearBefore(reader().getByText(/图片之后/))
   fireEvent.keyDown(note(), { key: 'Tab' })
   fireEvent.change(note(), { target: { value: '后一个' } })
   fireEvent.keyDown(note(), { key: 'Escape' })
@@ -351,6 +354,28 @@ it('rejects network URLs in native image blocks without opening a network resour
   expect(reader().queryByRole('article')).toBeNull()
   change('仍不可投递')
   expect(button('发送')).toBeDisabled()
+})
+
+it('keeps invalid math and fenced dollar signs literal, and copies safe tab-separated cell values', async () => {
+  const table = '| 名称 | 值 |\n|---|---:|\n| **测试** | =SUM(A1) |\n| 差异 | -10 |'
+  const text = [table, '$\\unknownCommand{x}$', '```txt\n$x$\n```'].join('\n\n')
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+  try {
+    mount(() => Response.json({ cwd: pi.cwd, messages: [{ ...answer, text }], hasMore: false }))
+    await reader().findByRole('table')
+    await act(() => vi.dynamicImportSettled())
+    expect(reader().getByText('$\\unknownCommand{x}$')).toBeVisible()
+    expect(reader().getByRole('article').querySelector('pre')?.textContent).toBe('$x$')
+    await act(async () => { fireEvent.click(button('复制 TSV')) })
+    expect(writeText).toHaveBeenLastCalledWith("名称\t值\n测试\t'=SUM(A1)\n差异\t-10")
+    await act(async () => { fireEvent.click(button('复制 Markdown')) })
+    expect(writeText).toHaveBeenLastCalledWith(table)
+  } finally {
+    if (previous) Object.defineProperty(navigator, 'clipboard', previous)
+    else Reflect.deleteProperty(navigator, 'clipboard')
+  }
 })
 
 it('copies a multiline code block without the Clipboard API and restores focus', async () => {

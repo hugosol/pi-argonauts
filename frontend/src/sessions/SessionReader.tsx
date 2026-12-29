@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ArrowUp, MessagesSquare } from 'lucide-react'
 import { PictureRevision } from '../agents/LocalPicture'
 import { NierButton } from '../app/NierButton'
 import { useIsMobile } from '../app/viewport'
@@ -13,6 +14,7 @@ import { useSessionFeedSnapshot } from './useSessionFeed'
 import { Transcript, type Bookmark } from './ReaderTranscript'
 import type { Annotations, Editing, QuestionActions } from './ReaderQuestion'
 import './session-reader.css'
+import './reader-prose.css'
 
 const PAGE_SIZE = 40
 const RECEIPTS = {
@@ -59,6 +61,18 @@ export function SessionReader({ feed, viewer, active }: ReaderProps) {
       return new Map(current).set(target, { ...draft, annotations })
     })
   }, [viewer.selected])
+  const quote = useCallback((value: string) => {
+    const target = viewer.selected!
+    const citation = value.replace(/\r\n?/g, '\n').replace(/^/gm, '> ') + '\n\n'
+    setDrafts(current => {
+      const draft = current.get(target) ?? EMPTY_DRAFT
+      const separator = draft.text && !draft.text.endsWith('\n') ? '\n' : ''
+      return new Map(current).set(target, {
+        ...draft, text: draft.text + separator + citation, revision: draft.revision + 1,
+        receipt: draft.receipt === 'pending' ? 'pending' : undefined,
+      })
+    })
+  }, [viewer.selected])
   if (!active) return null
   if (!viewer.selected) return <div className="nier-sheet nier-empty">
     <strong>viewer 暂无会话</strong>
@@ -100,7 +114,7 @@ export function SessionReader({ feed, viewer, active }: ReaderProps) {
   return <ReaderPage feed={feed} target={target} viewer={viewer} remove={remove}
     collapsed={collapsed} toggle={() => setCollapsed(!collapsed)}>
     <Conversation key={JSON.stringify([target.harness, target.sessionId])} positions={positions} feed={feed} target={target}
-      draft={draft} annotate={annotate} edit={edit} send={send} />
+      draft={draft} quote={quote} annotate={annotate} edit={edit} send={send} />
   </ReaderPage>
 }
 
@@ -182,11 +196,12 @@ type ConversationProps = {
   target: SessionTarget
   draft: Draft
   annotate: QuestionActions['annotate']
+  quote: (value: string) => void
   edit: (text: string, annotations?: Annotations) => void
   send: () => void
 }
 
-function Conversation({ positions, feed, target, draft, annotate, edit, send }: ConversationProps) {
+function Conversation({ positions, feed, target, draft, annotate, quote, edit, send }: ConversationProps) {
   const [bookmark] = useState<Bookmark>(() => positions.get(target) ?? { limit: PAGE_SIZE })
   const [reading, setReading] = useState<Reading>({ kind: 'loading' })
   const [pictureRevision, setPictureRevision] = useState(0)
@@ -199,6 +214,14 @@ function Conversation({ positions, feed, target, draft, annotate, edit, send }: 
     destination?.focus({ preventScroll: true })
   }, [])
   const reply = useRef<HTMLTextAreaElement>(null)
+  const quoteMessage = useCallback((text: string) => {
+    quote(text)
+    reply.current?.focus({ preventScroll: true })
+    requestAnimationFrame(() => {
+      const field = reply.current
+      if (field && field === document.activeElement) field.setSelectionRange(field.value.length, field.value.length)
+    })
+  }, [quote])
   const pending = useRef<AbortController | null>(null)
   const snapshot = useSessionFeedSnapshot(feed)
   const selected = findSession(snapshot.sessions, target)
@@ -307,7 +330,7 @@ function Conversation({ positions, feed, target, draft, annotate, edit, send }: 
     </div>}
     <PictureRevision value={pictureRevision}>
       <Transcript page={page} bookmark={bookmark} loading={reading.kind === 'loading'} failed={reading.kind === 'failed'}
-        working={working} loadEarlier={loadEarlier} annotations={draft.annotations} editing={editing}
+        working={working} quote={quoteMessage} loadEarlier={loadEarlier} annotations={draft.annotations} editing={editing}
         navigate={setEditing} annotate={annotate} finish={finish} />
     </PictureRevision>
     <div className="session-reader-reply nier-form">
@@ -319,8 +342,8 @@ function Conversation({ positions, feed, target, draft, annotate, edit, send }: 
             event.preventDefault()
             if (canSend && !event.repeat) void send()
           }} />
-        <NierButton variant="quiet" ref={summary} disabled={!count} onClick={collect}>汇总批注 ({count})</NierButton>
-        <NierButton variant="primary" disabled={!canSend} aria-keyshortcuts="Control+Enter" onClick={send}>发送</NierButton>
+        <NierButton variant="quiet" ref={summary} disabled={!count} onClick={collect}><MessagesSquare size={16} aria-hidden="true" />汇总批注 ({count})</NierButton>
+        <NierButton variant="primary" disabled={!canSend} aria-keyshortcuts="Control+Enter" onClick={send}>发送<ArrowUp size={16} aria-hidden="true" /></NierButton>
       </div>
       {reason && <p>{reason}</p>}
       {draft.receipt && <p role="status" data-receipt={draft.receipt}>{RECEIPTS[draft.receipt]}</p>}

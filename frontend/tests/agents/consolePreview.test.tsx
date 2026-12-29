@@ -47,7 +47,7 @@ it('keeps XML code copyable and leaves arbitrary HTML, inline and incomplete SVG
   const text = ['<div onclick="bad()">原始 HTML</div>', '行内 <svg><circle/></svg>', '`<svg></svg>`',
     `\`\`\`xml\n${xml}\n\`\`\``, '<svg><circle/>'].join('\n\n')
   const { container } = render(<ConsoleMarkdown text={text} />)
-  expect(container.querySelector('iframe, svg, [onclick]')).toBeNull()
+  expect(container.querySelector('iframe, svg:not(button > svg[aria-hidden=true]), [onclick]')).toBeNull()
   await user.click(screen.getByRole('button', { name: '复制代码' }))
   expect(await navigator.clipboard.readText()).toBe(xml)
 })

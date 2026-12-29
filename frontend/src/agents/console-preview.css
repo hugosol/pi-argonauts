@@ -9,3 +9,14 @@
   border: 1px solid var(--nier-line);
   background: white;
 }
+
+.console-preview.graphic-expanded {
+  flex: none;
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  background: #faf9f3;
+  transform-origin: center;
+}

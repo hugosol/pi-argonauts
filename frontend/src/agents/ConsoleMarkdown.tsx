@@ -1,35 +1,42 @@
-import { createContext, memo, type ComponentType, type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { createContext, lazy, memo, Suspense, type ComponentType, type ReactNode, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Markdown, { defaultUrlTransform, type Components, type ExtraProps } from 'react-markdown'
-import mermaid from 'mermaid'
+import remarkMath from 'remark-math'
+import type { PluggableList } from 'unified'
+import { CopyButton } from './CopyButton'
+import { GraphicBlock } from './GraphicBlock'
+import { ReaderCode } from './ReaderCode'
+import { remarkReaderDirectives, directiveComponents } from './readerDirectives'
+import { remarkReaderSemantics, semanticComponents } from './readerSemantics'
 import remarkGfm from 'remark-gfm'
 import { isEmbeddedImage } from '../controllers/agentController'
-import { copy } from '../app/copy'
 import { NierButton } from '../app/NierButton'
 import { HighlightedCode } from '../docks/browser/CodePreview'
-import { ConsolePreview } from './ConsolePreview'
+import { ConsolePreview, renderMermaid } from './ConsolePreview'
 import { ConversationPicture } from './ConversationPicture'
 import { LocalPicture } from './LocalPicture'
 
 const Source = createContext('')
 const PictureDirectory = createContext<string | undefined>(undefined)
 
-function CopyBlock({ label, read }: { label: string; read: () => string }) {
-  const [result, setResult] = useState('')
-  const timer = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(timer.current), [])
-  async function onCopy() {
-    try {
-      await copy(read())
-      setResult('已复制')
-    } catch {
-      setResult('复制失败')
-    }
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setResult(''), 1800)
+const ReaderFormula = lazy(() => import('./ReaderFormula'))
+
+function Formula({ node, content, display }: ExtraProps & { content: string; display: boolean }) {
+  const source = useContext(Source).slice(node?.position?.start.offset, node?.position?.end.offset) || content
+  return <Suspense fallback={source}><ReaderFormula formula={content} source={source} display={display} /></Suspense>
+}
+
+const ReaderTable: Components['table'] = ({ node, ...props }) => {
+  const table = useRef<HTMLTableElement>(null)
+  function tsv() {
+    return Array.from(table.current!.rows, row => Array.from(row.cells, cell => {
+      const value = (cell.innerText ?? cell.textContent ?? '').replace(/[\t\r\n]+/g, ' ').trim()
+      // Spreadsheet paste must not execute formulas embedded in untrusted replies.
+      return /^[=+@-]/.test(value) && !Number.isFinite(Number(value)) ? "'" + value : value
+    }).join('\t')).join('\n')
   }
-  return <NierButton variant="quiet" className="console-block-copy" onClick={onCopy} aria-label={label}>
-    <span role="status">{result || label}</span>
-  </NierButton>
+  return <Block node={node} action={<CopyButton label="复制 TSV" read={tsv} />}>
+    <div className="console-table-scroll"><table {...props} ref={table} /></div>
+  </Block>
 }
 
 function Block({ node, children, code, language, action }: ExtraProps & {
@@ -44,7 +51,7 @@ function Block({ node, children, code, language, action }: ExtraProps & {
     <div className="console-block-bar">
       {code !== undefined && <span>{language || 'text'}</span>}
       {action}
-      {outer && <CopyBlock label={code === undefined ? '复制 Markdown' : '复制代码'}
+      {outer && <CopyButton label={code === undefined ? '复制 Markdown' : '复制代码'}
         read={() => code ?? source.slice(start, end)} />}
     </div>
     <Source value="">{children}</Source>
@@ -85,7 +92,7 @@ function htmlPictures(children: BlockNode[]) {
 }
 
 // CommonMark 把独立 SVG 解析为段落或 HTML 块，遇到空行还会拆块。只合并边界完整的顶层图形。
-function standaloneMedia() {
+function standaloneMedia(options?: { user: boolean; reader: boolean }) {
   return ({ children }: { children: BlockNode[] }, file: { toString(): string }) => {
     const source = file.toString()
     let first = -1
@@ -107,7 +114,33 @@ function standaloneMedia() {
       }
       first = -1
     }
-    htmlPictures(children)
+    if (options?.user) literalHtml(children)
+    else htmlPictures(children)
+    if (options?.reader) groupPictures(children)
+  }
+}
+
+// User examples such as <img ...> are text, not permission to load an HTML fragment.
+function literalHtml(nodes: BlockNode[]) {
+  for (const node of nodes) {
+    if (node.type === 'html') node.type = 'text'
+    if (node.children) literalHtml(node.children)
+  }
+}
+
+function groupPictures(nodes: BlockNode[]) {
+  let previous: BlockNode | undefined
+  for (let index = 0; index < nodes.length; index++) {
+    const node = nodes[index]
+    if (node.type === 'image') nodes[index] = { type: 'paragraph', position: node.position, children: [node] }
+    const paragraph = nodes[index]
+    if (paragraph.type !== 'paragraph' || !paragraph.children?.every(child =>
+      child.type === 'image' || (child.type === 'text' && !child.value?.trim()))) {
+      previous = undefined
+    } else if (previous) {
+      previous.children!.push(...paragraph.children)
+      nodes.splice(index--, 1)
+    } else previous = paragraph
   }
 }
 
@@ -126,14 +159,15 @@ function RemotePicture({ url, alt }: { url: URL; alt: string }) {
 
 function Mermaid({ content, children }: { content: string; children: ReactNode }) {
   const [svg, setSvg] = useState<string | null>()
+  const id = useId()
   useEffect(() => {
     let active = true
-    mermaid.render('diagram', content).then(
-      result => { if (active) setSvg(result.svg) },
+    renderMermaid(id, content).then(
+      result => { if (active) setSvg(result) },
       () => { if (active) setSvg(null) },
     )
     return () => { active = false }
-  }, [content])
+  }, [content, id])
   if (svg === undefined) return <p role="status">正在绘制 Mermaid 图…</p>
   if (svg === null) return <><p role="status">无法渲染 Mermaid 图，已显示源码。</p>{children}</>
   return <ConsolePreview language="mermaid" content={svg} />
@@ -192,35 +226,81 @@ const components: Components = {
 
 export type ProseRenderer = ComponentType<{ source: string; offset: number; separator?: boolean; children: ReactNode }>
 
-type MarkdownProps = { text: string; cwd?: string; prose?: ProseRenderer; offset?: number }
+function readerBlocks(user: boolean): Components {
+  return {
+    ...directiveComponents,
+    ...semanticComponents,
+    table: ReaderTable,
+    code: ({ node, className, children, ...props }) => className?.includes('math-inline')
+      ? <Formula node={node} content={String(children)} display={false} />
+      : <code className={className} {...props}>{children}</code>,
+    pre: ({ node, children }) => {
+      const code = node?.children[0]
+      if (code?.type !== 'element') return <pre>{children}</pre>
+      const text = code.children[0]
+      const content = text?.type === 'text' ? text.value.replace(/\n$/, '') : ''
+      const classes = String(code.properties.className ?? '').split(/[ ,]+/)
+      if (classes.includes('math-display')) return <Formula node={node} content={content} display />
+      const language = classes[0].replace(/^language-/, '')
+      const format = language.toLowerCase()
+      if (!user && (format === 'svg' || format === 'mermaid' || format === 'html')) {
+        return <GraphicBlock key={content} language={format} content={content} />
+      }
+      return <ReaderCode language={language} content={content} />
+    },
+  }
+}
 
-export const ConsoleMarkdown = memo(function ConsoleMarkdown({ text, cwd, prose: Prose, offset = 0 }: MarkdownProps) {
+type MarkdownProps = { text: string; user?: boolean; cwd?: string; prose?: ProseRenderer; offset?: number }
+
+export const ConsoleMarkdown = memo(function ConsoleMarkdown({ text, cwd, prose: Prose, offset = 0, user = false }: MarkdownProps) {
   const id = useId()
+  const fragment = useRef<HTMLDivElement>(null)
+  const [continuedQuestion, setContinuedQuestion] = useState(false)
+  // Native pictures split Markdown trees, but a question can continue on the other side.
+  useLayoutEffect(() => {
+    if (!Prose || user || !offset) return
+    let previous = fragment.current?.previousElementSibling
+    while (previous) {
+      const boundary = previous.querySelectorAll('[data-question], hr[data-offset]')
+      if (boundary.length) {
+        setContinuedQuestion(boundary[boundary.length - 1].hasAttribute('data-question'))
+        return
+      }
+      previous = previous.previousElementSibling
+    }
+    setContinuedQuestion(false)
+  }, [Prose, offset, user, text])
+  const plugins = useMemo<PluggableList>(() => Prose
+    ? [remarkGfm, remarkMath, [standaloneMedia, { user, reader: true }], remarkReaderDirectives,
+      [remarkReaderSemantics, { assistant: !user, continuedQuestion }]]
+    : [remarkGfm, standaloneMedia], [user, Prose, continuedQuestion])
   const renderers = useMemo(() => {
     if (!Prose) return components
     const Paragraph: Components['p'] = ({ node, ...props }) => {
       const source = useContext(Source)
-      const tag = node!.tagName as 'p' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'
-      const Tag = tag === 'h1' || tag === 'h2' ? 'h3' : tag
-      const content = <Tag {...props} />
+      const Tag = node!.tagName as 'p' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'
+      const gallery = node!.children.filter(child => child.type === 'element' && child.tagName === 'img').length > 1 &&
+        node!.children.every(child => child.type === 'text' ? !child.value.trim() : child.type === 'element' && child.tagName === 'img')
+      const content = <Tag {...props} className={gallery ? 'reader-gallery' : props.className} />
       const start = node?.position?.start.offset
-      if (!source || start === undefined) return content
+      if (user || !source || start === undefined) return content
       return <Prose source={source.slice(start, node?.position?.end.offset)} offset={offset + start}>{content}</Prose>
     }
     const Rule: Components['hr'] = ({ node, ...props }) => {
       const source = useContext(Source)
       const start = node?.position?.start.offset
-      if (!source || start === undefined) return <hr {...props} />
+      if (user || !source || start === undefined) return <hr {...props} />
       return <Prose separator source={source.slice(start, node?.position?.end.offset)} offset={offset + start}>
         <hr {...props} data-offset={offset + start} />
       </Prose>
     }
-    return { ...components, hr: Rule, p: Paragraph, h1: Paragraph, h2: Paragraph, h3: Paragraph, h4: Paragraph, h5: Paragraph, h6: Paragraph }
-  }, [Prose, offset])
-  return <div className="console-markdown dock-syntax">
+    return { ...components, ...readerBlocks(user), hr: Rule, p: Paragraph, h1: Paragraph, h2: Paragraph, h3: Paragraph, h4: Paragraph, h5: Paragraph, h6: Paragraph }
+  }, [Prose, offset, user])
+  return <div ref={fragment} className="console-markdown dock-syntax">
     <PictureDirectory value={cwd}>
       <Source value={text}>
-        <Markdown skipHtml remarkPlugins={[remarkGfm, standaloneMedia]} components={renderers}
+        <Markdown skipHtml remarkPlugins={plugins} components={renderers}
           urlTransform={(url, key, node) => key === 'src' && node.tagName === 'img' ? url : defaultUrlTransform(url)}
           remarkRehypeOptions={{ clobberPrefix: `${id}-`, footnoteLabel: '脚注', footnoteBackLabel: '返回正文' }}>
           {text}

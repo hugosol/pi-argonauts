@@ -1,0 +1,79 @@
+.graphic-block {
+  min-width: 0;
+  margin: 1em 0;
+  overflow: hidden;
+  border: 1px solid var(--reader-line);
+  border-radius: 8px;
+  background: #faf9f3;
+  container-type: inline-size;
+}
+
+.graphic-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px 4px 14px;
+  background: var(--reader-block);
+  border-bottom: 1px solid var(--reader-line);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.graphic-toolbar > span {
+  margin-right: auto;
+  color: var(--reader-teal);
+  font: 600 13px/1.4 var(--nier-code-font);
+}
+
+.graphic-toolbar .nier-button, .console-block-bar .graphic-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  width: auto;
+  margin: 0;
+  padding: 4px 8px;
+  font-size: 13px;
+  color: var(--reader-muted);
+  border: 0;
+  border-radius: 4px;
+  transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+
+.graphic-toolbar .nier-button:is(:hover, :focus-visible), .console-block-bar .graphic-toggle:is(:hover, :focus-visible) {
+  color: var(--reader-teal);
+  background-color: color-mix(in srgb, var(--reader-teal) 9%, transparent);
+}
+
+.graphic-block > .console-preview {
+  margin: 0;
+  background: transparent;
+  border: 0;
+}
+
+.console-markdown .graphic-error {
+  color: var(--reader-amber);
+  font-size: 0.9em;
+  margin-bottom: 0.4em;
+}
+
+@media (max-width: 900px) {
+  .graphic-toolbar { padding: 1px 3px 1px 10px; }
+  .graphic-toolbar .nier-button, .console-block-bar .graphic-toggle {
+    min-width: 40px;
+    min-height: 42px;
+    padding: 5px;
+  }
+}
+
+@container (max-width: 420px) {
+  .graphic-toolbar .nier-button:not(.console-block-copy) span { display: none; }
+  .graphic-toolbar .nier-button { min-width: 34px; padding-inline: 5px; }
+  .graphic-toolbar svg { width: 17px; height: 17px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .graphic-toolbar .nier-button, .console-block-bar .graphic-toggle { transition: none; }
+}

@@ -109,6 +109,66 @@ test('offline Agent history selects individual forks and ungrouped records witho
 for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', () => {
   test.use(touch ? { hasTouch: true, isMobile: true, viewport: {width: 390, height: 844} } : {})
 
+  test('rich answers keep their source, chapter destinations, selections and annotations', async ({page}, info) => {
+    const text = [
+      '## 使用 Map 缓存用户信息',
+      '先查询 `src/services/user.ts:128` 中的缓存。**命中缓存**时直接返回结果，避免重复查询。',
+      '```ts\nconst cache = new Map<string, User>()\nif (cache.has(id)) {\n  return cache.get(id)\n}\n```',
+      '> [!TIP]\n> 写入用户资料后，主动清除对应的缓存。',
+      '### 缓存策略',
+      '| 操作 | 复杂度 |\n| --- | ---: |\n| 查找 | O(1) |',
+      '平均查询时间为 $O(1)$。', '$$\nP = \\frac{a}{b}\n$$',
+      '::::tabs\n:::tab 读取\n优先读取缓存。\n:::\n:::tab 写入\n写入时失效。\n:::\n::::',
+      '### 确认回收时间', '❓ **Q1** - **缓存策略**：需要设置过期时间吗？', '➡️ 建议采用 5 分钟的过期时间。',
+    ].join('\n\n')
+    await join('pi', entry('q', null, '如何在 **TypeScript** 中实现用户查询缓存？', 'user') + entry('a', 'q', text))
+    await open(page, touch)
+    const body = viewer(page).getByRole('region', {name:'对话正文'})
+    const answer = body.getByRole('article', {name:'助手'})
+    await expect(answer.locator('.katex')).toHaveCount(2)
+    await expect(answer.locator('pre .token.keyword').first()).toHaveText('const')
+    await expect(answer.locator('[data-reader-signal="recommendation"]')).toContainText('建议采用')
+    await expect(answer.getByRole('heading', {name:'确认回收时间'})).toBeVisible()
+    await body.evaluate(el => { el.scrollTop = 0 })
+    await page.screenshot({ path: info.outputPath('rich-reading.png') })
+    const menu = answer.locator('details').filter({has: page.locator('summary', {hasText:'目录'})})
+    await activate(menu.locator('summary'), touch)
+    await activate(button(menu, '缓存策略'), touch)
+    await expect(answer.getByRole('heading', {name:'缓存策略'})).toBeInViewport()
+    await activate(answer.getByRole('tab', {name:'写入'}), touch)
+    await expect(answer.getByText('写入时失效。')).toBeVisible()
+    await activate(button(answer, 'Q1 批注'), touch)
+    await page.getByRole('textbox', {name:'Q1 批注内容'}).fill('十分钟')
+    await activate(button(answer, '完成'), touch)
+    await activate(button(answer, '原文'), touch)
+    expect(await answer.locator('pre').textContent()).toBe(text)
+    await expect(body.getByRole('article', {name:'用户'}).locator('p strong')).toHaveText('TypeScript')
+    await activate(button(answer, '渲染'), touch)
+    await expect(answer.getByText('十分钟')).toBeVisible()
+    await activate(button(page, '回到底部'), touch)
+    await expectBottom(body)
+    await page.screenshot({ path: info.outputPath('rich-questions.png') })
+    await expect(body).toBeInViewport()
+    expect(await body.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    const draft = page.getByRole('textbox', {name:'回复'})
+    await draft.fill('已有草稿')
+    if (!touch) {
+      const word = answer.getByText('命中缓存', {exact:true})
+      await word.scrollIntoViewIfNeeded()
+      const box = (await word.boundingBox())!
+      await page.mouse.move(box.x + 1, box.y + box.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2, {steps: 5})
+      await page.mouse.up()
+      await button(page.getByRole('group', {name: '选中文字'}), '引用').click()
+      await expect(draft).toHaveValue('已有草稿\n> 命中缓存\n\n')
+    }
+    const before = await draft.inputValue()
+    await activate(button(answer, '引用'), touch)
+    await expect(draft).toHaveValue(before + (before.endsWith('\n') ? '' : '\n') + text.replace(/^/gm, '> ') + '\n\n')
+    expect(inputs()).toEqual([])
+  })
+
   test('reply grows and shrinks, then collects offline annotations in answer order and takes focus', async ({page}) => {
     const pi = await join('pi', entry('q', null, '请检查发布计划', 'user') +
       entry('a', 'q', '❓ **Q1 - 安装**：先验证安装流程。\n\n' + '安装说明。\n\n'.repeat(32) + '### Q2 - 验证') +
@@ -371,7 +431,7 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     await expect(scroll.getByTitle('HTML 预览')).toHaveCount(0)
     await expectBottom(scroll)
     await activate(scroll.getByRole('button', { name: '预览', exact: true }), touch)
-    await expect(scroll.getByTitle('HTML 预览')).toBeVisible()
+    await expect(scroll.getByTitle('HTML 预览').contentFrame().getByText('已保存完整分支 · 允许继续阅读')).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     if (!touch) await page.screenshot({path: info.outputPath('reader-desktop.png')})
     if (!touch) {
@@ -633,11 +693,18 @@ test('local raster pictures decode in the browser, including animated PNG and ic
   for (const format of formats) fs.writeFileSync(path.join(host.cwd, `shot.${format}`), Buffer.from(samples[format], 'base64'))
   await join('pi', entry('images', null, formats.map(format => `![${format}](shot.${format})`).join('\n\n')))
   await open(page)
+  await expect(viewer(page).locator('.reader-gallery img')).toHaveCount(formats.length)
   for (const format of formats) {
     const picture = page.getByRole('img', { name: format, exact: true })
     await expect(picture).toHaveJSProperty('naturalWidth', 3)
     await expect(picture).toHaveJSProperty('naturalHeight', 2)
   }
+  await page.getByRole('img', { name: 'png', exact: true }).click()
+  const gallery = page.getByRole('dialog', { name: '图片预览' })
+  await button(gallery, '上一张').click()
+  await expect(gallery.getByRole('img', { name: 'ico' })).toBeVisible()
+  await page.keyboard.press('ArrowRight')
+  await expect(gallery.getByRole('img', { name: 'png', exact: true })).toBeVisible()
 })
 
 test('OMP history hides read images and shows only screenshots referenced by the reply', async ({page}) => {
@@ -674,7 +741,7 @@ test('OMP history hides read images and shows only screenshots referenced by the
   for (const image of await images.all()) await expect(image).toHaveJSProperty('naturalWidth', 1)
 })
 
-test('saved images stay between literal input blocks and an image-only answer remains visible', async ({page}) => {
+test('saved images stay between formatted input blocks and an image-only answer remains visible', async ({page}) => {
   const picture = { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }
   const question = [{ type: 'text', text: '看图𠮷' }, picture, { type: 'text', text: '**原文**' }]
   await join('pi', JSON.stringify({ type: 'message', id: 'q', parentId: null, message: { role: 'user', content: question } }) + '\n' +
@@ -687,19 +754,39 @@ test('saved images stay between literal input blocks and an image-only answer re
     await expect(image).toHaveJSProperty('naturalWidth', 1)
   }
   const input = body.getByRole('article', { name: '用户' })
-  await expect(input.locator('p')).toHaveText(['看图𠮷', '**原文**'])
-  await expect(input.locator('p + img + p')).toHaveText('**原文**')
+  const pictureInText = input.getByRole('img')
+  await expect(input.locator('p')).toHaveText(['看图𠮷', '原文'])
+  await expect(input.locator('p strong')).toHaveText('原文')
+  expect(await pictureInText.evaluate(image => {
+    const [before, after] = image.closest('article')!.querySelectorAll('p')
+    return !!(before.compareDocumentPosition(image) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+      !!(image.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING)
+  })).toBe(true)
 })
 
-test('user text stays literal and assistant previews are isolated on the native page', async ({page}, info) => {
+test('user Markdown keeps graphics as source and assistant previews are isolated on the native page', async ({page}, info) => {
   await withPreviewSample(page, async (text, verify) => {
     await join('pi', entry('user', null, text, 'user') + entry('answer', 'user', text))
     await open(page)
     const user = page.locator('article[data-message-id=user]')
-    await expect(user).toContainText('## 预览核对')
-    await expect(user.locator('iframe, img, a, h2')).toHaveCount(0)
+    await expect(user.getByRole('heading', {name:'预览核对'})).toBeVisible()
+    await expect(user.locator('iframe, img')).toHaveCount(0)
+    await expect(user.locator('pre').filter({ hasText: 'flowchart LR' })).toBeVisible()
+    await expect(user.locator('pre').filter({ hasText: '<svg' })).toHaveCount(2)
+    await button(user, '原文').click()
+    await expect(user.locator('pre')).toHaveText(text)
+    await button(user, '渲染').click()
     const answer = page.locator('article[data-message-id=answer]')
     await verify(answer)
+    await button(answer, '放大 Mermaid').click()
+    const diagram = page.getByRole('dialog', { name: 'Mermaid 放大预览' })
+    await button(diagram, '放大').click()
+    await expect(diagram.getByText('125%')).toBeVisible()
+    await button(diagram, '重置').click()
+    await page.keyboard.press('Escape')
+    await button(answer, 'Mermaid 源码').click()
+    await expect(answer.locator('pre').filter({hasText:'flowchart LR'})).toBeVisible()
+    await button(answer, 'Mermaid 预览').click()
     await answer.getByTitle('SVG 预览').last().screenshot({ path: info.outputPath('svg.png') })
     await answer.getByTitle('Mermaid 预览').screenshot({ path: info.outputPath('mermaid.png') })
   })

@@ -1,5 +1,118 @@
-.console-picture { cursor: zoom-in; max-height: 65dvh; }
-.console-picture:focus-visible, .picture-controls a:focus-visible { outline: 2px solid var(--nier-info); outline-offset: 2px; }
+.reader-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 10px;
+  margin-block: 12px;
+}
+
+.console-picture-frame,
+.console-picture-prompt {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  background: var(--reader-block, var(--nier-surface));
+  border: 1px solid var(--reader-line, var(--nier-line));
+  border-radius: 5px;
+}
+.console-picture-frame {
+  display: grid;
+  position: relative;
+  width: fit-content;
+  min-width: min(116px, 100%);
+  margin-block: 10px;
+  overflow: hidden;
+  isolation: isolate;
+}
+.console-message[data-role="user"] .console-picture-frame { margin-left: auto; }
+.console-picture-frame > img.console-picture {
+  display: block;
+  min-width: min(116px, 100%);
+  min-height: 86px;
+  max-width: 100%;
+  max-height: 65dvh;
+  margin: 0;
+  object-fit: scale-down;
+  cursor: zoom-in;
+}
+.console-picture-frame[aria-busy="true"] { min-width: min(100%, 180px); min-height: 100px; }
+.console-picture-frame[aria-busy="true"] img { opacity: 0; }
+.console-picture-frame img:focus-visible { outline: 2px solid var(--reader-teal, var(--nier-info)); outline-offset: -3px; }
+.reader-gallery .console-picture-frame {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  min-width: 0;
+}
+.reader-gallery .console-picture-frame > img.console-picture {
+  width: 100%;
+  height: auto;
+  min-width: 0;
+  aspect-ratio: 4 / 3;
+  max-height: min(40dvh, 320px);
+  align-self: center;
+}
+
+.picture-actions {
+  display: flex;
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: var(--reader-paper, var(--nier-raised));
+  border: 1px solid var(--reader-line, var(--nier-line));
+  border-radius: 3px;
+  opacity: 0;
+  pointer-events: none;
+}
+.console-picture-frame:is(:hover, :focus-within) .picture-actions { opacity: 1; pointer-events: auto; }
+.picture-actions .nier-button {
+  width: auto;
+  min-height: 32px;
+  padding: 4px 9px;
+  font-size: 12px;
+  border: none;
+  border-radius: 0;
+  color: var(--reader-ink, var(--nier-ink));
+}
+.picture-actions .nier-button + .nier-button { border-left: 1px solid var(--reader-line, var(--nier-line)); }
+.picture-actions .nier-button:is(:hover, :focus-visible) {
+  background: var(--reader-teal, var(--nier-info));
+  color: var(--reader-paper, var(--nier-raised));
+}
+.picture-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--reader-muted, var(--nier-muted));
+  pointer-events: none;
+}
+.picture-loading::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--reader-teal, var(--nier-info));
+  transform: rotate(45deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .picture-actions { transition: opacity 120ms ease-out; }
+}
+.console-picture-prompt {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  color: var(--reader-muted, var(--nier-muted));
+}
+.console-picture-prompt [role="status"] { color: var(--reader-amber, var(--nier-negative)); }
+.console-picture-prompt .nier-button { color: var(--reader-teal, var(--nier-info)); }
+
 .picture-viewer {
   box-sizing: border-box;
   width: calc(100% - 24px);
@@ -9,28 +122,34 @@
   padding: 0;
   border: var(--nier-panel-edge);
   border-radius: var(--nier-panel-radius);
-  background: var(--nier-surface);
-  color: var(--nier-ink);
+  background: var(--reader-block, #eeebe1);
+  color: var(--reader-ink, var(--nier-ink));
   overflow: hidden;
   overscroll-behavior: contain;
 }
 .picture-viewer::backdrop { background: rgb(35 34 30 / 65%); }
 .picture-viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
-.picture-controls {
+.picture-controls,
+.picture-navigation,
+.picture-zoom {
   display: flex;
   align-items: center;
   justify-content: center;
-  flex-wrap: wrap;
   gap: 6px;
+}
+.picture-controls {
+  flex-wrap: wrap;
   padding: 6px;
   border-bottom: var(--nier-panel-edge);
-  background: var(--nier-raised);
+  background: var(--reader-paper, #f6f3e9);
 }
 .picture-controls .nier-button { box-sizing: border-box; min-width: 44px; padding-inline: 8px; }
 .picture-controls button[aria-label] { font-size: 20px; padding-block: 4px; }
 .picture-controls output { min-width: 5ch; text-align: center; font-size: 14px; font-variant-numeric: tabular-nums; }
-.picture-controls a { color: var(--nier-info); text-underline-offset: 3px; }
+.picture-controls a { color: var(--reader-teal, #176d65); text-underline-offset: 3px; }
+.picture-controls a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .picture-stage {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -41,8 +160,24 @@
 }
 .picture-stage:active { cursor: grabbing; }
 .picture-stage img { flex: none; max-width: 100%; max-height: 100%; }
-@media (max-width: 400px) {
+
+@media (max-width: 900px), (hover: none) {
+  .reader-gallery { grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr)); gap: 6px; }
+  .picture-actions {
+    position: static;
+    align-self: end;
+    opacity: 1;
+    pointer-events: auto;
+    border: 0;
+    border-top: 1px solid var(--reader-line, var(--nier-line));
+    border-radius: 0;
+  }
+  .picture-actions .nier-button { flex: 1; min-height: 44px; padding-inline: 2px; font-size: 13px; }
   .picture-viewer { width: 100%; height: 100dvh; border: 0; border-radius: 0; }
-  .picture-controls { gap: 2px; padding-inline: 2px; }
+  .picture-controls, .picture-zoom, .picture-navigation { gap: 2px; }
+  .picture-controls { padding: max(4px, env(safe-area-inset-top)) 2px 4px; }
   .picture-controls .nier-button { padding-inline: 4px; }
+}
+@media (max-width: 520px) {
+  .picture-navigation { flex-basis: 100%; }
 }

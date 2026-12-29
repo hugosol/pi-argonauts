@@ -1,5 +1,7 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ConversationBody } from '../agents/ConversationBody'
+import { ChevronDown, ChevronUp } from 'lucide-react'
+import { MessageActions, Outline, SelectionActions, type QuoteText } from './ReaderActions'
 import { NierButton } from '../app/NierButton'
 import type { SessionConversation, SessionMessage } from '../controllers/agentController'
 import { MessageNotes, ReaderAnswer, ReaderProse, type Annotations, type Editing, type QuestionActions } from './ReaderQuestion'
@@ -16,13 +18,14 @@ type TranscriptProps = QuestionActions & {
   loading: boolean
   failed: boolean
   working: boolean
+  quote: QuoteText
   loadEarlier: () => void
   annotations: Annotations
   editing: Editing | null
 }
 
 export const Transcript = memo(function Transcript({
-  page, bookmark, loading, failed, working, loadEarlier, annotations, editing, navigate, annotate, finish,
+  page, bookmark, loading, failed, working, quote, loadEarlier, annotations, editing, navigate, annotate, finish,
 }: TranscriptProps) {
   const [seeking, setSeeking] = useState(false)
   const lastUser = useMemo(() => {
@@ -42,6 +45,18 @@ export const Transcript = memo(function Transcript({
 
   const viewport = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
+  const previousLast = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => {
+    const previous = previousLast.current
+    previousLast.current = page?.messages.at(-1)?.id
+    if (!page || !previous || previous === previousLast.current) return
+    const last = page.messages.findIndex(message => message.id === previous)
+    if (last < 0 || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    for (let i = last + 1; i < page.messages.length; i++) {
+      content.current!.children[i].animate?.([{ opacity: 0, transform: 'translateY(5px)' }, { opacity: 1, transform: 'none' }],
+        { duration: 180, easing: 'ease-out' })
+    }
+  }, [page])
   useLayoutEffect(() => {
     if (!page) return
     const { messages } = page
@@ -98,13 +113,14 @@ export const Transcript = memo(function Transcript({
   return <>
     <div className="session-reader-messages" tabIndex={0} role="region" aria-label="对话正文" aria-busy={loading} ref={viewport}>
       <div className="session-reader-list" ref={content}>
-        {page?.messages.map(message => <Message key={message.id} {...message} cwd={page.cwd}
+        {page?.messages.map(message => <Message key={message.id} quote={quote} {...message} cwd={page.cwd}
           answers={annotations.get(message.id)} editing={editing?.id === message.id ? editing : undefined}
           navigate={navigate} annotate={annotate} finish={finish} />)}
       </div>
       {page?.messages.length === 0 && <p className="console-transcript-empty">暂无对话消息。</p>}
       {!page && loading && <p className="console-transcript-empty">正在读取对话…</p>}
     </div>
+    <SelectionActions viewport={viewport} quote={quote} />
     <div className="session-reader-navigation">
       {working && <span className="session-reader-working" role="status" aria-label="会话工作中">
         <span /><span /><span />
@@ -112,15 +128,20 @@ export const Transcript = memo(function Transcript({
         <span /><span /><span />
       </span>}
       <NierButton variant="quiet" onClick={() => setSeeking(true)} disabled={loading || (lastUser < 0 && !page?.hasMore)}>
-        <span aria-hidden="true">↑</span>回到上次用户回复
+        <ChevronUp size={15} aria-hidden="true" />回到上次用户回复
+      </NierButton>
+      <NierButton variant="quiet" onClick={() => { viewport.current!.scrollTop = viewport.current!.scrollHeight }}>
+        回到底部<ChevronDown size={15} aria-hidden="true" />
       </NierButton>
     </div>
   </>
 })
 
-type MessageProps = SessionMessage & MessageNotes & { cwd: string }
+type MessageProps = SessionMessage & MessageNotes & { cwd: string; quote: QuoteText }
 
-const Message = memo(function Message({ answers, editing, navigate, annotate, finish, ...message }: MessageProps) {
+const Message = memo(function Message({ answers, editing, navigate, annotate, finish, quote, ...message }: MessageProps) {
+  const [raw, setRaw] = useState(false)
+  const body = useRef<HTMLDivElement>(null)
   const { id, role, timestamp } = message
   const ends = useMemo(() => {
     if (!answers) return
@@ -135,9 +156,16 @@ const Message = memo(function Message({ answers, editing, navigate, annotate, fi
       <strong>{label}</strong>
       {date && Number.isFinite(date.getTime()) && <time dateTime={date.toISOString()}>{date.toLocaleString('zh-CN')}</time>}
     </header>
-    <MessageNotes value={{ id, answers, ends, editing, navigate, annotate, finish }}>
-      <ConversationBody {...message} prose={ReaderProse} />
-      {role === 'assistant' && <ReaderAnswer />}
-    </MessageNotes>
+    {!raw && role === 'assistant' && <Outline body={body} text={message.text} />}
+    <div className="reader-body" ref={body}>
+      <MessageNotes value={{ id, answers, ends, editing, navigate, annotate, finish }}>
+        <ConversationBody {...message} prose={ReaderProse} raw={raw} />
+        {!raw && role === 'assistant' && <ReaderAnswer />}
+      </MessageNotes>
+    </div>
+    {message.text && <MessageActions text={message.text} raw={raw} quote={quote} toggle={() => {
+      if (editing) navigate(null)
+      setRaw(!raw)
+    }} />}
   </article>
 })

@@ -1,4 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useRef } from 'react'
+import { questionMarker } from '../agents/readerSemantics'
 import type { ProseRenderer } from '../agents/ConsoleMarkdown'
 import { NierButton } from '../app/NierButton'
 import { positionAnswer } from './positionAnswer'
@@ -16,8 +17,6 @@ export type QuestionActions = {
 export type MessageNotes = QuestionActions & { id: string; answers?: Answers; editing?: Editing }
 export const MessageNotes = createContext<(MessageNotes & { ends?: Map<number, number> }) | null>(null)
 
-// Match a question heading, not a reference such as “Q1–Q8 已确认” in ordinary prose.
-const marker = /^(?:#{1,6}\s+)?(?:❓\uFE0F?\s*)?(?:\*\*|__)?(Q\d+)(?:\*\*|__)?(?=\s*[:：?？]|\s+[-–—]\s+)/
 
 // Use rendered Markdown boundaries: native images can split a single question across trees.
 function questionsIn(article: HTMLElement) {
@@ -38,7 +37,7 @@ function enter(notes: MessageNotes, questions: Question[], index: number) {
 
 export const ReaderProse: ProseRenderer = ({ source, offset, separator, children }) => {
   if (separator) return <><ReaderAnswer end={offset} />{children}</>
-  const label = marker.exec(source)?.[1]
+  const label = questionMarker.exec(source)?.[1]
   if (!label) return children
   return <>
     <ReaderAnswer end={offset} />
