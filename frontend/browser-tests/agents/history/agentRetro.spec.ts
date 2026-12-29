@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { registerAgent, retireAgent, startServer, type AgentConnection, type E2EServer } from '../../support/support'
+import { seedConsoleHistory } from '../../support/history'
+import { registerAgent, retireAgent, startServer, writeSuite, type AgentConnection, type E2EServer } from '../../support/support'
 import { clickMainTab, selectAgentOption } from '../../support/ui'
 
 let server: E2EServer | null = null
@@ -14,6 +15,52 @@ async function post(endpoint: string, body: unknown) {
   expect(response.ok, await response.clone().text()).toBe(true)
   return response.json()
 }
+
+test('Console Retro sends the selected manager to OMP even without transcript files', async ({ page }, info) => {
+  server = await startServer({ herdr: {} })
+  fs.appendFileSync(server.localConfigPath, "\n[core.agent.pi-durable]\nauth_file = 'auth.json'\n")
+  const catalog = JSON.parse(fs.readFileSync(new URL('../../../../meta-data/tasks.json', import.meta.url), 'utf8'))
+  const task = catalog.tasks.find((item: { id: string }) => item.id === 'task-retro-pi-durable')
+  writeSuite(server, { id: 'codebase-exploration-omp', name: '代码库探索', harness: 'omp' })
+  fs.writeFileSync(server.storageFile, JSON.stringify({ tasks: [task] }))
+  await server.restart()
+  const dockId = 'test/history'
+  await post('/api/docks', { id: dockId, path: path.dirname(server.configPath) })
+  const records = ([null, 'chief', 'manager'] as const).map((purpose, index) => ({
+    agentId: String(index + 1).repeat(32), name: purpose ?? 'ordinary', purpose, dockId, firstRecordedAt: 1000 + index,
+  }))
+  seedConsoleHistory(server, records)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(server.baseURL)
+  await clickMainTab(page, 'console')
+  await page.getByRole('tab', { name: '历史', exact: true }).click()
+  const history = page.getByRole('region', { name: 'Console 历史' })
+  for (const record of records) {
+    await expect(history.getByRole('button', { name: `Retro ${record.name}`, exact: true })).toBeEnabled()
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.screenshot({ path: info.outputPath('console-retro-history.png'), animations: 'disabled' })
+  await history.getByRole('button', { name: 'Retro manager' }).click()
+  const dialog = page.getByTestId('agent-launch-dialog')
+  await expect(dialog.getByTestId('task')).toHaveJSProperty('value', task.id)
+  await expect(dialog.getByTestId('agent-dock')).toHaveJSProperty('value', dockId)
+  await expect(dialog.getByLabel('复盘记录')).toContainText(records[2].agentId)
+  expect(server.herdrTabs()).toEqual([])
+  const direction = '追查节点重试的原因'
+  await dialog.getByTestId('agent-input').fill(direction)
+  await expect(dialog.getByTestId('agent-launch-submit')).toBeEnabled()
+  await page.screenshot({ path: info.outputPath('console-retro-launch.png'), animations: 'disabled' })
+  const launch = page.waitForResponse(r => r.url().endsWith('/api/agents') && r.request().method() === 'POST')
+  await dialog.getByTestId('agent-launch-submit').click()
+  expect((await launch).request().postDataJSON().retro).toEqual({ agentId: records[2].agentId, conversationId: 1 })
+  await expect(dialog.getByTestId('agent-launch-success')).toHaveText('发起成功，初始指示已提交')
+  const inputs = server.herdrCalls().filter(call => call.kind === 'connect_input').map(call => call.input)
+  expect(inputs).toEqual([{ name: 'retro', args: '', instructions: expect.stringContaining(task.prompt) }])
+  const { instructions } = inputs[0] as { instructions: string }
+  expect(instructions).toContain(direction)
+  expect(instructions).not.toContain(records[1].agentId)
+  expect(instructions.replaceAll(/\\+/g, '/')).toContain(`pi-durable-native/${records[2].agentId}/conversation.sqlite`)
+})
 
 for (const [harness, width] of [['pi', 1280], ['omp', 390]] as const) {
   test(`session-identity-fork-groups: Retro and Resume select one same-name ${harness} record at ${width}px`, async ({ page }, info) => {

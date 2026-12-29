@@ -242,6 +242,9 @@ impl Delegations {
             commits: Default::default(),
         }
     }
+    #[cfg(windows)]
+    pub(crate) fn journal_path(&self) -> &std::path::Path { &self.file }
+
     fn read_previews(&self) -> io::Result<PreviewFile> {
         self.files.with(std::slice::from_ref(&self.previews_file), |access| {
             match access.read(&self.previews_file) {

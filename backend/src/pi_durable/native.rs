@@ -224,11 +224,13 @@ struct LaunchReceipt {
     report_attempts: Vec<String>,
 }
 
+pub(super) const LAUNCHES_FILE: &str = "native-launches.json";
+
 pub(super) struct Launches { path: PathBuf, scripts: script::Receipts }
 
 impl Launches {
     pub(super) fn new(config: &PiDurableConfig) -> Self {
-        Self { path: config.data_directory.join("native-launches.json"), scripts: script::Receipts::new(&config.data_directory) }
+        Self { path: config.data_directory.join(LAUNCHES_FILE), scripts: script::Receipts::new(&config.data_directory) }
     }
 
     fn access<T>(&self, apply: impl FnOnce(&mut BTreeMap<String, LaunchReceipt>) -> Result<(T, bool), WireError>) -> Result<T, WireError> {

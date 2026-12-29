@@ -223,6 +223,94 @@ async fn session_identity_fork_groups_retro_reads_the_explicit_record_and_launch
     assert_eq!(calls_of_kind(&herdr, "connect_input").len(), 1);
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn console_retro_targets_the_visible_manager_root_even_without_materials() {
+    let storage = TempDir::new("console retro");
+    let herdr = HerdrFixture::new("console retro");
+    let mut config = config_with(&herdr, &storage);
+    let directory = storage.path().join("custom durable data");
+    config.pi_durable = Some(pi_argonauts::config::PiDurableConfig {
+        data_directory: directory.clone(), node: "node".into(), auth_file: storage.path().join("auth.json"),
+        native_workflow: Default::default(),
+    });
+    let tasks = ["task-retro", "task-retro-pi-durable", "regular"].map(|id| {
+        let mut value = task("omp", id);
+        value["id"] = json!(id);
+        value["taskType"] = json!("normal");
+        value
+    });
+    fs::write(&config.tasks.storage_file, json!({"tasks":tasks}).to_string()).unwrap();
+    let server = TestServer::start(&config).await;
+    let dock = register(&server, storage.path()).await;
+    let catalog = config.data_directory.join("pi-argonauts.db");
+    let manager = "0123456789abcdef0123456789abcdef";
+    let unsafe_id = "../outside";
+    let db = rusqlite::Connection::open(&catalog).unwrap();
+    for agent in [manager, unsafe_id] {
+        db.execute(
+            "INSERT INTO inner_agents (agent_id, conversation_id, anchor_conversation_id, launch_run_id,
+                runtime_kind, purpose, name, dock_id, cwd, model, thinking, first_recorded_at)
+             VALUES (?, 347, 912, 'map-run', 'native', 'manager', 'Manager', ?, ?, 'fixture/model', 'off', 1)",
+            rusqlite::params![agent, dock, storage.path().to_str().unwrap()],
+        ).unwrap();
+    }
+    drop(db);
+    let selector = json!({"agentId":manager, "conversationId":347});
+    let direction = "Check the dispatch decision";
+    let preview = preview(&server, &dock, "task-retro-pi-durable").await;
+    let mut request = launch_body(&dock, "task-retro-pi-durable", &preview, direction);
+    request.as_object_mut().unwrap().remove("expectedName");
+    let before = herdr.calls();
+    for (task_id, target, status) in [
+        ("task-retro-pi-durable", None, 400),
+        ("task-retro-pi-durable", Some(common::agent_selection(manager, "native", "pi")), 400),
+        ("task-retro", Some(selector.clone()), 400),
+        ("task-retro-pi-durable", Some(json!({"agentId":manager,"conversationId":347,"harness":"pi","sessionId":"native"})), 400),
+        ("task-retro-pi-durable", Some(json!({"agentId":manager,"conversationId":347,"path":"fake.sqlite"})), 400),
+        ("task-retro-pi-durable", Some(json!({"agentId":manager,"conversationId":912})), 404),
+        ("task-retro-pi-durable", Some(json!({"agentId":"fedcba9876543210fedcba9876543210","conversationId":347})), 404),
+        ("task-retro-pi-durable", Some(json!({"agentId":unsafe_id,"conversationId":347})), 404),
+    ] {
+        let mut invalid = request.clone();
+        invalid["taskId"] = json!(task_id);
+        if let Some(target) = target { invalid["retro"] = target; }
+        let response = launch_agent(&server, invalid).await;
+        assert_eq!(response.status, status, "{}", response.body);
+    }
+    assert_eq!(herdr.calls(), before);
+    request["retro"] = selector.clone();
+    let accepted = launch_agent(&server, request.clone()).await;
+    assert_eq!(accepted.status, 202, "{}", accepted.body);
+    let accepted: Value = serde_json::from_str(&accepted.body).unwrap();
+    let created = wait_stage(&server, accepted["launchId"].as_str().unwrap(), "succeeded").await;
+    assert_ne!(created["agentId"], manager);
+    let prompts = calls_of_kind(&herdr, "connect_input");
+    assert_eq!(prompts.len(), 1);
+    let delivered = common::prompt_body(&prompts[0]);
+    assert!(delivered.contains(direction) && delivered.contains(manager), "{delivered}");
+    assert!(delivered.contains("根 conversation ID：347"), "{delivered}");
+    for path in [directory.join(manager).join("conversation.sqlite"), catalog, directory.clone(),
+        directory.join("native-launches.json"), config.data_directory.join("session-history.delegations.json")] {
+        assert!(delivered.contains(&json!(path).to_string()), "{delivered}");
+    }
+    assert!(!directory.join(manager).join("conversation.sqlite").exists());
+    let history = get_over_tcp(server.addr(), "/api/agents/history").await;
+    let history: Value = serde_json::from_str(&history.body).unwrap();
+    let options = &history["sessions"][0]["records"][0]["launchOptions"];
+    assert_eq!(options["retro"], selector);
+    assert_eq!(options["input"], direction);
+
+    request["taskId"] = json!("regular");
+    request["sendInitialMessage"] = json!(false);
+    let accepted = launch_agent(&server, request).await;
+    assert_eq!(accepted.status, 202, "{}", accepted.body);
+    let accepted: Value = serde_json::from_str(&accepted.body).unwrap();
+    let started = wait_stage(&server, accepted["launchId"].as_str().unwrap(), "succeeded").await;
+    assert_eq!(started["inputSubmitted"], false);
+    assert_eq!(calls_of_kind(&herdr, "connect_input").len(), 1);
+}
+
 // S1/P12: two verified launches into the same group and a manual fork with no
 // launch facts. Group-level inheritance or latest-write-wins loses one launch.
 #[tokio::test]
