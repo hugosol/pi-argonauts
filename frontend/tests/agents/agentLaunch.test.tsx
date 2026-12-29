@@ -861,6 +861,27 @@ it('来源 Task 删除后可手动补齐，保留空 prompt 与原先的 Retro �
   })
 })
 
+it('Rerun 仅启动时仍显示并保留原 Console 复盘记录', async () => {
+  const user = userEvent.setup()
+  const retro = { agentId: 'console-source', conversationId: 42 }
+  const { calls } = mockHistoryLaunch({
+    sourceTaskId: TASK.id,
+    launchOptions: { harness: 'omp', dockId: 'test/alpha', retro, sendInitialMessage: false },
+  })
+  const dialog = await openHistoryRerun(user)
+  const source = within(dialog.getByLabelText('复盘记录'))
+  expect(source.getByText('console-source')).toBeVisible()
+  expect(source.getByText('42')).toBeVisible()
+  expect(dialog.getByRole('radio', { name: '仅启动' })).toBeChecked()
+  const submit = dialog.getByTestId('agent-launch-submit')
+  await vi.waitFor(() => expect(submit).toBeEnabled())
+  await user.click(submit)
+  expect(await dialog.findByTestId('agent-launch-success')).toBeVisible()
+  const body = JSON.parse(calls.find(call => call.url === '/api/agents')!.body!)
+  expect(body.retro).toEqual(retro)
+  expect(body.sendInitialMessage).toBe(false)
+})
+
 it('Rerun 切换 Task 后保留快捷标题，其他选项使用新 Task 的默认值', async () => {
   const user = userEvent.setup()
   const other = { ...TASK, id: 'tpl-2', name: '另一 Task', prompt: '另一 Task 的 prompt' }

@@ -251,6 +251,81 @@ it('console:context rejects malformed history without replacing the row or showi
   expect(screen.getByText(alpha.model)).toBeVisible()
 })
 
+const retroTask = { id: 'task-retro-pi-durable', name: 'Console Retro', harness: 'omp', taskType: 'normal',
+  model: 'default', thinking: 'default', skill: null, prompt: '', defaultDock: 'dock' }
+const alternateTask = { ...retroTask, id: 'review', name: 'Review' }
+const retroOptions = { harnesses: ['omp'], models: ['default', 'fixture/model'], skills: ['teach'],
+  thinking: { omp: { default: [], 'fixture/model': ['medium'] } } }
+
+it('console:history_retro opens a manual launch for the chosen conversation without reading or resuming it', async () => {
+  const requests: string[] = []
+  const launches: unknown[] = []
+  const user = openApp((url, init) => {
+    if (url === firstPage) return historyPage([
+      { ...alpha, purpose: 'chief', dockId: 'dock' },
+      { ...beta, purpose: 'manager', dockId: 'source', conversationId: 37 },
+      { ...alpha, agentId: 'chat', name: 'Chat', status: 'released', dockId: 'dock' },
+    ])
+    if (url === '/api/docks') return Response.json({ docks: [{ id: 'dock', path: 'C:\\owned' }, { id: 'source', path: 'C:\\source' }] })
+    if (url === '/api/tasks') return Response.json({ tasks: [alternateTask, retroTask], options: retroOptions })
+    if (url === '/api/agents/preview') {
+      const { taskId, dock, harness } = JSON.parse(String(init?.body))
+      return Response.json({ agentNo: 'a7f3c2', name: 'Retro · a7f3c2', dock, taskId, harness, taskName: 'Retro', dockName: dock })
+    }
+    if (url === '/api/agents') {
+      launches.push(JSON.parse(String(init?.body)))
+      return Response.json({ launchId: 'review', name: 'Retro · a7f3c2', dock: 'dock', taskId: alternateTask.id,
+        stage: 'succeeded', inputSubmitted: true }, { status: 202 })
+    }
+    if (url.startsWith(base + '/history/') || url.endsWith('/resume') || (url === base && init?.method === 'POST')) requests.push(url)
+  })
+  await user.click(screen.getByRole('tab', { name: '历史' }))
+  const chief = await screen.findByRole('button', { name: 'Retro Alpha' })
+  expect(chief).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Retro Chat' })).toBeEnabled()
+  chief.focus()
+  await user.tab()
+  expect(screen.getByRole('button', { name: 'Resume Alpha' })).toHaveFocus()
+  await user.click(screen.getByRole('button', { name: 'Retro Beta' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const source = within(dialog.getByLabelText('复盘记录'))
+  expect(source.getByText('beta')).toBeVisible()
+  expect(source.getByText('37')).toBeVisible()
+  const submit = dialog.getByTestId('agent-launch-submit')
+  await vi.waitFor(() => expect(submit).toBeEnabled())
+  expect(dialog.getByTestId('task')).toHaveValue('task-retro-pi-durable')
+  expect(dialog.getByTestId('agent-dock')).toHaveValue('source')
+  expect(launches).toEqual([])
+  await pickLaunchOption(user, dialog.getByTestId('task'), alternateTask.id)
+  await pickLaunchOption(user, dialog.getByTestId('agent-dock'), 'dock')
+  await showLaunchOptions(user)
+  await user.selectOptions(dialog.getByLabelText('model'), 'fixture/model')
+  await user.selectOptions(dialog.getByTestId('agent-skill'), 'teach')
+  await user.type(dialog.getByRole('textbox', { name: '补充复盘要求（可为空）' }), 'review this turn')
+  await vi.waitFor(() => expect(submit).toBeEnabled())
+  await user.click(submit)
+  expect(await dialog.findByTestId('agent-launch-success')).toBeVisible()
+  expect(launches).toEqual([expect.objectContaining({ taskId: 'review', dock: 'dock', harness: 'omp',
+    input: 'review this turn', model: 'fixture/model', skill: 'teach', retro: { agentId: 'beta', conversationId: 37 } })])
+  expect(requests).toEqual([])
+})
+
+it('console:history_retro requires explicit choices when the Retro task and original dock are missing', async () => {
+  const user = openApp(url => {
+    if (url === firstPage) return historyPage([{ ...alpha, dockId: 'removed', purpose: 'chief' }])
+    if (url === '/api/tasks') return Response.json({ tasks: [alternateTask], options: retroOptions })
+  })
+  await user.click(screen.getByRole('tab', { name: '历史' }))
+  await user.click(await screen.findByRole('button', { name: 'Retro Alpha' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(await dialog.findByText('默认 Task「task-retro-pi-durable」不存在或不可选，请选择。')).toBeVisible()
+  expect(await dialog.findByText('Dock「removed」不可用，请选择已登记 Dock。')).toBeVisible()
+  expect(dialog.getByTestId('task')).toHaveValue('')
+  await pickLaunchOption(user, dialog.getByTestId('task'), alternateTask.id)
+  expect(dialog.getByTestId('agent-dock')).toHaveAttribute('aria-invalid', 'true')
+  expect(dialog.getByTestId('agent-launch-submit')).toBeDisabled()
+})
+
 it('console:history_resume reads released history and focuses the right run without accepting old events or receipts', async () => {
   const released = { ...alpha, dockId: 'history-dock', status: 'released' }
   const reopened = { ...alpha, runId: 'run-alpha-reopened' }

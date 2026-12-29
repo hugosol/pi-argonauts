@@ -10,7 +10,7 @@ use crate::{
     tasks::{Task, catalog::ResolvedPreset},
 };
 
-use super::{HarnessStartOutcome, history::{LaunchOptions, LaunchOrigin, RecordSelector, TaskLaunch}};
+use super::{HarnessStartOutcome, history::{LaunchOptions, LaunchOrigin, RetroSelector, TaskLaunch}};
 
 pub(crate) struct LaunchSelection<'a> {
     pub(crate) events: Option<Arc<super::progress::NativeEvents>>,
@@ -21,7 +21,7 @@ pub(crate) struct LaunchSelection<'a> {
     pub(crate) quick_title: Option<String>,
     pub(crate) input: Option<String>,
     pub(crate) skill_args: Option<String>,
-    pub(crate) retro: Option<RecordSelector>,
+    pub(crate) retro: Option<RetroSelector>,
     pub(crate) origin: Option<LaunchOrigin>,
 }
 

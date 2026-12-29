@@ -44,7 +44,7 @@ pub(crate) struct LaunchOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) input: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) retro: Option<RecordSelector>,
+    pub(crate) retro: Option<RetroSelector>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) origin: Option<LaunchOrigin>,
 }
@@ -106,6 +106,13 @@ pub(crate) struct RecordSelector {
     pub(crate) agent_id: String,
     pub(crate) session_id: String,
     pub(crate) harness: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(untagged, rename_all_fields = "camelCase", deny_unknown_fields)]
+pub(crate) enum RetroSelector {
+    Native(RecordSelector),
+    Console { agent_id: String, conversation_id: u64 },
 }
 
 #[derive(Deserialize, Default)]

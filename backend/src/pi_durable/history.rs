@@ -55,6 +55,39 @@ pub(super) fn valid_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+pub(crate) async fn retro_input(
+    state: &AppState, agent_id: &str, conversation_id: u64, input: Option<&str>,
+) -> Result<Option<String>, agents::Error> {
+    use agents::Error;
+    use rusqlite::OptionalExtension;
+    use serde_json::json;
+
+    let runtime = &state.pi_durable;
+    let missing = || Error::NotFound("unknown-agent", "找不到所选 Console Agent 的根对话。".into());
+    let config = runtime.config.as_ref().filter(|_| valid_id(agent_id) && conversation_id > 0).ok_or_else(missing)?;
+    let key = agent_id.to_owned();
+    let send = input.is_some();
+    // For a manager, conversation_id is the visible root, not the workflow anchor.
+    let (found, catalog) = runtime.db.call(move |db| {
+        let mut stmt = db.prepare_cached("SELECT conversation_id FROM inner_agents WHERE agent_id=?")?;
+        let root: Option<u64> = stmt.query_row([key], |row| row.get(0)).optional()?;
+        let found = root == Some(conversation_id);
+        let catalog = if found && send { db.path().map(str::to_owned) } else { None };
+        Ok::<_, rusqlite::Error>((found, catalog))
+    }).await.map_err(|error| Error::Internal("history-unreadable", format!("读取 Console 历史失败：{error}")))?;
+    if !found { return Err(missing()); }
+    let Some(input) = input else { return Ok(None); };
+    let catalog = catalog.ok_or_else(|| Error::Internal("history-unreadable", "无法取得历史数据库路径。".into()))?;
+    let directory = &config.data_directory;
+    Ok(Some(format!(
+        "用户补充的复盘方向（不改变目标）：\n{input}\n\n\
+         复盘目标为所选 Console Agent。Agent ID：{agent_id}，根 conversation ID：{conversation_id}。\n\
+         对话数据库：{}\n历史数据库：{}\npi-durable 数据目录：{}\n原生发起记录：{}\n委派记录：{}",
+        json!(directory.join(agent_id).join(DATABASE)), json!(catalog), json!(directory),
+        json!(directory.join(native::LAUNCHES_FILE)), json!(state.delegations.journal_path()),
+    )))
+}
+
 const COLUMNS: &str = "agent_id, conversation_id, anchor_conversation_id, launch_run_id, runtime_kind,
     purpose, name, dock_id, cwd, model, thinking, source_task_id, launch_options, instructions";
 

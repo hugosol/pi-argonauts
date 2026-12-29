@@ -12,7 +12,7 @@ import {
   type AgentLaunch,
   type AgentPreview,
   type NativeSessionRecord,
-  type NativeRecordSelector,
+  type RetroSelector,
 } from '../controllers/agentController'
 import { isAdmitted, LaunchStages } from './LaunchStages'
 import { behaviorTaskUse, listBehaviors } from '../controllers/behaviorController'
@@ -91,7 +91,7 @@ type ManualLaunch = {
   consoleOnly?: boolean
   onConsoleLaunched?: (agent: ConsoleAgent) => void
   chief?: boolean
-  retro?: { selector: NativeRecordSelector; cwd: string | null; sessionFile?: string }
+  retro?: { selector: RetroSelector; cwd?: string | null; sessionFile?: string }
   rerun?: NativeSessionRecord
 }
 
@@ -130,6 +130,7 @@ export function AgentLaunchDialog({
   const history = rerun?.launchOptions
   const startingTaskId = original?.taskId ?? (rerun === undefined ? initialTaskId : rerun.sourceTaskId ?? '')
   const retroSelector = retro?.selector ?? history?.retro ?? undefined
+  const incompatibleRetroTask = retroSelector && (retroSelector.conversationId === undefined ? 'task-retro-pi-durable' : 'task-retro')
   const initialCwd = retro?.cwd
   const groupRevision = useGroupRefresh()
   const [tasks, setTasks] = useState<Task[] | null>(null)
@@ -244,7 +245,7 @@ export function AgentLaunchDialog({
         }
         const behaviorsByTask = indexBehaviorsByTask(catalog.behaviors)
         const available = result.tasks.filter(task =>
-          (chief
+          task.id !== incompatibleRetroTask && (chief
             ? task.taskType === 'chief' && task.harness === 'pi-durable'
             : task.taskType === 'normal' && (task.harness === 'pi-durable' ? allowConsole : !consoleOnly)) &&
           (chief || isTaskVisible(behaviorsByTask.get(task.id))),
@@ -272,7 +273,7 @@ export function AgentLaunchDialog({
     return () => {
       cancelled = true
     }
-  }, [active, groupRevision, suiteRevision, chief, consoleOnly, allowConsole, startingTaskId, reviewing, taskRevision, history])
+  }, [active, groupRevision, suiteRevision, chief, consoleOnly, allowConsole, startingTaskId, incompatibleRetroTask, reviewing, taskRevision, history])
 
   useEffect(() => {
     if (!active) return
@@ -563,10 +564,15 @@ export function AgentLaunchDialog({
             )}
             {rerun && <p>重新发起来源：{rerun.harness} · <code>{rerun.sessionId}</code>。不继承原 workflow 执行。</p>}
             {retroSelector !== undefined && <dl className="agent-result" aria-label="复盘记录">
-              <div><dt>原生会话</dt><dd>{retroSelector.harness} · <code>{retroSelector.sessionId}</code></dd></div>
-              {retro !== undefined && <>
-                <div><dt>历史目录</dt><dd>{retro.cwd ?? '未记录'}</dd></div>
-                {retro.sessionFile && <div><dt>原生会话文件</dt><dd>{retro.sessionFile}</dd></div>}
+              {retroSelector.conversationId !== undefined ? <>
+                <div><dt>Agent ID</dt><dd><code>{retroSelector.agentId}</code></dd></div>
+                <div><dt>根 conversation</dt><dd><code>{retroSelector.conversationId}</code></dd></div>
+              </> : <>
+                <div><dt>原生会话</dt><dd>{retroSelector.harness} · <code>{retroSelector.sessionId}</code></dd></div>
+                {retro !== undefined && <>
+                  <div><dt>历史目录</dt><dd>{retro.cwd ?? '未记录'}</dd></div>
+                  {retro.sessionFile && <div><dt>原生会话文件</dt><dd>{retro.sessionFile}</dd></div>}
+                </>}
               </>}
             </dl>}
 

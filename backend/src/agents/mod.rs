@@ -45,7 +45,7 @@ pub struct LaunchAgentRequest {
     agent_no: String,
     #[serde(default, deserialize_with = "present_value")]
     input: Option<String>,
-    retro: Option<history::RecordSelector>,
+    retro: Option<history::RetroSelector>,
     /// Launch-only overrides. Explicit model and thinking take precedence over Cutover.
     #[serde(default, deserialize_with = "present_value")]
     harness: Option<tasks::Harness>,
@@ -373,10 +373,23 @@ async fn prepare_launch(
         select_launch_model(state, &mut task, &catalog, input.model, input.thinking)?;
         catalog.resolve_trigger_for_launch(&task, input.send_initial_message)
     }).map_err(task_preparation_error)?;
-    let retro_input = match &input.retro {
-        Some(selector) => resume::retro_input(state, selector, input.send_initial_message.then_some(input.input.as_deref().unwrap_or_default())).await?,
-        None if task.id == "task-retro" => return Err(Error::Invalid("retro-record-required", "请选择一个明确的历史原生会话记录。".into()).into()),
-        None => None,
+    use history::RetroSelector::{Console, Native};
+    let direction = input.send_initial_message.then_some(input.input.as_deref().unwrap_or_default());
+    let retro_input = match (task.id.as_str(), &input.retro) {
+        ("task-retro", None | Some(Console { .. })) => {
+            return Err(Error::Invalid("retro-record-required", "请选择一个明确的历史原生会话记录。".into()).into());
+        }
+        ("task-retro-pi-durable", None | Some(Native(_))) => {
+            return Err(Error::Invalid("retro-record-required", "请选择一个明确的 Console 历史对话。".into()).into());
+        }
+        (_, Some(Native(selector))) => resume::retro_input(state, selector, direction).await?,
+        #[cfg(windows)]
+        (_, Some(Console { agent_id, conversation_id })) => {
+            crate::pi_durable::history::retro_input(state, agent_id, *conversation_id, direction).await?
+        }
+        #[cfg(not(windows))]
+        (_, Some(Console { .. })) => return Err(Error::Invalid("unsupported-harness", "当前平台不支持 Console。".into()).into()),
+        (_, None) => None,
     };
     let selection = AgentLaunchSelection {
         manual,
@@ -728,7 +741,7 @@ pub(crate) struct AgentLaunchSelection {
     pub(crate) skill_args: Option<String>,
     pub(crate) file_inputs: Vec<crate::scheduler::maps::ResolvedFile>,
     pub(crate) retro_input: Option<String>,
-    pub(crate) retro: Option<history::RecordSelector>,
+    pub(crate) retro: Option<history::RetroSelector>,
 }
 
 /// 执行一次已接受的创建；调用方已经固定了 Task 与 Dock 的当时取值。

@@ -192,7 +192,7 @@ export function launchAgent(input: {
   skillArgs?: string
   sendInitialMessage?: boolean
   prompt?: string
-  retro?: NativeRecordSelector
+  retro?: RetroSelector
 } & Partial<TaskSelection>): Promise<AgentResult<AgentLaunch>> {
   return request('/api/agents', jsonInit('POST', input), isAgentLaunch)
 }
@@ -803,6 +803,10 @@ export async function resendInitialInput(launchId: string): Promise<ResendStatus
 
 export type NativeRecordSelector = { agentId: string; sessionId: string; harness: 'omp' | 'pi' }
 
+export type RetroSelector =
+  | (NativeRecordSelector & { conversationId?: never })
+  | (Pick<ConsoleHistoryItem, 'agentId' | 'conversationId'> & { harness?: never; sessionId?: never })
+
 export type NativeSessionRecord = {
   sessionId: string
   harness: string
@@ -830,7 +834,7 @@ export type HistoryLaunchOptions = {
   input?: string | null
   skillArgs?: string
   sendInitialMessage?: boolean
-  retro?: NativeRecordSelector | null
+  retro?: RetroSelector | null
 }
 
 export type HistoryAgent = {
