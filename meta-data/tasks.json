@@ -382,7 +382,7 @@
       "name": "worktree同步",
       "group": "developer",
       "cardStyle": {
-        "front": "lights"
+        "front": "starfield"
       },
       "harness": "omp",
       "taskType": "normal",
