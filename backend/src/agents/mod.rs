@@ -694,11 +694,12 @@ pub(crate) fn console_task_name(task_type: tasks::TaskType, suffix: &str) -> Res
     }
 }
 
-/// 使用 Dock ID 末段而非本机目录；快捷标题只替代编号，不参与初始输入。
 pub(crate) fn render_agent_name(task_name: &str, dock_id: &str, agent_no: &str, quick_title: Option<&str>) -> String {
     let dock_name = launch_dock_name(dock_id);
-    let suffix = quick_title.unwrap_or(agent_no);
-    format!("[{task_name}] {dock_name} · {suffix}")
+    match quick_title {
+        Some(title) => format!("[{title}] {dock_name}"),
+        None => format!("[{task_name}] {dock_name} · {agent_no}"),
+    }
 }
 
 /// 目标 harness 的原生启动参数：只有显式配置时才传 `--model` / `--thinking`。
@@ -1048,7 +1049,7 @@ mod tests {
         let title = normalize_quick_title(Some("  登录 {agent.no}  ".into())).unwrap();
         assert_eq!(
             render_agent_name("审查", "team/项目", "00a1b2", title.as_deref()),
-            "[审查] 项目 · 登录 {agent.no}"
+            "[登录 {agent.no}] 项目"
         );
         assert_eq!(normalize_quick_title(Some(" \t ".into())).unwrap(), None);
         for invalid in ["a\rb", "a\nb", "a\u{2028}b", "a\u{2029}b"] {

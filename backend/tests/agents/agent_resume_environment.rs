@@ -301,7 +301,7 @@ async fn manual_harness_and_suite_overrides_survive_switch_and_restart() {
         let preview = post(&panel, preview_url, json!({"dock":"agent-dock","taskId":source,"harness":"pi","suite":suite})).await;
         let mut request = json!({"dock":"agent-dock","taskId":source,"harness":"pi","suite":suite,
             "model":"pi-model","thinking":"high","skill":null,"agentNo":preview["agentNo"],
-            "quickTitle":"  再次检查  ","expectedName":"[Source] agent-dock · 再次检查"});
+            "quickTitle":"  再次检查  ","expectedName":"[再次检查] agent-dock"});
         if let Some(input) = input { request["input"] = json!(input); }
         if !send { request["sendInitialMessage"] = json!(false); }
         let offset = herdr.calls().len();

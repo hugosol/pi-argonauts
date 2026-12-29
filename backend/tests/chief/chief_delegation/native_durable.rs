@@ -939,7 +939,7 @@ async fn native_chief_task_submits_only_reviewed_inputs_and_enforces_the_new_out
     fs::write(definition, previous).unwrap();
     post(&f.server, "/api/suite-definitions/reload", json!({})).await;
     let started = chief.op("operator-launch", approved).await;
-    assert_eq!(started["value"]["name"], "[worker] work-dock · Operator review", "{started}");
+    assert_eq!(started["value"]["name"], "[Operator review] work-dock", "{started}");
     let finished = terminal(&f.server, started["value"]["launchId"].as_str().unwrap()).await;
     assert_eq!(finished["inputSubmitted"], true, "{finished}");
     let launches = f.herdr.calls();

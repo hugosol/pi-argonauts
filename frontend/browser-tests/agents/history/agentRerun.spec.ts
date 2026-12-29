@@ -27,9 +27,10 @@ test('AH19 Rerun preserves recorded launch settings after Task edits and creates
   const saved = await request('/api/tasks', taskInput)
   const taskId = saved.tasks[0].id as string
   const quickTitle = 'Release {task.name}'
+  const launchName = '[Release {task.name}] rerun'
   const preview = await request('/api/agents/preview', { dock, taskId })
   const original = await request('/api/agents', {
-    dock, taskId, agentNo: preview.agentNo, expectedName: '[Rerun source] rerun · Release {task.name}',
+    dock, taskId, agentNo: preview.agentNo, expectedName: launchName,
     quickTitle, input: 'Original user input',
   })
   await expect.poll(async () => {
@@ -41,7 +42,7 @@ test('AH19 Rerun preserves recorded launch settings after Task edits and creates
   await page.goto(server.baseURL)
   await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-  const row = page.getByRole('row').filter({ hasText: '[Rerun source] rerun · Release {task.name}' })
+  const row = page.getByRole('row').filter({ hasText: launchName })
   await row.getByRole('button', { name: 'Rerun', exact: true }).click()
   const dialog = page.getByTestId('agent-launch-dialog')
   await expect(dialog).toBeVisible()
@@ -51,7 +52,7 @@ test('AH19 Rerun preserves recorded launch settings after Task edits and creates
   await expect(dialog.getByTestId('agent-input')).toHaveValue('Original user input')
   await expect(dialog.getByLabel('Herdr Workspace')).toHaveCount(0)
   await expect(dialog.getByTestId('agent-quick-title')).toHaveValue(quickTitle)
-  await expect(dialog.getByTestId('agent-name-preview')).toHaveText('[Rerun source] rerun · Release {task.name}')
+  await expect(dialog.getByTestId('agent-name-preview')).toHaveText(launchName)
   const prompt = dialog.locator('details').filter({ has: page.locator('summary', { hasText: 'Task prompt' }) })
   await expect(prompt).not.toHaveAttribute('open', '')
   await prompt.locator('summary').click()
@@ -77,7 +78,7 @@ test('AH19 Rerun preserves recorded launch settings after Task edits and creates
     `${taskInput.prompt}\n\nEdited rerun input`,
   ])
   const history = await (await fetch(`${server.baseURL}/api/agents/history`)).json()
-  expect(history.sessions).toHaveLength(2)
+  expect(history.sessions.map((agent: { title: string }) => agent.title)).toEqual([launchName, launchName])
   expect(new Set(history.sessions.map((agent: { agentId: string }) => agent.agentId)).size).toBe(2)
   expect((await server.getTasks()).tasks[0].prompt).toBe('Changed Task instruction')
 })

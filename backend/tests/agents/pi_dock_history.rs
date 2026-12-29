@@ -96,7 +96,7 @@ async fn managed_pi_collects_exact_header_and_leaves_native_files_untouched() {
     assert_eq!(created["stage"], "succeeded");
     let row = wait_history(&server, "pi-native-full-001").await;
     assert_eq!(row["records"][0]["cwd"], dock);
-    assert_eq!(row["records"][0]["launchTitle"], "[Pi native history] project · Pi Dock Name");
+    assert_eq!(row["records"][0]["launchTitle"], "[Pi Dock Name] project");
     assert_eq!(row["records"][0]["harness"], "pi");
     assert_eq!(get(&server, "/api/agents/history").await["total"], 1);
     let mut observation = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
@@ -392,8 +392,8 @@ async fn pi_launch_title_survives_reconnect_and_restart_without_overwriting_nati
     let record = &row["records"][0];
     assert_eq!(record["sessionId"], native);
     assert_eq!(record["sessionName"], "Connect after restart");
-    assert_eq!(record["launchTitle"], "[Pi native history] project · Pi Dock Name");
-    assert_eq!(row["title"], "[Pi native history] project · Pi Dock Name");
+    assert_eq!(record["launchTitle"], "[Pi Dock Name] project");
+    assert_eq!(row["title"], "[Pi Dock Name] project");
     assert_eq!(record["displayName"], "Connect after restart");
     assert_eq!(record["sourceTaskId"], task);
     assert_eq!(record["launchOptions"]["quickTitle"], "Pi Dock Name");

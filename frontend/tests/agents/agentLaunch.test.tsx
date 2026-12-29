@@ -700,7 +700,7 @@ it('AH19 Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择�
   expect(promptText.textContent).toBe(prompt)
   expect(promptText.querySelector('script')).toBeNull()
   expect(dialog.getByRole('textbox', { name: '快捷标题' })).toHaveValue('Rerun {harness} {agent.no}')
-  await vi.waitFor(() => expect(dialog.getByTestId('agent-name-preview')).toHaveTextContent('[审查] alpha · Rerun {harness} {agent.no}'))
+  await vi.waitFor(() => expect(dialog.getByTestId('agent-name-preview')).toHaveTextContent('[Rerun {harness} {agent.no}] alpha'))
   await showLaunchOptions(user)
   expect(dialog.getByTestId('task')).toHaveValue(TASK.id)
   expect(dialog.getByTestId('agent-harness')).toHaveValue('pi')
@@ -714,7 +714,7 @@ it('AH19 Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择�
   taskName = '已分组的 Task'
   act(() => announceGroupChange())
   await vi.waitFor(() => expect(dialog.getByTestId('task')).toHaveTextContent('已分组的 Task'))
-  await vi.waitFor(() => expect(dialog.getByTestId('agent-name-preview')).toHaveTextContent('[已分组的 Task] alpha · Rerun {harness} {agent.no}'))
+  await vi.waitFor(() => expect(dialog.getByTestId('agent-name-preview')).toHaveTextContent('[Rerun {harness} {agent.no}] alpha'))
   expect(dialog.getByTestId('agent-thinking')).toHaveValue('high')
   expect(promptText.textContent).toBe(prompt)
   const submit = dialog.getByTestId('agent-launch-submit')
@@ -722,7 +722,7 @@ it('AH19 Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择�
   await user.click(submit)
   expect(await dialog.findByTestId('agent-launch-success')).toBeVisible()
   expect(JSON.parse(calls.find(call => call.url === '/api/agents')!.body!)).toEqual({
-    dock: 'test/alpha', taskId: TASK.id, agentNo: 'a7f3c2', expectedName: '[已分组的 Task] alpha · Rerun {harness} {agent.no}',
+    dock: 'test/alpha', taskId: TASK.id, agentNo: 'a7f3c2', expectedName: '[Rerun {harness} {agent.no}] alpha',
     quickTitle: 'Rerun {harness} {agent.no}', input: '历史输入\n第二行',
     harness: 'pi', suite: null, model: 'pi-model', thinking: 'high', skill: null, prompt,
   })
@@ -857,7 +857,7 @@ it('来源 Task 删除后可手动补齐，保留空 prompt 与原先的 Retro �
   await user.click(submit)
   expect(await dialog.findByTestId('agent-launch-success')).toBeVisible()
   expect(JSON.parse(calls.find(call => call.url === '/api/agents')!.body!)).toMatchObject({
-    taskId: TASK.id, dock: 'test/alpha', harness: 'pi', prompt: '', retro, quickTitle: '历史复盘', expectedName: '[审查] alpha · 历史复盘',
+    taskId: TASK.id, dock: 'test/alpha', harness: 'pi', prompt: '', retro, quickTitle: '历史复盘', expectedName: '[历史复盘] alpha',
   })
 })
 
@@ -880,7 +880,7 @@ it('Rerun 切换 Task 后保留快捷标题，其他选项使用新 Task 的默�
   await user.click(submit)
   expect(await dialog.findByTestId('agent-launch-success')).toBeVisible()
   const body = JSON.parse(calls.find(call => call.url === '/api/agents')!.body!)
-  expect(body).toMatchObject({ taskId: other.id, harness: 'omp', quickTitle: '历史名称', expectedName: '[另一 Task] alpha · 历史名称' })
+  expect(body).toMatchObject({ taskId: other.id, harness: 'omp', quickTitle: '历史名称', expectedName: '[历史名称] alpha' })
   expect(body).not.toHaveProperty('prompt')
 })
 
@@ -994,7 +994,7 @@ it.each(['code-review', ''])('本次 Skill %s 可替换或取消，切换 Task �
   await user.click(title)
   await user.paste('本次名称 · {harness}')
   await user.selectOptions(harness, 'pi')
-  await vi.waitFor(() => expect(preview).toHaveTextContent('[审查] alpha · 本次名称 · {harness}'))
+  await vi.waitFor(() => expect(preview).toHaveTextContent('[本次名称 · {harness}] alpha'))
   await user.selectOptions(suite, 'pi-tools')
   await user.selectOptions(model, 'pi-model')
   await user.selectOptions(thinking, 'minimal')
@@ -1129,7 +1129,7 @@ it.each(['pi-tools', ''])('切换 harness 保留不兼容的 Suite，显式选�
 })
 
 describe('从 Dock 发起 Agent：名称预览与阶段', () => {
-  it('从 Dock 行发起 Agent，快捷标题只替换编号，按字面实时预览且不再请求编号', async () => {
+  it('从 Dock 行发起 Agent，快捷标题取代 Task 名称和编号，按字面实时预览且不再请求编号', async () => {
     const user = userEvent.setup()
     const beta = { ...PREVIEW, dock: 'D:\work\checkout', dockName: 'beta', name: '[审查] beta · a7f3c2' }
     const { calls } = mockFetch((url, method) => {
@@ -1171,7 +1171,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     const requestCount = calls.length
     await user.click(title)
     await user.paste('  发布  {agent.no} · {harness}  ')
-    expect(preview.textContent).toBe('[审查] beta · 发布  {agent.no} · {harness}')
+    expect(preview.textContent).toBe('[发布  {agent.no} · {harness}] beta')
     await user.keyboard('{Enter}')
     expect(title).not.toHaveFocus()
     expect(title).toHaveValue('发布  {agent.no} · {harness}')
@@ -1190,7 +1190,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     })
   })
 
-  it('切换 Task 保留快捷标题并更新预览，拒绝后仍可用本次编辑重试', async () => {
+  it('切换 Task 保留快捷标题和预览名称，拒绝后仍可用本次编辑重试', async () => {
     const user = userEvent.setup()
     const second = { ...TASK, id: 'tpl-2', name: '发布', harness: 'pi' }
     const secondPreview = { ...PREVIEW, taskId: second.id, taskName: second.name, harness: second.harness, agentNo: 'b8c9d0', name: '[发布] alpha · b8c9d0' }
@@ -1216,7 +1216,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     await vi.waitFor(() => expect(preview).toHaveTextContent(PREVIEW.name))
     await user.type(title, '临时名称')
     await pickLaunchOption(user, within(dialog).getByTestId('task'), second.id)
-    await vi.waitFor(() => expect(preview).toHaveTextContent('[发布] alpha · 临时名称'))
+    await vi.waitFor(() => expect(preview).toHaveTextContent('[临时名称] alpha'))
     expect(title).toHaveValue('临时名称')
     const requestCount = calls.length
     await user.clear(title)
@@ -1227,12 +1227,12 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     await user.click(submit)
     expect(JSON.parse(calls.find((call) => call.url === '/api/agents')?.body ?? '{}')).toEqual({
       dock: 'test/alpha', taskId: second.id, agentNo: secondPreview.agentNo,
-      quickTitle: '发布  {agent.no}', expectedName: '[发布] alpha · 发布  {agent.no}', input: '',
+      quickTitle: '发布  {agent.no}', expectedName: '[发布  {agent.no}] alpha', input: '',
       harness: 'pi', suite: null, model: 'default', thinking: 'default', skill: null,
     })
     expect(await within(dialog).findByTestId('agent-request-error')).toHaveTextContent('名称已过期')
     await vi.waitFor(() => expect(submit).toBeEnabled())
-    expect(preview.textContent).toBe('[发布] alpha · 发布  {agent.no}')
+    expect(preview.textContent).toBe('[发布  {agent.no}] alpha')
     expect(title).toBeEnabled()
     await user.click(submit)
     expect(await within(dialog).findByTestId('agent-launch-success')).toBeVisible()
@@ -1372,7 +1372,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     await vi.waitFor(() => expect(submit).toBeEnabled())
     await user.type(input, '保留我的初始指示')
     const quickTitle = '保留名称 {agent.no}'
-    const expectedName = '[审查] alpha · 保留名称 {agent.no}'
+    const expectedName = '[保留名称 {agent.no}] alpha'
     await user.click(title)
     await user.paste(quickTitle)
     expect(title).toHaveValue(quickTitle)

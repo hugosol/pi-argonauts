@@ -247,7 +247,7 @@ async fn session_identity_fork_groups_keeps_each_forks_native_and_launch_facts()
         let task = save_task(&server, task("pi", title)).await;
         let task_id = task["id"].as_str().unwrap();
         let created = launch_succeeded(&server, &dock, task_id, input, "Review").await;
-        let launch_title = format!("[{title}] {id} · Review");
+        let launch_title = format!("[Review] {id}");
         assert_eq!(created["name"], launch_title);
         let registration = herdr.agent_registration(id);
         assert_eq!(created["agentId"], registration.agent_id);
@@ -270,8 +270,8 @@ async fn session_identity_fork_groups_keeps_each_forks_native_and_launch_facts()
     let public: Value = serde_json::from_str(&response.body).unwrap();
     let stored = common::history_snapshot(&config.data_directory);
     let bytes = stored.to_string();
-    assert_eq!(public["sessions"][0]["title"], "[Root title] confirmed-root · Review");
-    assert_eq!(stored["agents"][0]["title"], "[Root title] confirmed-root · Review");
+    assert_eq!(public["sessions"][0]["title"], "[Review] confirmed-root");
+    assert_eq!(stored["agents"][0]["title"], "[Review] confirmed-root");
     assert_eq!(public["sessions"][0]["records"].as_array().unwrap().len(), 3);
     assert_eq!(stored["agents"].as_array().unwrap().len(), 1);
     assert_eq!(stored["sessions"].as_array().unwrap().len(), 3);
@@ -490,14 +490,14 @@ async fn two_launches_in_one_dock_are_distinct_objects_under_the_same_display_na
 
     let first = launch_succeeded(&server, &dock_path, task_id, "第一任务", "  同名  ").await;
     let second = launch_succeeded(&server, &dock_path, task_id, "第二任务", "同名").await;
-    assert_eq!(first["name"], "[同名Task] alpha · 同名");
+    assert_eq!(first["name"], "[同名] alpha");
     assert_eq!(second["name"], first["name"]);
     assert_ne!(first["agentId"], second["agentId"]);
 
     let tabs = herdr.tabs();
     assert_eq!(tabs.len(), 2, "两次创建必须各自新建 Tab");
-    assert_eq!(tabs[0]["label"], "[同名Task] alpha · 同名");
-    assert_eq!(tabs[1]["label"], "[同名Task] alpha · 同名");
+    assert_eq!(tabs[0]["label"], "[同名] alpha");
+    assert_eq!(tabs[1]["label"], "[同名] alpha");
     assert_eq!(
         tabs[0]["label"], tabs[1]["label"],
         "相同快捷标题不得自动追加去重后缀"
@@ -598,8 +598,8 @@ async fn same_name_launches_receive_their_own_configuration_and_input() {
 
     let tabs = herdr.tabs();
     assert_eq!(tabs.len(), 2);
-    assert_eq!(tabs[0]["label"], "[同名Task] alpha · 同名");
-    assert_eq!(tabs[1]["label"], "[同名Task] alpha · 同名");
+    assert_eq!(tabs[0]["label"], "[同名] alpha");
+    assert_eq!(tabs[1]["label"], "[同名] alpha");
     assert_ne!(tabs[0]["tab_id"], tabs[1]["tab_id"]);
     assert_ne!(tabs[0]["pane_id"], tabs[1]["pane_id"]);
 
@@ -746,7 +746,7 @@ async fn an_accepted_launch_keeps_its_task_snapshot_while_another_client_edits_i
 
     // 下一次创建才使用编辑后的配置，期望值来自预写的新字面样例。
     let next = launch_succeeded(&server, &dock_path, task_id, "新任务", "新标题").await;
-    assert_eq!(next["name"], "[新Task] alpha · 新标题");
+    assert_eq!(next["name"], "[新标题] alpha");
 
     let starts = calls_of_kind(&herdr, "agent_start");
     assert_eq!(starts.len(), 2);
@@ -772,7 +772,7 @@ async fn an_accepted_launch_keeps_its_task_snapshot_while_another_client_edits_i
         prompts[1]["input"], json!({"name":"code-review","args":"","instructions":"新固定指示\n\n新任务"}),
         "下一次必须使用新配置的 Skill 与 prompt"
     );
-    assert_eq!(herdr.tabs()[1]["label"], "[新Task] alpha · 新标题");
+    assert_eq!(herdr.tabs()[1]["label"], "[新标题] alpha");
 }
 
 /// P39：创建后编辑并删除 Task，已有 Agent 的显示名、对象目标与运行不被重写或关闭。

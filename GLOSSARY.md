@@ -271,11 +271,11 @@ Pi 或 OMP 为某条原生会话维护的名称。Pi-Argonauts 只读取该名�
 _Avoid_: 发起名称, Agent 分组名称
 
 **快捷标题**:
-用户为本次 Agent 输入的可选单行文字，去除首尾空白后非空时在发起名称中代替 Agent 显示编号，允许重名。快捷标题不作为初始指示发送，Rerun 只预填已记录的快捷标题，不从历史名称推断。
+用户为本次 Agent 输入的可选单行文字，允许重名，去除首尾空白后为空视为未填写。快捷标题不作为初始指示发送，Rerun 只预填已记录的快捷标题，不从历史名称推断。
 _Avoid_: 命名规则, 原生会话名称, Agent 备注
 
 **发起名称**:
-发起 Agent 时确定的名称，末项为快捷标题或 Agent 显示编号，不随会话恢复、原生会话改名、来源 Task 修改或 Map 改名而改变。通过 Task 发起 Pi 或 OMP 会话时，主体为「[Task 名称] Dock ID 末段」；Console 中，chief 用「Chief」，管理者用发起时的 Map 名称，普通对话用「Agent」。
+发起 Agent 时确定的名称，不随会话恢复、原生会话改名、来源 Task 修改或 Map 改名而改变。通过 Task 发起 Pi 或 OMP 会话时，有快捷标题用 `[快捷标题] Dock ID 末段`，否则用 `[Task 名称] Dock ID 末段 · Agent 显示编号`；Console 中，chief 用「Chief」、管理者用发起时的 Map 名称、普通对话用「Agent」，后接 ` · ` 和快捷标题或 Agent 显示编号。
 _Avoid_: 原生会话名称, Task 名称
 
 **Harness（宿主）**:

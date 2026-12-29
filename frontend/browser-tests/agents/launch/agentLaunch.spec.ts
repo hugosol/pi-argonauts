@@ -307,7 +307,7 @@ test('AH19 Agent 单次切换 harness 和 Suite 后保存实际启动选项，�
   const preview = dialog.getByTestId('agent-name-preview')
   const quickTitle = '检查 {harness}'
   await dialog.getByTestId('agent-quick-title').fill(quickTitle)
-  const name = '[审查] normal · 检查 {harness}'
+  const name = '[检查 {harness}] normal'
   await expect(preview).toHaveText(name)
   await expect(harness).toHaveValue('omp')
   await expect(suite).toHaveValue('omp-source')
@@ -436,7 +436,7 @@ test('从普通目录与 Git 工作树对应的 Dock 行发起 Agent：预览名
   await title.fill('   ')
   await expect(preview).toHaveText(automaticName!)
   await title.fill('  发布检查 {agent.no}  ')
-  const previewName = '[审查] normal · 发布检查 {agent.no}'
+  const previewName = '[发布检查 {agent.no}] normal'
   await expect(preview).toHaveText(previewName)
   expect(previewRequests).toEqual([])
   expect(await server.getTasks()).toEqual(tasksBefore)

@@ -37,11 +37,11 @@ Run、Agent 历史和 Dock 登记是本机运行数据，默认在 `.data`。Map
 
 ## Agent 显示编号与身份
 
-用 Task 发起 Pi 或 OMP 会话时，名称为 `[Task 名称] Dock ID 末段 · 显示编号`。例如 `myhub/pi-argonauts` 对应 `[审查] pi-argonauts · a7f3c2`，与登记目录无关。
+用 Task 发起 Pi 或 OMP 会话时，填写快捷标题则名称为 `[快捷标题] Dock ID 末段`，留空则为 `[Task 名称] Dock ID 末段 · 显示编号`。例如，在 `myhub/pi-argonauts` 用「审查」发起 Agent，填写「登录模块」时显示 `[登录模块] pi-argonauts`，留空时显示 `[审查] pi-argonauts · a7f3c2`。新建的 Herdr Tab 和 Agent 历史分组都使用发起名称。
 
 Console 新对话按用途命名。普通对话为 `Agent · a7f3c2`，chief 为 `Chief · 1ec9ca`，独立发起的 Map 管理者使用 Map 名称，例如 `创建Behavior-V2 · 8b2d41`。会话树中的节点和子 Map 沿用原名。
 
-手动发起普通对话、chief 或直接发起 Map 时，快捷标题只替换末尾的编号。例如 `创建Behavior-V2 · 登录模块`。在 **Console** 历史中可按快捷标题搜索。恢复会话或修改 Map 名称不会改变已有的发起名称。chief 委派 Map 和自动发起不设快捷标题。六位小写十六进制显示编号不保证递增或全局唯一，不用于查询、关联或消息投递。
+在 Console 手动发起普通对话、chief 或直接发起 Map 时，快捷标题只替换末尾的编号。例如 `创建Behavior-V2 · 登录模块`。在 **Console** 历史中可按快捷标题搜索。恢复会话或修改 Map 名称不会改变已有的发起名称。chief 委派 Map 和自动发起不设快捷标题。六位小写十六进制显示编号不保证递增或全局唯一，不用于查询、关联或消息投递。
 
 通过 `POST /api/agents` 发起时，将预览返回的 `agentNo` 原样提交，确保显示名称与预览一致。`POST /api/agents` 和 `GET /api/agents/{launchId}` 的响应都用 `launchId` 标识本次发起。用它查询进度，不要把它当作 `agentId`。`agentId` 标识持久的 Agent，供历史、chief 和 Run 关联使用。Resume 和消息投递仍针对具体 Session。
 

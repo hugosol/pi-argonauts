@@ -506,7 +506,7 @@ async fn quick_title_is_literal_and_uses_the_dock_id_instead_of_the_directory() 
     assert!(preview.get("agentNameRule").is_none());
     assert_eq!(preview["harness"], "omp");
     assert_eq!(preview["name"], format!("[审查] review · {agent_no}"));
-    let expected = "[审查] review · 修复  {agent.no} / {harness}";
+    let expected = "[修复  {agent.no} / {harness}] review";
     let mut body = launch_body(dock, task_id, &preview, "检查自定名称");
     body["quickTitle"] = json!("  修复  {agent.no} / {harness}\t");
     body["expectedName"] = json!(expected);

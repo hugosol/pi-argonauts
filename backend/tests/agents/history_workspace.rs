@@ -30,7 +30,7 @@ async fn post(server: &TestServer, path: &str, body: Value) -> Value {
     assert!((200..300).contains(&response.status), "{}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
-const SHARED_TITLE: &str = "[Demo] shared · Same name";
+const SHARED_TITLE: &str = "[Same name] shared";
 
 async fn register(server: &TestServer, root: &TempDir, id: &str) -> AgentCredentials {
     AgentCredentials::register(server.addr(), id, json!({
@@ -121,6 +121,8 @@ async fn ah19_normal_launch_and_connect_keep_identity_without_location() {
     let history = wait_identities(&server, &[&first.agent_id]).await;
     let group = &history["sessions"][0];
     assert_eq!(group["title"], SHARED_TITLE);
+    assert_eq!(get(&server, "/api/agents/history?q=Same%20name").await["total"], 1);
+    assert_eq!(get(&server, "/api/agents/history?q=Demo").await["total"], 0);
     for key in ["cwd", "sourceTaskId", "launchOptions", "nameFromDock", "originalWorkspaceId"] {
         assert!(group.get(key).is_none(), "unexpected group field {key}");
     }

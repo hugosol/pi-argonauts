@@ -415,9 +415,9 @@ export function AgentLaunchDialog({
   }, [launch])
 
   const quickTitle = title.trim() || undefined
-  const prefix = preview ? preview.name.slice(0, -preview.agentNo.length) : ''
-  const suffix = quickTitle ?? preview?.agentNo ?? ''
-  const name = prefix + suffix
+  const name = !preview || !quickTitle ? preview?.name ?? ''
+    : durable ? preview.name.slice(0, -preview.agentNo.length) + quickTitle
+    : `[${quickTitle}] ${preview.dockName}`
   const validName = !/[\r\n]/.test(name)
 
   const placementFailed = launch?.stage === 'failed' && (launch.failure?.stage === 'workspace' ||
