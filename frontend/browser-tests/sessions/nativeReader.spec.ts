@@ -119,7 +119,7 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
       '| 操作 | 复杂度 |\n| --- | ---: |\n| 查找 | O(1) |',
       '平均查询时间为 $O(1)$。', '$$\nP = \\frac{a}{b}\n$$',
       '::::tabs\n:::tab 读取\n优先读取缓存。\n:::\n:::tab 写入\n写入时失效。\n:::\n::::',
-      '### 确认回收时间', '❓ **Q1** - **缓存策略**：需要设置过期时间吗？', '➡️ 建议采用 5 分钟的过期时间。',
+      '### 确认回收时间', '❓ **Q1** **缓存策略**的过期时间', '➡️ 建议采用 5 分钟的过期时间。',
     ].join('\n\n')
     await join('pi', entry('q', null, '如何在 **TypeScript** 中实现用户查询缓存？\n请给出示例。', 'user') + entry('a', 'q', text))
     await open(page, touch)

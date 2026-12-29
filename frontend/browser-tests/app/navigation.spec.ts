@@ -6,12 +6,10 @@ import { startServer, type E2EServer } from '../support/support'
 import { jsonPost, swipe, switchToTaskList } from '../support/ui'
 
 const menuLabel = /^(展开|收起)导航$/
-const mobileWorkTabs = ['task', 'dock', 'agent', 'viewer', 'suite']
-const desktopWorkTabs = [...mobileWorkTabs, 'brick']
+const workTabs = ['task', 'dock', 'agent', 'viewer', 'suite', 'brick']
 const workflowTabs = ['scheduler', 'console', 'behavior', 'trigger']
 const systemTabs = ['service', 'config']
-const mobileTabs = [...mobileWorkTabs, ...workflowTabs, ...systemTabs]
-const desktopTabs = [...desktopWorkTabs, ...workflowTabs, ...systemTabs]
+const allTabs = [...workTabs, ...workflowTabs, ...systemTabs]
 
 test('keyboard navigation keeps focus and selection together across Service and the other tabs', async ({ page, context }) => {
   server = await startServer({ safeShutdown: true })
@@ -233,7 +231,7 @@ test.describe('mobile navigation interruption', () => {
     const navigation = page.getByRole('navigation', { name: '主导航' })
     const tabs = navigation.getByRole('tab')
     const home = navigation.getByRole('tab', { name: 'task', exact: true, selected: true })
-    await expect(tabs).toHaveText(mobileWorkTabs)
+    await expect(tabs).toHaveText(workTabs)
     await navigation.getByRole('tab', { name: 'dock', exact: true }).tap()
     await expect(page.getByTestId('panel-files')).toBeVisible()
     await page.reload()
@@ -242,7 +240,7 @@ test.describe('mobile navigation interruption', () => {
     for (const [width, height] of [[390, 844], [844, 390], [900, 800]]) {
       await page.setViewportSize({ width, height })
       await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-      await expect(tabs).toHaveText(mobileWorkTabs)
+      await expect(tabs).toHaveText(workTabs)
       await expect(tabs.last()).toBeInViewport()
       const first = (await home.boundingBox())!
       const last = (await tabs.last().boundingBox())!
@@ -251,29 +249,37 @@ test.describe('mobile navigation interruption', () => {
       const before = await main.boundingBox()
       await toggle.tap()
       await expect(page.getByRole('button', { name: '收起导航' })).toHaveAttribute('aria-expanded', 'true')
-      await expect(tabs).toHaveText(mobileTabs)
+      await expect(tabs).toHaveText(allTabs)
       await expect(home).toBeFocused()
       expect(await main.boundingBox()).toEqual(before)
       await page.keyboard.press('Escape')
       await expect(toggle).toBeFocused()
-      await expect(tabs).toHaveText(mobileWorkTabs)
+      await expect(tabs).toHaveText(workTabs)
       await expect(page).toHaveURL(shared.href)
     }
     await toggle.tap()
     await expect(home).toBeFocused()
     await page.setViewportSize({ width: 901, height: 800 })
     await expect(page.getByRole('button', { name: menuLabel })).toHaveCount(0)
-    await expect(tabs).toHaveText(desktopWorkTabs)
+    await expect(tabs).toHaveText(workTabs)
     await expect(page.getByRole('main')).toBeVisible()
     const sidebar = (await navigation.boundingBox())!
     expect(sidebar.width).toBe(160)
     expect(sidebar.x + sidebar.width).toBeLessThanOrEqual((await main.boundingBox())!.x)
     await page.setViewportSize({ width: 900, height: 800 })
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    await expect(tabs).toHaveText(mobileWorkTabs)
+    await expect(tabs).toHaveText(workTabs)
     await expect(home).toBeVisible()
     await page.setViewportSize({ width: 320, height: 390 })
-    await expect(tabs).toHaveText(mobileWorkTabs)
+    await expect(tabs).toHaveText(workTabs)
+    const brick = navigation.getByRole('tab', { name: 'brick', exact: true })
+    await expect(brick).toBeInViewport({ ratio: 1 })
+    await brick.tap()
+    await expect(page.getByRole('tabpanel', { name: 'brick', exact: true })).toBeVisible()
+    await toggle.tap()
+    await expect(brick).toBeFocused()
+    await brick.tap()
+    await expect(tabs).toHaveText(workTabs)
     await navigation.getByRole('tab', { name: 'viewer', exact: true }).tap()
     const viewer = page.getByRole('tabpanel', { name: 'viewer', exact: true })
     await expect(viewer).toBeInViewport({ ratio: 1 })
@@ -302,12 +308,12 @@ test('linked Behavior reveals all groups without replacing the desktop preferenc
     if (expanded) await page.getByRole('button', { name: '展开更多入口' }).click()
     await page.getByRole('button', { name: '打开 Behavior：Review behavior' }).click()
     await expect(page.getByTestId('tab-behavior')).toHaveAttribute('aria-selected', 'true')
-    await expect(tabs).toHaveText(desktopTabs)
+    await expect(tabs).toHaveText(allTabs)
     await expect(page.getByRole('button', { name: '收起更多入口' })).toHaveCount(0)
     await page.getByTestId('tab-config').click()
-    await expect(tabs).toHaveText(desktopTabs)
+    await expect(tabs).toHaveText(allTabs)
     await page.getByTestId('tab-files').click()
-    await expect(tabs).toHaveText(expanded ? desktopTabs : desktopWorkTabs)
+    await expect(tabs).toHaveText(expanded ? allTabs : workTabs)
     await page.getByTestId('tab-tasks').click()
   }
 })
@@ -383,11 +389,11 @@ test('P1: desktop ignores a compact link and reload returns to Task with all tab
   const selected = navigation.getByRole('tab', { selected: true })
   await expect(selected).toHaveText('task')
   const tabs = navigation.getByRole('tab')
-  await expect(tabs).toHaveText(desktopWorkTabs)
+  await expect(tabs).toHaveText(workTabs)
   await expect(page.getByRole('button', { name: menuLabel })).toHaveCount(0)
   await page.setViewportSize({ width: 1280, height: 720 })
   await page.getByRole('button', { name: '展开更多入口' }).click()
-  await expect(tabs).toHaveText(desktopTabs)
+  await expect(tabs).toHaveText(allTabs)
   const disclosure = (await navigation.getByRole('button', { name: '收起更多入口' }).boundingBox())!
   const cells = await tabs.evaluateAll(buttons => buttons.map(button => {
     const { x, y, width, height } = button.getBoundingClientRect()
@@ -415,7 +421,7 @@ test('P1: desktop ignores a compact link and reload returns to Task with all tab
   await expect(page).toHaveURL(shared.href)
   await page.reload()
   await expect(selected).toHaveText('task')
-  await expect(tabs).toHaveText(desktopTabs)
+  await expect(tabs).toHaveText(allTabs)
   await expect(page.getByRole('button', { name: menuLabel })).toHaveCount(0)
   await expect(page).toHaveURL(shared.href)
   await expect(selected).toHaveText('Task', { useInnerText: true })

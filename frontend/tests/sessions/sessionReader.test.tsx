@@ -198,6 +198,18 @@ it('recognizes only assistant question blocks and collects by source position ra
   expect(posts).toEqual([])
 })
 
+it('allows whitespace after a marked question number without treating plain summaries as questions', async () => {
+  const text = [
+    '❓ **Q1** 手机端是否也应该把 Brick 拆成独立一级菜单，与桌面端保持一致？',
+    '❓ **Q2** 手机端快捷导航第一组是否直接扩展为六个入口？',
+    '❓ **Q3** 拆分后，Suite 和 Brick 是否完全沿用桌面端的交互规则？',
+    '❓ Q4 手机端导航布局', 'Q1 已确认', 'Q2 采用第二种方案', 'Q1–Q8 已确认',
+  ].join('\n\n')
+  mount(() => Response.json({ cwd: omp.cwd, messages: [{ ...answer, text }], hasMore: false }), undefined, '乙')
+  const buttons = await reader().findAllByRole('button', { name: / 批注$/ })
+  expect(buttons.map(item => item.getAttribute('aria-label'))).toEqual(['Q1 批注', 'Q2 批注', 'Q3 批注', 'Q4 批注'])
+})
+
 it('keeps editing and saved answers after the recommendation and before the next top-level boundary', async () => {
   const text = ['Q1：是否启用？', '> ---', '```text\n---\n```', '建议启用。', '---', '题间说明',
     '### Q2 - 重试', '最多重试两次。', 'Q3：是否记录？', '建议记录。', '以上可直接回复。'].join('\n\n')

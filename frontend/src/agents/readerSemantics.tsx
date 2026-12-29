@@ -4,8 +4,14 @@ import type { Nodes, Root, Text } from 'mdast'
 import type { Components } from 'react-markdown'
 import './reader-semantics.css'
 
-// Match a question heading, not a reference such as “Q1–Q8 已确认” in ordinary prose.
-export const questionMarker = /^(?:#{1,6}\s+)?(?:❓\uFE0F?\s*)?(?:\*\*|__)?(Q\d+)(?:\*\*|__)?(?=\s*[:：?？]|\s+[-–—]\s+)/
+export function questionLabel(source: string): string | undefined {
+  const marker = /^(?:#{1,6}\s+)?(❓\uFE0F?\s*)?(?:\*\*|__)?(Q\d+)(?:\*\*|__)?/.exec(source)
+  if (!marker) return
+  const [, sign, label] = marker
+  const rest = source.slice(marker[0].length)
+  if (sign && /^\s+\S/.test(rest)) return label
+  return /^(?:\s*[:：?？]|\s+[-–—]\s+)/.test(rest) ? label : undefined
+}
 
 const signals = {
   '❓': ['question', CircleHelp], '➡': ['arrow', ArrowRight],
@@ -97,7 +103,7 @@ export function remarkReaderSemantics({ assistant, continuedQuestion = false }: 
     for (const block of tree.children) {
       let label: string | undefined
       if (assistant && block.position && (block.type === 'paragraph' || block.type === 'heading')) {
-        label = questionMarker.exec(source.slice(block.position.start.offset, block.position.end.offset))?.[1]
+        label = questionLabel(source.slice(block.position.start.offset, block.position.end.offset))
         if (label) inQuestion = true
       }
       if (block.type === 'thematicBreak') inQuestion = false

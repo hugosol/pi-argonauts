@@ -107,6 +107,13 @@ else process.exit(97);
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) +
       '\n[core.agent.pi-durable]' +
       '\nauth_file = "auth.json"\n')
+    const existing = [
+      { id: 'local/main', path: path.join(directory, 'g2-main'), group: 'local' },
+      { id: 'local/branch', path: path.join(directory, 'g2-branch'), sourceDockId: 'local/main' },
+    ]
+    for (const entry of existing) fs.mkdirSync(entry.path)
+    await server.stop()
+    fs.writeFileSync(path.join(server.dataDirectory, 'docks.json'), JSON.stringify({ docks: existing }))
     await server.restart()
     const endpoint = server.baseURL
     const registered = await page.request.post(endpoint + '/api/docks', { data: { id: 'default/bot-playground', path: dock } })
@@ -193,7 +200,9 @@ else process.exit(97);
     expect(result).toMatchObject({ dock_id: repository, repository_directory: clone.repository_directory,
       head_commit: commit, checks: { repository_verified: true, read_back_matches: true } })
     const docks = await page.request.get(endpoint + '/api/docks')
-    expect((await docks.json()).docks).toContainEqual({ id: repository, path: clone.repository_directory })
+    expect((await docks.json()).docks).toEqual(expect.arrayContaining([
+      ...existing, { id: repository, path: clone.repository_directory },
+    ]))
     const gitCalls: string[][] = fs.readFileSync(trace, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line))
     expect(gitCalls.filter(args => args.includes('clone'))).toEqual([expect.arrayContaining(['--depth=1', remote])])
     expect(gitCalls.filter(args => args.includes('--no-includes'))).toEqual([expect.arrayContaining(['--get-all', 'remote.origin.url'])])

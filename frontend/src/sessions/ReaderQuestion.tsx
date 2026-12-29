@@ -1,5 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useRef } from 'react'
-import { questionMarker } from '../agents/readerSemantics'
+import { questionLabel } from '../agents/readerSemantics'
 import type { ProseRenderer } from '../agents/ConsoleMarkdown'
 import { NierButton } from '../app/NierButton'
 import { positionAnswer } from './positionAnswer'
@@ -37,7 +37,7 @@ function enter(notes: MessageNotes, questions: Question[], index: number) {
 
 export const ReaderProse: ProseRenderer = ({ source, offset, separator, children }) => {
   if (separator) return <><ReaderAnswer end={offset} />{children}</>
-  const label = questionMarker.exec(source)?.[1]
+  const label = questionLabel(source)
   if (!label) return children
   return <>
     <ReaderAnswer end={offset} />

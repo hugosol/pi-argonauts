@@ -72,8 +72,6 @@
 .suite-paths .suite-origin { flex: none; max-width: 46%; }
 .suite-paths .suite-origin + code { margin-right: auto; }
 
-.suite-catalog:has(.brick-title) h1 { margin-right: 8px; }
-.suite-catalog .brick-title { margin-right: auto; font-size: 19px; }
 .brick-search { gap: 8px 16px; }
 .brick-search > span, .brick-group small, .brick-switcher small { font-size: 13px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .brick-search > span, .brick-group :is(h3, h4) small, .brick-switcher h3 small { color: var(--nier-muted); }
