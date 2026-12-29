@@ -89,6 +89,58 @@ test('Brick cards open a workspace with shared search and a narrow-screen switch
   await expect(detail).toHaveCount(0)
 })
 
+test('Brick values resolve on demand and keep diagnostics outside native JSON', async ({ page }) => {
+  server = await startServer({ separateCwd: true })
+  const root = path.dirname(server.configPath)
+  const tools = writeBrick(server, 'tools', { name: 'Tools', harnesses: ['omp'], extensions: ['tools/check.ts'] })
+  fs.writeFileSync(path.join(tools, 'lsp.json'), JSON.stringify({ servers: { lang: { command: './lang' } } }))
+  fs.writeFileSync(path.join(tools, 'dap.json'), JSON.stringify({ adapters: { debug: { command: './debug' } } }))
+  const review = writeBrick(server, 'review', {
+    name: 'Review', harnesses: ['pi'], skills: ['${core.roots.data}/reviews', '${cwd}/skills'], prompts: ['templates/review.md'],
+  })
+  const command = '${core.roots.missing}/tool'
+  const mcp = { mcpServers: { tool: { command, cwd: 'project' } } }
+  fs.writeFileSync(path.join(review, 'mcp.json'), JSON.stringify(mcp))
+  await reloadSuiteDefinitions(server.baseURL)
+  const requests: string[] = []
+  page.on('request', request => {
+    const { pathname } = new URL(request.url())
+    if (/^\/api\/bricks\/[^/]+\/(resolved|check)$/.test(pathname)) requests.push(`${request.method()} ${pathname}`)
+  })
+  await page.goto(server.baseURL)
+  await clickMainTab(page, 'suite')
+  await button(page, '查看 Brick 清单').click()
+  await button(page, 'Tools · tools').click()
+  const detail = page.getByRole('region', { name: 'Brick 详情' })
+  const resolve = button(page, '显示解析值')
+  const native = detail.locator('pre')
+  await expect(detail.getByText('tools/check.ts', { exact: true })).toBeVisible()
+  expect(requests).toEqual([])
+  await resolve.click()
+  await expect(detail.getByText(path.join(root, 'tools/check.ts'), { exact: true })).toBeVisible()
+  expect(JSON.parse(await native.filter({ hasText: '"servers"' }).innerText())).toEqual({ servers: { lang: { command: path.join(root, 'lang') } } })
+  expect(JSON.parse(await native.filter({ hasText: '"adapters"' }).innerText())).toEqual({ adapters: { debug: { command: path.join(root, 'debug') } } })
+
+  await button(page, 'Review · review').click()
+  const rawSkill = detail.getByText('${core.roots.data}/reviews', { exact: true })
+  await expect(rawSkill).toBeVisible()
+  await expect(resolve).toBeVisible()
+  expect(JSON.parse(await native.innerText())).toEqual(mcp)
+  expect(requests).toEqual(['GET /api/bricks/tools/resolved'])
+  await resolve.click()
+  await expect(detail.getByText(path.join(server.dataDirectory, 'reviews'), { exact: true })).toBeVisible()
+  await expect(detail.getByText(path.join(root, 'templates/review.md'), { exact: true })).toBeVisible()
+  await expect(detail).toContainText('${cwd}/skills')
+  await expect(detail).toContainText('发起时确定')
+  await expect(detail).toContainText('mcpServers.tool.command')
+  expect(JSON.parse(await native.innerText())).toEqual({ mcpServers: { tool: { command, cwd: path.join(root, 'project') } } })
+  await button(page, '显示原始值').click()
+  await expect(rawSkill).toBeVisible()
+  await expect(detail).not.toContainText(/发起时确定|mcpServers\.tool\.command/)
+  expect(JSON.parse(await native.innerText())).toEqual(mcp)
+  expect(requests).toEqual(['GET /api/bricks/tools/resolved', 'GET /api/bricks/review/resolved'])
+})
+
 test('Brick sources show ordered repository links and match the second URL', async ({ page }, testInfo) => {
   server = await startServer({ separateCwd: true })
   const dir = path.join(path.dirname(server.configPath), 'meta-data', 'bricks', 'capture')

@@ -33,5 +33,4 @@
 @container brick-detail (min-width: 51rem) {
   .brick-detail__columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .brick-detail__columns > div + div { border-inline-start: var(--nier-panel-edge); padding-inline-start: 24px; }
-  .brick-detail__resources > h3 { min-height: 44px; display: flex; align-items: center; }
 }

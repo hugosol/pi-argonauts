@@ -51,6 +51,12 @@ async fn change_fixed(state: AppState, change: impl FnOnce(&suites::Suites, &rus
     response(result.map_err(SuiteError::storage).and_then(|status| status).and_then(|_| suites::listing(&state, CatalogAction::List)))
 }
 
+pub(crate) async fn resolved_brick(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    let mut result = response(state.suites.resolved_brick(&id, state.tasks.roots()));
+    result.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    result
+}
+
 pub(crate) async fn check_brick(State(state): State<AppState>, Path(id): Path<String>, _: BrickCheck) -> Response {
     response(state.suites.check_brick(&id, state.tasks.roots()).map(|warnings| serde_json::json!({"warnings":warnings})))
 }

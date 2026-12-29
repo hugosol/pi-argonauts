@@ -77,6 +77,87 @@ async fn brick_catalog_includes_unused_and_damaged_entries_and_reports_actual_re
 }
 
 #[tokio::test]
+async fn resolved_brick_keeps_failed_and_deferred_fields_without_changing_the_loaded_catalog() {
+    let root = TempDir::new("Brick resolution snapshot");
+    let base = root.path();
+    write_brick(&root, "writer", json!({
+        "name":"Writer", "harnesses":["pi"],
+        "skills":["${core.roots.missing}/skills", "${cwd}/local", "shared"],
+        "extensions":["absent.ts"], "prompts":["review.md"]
+    }), json!({"tool":{
+        "command":"${core.roots.missing}/tool", "cwd":"work",
+        "args":["./literal", "${cwd}"], "env":{"DIR":"${core.roots.missing}"}
+    }}));
+    let server = TestServer::start(&config(&root)).await;
+    let before = get(&server, "/api/bricks").await;
+    fs::write(base.join("bricks/writer/brick.json"), "{broken").unwrap();
+    let resolved = get(&server, "/api/bricks/writer/resolved").await;
+    assert_eq!(resolved["skills"], json!(["${core.roots.missing}/skills", "${cwd}/local", base.join("shared")]));
+    assert_eq!(resolved["extensions"], json!([base.join("absent.ts")]));
+    assert_eq!(resolved["prompts"], json!([base.join("review.md")]));
+    assert_eq!(resolved["mcpServers"], json!({"tool":{
+        "command":"${core.roots.missing}/tool", "cwd":base.join("work"),
+        "args":["./literal", "${cwd}"], "env":{"DIR":"${core.roots.missing}"}
+    }}));
+    let issues = resolved["issues"].as_array().unwrap();
+    assert_eq!(issues.len(), 3, "{resolved}");
+    assert!(issues.iter().any(|i| i["resource"] == "skills" && i["index"] == 0 && i["deferred"] != true
+        && i["message"].as_str().unwrap().contains("core.roots.missing")), "{resolved}");
+    assert!(issues.iter().any(|i| i["resource"] == "skills" && i["index"] == 1 && i["deferred"] == true
+        && i["message"].as_str().unwrap().contains("发起时确定")), "{resolved}");
+    assert!(issues.iter().any(|i| i["resource"] == "mcpServers" && i.get("index").is_none()
+        && i["message"].as_str().unwrap().contains("mcpServers.tool.command")), "{resolved}");
+    assert_eq!(get(&server, "/api/bricks").await, before);
+}
+
+#[tokio::test]
+async fn resolved_brick_applies_dependency_overrides_and_native_path_rules() {
+    let root = TempDir::new("Brick native paths");
+    let base = root.path();
+    let dir = base.join("bricks/tools");
+    write_brick(&root, "tools", json!({"name":"Tools", "harnesses":["omp"]}), json!({
+        "tool":{"command":"${environment.features.runner}", "cwd":"${features.runner.workspace}"},
+        "plugin":{"command":"${OMP_PLUGIN_ROOT}/start"}
+    }));
+    fs::write(dir.join("setup.toml"), r#"[features.runner.executable]
+type = 'command'
+command = 'default-runner'
+[features.runner.config]
+features.runner.workspace = 'default-work'
+"#).unwrap();
+    fs::write(dir.join("lsp.json"), r#"{"servers":{"lang":{"command":"language-server","cwd":"src"}}}"#).unwrap();
+    fs::write(dir.join("dap.json"), r#"{"adapters":{"debug":{"command":"./debugger","cwd":"src","args":["${port}"]}}}"#).unwrap();
+    let config = common::load_local_config(config(&root), base, r#"
+features.runner.workspace = 'selected-work'
+[environment.features.runner.executable]
+type = 'file'
+entry = 'selected-runner.exe'
+"#);
+    let server = TestServer::start(&config).await;
+    let resolved = get(&server, "/api/bricks/tools/resolved").await;
+    assert_eq!(resolved["issues"], json!([]), "{resolved}");
+    assert_eq!(resolved["mcpServers"], json!({
+        "tool":{"command":base.join("selected-runner.exe"), "cwd":base.join("selected-work")},
+        "plugin":{"command":"${OMP_PLUGIN_ROOT}/start"}
+    }));
+    assert_eq!(resolved["lspServers"], json!({"lang":{"command":"language-server", "cwd":base.join("src")}}));
+    assert_eq!(resolved["dapAdapters"], json!({"debug":{"command":base.join("debugger"), "cwd":"src", "args":["${port}"]}}));
+}
+
+#[tokio::test]
+async fn resolved_brick_includes_builtin_resources_and_rejects_unknown_ids() {
+    let root = TempDir::new("Builtin Brick resolution");
+    let server = TestServer::start(&config(&root)).await;
+    let builtin = get(&server, "/api/bricks/omp-connect-argo/resolved").await;
+    assert_eq!(builtin["extensions"], json!([root.path().join("lib").join("extensions").join("omp-connect-argo.mjs")]));
+    assert_eq!(builtin["issues"], json!([]));
+    for key in ["skills", "prompts"] { assert_eq!(builtin[key], json!([])); }
+    for key in ["mcpServers", "lspServers", "dapAdapters"] { assert_eq!(builtin[key], json!({})); }
+    let missing = api(&server, "GET", "/api/bricks/unknown/resolved", None, 404).await;
+    assert_eq!(missing["code"], "brick-not-found");
+}
+
+#[tokio::test]
 async fn invalid_brick_sources_only_block_suites_that_reference_them() {
     let root = TempDir::new("Brick sources");
     let config = config(&root);

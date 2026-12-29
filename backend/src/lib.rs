@@ -391,6 +391,7 @@ pub fn try_prepared_app(
         .route("/api/suite-definitions/reload", axum::routing::post(controllers::suites_controller::reload))
         .route("/api/suites", get(controllers::suites_controller::list).post(controllers::suites_controller::create))
         .route("/api/bricks/{id}/setup", get(controllers::suites_controller::brick_setup))
+        .route("/api/bricks/{id}/resolved", get(controllers::suites_controller::resolved_brick))
         .route("/api/suites/{id}/removal", get(controllers::suites_controller::removal))
         .route("/api/bricks/{id}/check", axum::routing::post(controllers::suites_controller::check_brick))
         .route("/api/suites/{id}", get(controllers::suites_controller::get).put(controllers::suites_controller::update).delete(controllers::suites_controller::delete))

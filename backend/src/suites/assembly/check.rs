@@ -1,19 +1,85 @@
-//! Explicit diagnostics only. Never enumerate a skill collection or execute a command.
+//! Only explicit checks touch the filesystem. Neither checks nor previews execute commands.
 use std::{env, fs, io, path::Path};
-use crate::{environment::{BrickStatus, State}, paths::Roots, suites::{Inspection, Native, mcp_paths, package::Brick}, tasks::Harness};
+use serde_json::{Map, Value, json};
+use crate::{environment::{BrickStatus, State}, paths::Roots, suites::{Inspection, Native, SuiteError, Suites, mcp_paths, package::Brick, valid_id}, tasks::Harness};
 use super::Source;
 
+struct BrickDocument<'a> {
+    file: &'static str,
+    resource: &'static str,
+    group: &'static str,
+    entries: &'a Map<String, Value>,
+    plugin: bool,
+}
+
+impl BrickDocument<'_> {
+    fn fields<'a>(&'a self, id: &'a str) -> impl Iterator<Item = mcp_paths::Field<'a>> {
+        mcp_paths::fields(self.group, self.entries, self.plugin, move |_| Some(id))
+    }
+}
+
+impl Suites {
+    pub(crate) fn resolved_brick(&self, id: &str, roots: &Roots) -> Result<Value, SuiteError> {
+        valid_id(id)?;
+        let snapshot = self.brick_snapshot()?;
+        let brick = snapshot.0.get(id).ok_or_else(SuiteError::brick_not_found)?
+            .as_ref().map_err(SuiteError::invalid)?;
+        let mut resources = Map::new();
+        let mut issues = Vec::new();
+        for (resource, source, entries) in brick.path_groups() {
+            let paths = entries.iter().enumerate().map(|(index, entry)| {
+                match source.resolve(entry, Some(id), roots, &self.root, None) {
+                    Ok(Some(path)) => return Value::String(path.to_string_lossy().into_owned()),
+                    Ok(None) => issues.push(json!({"resource": resource, "index": index, "deferred": true, "message": "发起时确定"})),
+                    Err(error) => issues.push(json!({"resource": resource, "index": index, "message": format!("{error:#}")})),
+                }
+                Value::String(entry.clone())
+            }).collect();
+            resources.insert(resource.into(), Value::Array(paths));
+        }
+        for doc in brick.documents() {
+            let mut entries = doc.entries.clone();
+            for field in doc.fields(id) {
+                match field.replacement(roots, &self.root) {
+                    Ok(Some(value)) => entries.get_mut(field.id).unwrap()[field.key] = value,
+                    Ok(None) => {}
+                    Err(error) => issues.push(json!({
+                        "resource": doc.resource,
+                        "message": format!("{}.{}.{}：{error:#}", doc.group, field.id, field.key),
+                    })),
+                }
+            }
+            resources.insert(doc.resource.into(), Value::Object(entries));
+        }
+        resources.insert("issues".into(), Value::Array(issues));
+        Ok(Value::Object(resources))
+    }
+}
+
 impl Brick {
+    fn path_groups(&self) -> [(&'static str, Source, &[String]); 3] {
+        [
+            ("skills", Source::Skill, &self.skills),
+            ("extensions", Source::Extension, &self.extensions),
+            ("prompts", Source::Prompt, self.prompts.as_deref().unwrap_or_default()),
+        ]
+    }
+
+    fn documents(&self) -> [BrickDocument<'_>; 3] {
+        [
+            BrickDocument { file: "mcp.json", resource: "mcpServers", group: Native::MCP_GROUP,
+                entries: &self.mcp_servers, plugin: !self.harnesses.contains(&Harness::Pi) },
+            BrickDocument { file: "lsp.json", resource: "lspServers", group: Native::LSP_GROUP, entries: &self.lsp_servers, plugin: false },
+            BrickDocument { file: "dap.json", resource: "dapAdapters", group: Native::DAP_GROUP, entries: &self.dap_adapters, plugin: false },
+        ]
+    }
+
     pub(in crate::suites) fn inspect(&self, id: &str, root: &Path, roots: &Roots, inspection: Inspection) -> BrickStatus {
         let check = inspection != Inspection::References;
         let mut issues = Vec::new();
         let mut dependencies = Vec::new();
         let pi = self.harnesses.contains(&Harness::Pi);
-        for (label, source, entries) in [
-            ("skills", Source::Skill, self.skills.as_slice()),
-            ("extensions", Source::Extension, self.extensions.as_slice()),
-            ("prompts", Source::Prompt, self.prompts.as_deref().unwrap_or_default()),
-        ] {
+        for (label, source, entries) in self.path_groups() {
             let file_only = matches!(source, Source::Extension) && pi;
             for entry in entries {
                 match source.resolve(entry, Some(id), roots, root, None) {
@@ -26,13 +92,9 @@ impl Brick {
                 }
             }
         }
-        for (file, group, entries) in [
-            ("mcp.json", Native::MCP_GROUP, &self.mcp_servers),
-            ("lsp.json", Native::LSP_GROUP, &self.lsp_servers),
-            ("dap.json", Native::DAP_GROUP, &self.dap_adapters),
-        ] {
-            let plugin = group == Native::MCP_GROUP && !pi;
-            for field in mcp_paths::fields(group, entries, plugin, |_| Some(id)) {
+        for doc in self.documents() {
+            let file = doc.file;
+            for field in doc.fields(id) {
                 if let Some(key) = field.environment { dependencies.push(key.to_owned()); }
                 let problem = match field.resolve(roots, root) {
                     Err(error) => format!("{error:#}"),

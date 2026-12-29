@@ -46,6 +46,12 @@ pub(super) struct Field<'a> {
 }
 
 impl Field<'_> {
+    pub fn replacement(&self, roots: &Roots, base: &Path) -> Result<Option<Value>> {
+        let path = self.resolve(roots, base)?;
+        let text = path.to_string_lossy();
+        Ok((text != self.text).then(|| Value::String(text.into_owned())))
+    }
+
     pub fn resolve(&self, roots: &Roots, base: &Path) -> Result<PathBuf> {
         let result = if let Some(key) = self.environment {
             roots.environment_command(self.brick_id, key)
@@ -88,11 +94,9 @@ impl<'a> Document<'a> {
     pub fn resolve(&self, roots: &Roots, base: &Path) -> Result<Cow<'a, Value>> {
         let mut document = Cow::Borrowed(self.value);
         for field in self.fields() {
-            let path = field.resolve(roots, base)
-                .with_context(|| format!("{} {}.{}", self.file, field.id, field.key))?;
-            let text = path.to_string_lossy();
-            if text != field.text {
-                document.to_mut()[self.group][field.id][field.key] = Value::String(text.into_owned());
+            if let Some(value) = field.replacement(roots, base)
+                .with_context(|| format!("{} {}.{}", self.file, field.id, field.key))? {
+                document.to_mut()[self.group][field.id][field.key] = value;
             }
         }
         Ok(document)
