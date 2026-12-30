@@ -1,11 +1,30 @@
 .mobile-reader-state {
-  display: flex;
-  flex-direction: column;
-  align-items: end;
+  display: grid;
+  flex: none;
+  min-width: 92px;
   margin-inline: 6px 2px;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: 12px;
   line-height: 1.45;
+}
+.mobile-reader-state .reader-context { grid-area: 1 / 1; }
+.mobile-reader-state .context-meter {
+  height: 44px;
+  padding: 0 0 19px;
+  gap: 5px;
+  font-size: 11px;
+}
+.mobile-reader-state .reader-context .context-meter-track { flex-basis: 32px; height: 5px; }
+.mobile-reader-state .context-meter-usage { display: none; }
+.mobile-reader-state .context-meter-status { order: -1; }
+.mobile-reader-state [aria-live] {
+  grid-area: 1 / 1;
+  align-self: end;
+  justify-self: end;
+  display: flex;
+  gap: 6px;
+  padding-bottom: 2px;
+  pointer-events: none;
 }
 .mobile-reader-state [role='alert'] { color: var(--nier-negative); }
 .mobile-reader-status { display: inline-flex; align-items: center; gap: 5px; color: var(--nier-muted); }

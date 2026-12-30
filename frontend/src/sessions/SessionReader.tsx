@@ -5,6 +5,7 @@ import { useReplyHeight } from './useReplyHeight'
 import { MobileComposer } from './MobileComposer'
 import { MobileReaderHeader } from './MobileReaderHeader'
 import { ViewerRemoval } from './ViewerRemoval'
+import { ContextMeter } from '../agents/ContextMeter'
 import { PictureRevision } from '../agents/LocalPicture'
 import { NierButton } from '../app/NierButton'
 import { useIsMobile } from '../app/viewport'
@@ -267,6 +268,17 @@ function Conversation({ positions, feed, target, mobile, viewer, remove }: Conve
     : !page ? '正在读取对话…' : null
   const canSend = !working && !reason && reading.kind === 'ready' && draft.receipt !== 'pending' && !!draft.text.trim()
   const offline = snapshot.connection === 'live' && !selected?.online
+  const stale = snapshot.connection === 'interrupted' ? '连接中断' : offline ? '离线' : undefined
+  const tokens = viewer.contextUsage?.tokens
+  const contextWindow = viewer.contextUsage?.contextWindow
+  const contextMeter = useMemo(() => {
+    const lastReport = stale && tokens !== undefined
+    return <div className="reader-context" data-stale={!!stale}>
+      <ContextMeter tokens={tokens} contextWindow={contextWindow} placeholder="--" hideLabel={!mobile}
+        title={stale ? `上下文 · ${stale}` : '上下文'} caption={lastReport ? '上次上报' : '当前占用'}
+        status={lastReport ? (mobile ? '上次上报' : `${stale} · 上次上报`) : mobile ? undefined : stale} />
+    </div>
+  }, [tokens, contextWindow, stale, mobile])
   const earlier = useCallback(() => {
     if (pending.current || !page?.hasMore) return
     bookmark.limit = Math.max(bookmark.limit, page.messages.length) + PAGE_SIZE
@@ -278,7 +290,7 @@ function Conversation({ positions, feed, target, mobile, viewer, remove }: Conve
   }
   useReplyHeight(reply, draft.text, mobile)
   return <>
-    {mobile ? <MobileReaderHeader viewer={viewer} feed={feed} target={target} remove={remove}
+    {mobile ? <MobileReaderHeader viewer={viewer} feed={feed} target={target} remove={remove} contextMeter={contextMeter}
       refresh={refresh} failure={reading.kind === 'failed' ? reading.message : undefined}
       draftOpen={showDraft} openDraft={() => {
         flushSync(() => { setEditing(null); setShowDraft(!showDraft) })
@@ -294,7 +306,7 @@ function Conversation({ positions, feed, target, mobile, viewer, remove }: Conve
     <PictureRevision value={pictureRevision}>
       <Transcript page={page} bookmark={bookmark} loading={reading.kind === 'loading'} failed={reading.kind === 'failed'}
         onTop={mobile && reading.kind === 'ready' && page?.hasMore ? earlier : undefined} bottomRequest={mobile ? draft.sent : undefined}
-        working={working} quote={quoteMessage} loadEarlier={loadEarlier} annotations={draft.annotations} editing={editing}
+        working={working} contextMeter={mobile ? null : contextMeter} quote={quoteMessage} loadEarlier={loadEarlier} annotations={draft.annotations} editing={editing}
         navigate={setEditing} annotate={annotate} finish={finish} />
     </PictureRevision>
     {mobile ? <MobileComposer reply={reply} summary={summary} focus={focus} flush={flush} status={viewer.status} text={draft.text} edit={edit} editing={editing}

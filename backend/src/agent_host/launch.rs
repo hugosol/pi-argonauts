@@ -29,9 +29,17 @@ pub(crate) fn same_launch_path(left: &str, right: &str) -> bool {
 
 pub(crate) const READY_TIMEOUT: Duration = Duration::from_secs(30);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ContextUsage {
+    tokens: u64,
+    context_window: std::num::NonZeroU64,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ReportSnapshot {
+    pub(crate) context_usage: Option<ContextUsage>,
     value: crate::sessions::StateValue,
     round_sequence: u64,
     ready: bool,

@@ -55,6 +55,120 @@ async fn observe(addr: SocketAddr) -> (common::sse::SseConnection, Value) {
     (stream, snapshot)
 }
 
+async fn full_report(addr: SocketAddr, harness: &str, usage: Option<Value>) -> HttpResponse {
+    let mut data = json!({
+        "harness":harness, "cwd":"C:/work", "forkSources":[{"kind":"root","sessionId":"shared"}],
+        "value":"idle", "roundSequence":0, "ready":true, "timestamp":10
+    });
+    if let Some(usage) = usage { data["contextUsage"] = usage; }
+    let report = json!({"kind":"report", "sessionId":"shared", "data":data});
+    post_json_over_tcp(addr, "/api/sessions/events", &report.to_string()).await
+}
+
+async fn compact_report(addr: SocketAddr, agent: &AgentCredentials, timestamp: u64, usage: Value) -> HttpResponse {
+    agent.event(addr, "report", Some(json!({
+        "value":"idle", "roundSequence":0, "ready":true, "timestamp":timestamp, "contextUsage":usage
+    }))).await
+}
+
+#[tokio::test]
+async fn viewer_context_usage_publishes_only_fresh_changes_and_keeps_drafts_and_history() {
+    let root = TempDir::new("viewer-context-reports");
+    let config = common::config(root.path());
+    let server = TestServer::start(&config).await;
+    let addr = server.addr();
+    let initial = json!({"tokens":500, "contextWindow":8192});
+    let agent = AgentCredentials::from_registration(&full_report(addr, "pi", Some(initial.clone())).await);
+    let opened = viewer(addr, open("pi"), 200).await;
+    assert_eq!(opened["entries"][0]["contextUsage"], initial);
+    let id = &opened["entries"][0]["id"];
+    let draft = viewer(addr, json!({"action":"draft","id":id,"text":"keep me"}), 200).await;
+    let (mut stream, first) = observe(addr).await;
+    assert_eq!(first["viewer"], draft);
+    assert!(first["sessions"][0].get("contextUsage").is_none());
+    assert_eq!(full_report(addr, "pi", Some(Value::Null)).await.status, 409);
+    let history = body(get_over_tcp(addr, "/api/agents/history").await, 200);
+    assert!(!history.to_string().contains("contextUsage"));
+    let _block = common::HistoryWriteBlock::new(&config.data_directory);
+    for bad in [json!({"tokens":-1,"contextWindow":4096}), json!({"tokens":0,"contextWindow":0}),
+        json!({"tokens":1.5,"contextWindow":4096}), json!({"tokens":null,"contextWindow":4096})] {
+        assert_eq!(body(compact_report(addr, &agent, 11, bad).await, 400)["code"], "invalid-event");
+    }
+    let zero = json!({"tokens":0, "contextWindow":4096});
+    assert_eq!(compact_report(addr, &agent, 11, zero.clone()).await.status, 200);
+    let updated = stream.next_event("viewer").await.json();
+    let mut expected = draft["entries"][0].clone();
+    expected["contextUsage"] = zero.clone();
+    assert_eq!(updated["entries"][0], expected);
+    assert!(updated["revision"].as_u64().unwrap() > draft["revision"].as_u64().unwrap());
+    assert_eq!(compact_report(addr, &agent, 12, zero).await.status, 200);
+    for timestamp in [11, 12] {
+        assert_eq!(compact_report(addr, &agent, timestamp, initial.clone()).await.status, 200);
+    }
+    assert_eq!(observe(addr).await.1["viewer"], updated);
+    assert_eq!(compact_report(addr, &agent, 13, Value::Null).await.status, 200);
+    let cleared = stream.next_event("viewer").await.json();
+    expected.as_object_mut().unwrap().remove("contextUsage");
+    assert_eq!(cleared["entries"][0], expected);
+    assert_eq!(body(get_over_tcp(addr, "/api/agents/history").await, 200)["sessions"], history["sessions"]);
+    viewer(addr, json!({"action":"remove","id":id,"confirmed":true}), 200).await;
+    assert!(viewer(addr, open("pi"), 200).await["entries"][0].get("contextUsage").is_none());
+}
+
+#[tokio::test]
+async fn viewer_context_usage_is_per_native_session_until_restart_or_fresh_admission() {
+    use pi_argonauts::{clock::ManualClock, sessions::SessionsState, SessionPolicy};
+    use std::{sync::Arc, time::Duration};
+    let root = TempDir::new("viewer-context-lifetime");
+    let config = common::config(root.path());
+    let clock = Arc::new(ManualClock::new());
+    let sessions = Arc::new(SessionsState::with_policy_and_clock(SessionPolicy::default(), clock.clone()));
+    let app = pi_argonauts::app_with_sessions(&config, Arc::new(pi_argonauts::SystemPowerOff), sessions.clone());
+    let server = TestServer::start_app(app).await;
+    let addr = server.addr();
+    let pi = json!({"tokens":250, "contextWindow":1000});
+    let omp = json!({"tokens":900, "contextWindow":2000});
+    let old = AgentCredentials::from_registration(&full_report(addr, "pi", Some(pi.clone())).await);
+    assert_eq!(old.event(addr, "unregister", None).await.status, 200);
+    let opened = viewer(addr, open("pi"), 200).await;
+    assert_eq!(opened["entries"][0]["contextUsage"], pi);
+    let both = viewer(addr, open("omp"), 200).await;
+    assert!(both["entries"][0].get("contextUsage").is_none());
+    let mut other = open("omp");
+    other["sessionId"] = json!("other");
+    viewer(addr, other, 200).await;
+    AgentCredentials::from_registration(&full_report(addr, "omp", Some(omp.clone())).await);
+    clock.advance(Duration::from_secs(11));
+    sessions.scan_expired().await;
+    let offline = observe(addr).await.1;
+    assert_eq!(offline["sessions"][0]["online"], false);
+    let entries = &offline["viewer"]["entries"];
+    assert!(entries[0].get("contextUsage").is_none());
+    assert_eq!(entries[1]["contextUsage"], omp);
+    assert_eq!(entries[2]["contextUsage"], pi);
+    clock.advance(Duration::from_secs(31));
+    sessions.scan_expired().await;
+    let expired = observe(addr).await.1;
+    assert_eq!(expired["sessions"], json!([]));
+    assert_eq!(expired["viewer"], offline["viewer"]);
+    viewer(addr, json!({"action":"remove","id":entries[1]["id"],"confirmed":true}), 200).await;
+    let reopened = viewer(addr, open("omp"), 200).await;
+    assert_eq!(reopened["entries"][0]["contextUsage"], omp);
+    let legacy = AgentCredentials::from_registration(&full_report(addr, "pi", None).await);
+    assert_eq!(compact_report(addr, &old, 99, pi.clone()).await.status, 401);
+    assert!(observe(addr).await.1["viewer"]["entries"][2].get("contextUsage").is_none());
+    assert_eq!(compact_report(addr, &legacy, 11, pi.clone()).await.status, 200);
+    assert_eq!(legacy.event(addr, "unregister", None).await.status, 200);
+    assert_eq!(observe(addr).await.1["viewer"]["entries"][2]["contextUsage"], pi);
+    AgentCredentials::register(addr, "shared", json!({"harness":"pi", "cwd":"C:/work"})).await;
+    let fresh = observe(addr).await.1;
+    assert!(fresh["viewer"]["entries"][2].get("contextUsage").is_none());
+    assert_eq!(fresh["viewer"]["entries"][0]["contextUsage"], omp);
+    drop(server);
+    let restarted = TestServer::start(&config).await;
+    assert!(viewer(restarted.addr(), open("omp"), 200).await["entries"][0].get("contextUsage").is_none());
+}
+
 #[tokio::test]
 async fn viewer_is_shared_until_restart_and_rejects_stale_edits_after_removal() {
     let root = TempDir::new("viewer-lifetime");

@@ -122,6 +122,100 @@ it('opens only added sessions, keeps their order and confirms discarding a draft
   expect(selected()).toHaveTextContent('已接入')
 })
 
+it('shows only the selected native context, including zero and a cleared reading, without reloading the conversation', async () => {
+  const { source, snapshot, reads } = mount(page)
+  await reader().findByText('旧回答')
+  const meter = button('上下文 --')
+  expect(meter).toHaveTextContent('--')
+  expect(working()).toBeVisible()
+  const entry = snapshot.entries[0]
+  entry.contextUsage = { tokens: 12_345, contextWindow: 100_000 }
+  snapshot.revision++
+  act(() => source.emit('viewer', snapshot))
+  expect(meter).toHaveTextContent(/^12\.3K \/ 100K\s*12\.3%$/)
+  expect(meter.querySelector('[data-tick]')).toBeNull()
+  act(() => meter.focus())
+  expect(meter).toHaveAccessibleDescription(/12,345 \/ 100,000/)
+  expect(screen.getByRole('tooltip')).not.toHaveTextContent(/压缩|阈值/)
+  fireEvent.keyDown(meter, { key: 'Escape' })
+  expect(screen.queryByRole('tooltip')).toBeNull()
+  expect(reads).toHaveLength(1)
+
+  clickMainTab(fireEvent, 'agent')
+  await act(async () => { fireEvent.click(liveView('乙')) })
+  await reader().findByText('旧回答')
+  const second = button('上下文 --')
+  expect(working()).toBeNull()
+  snapshot.entries[0].contextUsage = { tokens: 0, contextWindow: 200_000 }
+  snapshot.revision++
+  act(() => source.emit('viewer', snapshot))
+  expect(second).toHaveAccessibleName('上下文 0 / 200K 0.0%')
+  fireEvent.click(second)
+  expect(screen.getByRole('tooltip')).toHaveTextContent('0 / 200,000')
+  fireEvent.click(list().getByText('甲'))
+  expect(screen.queryByRole('tooltip')).toBeNull()
+  const first = button('上下文 12.3K / 100K 12.3%')
+  delete entry.contextUsage
+  snapshot.revision++
+  act(() => source.emit('viewer', snapshot))
+  expect(first).toHaveAccessibleName('上下文 --')
+  expect(first).not.toHaveTextContent('%')
+  await reader().findByText('旧回答')
+})
+
+it('keeps the last good reading on invalid frames and distinguishes offline from an interrupted feed', async () => {
+  const { source, snapshot } = mount(page)
+  await reader().findByText('旧回答')
+  const entry = snapshot.entries[0]
+  entry.contextUsage = { tokens: 75, contextWindow: 100 }
+  snapshot.revision++
+  act(() => source.emit('viewer', snapshot))
+  const meter = button('上下文 75 / 100 75.0%')
+  for (const contextUsage of [{ tokens: -1, contextWindow: 100 }, { tokens: 1.5, contextWindow: 100 },
+    { tokens: 0, contextWindow: 0 }, { tokens: 100 }, { contextWindow: 100 }]) {
+    act(() => source.emit('viewer', { ...snapshot, revision: ++snapshot.revision, entries: [{ ...entry, contextUsage }] }))
+    expect(meter).toHaveAccessibleName('上下文 75 / 100 75.0%')
+  }
+  await act(async () => source.emit('remove', pi))
+  expect(meter).toHaveTextContent('离线 · 上次上报')
+  act(() => source.fail())
+  expect(meter).toHaveTextContent('连接中断 · 上次上报')
+  fireEvent.click(meter)
+  expect(screen.getByRole('tooltip')).toHaveTextContent(/上次上报.*75 \/ 100/)
+  delete entry.contextUsage
+  snapshot.revision++
+  await act(async () => source.emit('snapshot', { sessions: [pi], shutdown, viewer: snapshot }))
+  expect(meter).toHaveAccessibleName('上下文 --')
+  expect(screen.getByRole('tooltip')).not.toHaveTextContent(/上次上报|75 \/ 100/)
+})
+
+it('opens exact usage from the mobile header while keeping the session state and refresh failure visible', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => Object.assign(new EventTarget(), { matches: query.includes('max-width') }))
+  let fail = false
+  const { source, snapshot } = mount(() => fail ? new Response(null, { status: 500 }) : page())
+  await reader().findByText('旧回答')
+  const header = within(screen.getByRole('button', { name: '切换会话' }).closest('header')!)
+  const meter = header.getByRole('button', { name: '上下文 --' })
+  snapshot.entries[0].contextUsage = { tokens: 53_211, contextWindow: 100_000 }
+  snapshot.revision++
+  act(() => source.emit('viewer', snapshot))
+  expect(meter).toHaveTextContent('53.2%')
+  fireEvent.click(meter)
+  expect(screen.getByRole('tooltip')).toHaveTextContent('53,211 / 100,000')
+  fireEvent.click(meter)
+  expect(screen.queryByRole('tooltip')).toBeNull()
+  fail = true
+  fireEvent.click(screen.getByRole('button', { name: '更多操作' }))
+  fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+  expect(await header.findByRole('alert')).toHaveTextContent('刷新失败')
+  expect(header.getByText('工作中')).toBeVisible()
+  expect(meter).toHaveTextContent('53.2%')
+  act(() => source.fail())
+  expect(header.getByText('连接中断')).toBeVisible()
+  expect(meter).toHaveTextContent('上次上报')
+  expect(header.getByRole('alert')).toBeVisible()
+})
+
 it('keeps a draft received from another viewer while removal of an empty entry awaits confirmation', async () => {
   const { source, snapshot, removals } = mount(page)
   await reader().findByText('旧回答')

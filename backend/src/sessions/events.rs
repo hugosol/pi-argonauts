@@ -315,6 +315,7 @@ async fn register_native(
             session_file: native.session_file, awaiting_file: false, model: native.model, pid: native.pid,
             last_seen: now, online: true, registered_at: now, stamp,
         };
+        state.viewer.set_context_usage(&row.harness, &row.session_id, snapshot.and_then(|s| s.context_usage));
         let view = row.view(now, state.sessions.policy);
         let old = inner.rows.insert(stamp.generation, row);
         debug_assert!(old.is_none());
@@ -369,6 +370,9 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
                     .map_err(|_| SessionEventError::HistorySaveFailed)?.ok_or(SessionEventError::Ungrouped)?;
                 row.session_name = name;
                 changed = true;
+            }
+            if let StatusUpdate::Report(snapshot) = &update {
+                state.viewer.set_context_usage(&row.harness, &row.session_id, snapshot.context_usage);
             }
             let could_close = row.close_target().is_some();
             changed |= row.registration.report(update);

@@ -4,7 +4,7 @@ import type { ResendStatus, SessionTarget } from '../controllers/agentController
 import type { Annotations, QuestionActions } from './ReaderQuestion'
 import type { SessionFeed } from './sessionFeed'
 import { ViewerItem, type ViewerField } from './viewerItem'
-import { isViewerSnapshot, type ViewerCommand, type ViewerResult, type ViewerSnapshot } from './viewerState'
+import { isViewerSnapshot, type ViewerCommand, type ViewerEntry, type ViewerResult, type ViewerSnapshot } from './viewerState'
 
 export function findSession<T extends { harness?: string; sessionId: string }>(sessions: T[], target: SessionTarget) {
   return sessions.find(item => item.harness === target.harness && item.sessionId === target.sessionId)
@@ -14,6 +14,7 @@ export type Viewer = {
   sessions: SessionTarget[]
   selected: SessionTarget | null
   id: string | undefined
+  contextUsage: ViewerEntry['contextUsage']
   draft: { text: string; annotations: Annotations; receipt?: ResendStatus | 'pending'; sent?: number }
   status: string | undefined
   open: (target: SessionTarget, mode?: 'foreground' | 'background') => void
@@ -82,10 +83,11 @@ function createViewer(feed: SessionFeed) {
       return !!item && await item.run('collect') && selected === item
     },
     send() { void selected?.run('send') },
-  } satisfies Omit<Viewer, 'sessions' | 'selected' | 'id' | 'draft' | 'status'>
+  } satisfies Omit<Viewer, 'sessions' | 'selected' | 'id' | 'contextUsage' | 'draft' | 'status'>
 
   function publish() {
     view = { ...actions, sessions, selected: opening ? null : selected?.target ?? null, id: selected?.entry.id,
+      contextUsage: opening ? undefined : selected?.entry.contextUsage,
       draft: selected?.draft ?? emptyDraft, status: opening ? '正在打开会话…' : error ?? selected?.status }
     notify?.()
   }
