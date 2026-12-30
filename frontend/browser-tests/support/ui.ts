@@ -90,7 +90,8 @@ async function activateMainTab(page: Page, name: string, select: (target: Locato
   if (await menu.isVisible()) await select(menu)
   await expect(navigation).toHaveJSProperty('inert', false)
   const tab = navigation.getByRole('tab', { name, exact: true })
-  if (!await tab.count()) await select(page.getByRole('button', { name: '展开更多入口', exact: true }))
+  // viewer 等待首帧会话列表，展开更多入口不会使它出现。
+  if (name !== 'viewer' && !await tab.count()) await select(page.getByRole('button', { name: '展开更多入口', exact: true }))
   await select(tab)
 }
 

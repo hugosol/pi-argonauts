@@ -545,7 +545,8 @@ test('viewer 只在确认关闭后台 Tab 后解除，关闭失败保留草稿',
   backend.setHerdrBehavior({})
   await remove.click()
   await close.click()
-  await expect(page.getByText('viewer 暂无会话')).toBeVisible()
+  await expect(page.getByRole('tabpanel', { name: 'agent', exact: true })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'viewer', exact: true })).toHaveCount(0)
   const tab = backend.herdrTabs()[0].tab_id
   expect(callsOfKind('tab_close').map(call => call.target)).toEqual([tab, tab])
   expect(historySnapshot(backend).sessions).toContainEqual(expect.objectContaining({ session_id: sessionId }))

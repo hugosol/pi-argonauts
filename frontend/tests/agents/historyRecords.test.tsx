@@ -575,7 +575,7 @@ it('opens each historical Session without Resume and returns to the same history
     const view = () => within(records[index]).getByRole('button', { name: 'view' })
     expect(view()).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(view())
-    const reader = within(screen.getByRole('tabpanel', { name: 'viewer' }))
+    const reader = within(await screen.findByRole('tabpanel', { name: 'viewer' }))
     expect(await reader.findByText(identity)).toBeVisible()
     expect(reader.getByRole('button', { name: '发送' })).toBeDisabled()
     expect(location.href).toBe(before)

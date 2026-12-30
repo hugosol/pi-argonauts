@@ -3,14 +3,29 @@ import { apiRequest, openApp } from '../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
-import { startServer, type E2EServer } from '../support/support'
+import { registerAgent, retireAgent, startServer, type E2EServer } from '../support/support'
 import { expectNoHorizontalOverflow, jsonPost, swipe, switchToTaskList } from '../support/ui'
 
 const menuLabel = /^(展开|收起)导航$/
-const workTabs = ['task', 'dock', 'agent', 'viewer', 'suite', 'brick']
+const workTabsWithViewer = ['task', 'dock', 'agent', 'viewer', 'suite', 'brick']
 const workflowTabs = ['scheduler', 'console', 'behavior', 'trigger']
 const systemTabs = ['service', 'config', 'security']
-const allTabs = [...workTabs, ...workflowTabs, ...systemTabs]
+const allTabsWithViewer = [...workTabsWithViewer, ...workflowTabs, ...systemTabs]
+const workTabs = workTabsWithViewer.filter(tab => tab !== 'viewer')
+const allTabs = allTabsWithViewer.filter(tab => tab !== 'viewer')
+
+async function addOfflineSession(host: E2EServer) {
+  const sessionId = 'navigation-pi'
+  const sessionFile = path.join(host.cwd, `${sessionId}.jsonl`)
+  fs.writeFileSync(sessionFile, [
+    JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd: host.cwd }),
+    JSON.stringify({ type: 'message', id: 'first', parentId: null, timestamp: '2026-12-17T09:30:00Z',
+      message: { role: 'assistant', content: [{ type: 'text', text: '离线导航记录' }] } }),
+  ].join('\n') + '\n')
+  const agent = await registerAgent(host, sessionId, { harness: 'pi', sessionFile, cwd: host.cwd })
+  await retireAgent(host, agent)
+  await jsonPost(host.baseURL, '/api/sessions/viewer', { action: 'open', harness: 'pi', sessionId, displayName: sessionId })
+}
 
 test('keyboard navigation keeps focus and selection together across Service and the other tabs', async ({ page, context }) => {
   server = await startServer({ safeShutdown: true })
@@ -42,8 +57,16 @@ test('keyboard navigation keeps focus and selection together across Service and 
   await move('Space', 'scheduler')
   await move('Home', 'task')
   await move('ArrowRight', 'dock')
+  await move('ArrowDown', 'brick')
+  await move('ArrowUp', 'dock')
   await move('ArrowRight', 'task')
   await move('ArrowDown', 'agent')
+  await move('ArrowLeft', 'agent')
+  await move('ArrowRight', 'agent')
+  await move('ArrowDown', 'suite')
+  await move('ArrowUp', 'agent')
+  await addOfflineSession(server)
+  await expect(navigation.getByRole('tab')).toHaveText(allTabsWithViewer)
   await move('ArrowLeft', 'viewer')
   await move('ArrowDown', 'brick')
   await move('ArrowLeft', 'suite')
@@ -106,6 +129,11 @@ test('mobile navigation preserves a Trigger draft across Escape, backdrop, Back,
   await expect(selected).toHaveText('security')
   await page.keyboard.press('ArrowDown')
   await expect(selected).toHaveText('task')
+  for (const label of ['dock', 'agent', 'suite']) {
+    await page.keyboard.press('ArrowDown')
+    await expect(selected).toHaveText(label)
+    await expect(selected).toBeFocused()
+  }
   await trigger.click()
   await expect(toggle).toBeFocused()
   await page.getByRole('button', { name: '更多操作', exact: true }).click()
@@ -210,8 +238,10 @@ test.describe('mobile navigation interruption', () => {
       await expect(toggle).toBeFocused()
       await expect(page.getByRole('tabpanel', { name: to, exact: true })).toBeVisible()
     }
+    await addOfflineSession(server)
     await switchPage('task', 'viewer')
     const reader = page.getByRole('tabpanel', { name: 'viewer', exact: true })
+    await expect(reader).toContainText('离线导航记录')
     await swipe(reader, { x: -165 })
     await expect(reader).toBeVisible()
     await switchPage('viewer', 'console')
@@ -228,7 +258,7 @@ test.describe('mobile navigation interruption', () => {
     await expect(page).toHaveURL(new URL(server.baseURL).href)
   })
 
-  test('the mobile header fits one row through rotation and the drawer closes across 900/901px', async ({ page }) => {
+  test('the mobile header fits one row through rotation and the drawer closes across 900/901px', async ({ page }, info) => {
     server = await startServer()
     const shared = new URL('?layout=expanded&source=shared#anchor', server.baseURL)
     await openApp(page, shared.href)
@@ -262,7 +292,10 @@ test.describe('mobile navigation interruption', () => {
       const before = await main.boundingBox()
       await toggle.tap()
       await expect(tabs).toHaveText(allTabs)
+      const [, dock, agent, suite] = await tabs.evaluateAll(items => items.map(item => item.getBoundingClientRect().y))
+      expect(suite - agent).toBeCloseTo(agent - dock, 1)
       await expect(home).toBeFocused()
+      if (width === 390) await navigation.screenshot({ path: info.outputPath('empty-viewer-mobile.png') })
       expect(await main.boundingBox()).toEqual(before)
       await page.keyboard.press('Escape')
       await expect(toggle).toBeFocused()
@@ -291,9 +324,12 @@ test.describe('mobile navigation interruption', () => {
     await brick.tap()
     await expect(navigation).toBeHidden()
     await expect(toggle).toBeFocused()
+    await addOfflineSession(server)
     await toggle.tap()
+    await expect(tabs).toHaveText(allTabsWithViewer)
     await navigation.getByRole('tab', { name: 'viewer', exact: true }).tap()
     const viewer = page.getByRole('tabpanel', { name: 'viewer', exact: true })
+    await expect(viewer).toContainText('离线导航记录')
     await expect(viewer).toBeInViewport({ ratio: 1 })
     const panel = (await viewer.boundingBox())!
     expect(panel.width).toBe(320)
@@ -402,7 +438,7 @@ test('Console keeps chief accessible as the desktop brand gives way to the mobil
   }
 })
 
-test('P1: desktop ignores a compact link and reload returns to Task with all tabs', async ({ page }) => {
+test('P1: desktop ignores a compact link and reload returns to Task with all tabs', async ({ page }, info) => {
   server = await startServer()
   const shared = new URL('?layout=compact&source=shared#anchor', server.baseURL)
   await openApp(page, shared.href)
@@ -416,10 +452,22 @@ test('P1: desktop ignores a compact link and reload returns to Task with all tab
   await page.getByRole('button', { name: '展开更多入口' }).click()
   await expect(tabs).toHaveText(allTabs)
   const disclosure = (await navigation.getByRole('button', { name: '收起更多入口' }).boundingBox())!
-  const cells = await tabs.evaluateAll(buttons => buttons.map(button => {
+  const bounds = () => tabs.evaluateAll(buttons => buttons.map(button => {
     const { x, y, width, height } = button.getBoundingClientRect()
     return { x, y, width, height }
   }))
+  const empty = await bounds()
+  const [, rightColumn, agent] = empty
+  const blank = { x: rightColumn.x + rightColumn.width / 2, y: agent.y + agent.height / 2 }
+  await navigation.screenshot({ path: info.outputPath('empty-viewer-desktop.png') })
+  expect(await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('button, a, [role=tab], [tabindex]'), blank)).toBe(false)
+  await page.mouse.click(blank.x, blank.y)
+  await expect(selected).toHaveText('task')
+  await addOfflineSession(server)
+  await expect(tabs).toHaveText(allTabsWithViewer)
+  await expect(selected).toHaveText('task')
+  const cells = await bounds()
+  expect(cells.filter((_, i) => allTabsWithViewer[i] !== 'viewer')).toEqual(empty)
   const [task, dock] = cells
   expect(task.x + task.width).toBeLessThanOrEqual(dock.x)
   for (let i = 0; i < cells.length; i += 2) {
@@ -444,7 +492,7 @@ test('P1: desktop ignores a compact link and reload returns to Task with all tab
   await expect(page).toHaveURL(shared.href)
   await page.reload()
   await expect(selected).toHaveText('task')
-  await expect(tabs).toHaveText(allTabs)
+  await expect(tabs).toHaveText(allTabsWithViewer)
   await expect(page.getByRole('button', { name: menuLabel })).toHaveCount(0)
   await expect(page).toHaveURL(shared.href)
   await expect(selected).toHaveText('Task', { useInnerText: true })

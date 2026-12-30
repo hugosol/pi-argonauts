@@ -391,11 +391,8 @@ export function AgentLaunchDialog({
 
   function openSession(session: SessionIdentity, name: string) {
     const foreground = !!dialog.current
-    view?.viewer.open({ ...session, displayName: name }, foreground ? 'foreground' : 'background')
-    if (foreground) {
-      onClose()
-      view?.onView()
-    }
+    view?.onView({ ...session, displayName: name }, foreground ? 'foreground' : 'background')
+    if (foreground) onClose()
   }
 
   // Observation belongs to this submission, even if the user dismisses its dialog.

@@ -166,7 +166,7 @@ function HistoryPanel({ feed, agentId, view }: { feed: SessionFeed; view: ViewAc
                   {(harness === 'pi' || harness === 'omp') && <ViewButton view={view} target={{ harness, sessionId, displayName }} />}
                   <NierButton onClick={() => setLaunch({ rerun: record })}>Rerun</NierButton>
                   {selector ? <ResumeAgent record={selector} disabled={sameSession !== undefined}
-                    onRestored={actualId => view.viewer.open({
+                    onRestored={actualId => view.onView({
                       harness: selector.harness, sessionId: actualId, displayName: actualId === sessionId ? displayName : actualId,
                     }, 'background')} /> : <NierButton className="history-resume" disabled>Resume</NierButton>}
                   <NierButton disabled={selector === null} onClick={() => { if (selector !== null) setLaunch({ initialTaskId: 'task-retro', retro: { selector, cwd: cwd ?? null, sessionFile } }) }}>Retro</NierButton>
