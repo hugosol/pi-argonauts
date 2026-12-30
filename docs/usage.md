@@ -14,7 +14,7 @@
 
 Suite 和 Brick 中的普通相对路径现在从主配置文件所在目录解析，不再从各自的包目录解析。升级前核对路径，优先改用本机配置键或绝对路径。Brick 原生配置只能包含对应的资源映射，其他顶层选项应放在 Suite 中。见[Brick 定义](../meta-data/docs/usage.md#brick-定义)。
 
-服务只支持结构版本 10 的 `pi-argonauts.db`。仅新建数据库时初始化 Pi Common 和 OMP Common，分别引用本宿主的 `model-cost`。已有库损坏或版本不兼容时，服务拒绝启动，不覆盖原库。
+服务只支持结构版本 11 的 `pi-argonauts.db`。仅新建数据库时初始化 Pi Common 和 OMP Common，分别引用本宿主的 `model-cost`。已有库损坏或版本不兼容时，服务拒绝启动，不覆盖原库。
 
 ## Console 平台支持与工具权限
 
@@ -108,7 +108,7 @@ chief 委派时，按 Behavior 的目标打开 **发起 Agent** 或 **发起 Map
 
 - `core.roots.project` 定位项目；`core.roots.meta_data = '${core.roots.project}/meta-data'` 定位定义与共享文档；`core.roots.data = '${core.roots.project}/.data'` 定位运行数据。各根也可独立改为绝对目录，不需要新增配置文件。
 - 交付配置中的 Task、Behavior、Map、Suite 包、Feature Brick 及运行说明引用 `core.roots.meta_data`；历史、Dock 登记和 Run 引用 `core.roots.data`。运行数据路径由此根目录统一推导。静态页面仍通过 `core.roots.project` 定位。已有部署先做[升级前检查](#升级前检查)。
-- Dock 本机绑定、Agent 历史及 Run 中的实际路径仍属于运行数据，不随配置迁移或改写。
+- Dock 本机绑定、Agent 历史及 Run 中的实际路径仍属于运行数据，不随配置迁移或改写。Dock 登记列表、分组和顺序保存在 `pi-argonauts.db`。通过 Dock 页面或 API 管理登记。
 
 `core` 表示 Pi-Argonauts 的内置能力，`features` 表示用户无需修改 Pi-Argonauts 源码就能通过 Suite 添加的扩展能力。Suite 能引用内置能力，不代表它能提供这项能力。不要按 `core` 前缀判断启动必需项。例如 `core.node` 和 `core.hc` 都是核心环境依赖，正常启动需要 Node.js，只有 Herdr App 托管用到 `hc`。
 

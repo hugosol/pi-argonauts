@@ -58,7 +58,6 @@ impl ManagedLaunch {
         host.set_behavior(json!({"manual_launch_events":true}));
         let mut config = config(root);
         config.tasks.storage_file = root.path().join("tasks.json");
-        config.docks.registry_file = root.path().join("docks.json");
         config.agent_host = crate::common::tui(host.executable());
         let clock = Arc::new(pi_argonauts::clock::ManualClock::new());
         let sessions = Arc::new(pi_argonauts::sessions::SessionsState::with_policy_and_clock(

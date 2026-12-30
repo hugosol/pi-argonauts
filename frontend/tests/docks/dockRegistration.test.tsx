@@ -394,7 +394,7 @@ describe('文件列表：Dock 登记', () => {
       if (url === '/api/docks/create' && method === 'POST') {
         return jsonResponse(500, {
           code: 'dock-registration-failed',
-          message: `目录与 Git 初始化已完成，但 Dock 登记失败，目录已保留：${keptPath}；原登记文件未被修改。`,
+          message: `目录与 Git 初始化已完成，但 Dock 登记失败，目录已保留：${keptPath}；保存 Dock 登记列表失败：拒绝访问。原登记列表未被修改。`,
         })
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
@@ -504,7 +504,7 @@ describe('文件列表：Dock 登记', () => {
       if (url === '/api/docks' && method === 'POST') {
         return jsonResponse(500, {
           code: 'registry-write-failed',
-          message: '保存 Dock 登记列表失败：拒绝访问。原登记文件未被修改。',
+          message: '保存 Dock 登记列表失败：拒绝访问。原登记列表未被修改。',
         })
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
@@ -521,7 +521,7 @@ describe('文件列表：Dock 登记', () => {
 
     const feedback = await screen.findByTestId('dock-feedback')
     expect(feedback).toHaveAttribute('data-kind', 'error')
-    expect(feedback).toHaveTextContent('原登记文件未被修改')
+    expect(feedback).toHaveTextContent('原登记列表未被修改')
     expect(
       screen.getByRole('button', { name: '浏览 C:\\work\\alpha' }),
     ).toBeVisible()
@@ -536,7 +536,7 @@ describe('文件列表：Dock 登记', () => {
       if (url === '/api/docks' && method === 'GET') {
         return jsonResponse(500, {
           code: 'registry-corrupt',
-          message: 'Dock 登记文件内容已损坏：expected value。未覆盖原文件。',
+          message: 'Dock 登记列表内容已损坏：同一目录不能登记为多个 Dock。原登记列表未被修改。',
         })
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
@@ -546,7 +546,7 @@ describe('文件列表：Dock 登记', () => {
     await clickMainTab(user, 'dock')
 
     const error = await screen.findByTestId('dock-list-error')
-    expect(error).toHaveTextContent('Dock 登记文件内容已损坏')
+    expect(error).toHaveTextContent('Dock 登记列表内容已损坏')
     expect(screen.queryByTestId('dock-list')).toBeNull()
   })
 

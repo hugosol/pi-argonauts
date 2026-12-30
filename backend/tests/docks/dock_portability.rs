@@ -6,7 +6,7 @@ use pi_argonauts::docks::Docks;
 #[tokio::test]
 async fn stable_ids_can_share_a_display_name_but_not_a_directory() {
     let data = TempDir::new("dock stable identities");
-    let docks = Docks::new(data.path().join("docks.json"));
+    let docks = Docks::new(common::runtime_connection(data.path()).into());
     let directory = data.path().to_str().unwrap();
     let nested = data.path().join("project");
     std::fs::create_dir(&nested).unwrap();
@@ -26,7 +26,7 @@ async fn stable_ids_can_share_a_display_name_but_not_a_directory() {
 #[tokio::test]
 async fn rebinding_changes_only_existing_id_and_never_creates_directories() {
     let data = TempDir::new("dock rebind");
-    let docks = Docks::new(data.path().join("docks.json"));
+    let docks = Docks::new(common::runtime_connection(data.path()).into());
     let old = data.path().join("old");
     let new = data.path().join("new");
     std::fs::create_dir(&old).unwrap();
@@ -45,8 +45,7 @@ async fn rebinding_changes_only_existing_id_and_never_creates_directories() {
 #[tokio::test]
 async fn invalid_persisted_groups_are_never_rewritten() {
     let data = TempDir::new("dock invalid persisted group");
-    let path = data.path().join("docks.json");
-    let docks = Docks::new(path.clone());
+    let docks = Docks::new(common::runtime_connection(data.path()).into());
     for groups in [
         [Some(" A"), Some("B"), Some("C")],
         [Some("A"), Some(""), None],
@@ -59,23 +58,47 @@ async fn invalid_persisted_groups_are_never_rewritten() {
             if let Some(group) = group { entry["group"] = group.into(); }
             entry
         }).collect();
-        let original = serde_json::json!({"docks": entries}).to_string();
-        std::fs::write(&path, &original).unwrap();
+        let original = serde_json::Value::Array(entries);
+        common::seed_docks(data.path(), original.clone());
         assert_eq!(docks.list().await.unwrap_err().code(), "registry-corrupt");
         assert_eq!(docks.unregister("0").await.unwrap_err().code(), "registry-corrupt");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        assert_eq!(common::dock_snapshot(data.path()), original);
     }
 }
 
 #[tokio::test]
-async fn legacy_registry_requires_explicit_migration_and_stays_untouched() {
-    let data = TempDir::new("dock explicit migration required");
-    let path = data.path().join("docks.json");
-    let original = serde_json::json!({"docks":[{"path":data.path()}]}).to_string();
-    std::fs::write(&path, &original).unwrap();
-    let docks = Docks::new(path.clone());
-    let error = docks.list().await.unwrap_err();
-    assert_eq!(error.code(), "registry-corrupt");
-    assert!(docks.register("explicit/id", data.path().to_str().unwrap(), None).await.is_err());
-    assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+async fn invalid_persisted_bindings_are_never_rewritten() {
+    let data = TempDir::new("dock invalid persisted bindings");
+    let docks = Docks::new(common::runtime_connection(data.path()).into());
+    let path = data.path().join("project");
+    for original in [
+        serde_json::json!([{"id":"", "path":path}]),
+        serde_json::json!([{"id":"one", "path":" "}]),
+        serde_json::json!([{"id":"one", "path":path, "sourceDockId":" invalid"}]),
+        serde_json::json!([{"id":"one", "path":path}, {"id":"two", "path":path}]),
+    ] {
+        common::seed_docks(data.path(), original.clone());
+        assert_eq!(docks.list().await.unwrap_err().code(), "registry-corrupt");
+        let error = docks.register("explicit/id", data.path().to_str().unwrap(), None).await.unwrap_err();
+        assert_eq!(error.code(), "registry-corrupt");
+        assert_eq!(common::dock_snapshot(data.path()), original);
+    }
+}
+
+#[tokio::test]
+async fn invalid_positions_cannot_be_silently_renumbered() {
+    let data = TempDir::new("dock invalid positions");
+    let db = common::runtime_connection(data.path());
+    let docks = Docks::new(common::runtime_connection(data.path()).into());
+    common::seed_docks(data.path(), serde_json::json!([
+        {"id":"first", "path":data.path().join("first")},
+        {"id":"second", "path":data.path().join("second")},
+    ]));
+    for position in [-1, 0, 2] {
+        db.execute("UPDATE docks SET position = ? WHERE id = 'second'", [position]).unwrap();
+        assert_eq!(docks.list().await.unwrap_err().code(), "registry-corrupt");
+        assert_eq!(docks.unregister("second").await.unwrap_err().code(), "registry-corrupt");
+        let stored: i32 = db.query_row("SELECT position FROM docks WHERE id = 'second'", [], |row| row.get(0)).unwrap();
+        assert_eq!(stored, position);
+    }
 }

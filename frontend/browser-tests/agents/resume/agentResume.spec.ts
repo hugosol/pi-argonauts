@@ -5,7 +5,7 @@ import { currentSnapshot } from '../history/dockHistoryLaunch'
 import { expectOnlyConnectionTimeChanged } from './resumeHistory'
 import path from 'node:path'
 import { registerAgent, retireAgent, startServer, type E2EServer } from '../../support/support'
-import { historyAgent, historySnapshot, seedHistory } from '../../support/history'
+import { historyAgent, historySnapshot, seedDocks, seedHistory } from '../../support/history'
 import { clickMainTab } from '../../support/ui'
 
 // S1/P20/P24: real page receives backend failures, not client-side fabricated
@@ -156,9 +156,9 @@ for (const [harness, tier, reason] of [
       git('worktree', 'add', '--detach', dirs.original)
       fs.rmSync(dirs.original, { recursive: true })
     }
-    fs.writeFileSync(path.join(server.dataDirectory, 'docks.json'), JSON.stringify({ docks: [
+    seedDocks(server, [
       { id: 'repo', path: dirs.main }, { id: 'original-dock', path: dirs.dock },
-    ] }))
+    ])
     fs.writeFileSync(server.localConfigPath, `sessions.default_resume_directory = '${dirs.global}'\n` + fs.readFileSync(server.localConfigPath, 'utf8'))
     const native = path.join(root, 'preserved native conversation.jsonl')
     const id = `${harness}-deleted-cwd-exact-native`

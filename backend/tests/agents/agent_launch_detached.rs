@@ -24,7 +24,6 @@ const STAGE_DEADLINE: Duration = Duration::from_secs(20);
 /// 与交付配置同一形状；Herdr 可执行文件指向受控副本，目标 Workspace 取显式名称。
 fn config_with(herdr: &HerdrFixture, storage: &TempDir) -> pi_argonauts::Config {
     let mut config = common::config(storage.path());
-    config.docks.registry_file = storage.path().join("docks.json");
     config.tasks.storage_file = storage.path().join("tasks.json");
     config.agent_host = crate::common::tui(herdr.executable());
     config

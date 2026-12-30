@@ -58,8 +58,8 @@ async fn main() -> anyhow::Result<()> {
         config.sessions.offline_retention_seconds.get()
     );
     println!(
-        "[pi-argonauts] Dock registry: {}",
-        config.docks.registry_file.display()
+        "[pi-argonauts] Runtime data: {}",
+        config.data_directory.display()
     );
     println!(
         "[pi-argonauts] Task storage: {}",

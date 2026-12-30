@@ -53,7 +53,7 @@ impl PowerOff for RecordingPowerOff {
     }
 }
 
-/// 隔离登记文件，并把自动刷新窗口压到 1 秒；其余配置取交付默认。
+/// 隔离运行数据库，并把自动刷新窗口压到 1 秒；其余配置取交付默认。
 fn config_with(directory: &Path) -> pi_argonauts::Config {
     let mut config = common::config(directory);
     config.docks.refresh_interval_seconds =

@@ -16,13 +16,6 @@ use common::{
 };
 use serde_json::{Value, json};
 
-/// 与交付配置同形，但把 Dock 登记文件放到隔离临时目录。
-fn config_with_registry(registry: &Path) -> pi_argonauts::Config {
-    let mut config = common::config(registry.parent().unwrap());
-    config.docks.registry_file = registry.to_path_buf();
-    config
-}
-
 /// 编码查询串（Windows 路径包含空格、反斜杠与盘符）。
 fn encode(value: &str) -> String {
     let mut encoded = String::new();
@@ -229,8 +222,7 @@ async fn commit_stages_all_eligible_final_changes_and_never_pushes() {
     let index_before = git_stdout(&root, &["diff", "--cached", "--name-only"]);
     assert!(index_before.contains("added.txt"));
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let status = git_status(&server, &root).await;
@@ -323,8 +315,7 @@ async fn review_invalidates_same_path_same_count_content_change_without_writing(
     git_ok(&root, &["commit", "--quiet", "-m", "initial"]);
 
     write(&root, "same.txt", "reviewed\n");
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let status = git_status(&server, &root).await;
@@ -379,8 +370,7 @@ async fn external_staging_head_and_branch_changes_invalidate_the_review() {
     git_ok(&root, &["add", "--all"]);
     git_ok(&root, &["commit", "--quiet", "-m", "initial"]);
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     // 外部暂存：最终内容不变，但索引状态变了。
@@ -446,8 +436,7 @@ async fn review_hashes_full_content_beyond_preview_limits_and_binary() {
     write(&root, "binary.bin", [0u8, 9, 8, 7, 6, 5, 4, 3]);
     write(&root, "large.txt", b"0123456789ABCDEF".to_vec());
 
-    let registry = dir.path().join("docks.json");
-    let mut config = config_with_registry(&registry);
+    let mut config = common::config(dir.path());
     config.docks.preview_limit_bytes =
         pi_argonauts::config::PreviewLimitBytes::new(4).expect("测试上限必须合法");
     let server = TestServer::start(&config).await;
@@ -478,8 +467,7 @@ async fn empty_message_and_open_request_surface_are_rejected_without_writes() {
     git_ok(&root, &["commit", "--quiet", "-m", "initial"]);
     write(&root, "file.txt", "pending\n");
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
     let status = git_status(&server, &root).await;
     let token = review_token(&status);
@@ -548,8 +536,7 @@ async fn hook_rejection_keeps_the_staged_index_and_reports_git_output() {
         "#!/bin/sh\necho 'hook rejected <script>window.__pwned = 1</script>' >&2\nexit 1\n",
     );
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
     let status = git_status(&server, &root).await;
     let token = review_token(&status);
@@ -607,8 +594,7 @@ async fn first_commit_uses_empty_tree_and_commits_staged_and_untracked_files() {
     write(&root, "untracked.txt", "untracked before first commit\n");
     write(&root, "ignored.log", "must stay ignored\n");
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let status = git_status(&server, &root).await;
@@ -654,8 +640,7 @@ async fn plain_directory_detached_head_conflicts_and_unfinished_flows_are_blocke
     fs::create_dir_all(&plain).expect("创建普通目录");
     write(&plain, "file.txt", "plain content\n");
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &plain).await;
 
     let status = git_status(&server, &plain).await;
@@ -824,8 +809,7 @@ async fn nested_repositories_and_submodules_do_not_leak_internal_files() {
         .trim()
         .to_string();
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
     let status = git_status(&server, &root).await;
     let mut paths: Vec<&str> = status["changes"]
@@ -904,8 +888,7 @@ async fn concurrent_commits_do_not_overlap_and_disconnect_does_not_cancel() {
         &format!("#!/bin/sh\necho started > '{hook_marker_for_shell}'\nsleep 2\n"),
     );
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
     let status = git_status(&server, &root).await;
     let token = review_token(&status);
@@ -994,15 +977,8 @@ async fn path_aliases_of_the_same_repository_share_one_write_qualification() {
 
     // 同一个实际仓库的另一种写法（结尾分隔符）：登记仍只有一项，请求可以经别名到达。
     let alias = format!("{}\\", root.display());
-    let registry = dir.path().join("docks.json");
-    fs::write(
-        &registry,
-        serde_json::to_string(&json!({
-            "docks": [{ "id": "repository", "path": root.to_string_lossy() }],
-        }))
-        .expect("序列化登记文件"),
-    )
-    .expect("写入登记文件");
+    let config = common::config(dir.path());
+    common::seed_docks(&config.data_directory, json!([{"id": "repository", "path": root}]));
 
     let hook_marker = dir.path().join("alias-hook-running.txt");
     let hook_marker_for_shell = hook_marker.to_string_lossy().replace('\\', "/");
@@ -1011,7 +987,7 @@ async fn path_aliases_of_the_same_repository_share_one_write_qualification() {
         "pre-commit",
         &format!("#!/bin/sh\necho started > '{hook_marker_for_shell}'\nsleep 2\n"),
     );
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&config).await;
     let status = git_status(&server, &root).await;
     let token = review_token(&status);
 
@@ -1065,8 +1041,7 @@ async fn configured_timeout_stops_git_and_its_children_then_releases_the_reposit
         "#!/bin/sh\necho 'hook started' >&2\n( echo started > .git/timeout-child-started; sleep 30; echo child-alive > child-marker.txt ) &\nwait\n",
     );
 
-    let registry = dir.path().join("docks.json");
-    let mut config = config_with_registry(&registry);
+    let mut config = common::config(dir.path());
     config.git.command_timeout_seconds =
         pi_argonauts::CommandTimeoutSeconds::new(5).expect("测试时限必须合法");
     let server = TestServer::start(&config).await;
@@ -1154,8 +1129,7 @@ async fn inaccessible_dock_rejects_commit_and_reports_read_failure() {
     git_ok(&root, &["add", "--all"]);
     git_ok(&root, &["commit", "--quiet", "-m", "initial"]);
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     fs::remove_dir_all(&root).expect("外部删除登记目录");
@@ -1200,8 +1174,7 @@ async fn missing_upstream_does_not_block_local_commit_and_configuration_is_uncha
         "测试仓库不应配置 upstream"
     );
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
     let status = git_status(&server, &root).await;
     let response = submit_commit(
@@ -1251,8 +1224,7 @@ async fn editor_and_signing_conditions_fail_or_are_not_invoked_without_overridin
     );
     write(&root, "file.txt", "editor must not run\n");
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
     let status = git_status(&server, &root).await;
     let response = submit_commit(
@@ -1321,8 +1293,7 @@ async fn preview_limitations_do_not_change_commit_eligibility_or_the_real_tree()
     write(&root, "large.txt", &large);
     write(&root, "binary.bin", binary);
 
-    let registry = dir.path().join("docks.json");
-    let mut config = config_with_registry(&registry);
+    let mut config = common::config(dir.path());
     config.docks.preview_limit_bytes =
         pi_argonauts::config::PreviewLimitBytes::new(8).expect("测试上限必须合法");
     let server = TestServer::start(&config).await;
@@ -1385,8 +1356,7 @@ async fn credential_conditions_do_not_open_an_interactive_prompt() {
         "#!/bin/sh\nif printf 'protocol=https\\nhost=example.invalid\\n\\n' | git credential fill >/dev/null 2>&1; then\n  echo 'unexpected credential' >&2\n  exit 1\nfi\nexit 0\n",
     );
 
-    let registry = dir.path().join("docks.json");
-    let mut config = config_with_registry(&registry);
+    let mut config = common::config(dir.path());
     config.git.command_timeout_seconds =
         pi_argonauts::CommandTimeoutSeconds::new(20).expect("测试时限必须合法");
     let server = TestServer::start(&config).await;
@@ -1421,8 +1391,7 @@ async fn clean_repository_rejects_direct_commit_without_creating_an_empty_commit
     git_ok(&root, &["add", "--all"]);
     git_ok(&root, &["commit", "--quiet", "-m", "initial"]);
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
     let status = git_status(&server, &root).await;
     let head_before = head_oid(&root);

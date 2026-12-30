@@ -1,6 +1,6 @@
 //! 关联工作树 Dock：通过 HTTP 修改登记，再用 Git 和磁盘上的文件核对结果。
 
-use super::{body, common, config_with_registry, git, git_stdout, init_repository, overview_entry};
+use super::{body, common, git, git_stdout, init_repository, overview_entry};
 use common::{AgentCredentials, TempDir, TestServer, get_over_tcp, request_json_over_tcp};
 use serde_json::{Value, json};
 use std::fs;
@@ -21,10 +21,10 @@ fn repository(dir: &TempDir) -> PathBuf {
     main
 }
 
-async fn start(dir: &TempDir, parent: Option<&Path>) -> TestServer {
-    let mut config = config_with_registry(&dir.path().join("docks.json"));
+fn config(dir: &TempDir, parent: Option<&Path>) -> pi_argonauts::Config {
+    let mut config = common::config(dir.path());
     config.docks.create_parent_directory = parent.map(Path::to_path_buf);
-    TestServer::start(&config).await
+    config
 }
 
 async fn get(server: &TestServer, path: &str) -> Value {
@@ -68,7 +68,7 @@ async fn creates_from_each_sources_head_and_inserts_newest_first_after_that_dock
     let main = repository(&dir);
     let parent = dir.path().join("configured parent");
     fs::create_dir(&parent).unwrap();
-    let server = start(&dir, Some(&parent)).await;
+    let server = TestServer::start(&config(&dir, Some(&parent))).await;
     let source = "team\\project/\\";
     change(&server, "POST", DOCKS, json!({"id":source, "path":main})).await;
     change(&server, "POST", DOCKS, json!({"id":"last", "path":parent})).await;
@@ -135,7 +135,7 @@ async fn creates_from_each_sources_head_and_inserts_newest_first_after_that_dock
 async fn worktrees_inherit_the_current_group_once_and_source_changes_keep_their_group() {
     let dir = TempDir::new("dock worktree groups");
     let main = repository(&dir);
-    let server = start(&dir, Some(dir.path())).await;
+    let server = TestServer::start(&config(&dir, Some(dir.path()))).await;
     change(&server, "POST", DOCKS, json!({"id":"main", "path":main, "group":"Team"})).await;
     change(&server, "POST", WORKTREE, json!({"id":"main", "branch":"first"})).await;
     let list = change(&server, "POST", WORKTREE, json!({"id":"main", "branch":"second"})).await;
@@ -168,7 +168,8 @@ async fn manual_worktree_source_survives_restart_and_reregistration_until_cleare
     let main = repository(&dir);
     let linked = dir.path().join("manual");
     git(&main, &["worktree", "add", "-b", "manual", linked.to_str().unwrap()]);
-    let server = start(&dir, Some(dir.path())).await;
+    let config = config(&dir, Some(dir.path()));
+    let server = TestServer::start(&config).await;
     let main_dock = json!({"id":"main", "path":main});
     change(&server, "POST", DOCKS, main_dock.clone()).await;
     let list = change(&server, "POST", DOCKS, json!({"id":"manual", "path":linked})).await;
@@ -185,7 +186,7 @@ async fn manual_worktree_source_survives_restart_and_reregistration_until_cleare
     let missing = change(&server, "DELETE", DOCKS, json!({"id":"main"})).await;
     drop(server);
 
-    let server = start(&dir, Some(dir.path())).await;
+    let server = TestServer::start(&config).await;
     let restored = get(&server, DOCKS).await;
     assert_eq!(restored, missing);
     assert_bindings(&restored, &[("main-review", &review), ("manual", &linked)]);
@@ -201,8 +202,7 @@ async fn manual_worktree_source_survives_restart_and_reregistration_until_cleare
     let cleared = change(&server, "PUT", SOURCE, json!({"id":"main-review", "sourceDockId":null})).await;
     assert!(cleared["docks"][0].get("sourceDockId").is_none());
     assert_eq!(cleared["docks"][1]["sourceDockId"], "main");
-    let stored: Value = serde_json::from_slice(&fs::read(dir.path().join("docks.json")).unwrap()).unwrap();
-    assert_eq!(stored["docks"], cleared["docks"]);
+    assert_eq!(common::dock_snapshot(&config.data_directory), cleared["docks"]);
     assert_eq!(git_stdout(&main, &["worktree", "list", "--porcelain"]), original);
 }
 
@@ -213,7 +213,7 @@ async fn rejects_invalid_sources_and_cycles_without_losing_the_previous_source()
     let other = dir.path().join("unrelated");
     init_repository(&other);
     git(&other, &["commit", "--quiet", "--allow-empty", "-m", "other"]);
-    let server = start(&dir, Some(dir.path())).await;
+    let server = TestServer::start(&config(&dir, Some(dir.path()))).await;
     for (id, path) in [("main", &main), ("other", &other), ("subdir", &main.join("src"))] {
         change(&server, "POST", DOCKS, json!({"id":id, "path":path})).await;
     }
@@ -250,7 +250,7 @@ async fn creating_a_worktree_cannot_reuse_a_missing_source_id_to_close_a_cycle()
     let main = repository(&dir);
     let linked = dir.path().join("linked");
     git(&main, &["worktree", "add", "-b", "linked", linked.to_str().unwrap()]);
-    let server = start(&dir, Some(dir.path())).await;
+    let server = TestServer::start(&config(&dir, Some(dir.path()))).await;
     change(&server, "POST", DOCKS, json!({"id":"draft-next", "path":main})).await;
     change(&server, "POST", DOCKS, json!({"id":"draft", "path":linked})).await;
     change(&server, "PUT", SOURCE, json!({"id":"draft", "sourceDockId":"draft-next"})).await;
@@ -273,7 +273,7 @@ async fn rejects_conflicts_invalid_branches_and_nonroots_without_leaving_branche
     let parent = dir.path().join("parent");
     let occupied = parent.join("project-occupied");
     fs::create_dir_all(&occupied).unwrap();
-    let server = start(&dir, Some(&parent)).await;
+    let server = TestServer::start(&config(&dir, Some(&parent))).await;
     let nested = main.join("src");
     for (id, path) in [("team/project", &main), ("nested", &nested), ("team/project-id-taken", &parent)] {
         change(&server, "POST", DOCKS, json!({"id":id, "path":path})).await;
@@ -299,32 +299,30 @@ async fn worktree_creation_requires_an_existing_configured_parent() {
     let main = repository(&dir);
     let missing = dir.path().join("missing");
     let refs = git_stdout(&main, &["show-ref", "--heads"]);
-    let server = start(&dir, None).await;
+    let server = TestServer::start(&config(&dir, None)).await;
     change(&server, "POST", DOCKS, json!({"id":"project", "path":main})).await;
     reject_worktree(&server, "POST", json!({"id":"project", "branch":"new"})).await;
     drop(server);
-    let configured = start(&dir, Some(&missing)).await;
+    let configured = TestServer::start(&config(&dir, Some(&missing))).await;
     reject_worktree(&configured, "POST", json!({"id":"project", "branch":"new"})).await;
     assert!(!missing.exists());
     assert!(!dir.path().join("project-new").exists());
     assert_eq!(git_stdout(&main, &["show-ref", "--heads"]), refs);
 }
 
-#[cfg(windows)]
 #[tokio::test]
 async fn failed_registration_preserves_the_new_worktree_and_reports_its_path() {
     let dir = TempDir::new("dock worktree partial creation");
     let main = repository(&dir);
-    let server = start(&dir, Some(dir.path())).await;
+    let config = config(&dir, Some(dir.path()));
+    let server = TestServer::start(&config).await;
     let original = change(&server, "POST", DOCKS, json!({"id":"team/project", "path":main})).await;
-    let registry = dir.path().join("docks.json");
-    let original_permissions = fs::metadata(&registry).unwrap().permissions();
-    let mut readonly = original_permissions.clone();
-    readonly.set_readonly(true);
-    fs::set_permissions(&registry, readonly).unwrap();
+    common::runtime_connection(&config.data_directory).execute_batch(
+        "CREATE TRIGGER block_registration BEFORE INSERT ON docks
+         BEGIN SELECT RAISE(ABORT, 'blocked worktree registration'); END;",
+    ).unwrap();
     let request = json!({"id":"team/project", "branch":"fix"}).to_string();
     let response = request_json_over_tcp(server.addr(), "POST", WORKTREE, Some(&request)).await;
-    fs::set_permissions(&registry, original_permissions).unwrap();
     let linked = dir.path().join("project-fix");
     assert_eq!(response.status, 500, "{}", response.body);
     let error = body(&response);
@@ -343,7 +341,7 @@ async fn unregister_keeps_the_checkout_and_removal_requires_the_confirmed_linked
     git(&main, &["worktree", "add", "-b", "old", old.to_str().unwrap()]);
     git(&main, &["worktree", "add", "-b", "new", new.to_str().unwrap()]);
     let original = git_stdout(&main, &["worktree", "list", "--porcelain"]);
-    let server = start(&dir, None).await;
+    let server = TestServer::start(&config(&dir, None)).await;
     let main_dock = json!({"id":"main", "path":main});
     change(&server, "POST", DOCKS, main_dock.clone()).await;
     reject_worktree(&server, "DELETE", main_dock).await;
@@ -372,7 +370,7 @@ async fn removal_protects_changes_locks_nested_docks_and_sessions_then_keeps_the
     git(&main, &["worktree", "add", "-b", "review", linked.to_str().unwrap()]);
     git(&linked, &["commit", "--quiet", "--allow-empty", "-m", "unmerged review"]);
     let head = git_stdout(&linked, &["rev-parse", "HEAD"]);
-    let server = start(&dir, None).await;
+    let server = TestServer::start(&config(&dir, None)).await;
     change(&server, "POST", DOCKS, json!({"id":"main", "path":main})).await;
     let dock = json!({"id":"external", "path":linked});
     change(&server, "POST", DOCKS, dock.clone()).await;

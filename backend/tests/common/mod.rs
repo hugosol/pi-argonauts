@@ -74,7 +74,7 @@ impl FileWriteBlock {
     }
 }
 
-fn history_connection(dir: &Path) -> rusqlite::Connection {
+pub fn runtime_connection(dir: &Path) -> rusqlite::Connection {
     fs::create_dir_all(dir).unwrap();
     let path = dir.join("pi-argonauts.db");
     let new = !path.try_exists().unwrap();
@@ -86,9 +86,34 @@ fn history_connection(dir: &Path) -> rusqlite::Connection {
     db
 }
 
+pub fn seed_docks(dir: &Path, docks: serde_json::Value) {
+    assert!(docks.is_array());
+    let mut db = runtime_connection(dir);
+    let tx = db.transaction().unwrap();
+    tx.execute("DELETE FROM docks", []).unwrap();
+    tx.execute(
+        "INSERT INTO docks (id, path, source_dock_id, group_name, position)
+         SELECT value ->> 'id', value ->> 'path', value ->> 'sourceDockId', value ->> 'group', key
+         FROM json_each(?1)",
+        [docks.to_string()],
+    ).unwrap();
+    tx.commit().unwrap();
+}
+
+pub fn dock_snapshot(dir: &Path) -> serde_json::Value {
+    let db = rusqlite::Connection::open_with_flags(
+        dir.join("pi-argonauts.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    ).unwrap();
+    let mut statement = db.prepare("SELECT id, path, source_dock_id, group_name FROM docks ORDER BY position").unwrap();
+    let rows = statement.query_map([], |row| Ok(pi_argonauts::docks::RegisteredDock {
+        id: row.get(0)?, path: row.get(1)?, source_dock_id: row.get(2)?, group: row.get(3)?,
+    })).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+    serde_json::to_value(rows).unwrap()
+}
+
 /// Replace just the two history tables, retaining fixture order for timestamp ties.
 pub fn seed_history(dir: &Path, catalog: serde_json::Value) {
-    let mut db = history_connection(dir);
+    let mut db = runtime_connection(dir);
     let tx = db.transaction().unwrap();
     tx.execute_batch("DELETE FROM sessions; DELETE FROM agents;").unwrap();
     let data = catalog.to_string();
@@ -155,7 +180,7 @@ pub struct HistoryWriteBlock(rusqlite::Connection);
 
 impl HistoryWriteBlock {
     pub fn new(dir: &Path) -> Self {
-        let mut db = history_connection(dir);
+        let mut db = runtime_connection(dir);
         Self::set_blocked(&mut db, true);
         Self(db)
     }
@@ -422,10 +447,7 @@ pub fn config_with_countdown(directory: &Path, countdown_seconds: u32) -> pi_arg
         // 会话窗口在这些用例里不是受测对象：取缺省（在线 10 秒、离线保留 30 秒）。
         // 需要驱动配置窗口的用例自己解析 TOML 并注入策略（见 `session_window_config.rs`）。
         sessions: pi_argonauts::SessionsConfig::default(),
-        docks: pi_argonauts::DocksConfig {
-            registry_file: data_directory.join("docks.json"),
-            ..pi_argonauts::DocksConfig::default()
-        },
+        docks: pi_argonauts::DocksConfig::default(),
         // Task 定义与运行数据分开，需要写入的用例自行指定位置。
         tasks: pi_argonauts::TasksConfig { metadata_file: test_metadata_file(), ..pi_argonauts::TasksConfig::default() },
         node: Some("node".into()),

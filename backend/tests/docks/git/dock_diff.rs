@@ -14,16 +14,11 @@ use std::process::Command;
 use common::{HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
 
-fn config_with_registry_and_limit(registry: &Path, preview_limit: u64) -> pi_argonauts::Config {
-    let mut config = common::config(registry.parent().unwrap());
-    config.docks.registry_file = registry.to_path_buf();
+fn config_with_limit(directory: &Path, preview_limit: u64) -> pi_argonauts::Config {
+    let mut config = common::config(directory);
     config.docks.preview_limit_bytes =
         pi_argonauts::config::PreviewLimitBytes::new(preview_limit).expect("测试上限必须合法");
     config
-}
-
-fn config_with_registry(registry: &Path) -> pi_argonauts::Config {
-    config_with_registry_and_limit(registry, 1024 * 1024)
 }
 
 /// 把值编码进查询串（Windows 路径包含空格、反斜杠与盘符）。
@@ -216,8 +211,7 @@ async fn diff_reads_head_to_final_content_without_touching_index_or_files() {
     let final_rename = format!("{head_rename}unstaged tail\n");
     fs::write(root.join("new-name.txt"), &final_rename).unwrap();
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let snapshots = ["review.txt", "new-name.txt", "untouched.txt", "added.txt"];
@@ -300,8 +294,7 @@ async fn empty_repository_compares_against_an_empty_tree() {
     git(&root, &["add", "staged.txt"]);
     fs::write(root.join("untracked.txt"), untracked).unwrap();
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     // 待提交集合本身仍然成立，且两项都是新增类别。
@@ -363,8 +356,7 @@ async fn diff_sides_apply_the_preview_limit_independently() {
     fs::write(root.join("binary-new.txt"), b"\0binary new\n").unwrap();
     fs::write(root.join("binary-old.txt"), "plain new\n").unwrap();
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry_and_limit(&registry, 32)).await;
+    let server = TestServer::start(&config_with_limit(dir.path(), 32)).await;
     register(&server, &root).await;
 
     // 精确边界：两侧都恰好 32 字节，必须作为完整文本返回。
@@ -479,8 +471,7 @@ async fn diff_entry_enforces_the_dock_root_boundary() {
         eprintln!("跳过文件符号链接反例：当前环境无法创建真实符号链接");
     }
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let outside_absolute = outside.join("secret.txt").to_string_lossy().into_owned();
@@ -695,7 +686,7 @@ async fn selected_commits_compare_directly_across_branches_in_both_directions() 
     let head = head.trim();
     fs::write(root.join("edit.txt"), "not a commit\n").unwrap();
     fs::write(root.join(new), "also local\n").unwrap();
-    let server = TestServer::start(&config_with_registry(&dir.path().join("docks.json"))).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     for (source, target, from, to, kind, before, after) in [
@@ -763,7 +754,7 @@ async fn selected_commit_to_worktree_reports_only_net_changes_without_writing_th
     fs::write(root.join("replaced.txt"), "changed\n").unwrap();
     fs::write(root.join("新增 #1.txt"), "new\n").unwrap();
     fs::write(root.join("ignored.txt"), "ignored\n").unwrap();
-    let server = TestServer::start(&config_with_registry(&dir.path().join("docks.json"))).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
     let index = fs::read(root.join(".git/index")).unwrap();
     let result = get_json(&server, &comparison_url(&root, source, "worktree")).await;
@@ -805,8 +796,7 @@ async fn selected_commit_previews_keep_binary_and_size_limits_on_both_sides() {
     fs::write(root.join("data"), [b'a'; 33]).unwrap();
     git(&root, &["commit", "--quiet", "-am", "large"]);
     fs::write(root.join("data"), "local").unwrap();
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry_and_limit(&registry, 32)).await;
+    let server = TestServer::start(&config_with_limit(dir.path(), 32)).await;
     register(&server, &root).await;
     for (source, target, old, new) in [
         (binary, "HEAD", "binary", "too-large"),
@@ -827,7 +817,7 @@ async fn custom_comparisons_reject_missing_head_short_ids_and_git_expressions() 
     let dir = TempDir::new("dock diff revisions");
     let root = dir.path().join("repository");
     init_repository(&root);
-    let server = TestServer::start(&config_with_registry(&dir.path().join("docks.json"))).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
     let url = comparison_url(&root, "HEAD", "worktree");
     let response = get_over_tcp(server.addr(), &url).await;
@@ -875,7 +865,7 @@ async fn selected_head_pins_a_sha256_root_and_preserves_its_message_and_files() 
     fs::create_dir_all(root.join("nested")).unwrap();
     git(&root, &["init", "--quiet", "--initial-branch=main", "--object-format=sha256"]);
     configure_identity(&root);
-    let server = TestServer::start(&config_with_registry(&dir.path().join("docks.json"))).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
     let head_url = revision_url(&root, "HEAD");
     assert_rejected(&get_over_tcp(server.addr(), &head_url).await, 400, "invalid-revision");
@@ -947,7 +937,7 @@ async fn comparison_mainline_and_nested_merge_records_follow_actual_parents_with
     let sibling = commit(&[&shared], "另一分支");
     let outer = commit(&[&previous, &nested, &sibling], "合并两个分支");
     git(&root, &["update-ref", "refs/heads/main", &outer]);
-    let server = TestServer::start(&config_with_registry(&dir.path().join("docks.json"))).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
     let revision = get_json(&server, &revision_url(&root, &outer)).await;
     assert_eq!(revision, json!({"id": outer, "parent": previous}));
@@ -995,7 +985,7 @@ async fn mainline_and_merged_pages_load_the_latest_twenty_then_older_commits_in_
     let tip = chain.last().unwrap();
     let merge = commit_tree(&root, tree, &[&base, tip], "merge");
     git(&root, &["update-ref", "refs/heads/main", &merge]);
-    let server = TestServer::start(&config_with_registry(&dir.path().join("docks.json"))).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
     for (offset, expected) in [(0, &chain[2..]), (20, &chain[..2]), (22, &chain[0..0])] {
         for url in [records_url(&root, &base, tip, offset), merged_url(&root, &merge, offset)] {

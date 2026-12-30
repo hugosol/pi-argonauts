@@ -28,7 +28,6 @@ fn configuration(herdr: &HerdrFixture, root: &TempDir) -> pi_argonauts::Config {
     let mut config = common::config(root.path());
     config.shutdown.countdown_seconds = pi_argonauts::CountdownSeconds::new(600).unwrap();
     config.agent_host = crate::common::tui(herdr.executable());
-    config.docks.registry_file = root.path().join("docks.json");
     config.tasks.storage_file = root.path().join("tasks.json");
     config
 }

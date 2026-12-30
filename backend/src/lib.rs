@@ -319,7 +319,7 @@ pub fn try_prepared_app(
         launches: Arc::new(agent_host::launch::Launches::new(Arc::clone(&sessions))),
         sessions,
         shutdown,
-        docks: Arc::new(docks::Docks::new(config.docks.registry_file.clone())),
+        docks: Arc::new(docks::Docks::new(database.clone())),
         tasks: Arc::new(tasks::Tasks::new(
             config.tasks.storage_file.clone(),
             config.tasks.metadata_file.clone(),

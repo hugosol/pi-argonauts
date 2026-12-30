@@ -4,6 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { fixtureAgentId, startLoopbackHttpServer, startServer, type E2EServer } from '../../support/support'
+import { seedDocks } from '../../support/history'
 import { clickMainTab } from '../../support/ui'
 
 const map = 'github-repository-exploration.json'
@@ -113,7 +114,7 @@ else process.exit(97);
     ]
     for (const entry of existing) fs.mkdirSync(entry.path)
     await server.stop()
-    fs.writeFileSync(path.join(server.dataDirectory, 'docks.json'), JSON.stringify({ docks: existing }))
+    seedDocks(server, existing)
     await server.restart()
     const endpoint = server.baseURL
     const registered = await page.request.post(endpoint + '/api/docks', { data: { id: 'default/bot-playground', path: dock } })

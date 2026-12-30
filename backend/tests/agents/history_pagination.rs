@@ -310,8 +310,7 @@ async fn unregister_dock_removal_expiry_age_and_growth_never_evict_history() {
     use common::sse::SseConnection;
     use pi_argonauts::sessions::{SessionPolicy, SessionsState};
     let root = TempDir::new("history-independent-retention");
-    let mut config = seed(&root, 0, false);
-    config.docks.registry_file = root.path().join("docks.json");
+    let config = seed(&root, 0, false);
     let clock = Arc::new(HistoryClock::new());
     let sessions = Arc::new(SessionsState::with_policy_and_clock(SessionPolicy::default(), clock.clone()));
     let (app, state) = pi_argonauts::app_with_state(&config, Arc::new(NeverPowerOff), sessions.clone());
