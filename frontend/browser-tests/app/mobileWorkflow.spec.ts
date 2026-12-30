@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../support/auth'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -212,7 +213,7 @@ for (const profile of PROFILES) {
       const { dock, cwd } = await prepareDock(server.baseURL)
       await jsonPost(server.baseURL, '/api/tasks', LAUNCH_TASK)
       await registerAgent(server, 'modal-history', { harness: 'omp', cwd, sessionName: '历史来源' })
-      await page.goto(server.baseURL)
+      await openApp(page, server.baseURL)
 
       async function checkEntry(opener: Locator, empty = false, returnFocus = opener) {
         await opener.press('Enter')
@@ -300,7 +301,7 @@ for (const profile of PROFILES) {
         },
       })
       const { dock, cwd } = await prepareDock(server.baseURL)
-      await page.goto(server.baseURL)
+      await openApp(page, server.baseURL)
       await expectNoHorizontalOverflow(page)
 
       // Task 新增：配置联动与多行 prompt 在该尺寸可用。
@@ -347,7 +348,7 @@ for (const profile of PROFILES) {
       await activate(page.getByTestId('task-delete-confirm'), profile.hasTouch)
       await expect(page.getByTestId('task-empty')).toBeVisible()
       expect((await server.getTasks()).tasks).toEqual([])
-      const removed = await fetch(
+      const removed = await fetchApi(
         `${server.baseURL}/api/tasks/${encodeURIComponent(afterEdit.tasks[0].id)}`,
       )
       expect(removed.status).toBe(404)
@@ -480,7 +481,7 @@ test.describe('移动尺寸失败结果', () => {
     const { dock, cwd } = await prepareDock(server.baseURL)
     await jsonPost(server.baseURL, '/api/tasks', LAUNCH_TASK)
 
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await openFiles(page, true)
     const dockRow = dockRowFor(page, dock)
     await dockRow.getByTestId('dock-launch-agent').tap()

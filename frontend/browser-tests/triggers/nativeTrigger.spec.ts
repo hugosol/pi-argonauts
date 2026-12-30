@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -40,10 +41,10 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(fileURLToPath(new URL('../../../', import.meta.url))) +
       '\n[core.agent.pi-durable]\nauth_file = "auth.json"\n')
     await server.restart()
-    const registered = await page.request.post(server.baseURL + '/api/docks', { data: { id: 'native-trigger', path: dock } })
+    const registered = await apiRequest(page.request, 'POST', server.baseURL + '/api/docks', { data: { id: 'native-trigger', path: dock } })
     expect(registered.ok(), await registered.text()).toBe(true)
     async function task(name: string, taskType: 'chief' | 'manager' | 'normal', prompt: string, harness: 'pi-durable' | 'pi' = 'pi-durable') {
-      const response = await page.request.post(server.baseURL + '/api/tasks', { data: {
+      const response = await apiRequest(page.request, 'POST', server.baseURL + '/api/tasks', { data: {
         name, taskType, harness, model: harness === 'pi' ? 'default' : 'native-model',
         thinking: harness === 'pi' ? 'default' : 'off', skill: null, prompt,
       } })
@@ -62,7 +63,7 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
     const behavior = (id: string, target: object) => fs.writeFileSync(path.join(behaviors, id + '.json'), JSON.stringify({
       id, name: id, when: '', description: '', input_rule: '', output_rule: '', ...target,
     }))
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'behavior')
     await page.getByRole('button', { name: '新增 Behavior', exact: true }).click()
     await page.getByLabel('Behavior ID', { exact: true }).fill('trigger-chief')
@@ -136,7 +137,7 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
     await server.restart()
     type Agent = { agentId: string; runId: string; name: string }
     async function agents(): Promise<Agent[]> {
-      const response = await page.request.get(server.baseURL + '/api/agents/console')
+      const response = await apiRequest(page.request, 'GET', server.baseURL + '/api/agents/console')
       expect(response.ok(), await response.text()).toBe(true)
       return (await response.json()).agents
     }
@@ -152,24 +153,24 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
     const initialAgents = await agents()
     const manager = initialAgents.find(agent => managerName.test(agent.name))!
     await expect.poll(async () => {
-      const snapshot = await (await page.request.get(server.baseURL + '/api/agents/console/' + manager.agentId)).json()
+      const snapshot = await (await apiRequest(page.request, 'GET', server.baseURL + '/api/agents/console/' + manager.agentId)).json()
       return snapshot.workflow.calls[0]?.bindings.map(({ id, path }: { id: string; path: string }) =>
         id === 'context' ? { id, text: fs.readFileSync(path, 'utf8') } : { id, path })
     }).toEqual(expect.arrayContaining([{ id: 'document', path: brief }, { id: 'context', text: ' 中文\n原文 ' }]))
     const chief = initialAgents.find(agent => chiefName.test(agent.name))!
     const silent = initialAgents.find(agent => agentName.test(agent.name))!
-    await expect.poll(async () => (await page.request.get(server.baseURL + '/api/agents/console/' + silent.agentId)).json()).toMatchObject({
+    await expect.poll(async () => (await apiRequest(page.request, 'GET', server.baseURL + '/api/agents/console/' + silent.agentId)).json()).toMatchObject({
       status: 'ready', sourceTaskId: agentTask, launchOptions: { sendInitialMessage: false, input: null, prompt: 'AGENT-SAVED-PROMPT' },
     })
     async function messages(agent: Agent) {
-      const response = await page.request.get(server.baseURL + '/api/agents/console/history/' + agent.agentId)
+      const response = await apiRequest(page.request, 'GET', server.baseURL + '/api/agents/console/history/' + agent.agentId)
       expect(response.ok(), await response.text()).toBe(true)
       const transcript = await response.json()
       return transcript.messages.filter((message: { role: string }) => message.role === 'user').map((message: { text: string }) => message.text) as string[]
     }
     const message = '  CURRENT-CHIEF-TRIGGER\r\n\tkeep whitespace  '
     async function currentChief() {
-      const response = await page.request.get(server.baseURL + '/api/chief')
+      const response = await apiRequest(page.request, 'GET', server.baseURL + '/api/chief')
       expect(response.ok(), await response.text()).toBe(true)
       return (await response.json()).current
     }
@@ -184,7 +185,7 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
         ...chiefAction, snapshot: { ...chiefAction.snapshot, input: 'MUST-NOT-START-ANOTHER-CHIEF' },
       } },
     ]))
-    const reloaded = await page.request.post(server.baseURL + '/api/triggers/reload', { data: {} })
+    const reloaded = await apiRequest(page.request, 'POST', server.baseURL + '/api/triggers/reload', { data: {} })
     expect(reloaded.ok(), await reloaded.text()).toBe(true)
     await expect.poll(() => server.diagnostics()).toMatch(/rule=chief-occupied .*launch_effect=NotStarted .*reason=chief-already-exists/)
     await expect.poll(async () => (await messages(chief)).sort()).toEqual([
@@ -195,7 +196,7 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
     expect(received.some(text => /AGENT-(FIXED-INSTRUCTIONS|SAVED-PROMPT|UNSENT-INPUT)|MUST-NOT-START-ANOTHER-CHIEF/.test(text))).toBe(false)
     expect((await agents()).map(agent => agent.agentId).sort()).toEqual(initialAgents.map(agent => agent.agentId).sort())
     expect(server.herdrCalls()).toEqual([])
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'console')
     for (const { name } of [chief, manager]) {
       await page.getByRole('tab', { name, exact: true }).click()

@@ -3,6 +3,8 @@
 - 状态：accepted
 - 日期：2026-10-08
 
+> [ADR 0049](0049-main-interface-authentication-and-remote-access.md) 取代局域网设备免认证操作的约定。已获授权的浏览器仍可跨设备管理监听和取消全局倒计时。
+
 > 术语注记（2026-10-21）：项目已更名 **herdr-bot**，mDNS 主机名现为 `herdr-bot.local`；原因与硬切换范围见 [ADR 0010](0010-rename-project-to-herdr-bot.md)。正文保留原文。
 
 - 部分替代：[ADR-0002](0002-shutdown-button-default-on-client-countdown-no-auth.md) 的倒计时归属、刷新／关闭页面语义及倒计时时长配置决策。

@@ -51,8 +51,9 @@ async fn main() -> anyhow::Result<()> {
         pi_argonauts::config::Startup::Normal(config) => config,
         pi_argonauts::config::Startup::ConfigOnly(page) => {
             let listener = tokio::net::TcpListener::bind(page.listen_addr).await?;
+            let app = pi_argonauts::security::config_only(page, &listener).await?;
             println!("[pi-argonauts] 仅配置模式。监听：http://{}/", listener.local_addr()?);
-            return axum::serve(listener, page.into_router().into_make_service_with_connect_info::<std::net::SocketAddr>()).await.context("Axum 服务异常退出");
+            return axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.context("Axum 服务异常退出");
         }
     };
 
@@ -68,8 +69,9 @@ async fn main() -> anyhow::Result<()> {
         Err(error) => {
             let page = config.node_failure_page(error)?;
             let listener = tokio::net::TcpListener::bind(page.listen_addr).await?;
+            let app = pi_argonauts::security::config_only(page, &listener).await?;
             println!("[pi-argonauts] 仅配置模式。监听：http://{}/", listener.local_addr()?);
-            return axum::serve(listener, page.into_router().into_make_service_with_connect_info::<std::net::SocketAddr>()).await.context("Axum 服务异常退出");
+            return axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.context("Axum 服务异常退出");
         }
     };
     let listener = tokio::net::TcpListener::bind(&config.listen_addr)
@@ -77,6 +79,7 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("绑定监听地址失败：{}", config.listen_addr))?;
     let local_addr = listener.local_addr().context("读取监听地址失败")?;
 
+    let app = pi_argonauts::security::normal(app, &state, &config, &listener).await?;
     println!("[pi-argonauts] 安全壳已启动（关机动作为记录型替身，绝不真的关机）");
     println!("[pi-argonauts] 配置文件：{}", config_path.display());
     println!(

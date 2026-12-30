@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../support/auth'
 import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -19,7 +20,7 @@ test.afterEach(async () => {
   }
 })
 async function post(endpoint: string, body: unknown) {
-  const response = await fetch(`${server!.baseURL}${endpoint}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const response = await fetchApi(`${server!.baseURL}${endpoint}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
   expect(response.ok, await response.clone().text()).toBe(true)
   return response.json()
 }
@@ -32,7 +33,7 @@ async function preparePendingQuery() {
   return docks.docks[0].id as string
 }
 async function createInPage(page: Page, dock: string) {
-  await page.goto(server!.baseURL)
+  await openApp(page, server!.baseURL)
   await clickMainTab(page, 'dock')
   await dockRowFor(page, dock).getByTestId('dock-launch-agent').click()
   const dialog = page.getByTestId('agent-launch-dialog')

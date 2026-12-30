@@ -1,3 +1,4 @@
+import { openApp } from '../../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
@@ -76,7 +77,7 @@ async function openWorkspace(page: Page, server: E2EServer, initial: object, ear
     return route.fulfill({ status: 200, contentType: 'application/json',
       body: JSON.stringify({ agentId, runId, conversationId: body.conversationId }) })
   })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'console')
   const tree = page.getByRole('region', { name: '会话树' })
   const toggle = page.getByRole('button', { name: '会话树', exact: true })

@@ -4,6 +4,7 @@
 
 pub mod file_gate;
 mod launch_receiver;
+pub mod process;
 pub mod sse;
 
 use std::fs;
@@ -438,9 +439,8 @@ pub fn config_with_countdown(directory: &Path, countdown_seconds: u32) -> pi_arg
         source: Default::default(),
         base_directory: directory.to_path_buf(),
         static_directory: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("static"),
-        listen_addr: "0.0.0.0:0".to_string(),
+        listen_addr: SocketAddr::from(([127, 0, 0, 1], 0)),
         proxy: None,
-        mdns: pi_argonauts::MdnsConfig::default(),
         shutdown: pi_argonauts::ShutdownConfig {
             countdown_seconds: pi_argonauts::CountdownSeconds::new(countdown_seconds).expect("测试用的倒计时秒数必须合法"),
         },
@@ -585,21 +585,9 @@ impl TestServer {
         Self::start_app_on(SocketAddr::from(([127, 0, 0, 1], 0)), app).await
     }
 
-    /// 在指定的回环地址上启动应用；即使手动网络授权已设置，普通入口也拒绝非回环监听。
+    /// 在指定的回环地址上启动应用。
     pub async fn start_app_on(bind: SocketAddr, app: axum::Router) -> Self {
-        assert!(bind.ip().is_loopback(), "普通测试只允许回环（loopback）监听：{bind}；真实网卡验收请使用手动入口");
-        Self::bind_app_on(bind, app, None)
-    }
-
-    /// 仅供显式手动运行的真实网卡验收使用，在绑定前检查网络授权。
-    ///
-    /// 通过 scripts/run-mdns-tests.ps1 运行；绑定本机网卡后，同机连接的 TCP 来源也是该网卡地址。
-    pub async fn start_manual_app_on(bind: SocketAddr, app: axum::Router) -> Self {
-        assert_eq!(
-            std::env::var("PI_ARGONAUTS_MANUAL_NETWORK").as_deref(),
-            Ok("1"),
-            "真实网卡验收必须经手动入口授权：PI_ARGONAUTS_MANUAL_NETWORK=1"
-        );
+        assert!(bind.ip().is_loopback(), "测试只允许回环（loopback）监听：{bind}");
         Self::bind_app_on(bind, app, None)
     }
 
@@ -669,7 +657,9 @@ pub async fn post_over_tcp(addr: SocketAddr, path: &str) -> HttpResponse {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let mut stream = tokio::net::TcpStream::connect(addr).await.expect("连接测试服务器");
-    let request = format!("POST {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    let auth = process::authorization(addr, "POST", path).await;
+    let headers = auth.as_deref().unwrap_or_default();
+    let request = format!("POST {path} HTTP/1.1\r\nHost: {addr}\r\n{headers}Connection: close\r\nContent-Length: 0\r\n\r\n");
     stream.write_all(request.as_bytes()).await.expect("发送操作请求");
     stream.flush().await.expect("发送操作请求");
 
@@ -685,7 +675,9 @@ pub async fn get_over_tcp(addr: SocketAddr, path: &str) -> HttpResponse {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let mut stream = tokio::net::TcpStream::connect(addr).await.expect("连接测试服务器");
-    let request = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+    let auth = process::authorization(addr, "GET", path).await;
+    let headers = auth.as_deref().unwrap_or_default();
+    let request = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\n{headers}Connection: close\r\n\r\n");
     stream.write_all(request.as_bytes()).await.expect("发送读取请求");
     stream.flush().await.expect("发送读取请求");
 
@@ -811,7 +803,8 @@ impl HerdrFixture {
 /// `Content-Type: application/json` 与给定请求体。调用方仍是独立 TCP 客户端，
 /// 不经过任何前端代码或页面状态。
 pub async fn request_json_over_tcp(addr: SocketAddr, method: &str, path: &str, body: Option<&str>) -> HttpResponse {
-    request_json_with_origin(addr, method, path, body, None).await
+    let auth = process::authorization(addr, method, path).await;
+    request_json_with_headers(addr, method, path, body, auth.as_deref().unwrap_or_default()).await
 }
 
 pub async fn request_json_with_origin(
@@ -863,7 +856,8 @@ pub struct OpenJsonRequest {
 impl OpenJsonRequest {
     /// 经一条新的 TCP 连接提交 JSON POST，但不等待响应。
     pub async fn submit(addr: SocketAddr, path: &str, body: &str) -> Self {
-        Self::submit_with_headers(addr, path, body, "").await
+        let auth = process::authorization(addr, "POST", path).await;
+        Self::submit_with_headers(addr, path, body, auth.as_deref().unwrap_or_default()).await
     }
 
     pub async fn submit_authenticated(addr: SocketAddr, path: &str, body: &str, agent: &AgentCredentials) -> Self {

@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -18,7 +19,7 @@ test('heartbeat renames and clears a fork in current and open history without re
     const reply = await postAsAgent(host, '/api/sessions/events', connection, { kind: 'heartbeat', data: { sessionName } })
     expect(reply.status).toBe(200)
   }
-  await page.goto(host.baseURL)
+  await openApp(page, host.baseURL)
   await clickMainTab(page, 'agent')
   const cards = page.getByTestId('session-name')
   await expect(cards).toHaveText(['Original name'])
@@ -86,7 +87,7 @@ test('session-identity-fork-groups: P12 P13 P14 P47 groups, separate ungrouped r
   page.on('console', message => browserDiagnostics.push(message.text()))
   page.on('pageerror', error => browserDiagnostics.push(error.message))
   const read = async () => {
-    const reply = await page.request.get(`${host.baseURL}/api/agents/history`)
+    const reply = await apiRequest(page.request, 'GET', `${host.baseURL}/api/agents/history`)
     expect(reply.ok()).toBe(true)
     const text = await reply.text()
     expect(containsCredential(text), 'history response exposes a registration credential').toBe(false)
@@ -97,7 +98,7 @@ test('session-identity-fork-groups: P12 P13 P14 P47 groups, separate ungrouped r
   expect(group.records.map((record: { sessionId: string }) => record.sessionId).sort()).toEqual(['memo-fork', 'memo-main'])
   expect(before.filter((entry: { agentId?: string }) => entry.agentId === undefined).map((entry: { records: { sessionId: string }[] }) => entry.records.map(record => record.sessionId))).toEqual(expect.arrayContaining([['unresolved-one'], ['unresolved-two']]))
 
-  await page.goto(host.baseURL)
+  await openApp(page, host.baseURL)
   await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   const table = page.getByRole('table', { name: 'Agent 历史目录' })
@@ -143,7 +144,7 @@ test('the saved Agent title survives different native names and memo edits', asy
     historyAgent({ sessionId: 'native-b', harness: 'pi', sessionName: 'Native B', firstRecordedAt: 101, cwd: 'C:/branch/b' }, agent),
   ])
   const before = historySnapshot(host)
-  await page.goto(host.baseURL)
+  await openApp(page, host.baseURL)
   await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   const table = page.getByRole('table', { name: 'Agent 历史目录' })
@@ -151,7 +152,7 @@ test('the saved Agent title survives different native names and memo edits', asy
   await expect(row.locator('[data-label="名称"]')).toHaveText(agent.title)
   await expect(row.locator('[data-label="Workspace"]')).toHaveCount(0)
   await expect(row.getByRole('listitem')).toHaveCount(2)
-  const group = (await (await page.request.get(host.baseURL + '/api/agents/history')).json()).sessions[0]
+  const group = (await (await apiRequest(page.request, 'GET', host.baseURL + '/api/agents/history')).json()).sessions[0]
   expect(['omp', 'pi']).toContain(group.harness)
   await expect(row.locator('[data-label="harness 类型"]')).toHaveText(group.harness)
   for (const key of ['cwd', 'sourceTaskId', 'launchOptions', 'nameFromDock']) expect(group).not.toHaveProperty(key)
@@ -198,7 +199,7 @@ test('ordinary same-Agent sessions retain independent cards and Resume availabil
   expect(fork.agentId).toBe(main.agentId)
   expect(available.agentId).toBe(main.agentId)
   await retireAgent(host, available)
-  await page.goto(host.baseURL)
+  await openApp(page, host.baseURL)
   await clickMainTab(page, 'agent')
   await expect(page.getByTestId('session-card')).toHaveCount(2)
   await expect(page.getByTestId('session-native-id')).toHaveText(['scope-root', 'scope-fork'])

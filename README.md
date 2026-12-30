@@ -39,11 +39,11 @@ Use [Trigger](./meta-data/docs/usage.md#trigger-页面) to call a Behavior at st
 
 ## Why a web interface?
 
-Your repositories, tools and sessions stay on your Windows machine. On the same LAN, open Pi-Argonauts on your phone to launch a Task, check a diff or review a workflow approval. For the terminal itself, use the Herdr App client or connect over SSH and open Herdr TUI.
+Your repositories, tools and sessions stay on your Windows machine. Open the single-use sign-in link printed at startup within ten minutes. To replace it, type `login` in the running server console. Bookmark the ordinary URL, not the link: browser sign-ins survive restarts until revoked or unused for 400 days.
 
-Once you've allowed LAN access, open `http://pi-argonauts.local:18787/` or use the host's LAN IP. Away from home, connect both devices through [Tailscale](https://tailscale.com/) and use the host's Tailscale IP on the same port. No public port forwarding is needed.
+The server listens only on `127.0.0.1`. To use a phone, open **security** locally, enable [Tailscale Serve](https://tailscale.com/kb/1312/serve) or configure a same-machine HTTPS proxy, then scan a fresh sign-in QR code. See [remote access and API tokens](docs/usage.md#登录与远程访问). Direct LAN access and mDNS are no longer supported.
 
-> **Only allow trusted devices to connect.** The web interface has no login. Anyone who can reach it can run agents and scripts, change Git repositories and shut down the host. Start on loopback. For remote access, restrict the listening interface and firewall rules to your trusted network.
+> **Keep the service private.** A signed-in browser can run scripts, modify repositories and shut down the host. Do not share sign-in links, QR codes or terminal captures.
 
 ## Core primitives
 

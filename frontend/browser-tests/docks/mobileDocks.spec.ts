@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../support/auth'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -37,7 +38,7 @@ dock_parent = '/*unset*/'
 create_parent_directory = '\${core.roots.dock_parent}'
 `)
   await server.restart()
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'dock')
   await expect(page.getByTestId('create-unavailable')).toContainText('core.roots.dock_parent')
   await expect(page.getByTestId('create-open')).toBeDisabled()
@@ -49,7 +50,7 @@ test('登记与新建 Dock 按 Escape 保留输入，点击取消返回原入口
   server = await startServer()
   fs.appendFileSync(server.localConfigPath, `\n[docks]\ncreate_parent_directory = '${server.cwd}'\n`)
   await server.restart()
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'dock')
   for (const action of ['register', 'create']) {
     const opener = page.getByTestId(`${action}-open`)
@@ -81,7 +82,7 @@ test('Dock 分批显示完整条目，末批返回前首批即可使用', async 
     await gate.promise
     await route.continue()
   })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'dock')
   const names = page.locator('.dock-item__name')
   const handle = page.getByRole('button', { name: '排序 project-1' })
@@ -116,7 +117,7 @@ test('Dock 文件变化时只更新对应角标，后台读取不禁用新建和
   fs.mkdirSync(other)
   await jsonPost(server.baseURL, '/api/docks', { id: 'project', path: project })
   await jsonPost(server.baseURL, '/api/docks', { id: 'other', path: other })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   const connected = page.waitForResponse(response => new URL(response.url()).pathname === '/api/docks/watch')
   await clickMainTab(page, 'dock')
   await connected
@@ -161,7 +162,7 @@ test('手机宽度下同名 Dock 可区分且 Git 状态与操作不溢出', asy
   await jsonPost(server.baseURL, '/api/docks', { id: 'two/alpha', path: second })
 
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'dock')
   await expect(page.getByTestId('dock-list')).toBeVisible()
 
@@ -228,7 +229,7 @@ test('关联工作树改选来源后跟随双方提交、合并和切换分支',
   for (const [id, directory] of [['app', main], ['app-dev', parent], ['app-login', child]]) {
     await jsonPost(server.baseURL, '/api/docks', { id: `team/${id}`, path: directory })
   }
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'dock')
   const row = dockRowFor(page, 'team/app-login')
   await row.getByRole('button', { name: '设置来源 Dock' }).click()
@@ -256,7 +257,7 @@ test('关联工作树改选来源后跟随双方提交、合并和切换分支',
   await dialog.getByRole('button', { name: '清除来源' }).click()
   await expect(row.getByRole('button', { name: '设置来源 Dock' })).toBeVisible()
 
-  const changed = await page.request.put(`${server.baseURL}/api/docks/worktree/source`, {
+  const changed = await apiRequest(page.request, 'PUT', `${server.baseURL}/api/docks/worktree/source`, {
     data: { id: 'team/app-login', sourceDockId: 'team/app' },
   })
   expect(changed.ok()).toBe(true)
@@ -275,7 +276,7 @@ test('工作树插在来源下方，拖动后发起列表沿用顺序，删除�
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'initial')
   await jsonPost(server.baseURL, '/api/docks', { id: 'team/app', path: source })
   await jsonPost(server.baseURL, '/api/docks', { id: 'other', path: server.cwd })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'dock')
   const row = dockRowFor(page, 'team/app')
   const names = page.locator('.dock-item__name')
@@ -328,7 +329,7 @@ test('Dock 分组在列表和选择器共享顺序，搜索临时展开，跨组
     fs.mkdirSync(directory)
     if (id !== 'four') await jsonPost(server.baseURL, '/api/docks', { id, path: directory })
   }
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'dock')
   const names = page.locator('.dock-item__name')
   const headers = page.locator('.dock-group__toggle')
@@ -386,7 +387,7 @@ test('Dock 分组在列表和选择器共享顺序，搜索临时展开，跨组
   await expect(picker.getByRole('group')).toHaveCount(2)
   const phone = await page.context().browser()!.newPage({ viewport: { width: 390, height: 844 } })
   try {
-    await phone.goto(server.baseURL)
+    await openApp(phone, server.baseURL)
     await clickMainTab(phone, 'dock')
     await expect(phone.locator('.dock-item__name')).toHaveText(['four', 'two', 'five', 'three', 'one'])
     await phone.locator('.dock-group__toggle').filter({ hasText: 'Z组' }).click()
@@ -415,7 +416,7 @@ test.describe('触摸排序', () => {
       fs.mkdirSync(directory)
       await jsonPost(server.baseURL, '/api/docks', { id, path: directory })
     }
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'dock', true)
     const handle = page.getByRole('button', { name: '排序 two' })
     await expect(handle).toBeVisible()
@@ -457,7 +458,7 @@ function comparisonRepo() {
 async function openComparison(page: Page, root: string) {
   server = await startServer()
   await jsonPost(server.baseURL, '/api/docks', { id: 'test/compare', path: root })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'dock')
   await dockRowFor(page, 'test/compare').getByTestId('open-dock').click()
   const changes = page.getByTestId('browser-view-changes')
@@ -729,7 +730,7 @@ test('桌面分栏、文件标签、预览跳转与独立阅读进度', async ({
   fs.writeFileSync(path.join(dockRoot, 'docs', 'page.html'), '<h1>第一章</h1><div style="height:1800px"></div><h1 id="chapter">第二章</h1><div style="height:2000px"></div>')
   execFileSync('git', ['init', dockRoot], { stdio: 'ignore' })
   await jsonPost(server.baseURL, '/api/docks', { id: 'test/project', path: dockRoot })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'dock')
   await dockRowFor(page, 'test/project').getByTestId('open-dock').click()
   const explorer = page.getByTestId('dock-browser')
@@ -798,7 +799,7 @@ test.describe('触屏文件浏览', () => {
       await target.tap({ position: { x: 20, y: 40 } })
     }
 
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'dock', true)
     await dockRowFor(page, 'test/touch').getByTestId('open-dock').tap()
     const browser = page.getByTestId('dock-browser')

@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
@@ -11,7 +12,7 @@ async function openTaskList(page: Page, server: E2EServer) {
     name, taskType: 'normal', harness: 'pi', model: 'default', thinking: 'default', skill: null, prompt: '',
   })
   const task = (await server.getTasks()).tasks.find(item => item.name === name)!
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'task')
   await switchToTaskList(page)
   const row = page.getByTestId('task-item').filter({ has: page.getByRole('heading', { name, exact: true }) })
@@ -65,7 +66,7 @@ test('普通 Task 列表和 Map 预览的无关联 Behavior 打开同一可编�
     await cancel.click()
     expect(writes).toEqual([])
     expect(server.herdrCalls()).toEqual([])
-    const consoles = await page.request.get(`${server.baseURL}/api/agents/console`)
+    const consoles = await apiRequest(page.request, 'GET', `${server.baseURL}/api/agents/console`)
     expect(consoles.ok(), await consoles.text()).toBe(true)
     expect((await consoles.json()).agents).toEqual([])
   } finally { await server.cleanup() }
@@ -77,7 +78,7 @@ test('Map 预览打开后创建 Behavior 的定义损坏，点击无关联 Behav
     const maps = installCreateBehavior(server)
     const source = 'create-task-v2.json'
     fs.copyFileSync(path.join(release, 'workflow-maps', source), path.join(maps, source))
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'scheduler')
     await page.getByRole('button', { name: '创建task-V2', exact: true }).click()
     const action = page.getByRole('region', { name: 'Map 预览', exact: true }).getByRole('button', { name: '无关联 Behavior', exact: true })

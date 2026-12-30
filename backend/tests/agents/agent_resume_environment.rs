@@ -6,45 +6,26 @@ mod common;
 mod reconnected;
 use common::{AgentCredentials, HerdrFixture, TempDir, agent_selection, get_over_tcp, post_json_over_tcp, request_json_over_tcp};
 use serde_json::{Value, json};
-use std::{fs, io::{BufRead, BufReader}, net::SocketAddr, path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::mpsc, time::Duration};
+use std::{fs, path::{Path, PathBuf}, process::{Command, Stdio}, time::Duration};
+use common::process::Process as Panel;
 
-struct Panel { child: Child, addr: SocketAddr }
 impl Panel {
     fn start(root: &Path, herdr: &HerdrFixture) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
-            .args(["--config", "panel.toml"]).current_dir(root)
-            .stdin(Stdio::null()).stdout(Stdio::piped())
-            .stderr(Stdio::from(fs::File::create(root.join("server-stderr.log")).unwrap()))
-            .spawn().unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                let Ok(line) = line else { break };
-                if let Some(address) = line.strip_prefix("[pi-argonauts] Listening on http://") {
-                    let _ = tx.send(address.trim_end_matches('/').parse::<SocketAddr>().unwrap().port());
-                }
-            }
-        });
-        let mut panel = Self { child, addr: ([127,0,0,1],0).into() };
-        panel.addr.set_port(rx.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|error| {
-            panic!("server did not start: {error}: {}", fs::read_to_string(root.join("server-stderr.log")).unwrap())
-        }));
+        let panel = Self::launch(
+            Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
+                .args(["--config", "panel.toml"]).current_dir(root).stderr(Stdio::piped()),
+            Duration::from_secs(20),
+        );
         fs::write(herdr.path().join("launch_endpoint.txt"), panel.addr.to_string()).unwrap();
         panel
     }
-}
-impl Drop for Panel {
-    fn drop(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); }
 }
 fn configure(root: &Path, herdr: &HerdrFixture) -> PathBuf {
     common::install_product_extensions(root);
     let data_directory = root.join("runtime");
     herdr.set_workspaces(json!([{"workspace_id":"w-target","label":root.file_name().unwrap().to_str().unwrap()}]));
-    fs::write(root.join("panel.toml"), format!(r#"core.server.listen_addr = '127.0.0.1:0'
+    fs::write(root.join("panel.toml"), format!(r#"core.server.port = 0
 core.roots.data = '{}'
-[mdns]
-enabled = false
 [core.agent_host]
 active = 'tui'
 implementations.tui.entry = '{}'
@@ -712,6 +693,8 @@ async fn history_reads_are_independent_of_herdr_without_persistent_enrichment() 
         ]));
         herdr.set_behavior(json!({"fail_workspace_list":label.is_none()}));
         let panel = Panel::start(root.path(), &herdr);
+        // The first authenticated request persists a new browser login. Measure only history reads.
+        assert_eq!(read(&panel, "/api/security/me").await["temporary"], false);
         let db = rusqlite::Connection::open(data_directory.join("pi-argonauts.db")).unwrap();
         let data_version = || db.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0)).unwrap();
         let version = data_version();

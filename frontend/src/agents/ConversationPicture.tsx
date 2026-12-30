@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
 import { ZoomDialog } from './ZoomDialog'
+import { mediaUrl } from '../security/media'
 
 type Props = {
   src: string
@@ -32,11 +33,28 @@ function FailedPicture({ alt, retry }: { alt: string; retry: () => void }) {
   </span>
 }
 
-function Picture({ src, alt, filename, onFailure, remote }: Props) {
+function Picture({ src: input, alt, filename, onFailure, remote }: Props) {
   const [status, setStatus] = useState<Status>('loading')
   const [preview, setPreview] = useState<HTMLImageElement | null>(null)
   const image = useRef<HTMLImageElement>(null)
-  if (status === 'failed') return <FailedPicture alt={alt} retry={() => setStatus('loading')} />
+  const local = input.startsWith('/api/conversation-images?')
+  const [src, setSrc] = useState(local ? undefined : input)
+  const failed = status === 'failed'
+  useEffect(() => {
+    if (!local || failed) return
+    const controller = new AbortController()
+    mediaUrl(input, controller.signal).then(url => {
+      if (!controller.signal.aborted) setSrc(url)
+    }, () => {
+      if (!controller.signal.aborted) setStatus('failed')
+    })
+    return () => controller.abort()
+  }, [local, input, failed])
+  if (failed) return <FailedPicture alt={alt} retry={() => {
+    if (local) setSrc(undefined)
+    setStatus('loading')
+  }} />
+  if (!src) return <span className="picture-loading">正在加载图片…</span>
 
   function open(event: React.SyntheticEvent) {
     event.preventDefault()

@@ -1,6 +1,6 @@
 # 内网访问以 mDNS 主机名 omp-bot.local 为主入口
 
-- 状态：accepted
+- 状态：superseded by [ADR 0049](0049-main-interface-authentication-and-remote-access.md)（取消 mDNS 发布和局域网直连，改用同机 HTTPS 代理提供远程入口）
 - 日期：2026-09-30
 
 > 术语注记（2026-10-01）：本文保留当时用词「控制面板」；整页现称 **omp-bot 主界面**，术语以 [`GLOSSARY.md`](../../GLOSSARY.md) 为准。

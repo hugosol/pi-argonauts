@@ -6,21 +6,16 @@ mod common;
 mod worker_launch;
 
 use std::fs;
+#[cfg(windows)]
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use common::{HerdrFixture, HttpResponse, TempDir, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
 
-struct Panel {
-    child: Child,
-    addr: SocketAddr,
-    log: Arc<Mutex<Vec<u8>>>,
-    readers: Vec<std::thread::JoinHandle<()>>,
-}
+use common::process::Process as Panel;
 
 fn command(root: &Path) -> Command {
     let mut command = backend_command(root, Path::new(env!("CARGO_BIN_EXE_pi-argonauts")));
@@ -60,72 +55,13 @@ impl Panel {
     }
 
     fn spawn(command: &mut Command) -> Self {
-        let mut child = command.spawn().expect("start real application");
-        let log = Arc::new(Mutex::new(Vec::new()));
-        let mut readers = Vec::new();
-        for source in [
-            Box::new(child.stdout.take().unwrap()) as Box<dyn std::io::Read + Send>,
-            Box::new(child.stderr.take().unwrap()) as Box<dyn std::io::Read + Send>,
-        ] {
-            let log = Arc::clone(&log);
-            readers.push(std::thread::spawn(move || {
-                let mut source = source;
-                let mut buffer = [0; 4096];
-                while let Ok(n) = source.read(&mut buffer) {
-                    if n == 0 {
-                        break;
-                    }
-                    log.lock().unwrap().extend_from_slice(&buffer[..n]);
-                }
-            }));
-        }
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            let text = String::from_utf8_lossy(&log.lock().unwrap()).into_owned();
-            if let Some(addr) = text.lines().find_map(|line| {
-                line.split("http://")
-                    .nth(1)?
-                    .trim_end_matches('/')
-                    .parse()
-                    .ok()
-            }) {
-                return Self { child, addr, log, readers };
-            }
-            if let Some(status) = child.try_wait().unwrap() {
-                panic!("application exited {status}: {text}");
-            }
-            if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("application did not start: {text}");
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-    }
-
-    fn finish(mut self) -> String {
-        self.child.kill().expect("stop owned backend");
-        self.child.wait().expect("confirm owned backend exited");
-        for reader in self.readers.drain(..) {
-            reader.join().expect("drain owned backend output");
-        }
-        String::from_utf8_lossy(&self.log.lock().unwrap()).into_owned()
-    }
-}
-
-impl Drop for Panel {
-    fn drop(&mut self) {
-        if !self.readers.is_empty() {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
+        Self::launch(command, Duration::from_secs(30))
     }
 }
 
 fn configure(root: &Path, herdr: &HerdrFixture, storage: Option<&str>) {
     let mut config = format!(
-        "core.server.listen_addr = '127.0.0.1:0'\n\n\
-         [mdns]\nenabled = false\n\n\
+        "core.server.port = 0\n\n\
          [core.agent_host]\nactive = 'tui'\nimplementations.tui.entry = '{}'\nimplementations.tui.config = {{ workspace_name = 'bot-playground', executable = '{}' }}\n",
         common::repo_root().join("agent-host/herdr-tui/index.mts").display(),
         herdr.executable().display(),
@@ -149,11 +85,10 @@ fn configure_delivery(root: &Path, herdr: &HerdrFixture) {
     let config: toml::Value = toml::from_str(delivered).unwrap();
     let local = json!({
         "core": {
-            "server": {"listen_addr": "127.0.0.1:0"},
+            "server": {"port": 0},
             "agent_host":common::tui(herdr.executable()),
             "roots": roots,
         },
-        "mdns": {"enabled": false},
     });
     fs::write(root.join(config["local_file"].as_str().unwrap()), toml::to_string(&local).unwrap()).unwrap();
     fs::write(root.join("pi-argonauts.toml"), delivered).unwrap();
@@ -418,16 +353,17 @@ async fn missing_database_starts_empty_without_importing_or_restoring_history() 
             fs::rename(&source, &archive).unwrap();
         }
         let panel = Panel::start(root.path(), &herdr);
+        // Inspect the fresh database before the first UI request persists a login.
+        let db = rusqlite::Connection::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
+        assert_eq!(version, 11);
+        let settings: i64 = db.query_row("SELECT count(*) FROM settings", [], |row| row.get(0)).unwrap();
+        assert_eq!(settings, 0);
         let history = body(get_over_tcp(panel.addr, "/api/agents/history").await);
         assert_eq!(history["total"], 0);
         assert_eq!(history["sessions"], json!([]));
         assert_eq!(common::history_snapshot(&data), json!({"version":1,"agents":[],"sessions":[]}));
-        let db = rusqlite::Connection::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-        let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-        assert_eq!(version, 11);
         assert_eq!(body(get_over_tcp(panel.addr, "/api/services").await), json!({"services":[]}));
-        let settings: i64 = db.query_row("SELECT count(*) FROM settings", [], |row| row.get(0)).unwrap();
-        assert_eq!(settings, 0);
         drop(db);
         common::AgentCredentials::register(panel.addr, "new-native", json!({"harness":"pi", "cwd":root.path()})).await;
         panel.finish();

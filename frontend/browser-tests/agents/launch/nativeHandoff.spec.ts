@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -176,10 +177,10 @@ export function createNativeWorkflow(sdk, context, options) {
     const project = fileURLToPath(new URL('../../../../', import.meta.url))
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.agent.pi-durable]\nauth_file = "auth.json"\n')
     await server.restart()
-    const registered = await page.request.post(server.baseURL + '/api/docks', { data: { id: 'native-handoff', path: dock } })
+    const registered = await apiRequest(page.request, 'POST', server.baseURL + '/api/docks', { data: { id: 'native-handoff', path: dock } })
     expect(registered.ok(), await registered.text()).toBe(true)
     await registerMapWorker(page.request, server.baseURL, behaviors)
-    const managerReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
+    const managerReply = await apiRequest(page.request, 'POST', server.baseURL + '/api/tasks', { data: {
       name: 'Native handoff manager', taskType: 'manager', harness: 'pi-durable',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
@@ -191,12 +192,12 @@ export function createNativeWorkflow(sdk, context, options) {
         auto_approved: true, outputs: { result: 'delivery' },
       } },
     }))
-    const task = await page.request.post(server.baseURL + '/api/tasks', { data: {
+    const task = await apiRequest(page.request, 'POST', server.baseURL + '/api/tasks', { data: {
       name: 'Native handoff chief', taskType: 'chief', harness: 'pi-durable', defaultDock: 'native-handoff',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(task.ok(), await task.text()).toBe(true)
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'console', touch)
     await activate(page.getByRole('button', { name: 'chief', exact: true }), touch)
     const dialog = page.getByTestId('agent-launch-dialog')
@@ -244,7 +245,7 @@ export function createNativeWorkflow(sdk, context, options) {
       await expect.poll(() => observations().findLast(record => record.pid === identity.pid)?.waiters
         .filter(waiter => waiter.status === 'sleeping').length).toBe(2)
       const before = observations().findLast(record => record.pid === identity.pid)!
-      const pending = await (await page.request.get(agentUrl)).json()
+      const pending = await (await apiRequest(page.request, 'GET', agentUrl)).json()
       const requestsBeforeCrash = captured.length
       await page.screenshot({ path: info.outputPath('native-collect-before-crash.png'), fullPage: true })
       expect(Number.isSafeInteger(identity.pid) && identity.pid > 0).toBe(true)
@@ -253,7 +254,7 @@ export function createNativeWorkflow(sdk, context, options) {
         "$ErrorActionPreference='Stop'; $p=[Diagnostics.Process]::GetProcessById(" + identity.pid +
         "); $null=$p.Handle; $p.Kill(); if (!$p.WaitForExit(5000)) { throw 'Native process did not exit' }; [Console]::WriteLine($p.ExitCode)"],
         { windowsHide: true, timeout: 8000 })
-      await expect.poll(async () => (await (await page.request.get(agentUrl)).json()).status).toBe('failed')
+      await expect.poll(async () => (await (await apiRequest(page.request, 'GET', agentUrl)).json()).status).toBe('failed')
       await page.screenshot({ path: info.outputPath('native-collect-process-failed.png'), fullPage: true })
       // Release only the failed registry entry, after the kernel has confirmed the crash.
       await expect(page.getByRole('heading', { name: '批准节点成果', exact: true })).toHaveCount(0)
@@ -276,7 +277,7 @@ export function createNativeWorkflow(sdk, context, options) {
       const after = observations().findLast(record => record.pid === identity.pid)!
       expect(after.waiters).toEqual(before.waiters)
       expect(after.calls).toEqual(before.calls)
-      const resumedState = await (await page.request.get(agentUrl)).json()
+      const resumedState = await (await apiRequest(page.request, 'GET', agentUrl)).json()
       expect(resumedState.confirmations).toEqual(pending.confirmations)
       expect(captured).toHaveLength(requestsBeforeCrash)
       await page.screenshot({ path: info.outputPath('native-collect-after-resume.png'), fullPage: true })
@@ -304,7 +305,7 @@ export function createNativeWorkflow(sdk, context, options) {
     expect(answers[1]).toEqual(answers[0])
     await info.attach('approval-retry', { body: JSON.stringify({ lostStatus, answers }), contentType: 'application/json' })
     await expect(page.getByText('已交付嵌套 Map 结果。文件：' + artifact, { exact: true })).toBeVisible()
-    const stateResponse = await page.request.get(agentUrl)
+    const stateResponse = await apiRequest(page.request, 'GET', agentUrl)
     expect(stateResponse.ok()).toBe(true)
     const state = await stateResponse.json()
     expect(state.confirmations).toEqual([])
@@ -396,7 +397,7 @@ export function createNativeWorkflow(sdk, context, options) {
     if (touch) await close.tap()
     await expect(page.getByText('已交付嵌套 Map 结果。文件：' + artifact, { exact: true })).toBeVisible()
     await page.screenshot({ path: info.outputPath('native-chief-result.png'), fullPage: true })
-    const historyResponse = await page.request.get(server.baseURL + '/api/agents/console/history/' + identity.agentId)
+    const historyResponse = await apiRequest(page.request, 'GET', server.baseURL + '/api/agents/console/history/' + identity.agentId)
     const history = await historyResponse.json()
     expect(history.messages.filter((message: { role: string; text: string }) => message.role === 'user' && message.text.startsWith('Workflow result:'))).toHaveLength(1)
     if (recovery) {

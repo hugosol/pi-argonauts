@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../support/auth'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -31,7 +32,7 @@ test('手机恢复 HTML 文件与滚动位置，切换文件和退出保持其�
   await jsonPost(server.baseURL, '/api/docks', { id: 'test/reader', path: root })
 
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto(`${server.baseURL}?source=library&collection=guides#anchor`)
+  await openApp(page, `${server.baseURL}?source=library&collection=guides#anchor`)
   await clickMainTab(page, 'dock')
   await dockRowFor(page, 'test/reader').getByTestId('open-dock').click()
   await page.getByTestId(`entry:${first}`).click()
@@ -59,7 +60,7 @@ test('手机恢复 HTML 文件与滚动位置，切换文件和退出保持其�
   await page.screenshot({ path: testInfo.outputPath('reader-restored-mobile.png') })
 
   const direct = await page.context().newPage()
-  await direct.goto(savedUrl)
+  await openApp(direct, savedUrl)
   await expect(direct.getByTestId('html-reader-path')).toHaveText(first)
   await expect.poll(async () => Math.abs(await direct.frameLocator('[data-testid="html-reader-frame"]').locator('body').evaluate(element => element.ownerDocument.scrollingElement!.scrollTop) - savedScroll)).toBeLessThan(2)
   await direct.close()
@@ -97,7 +98,7 @@ test('预览与整页阅读各自定位锚点，文档内 Esc 保存阅读位置
     '<h2 id="section">章节</h2><a href="missing.htm">无效链接</a><div style="height:1200px"></div>')
   fs.writeFileSync(path.join(root, 'theme.css'), 'h2 { color: rgb(53, 79, 66); }')
   await jsonPost(server.baseURL, '/api/docks', { id: 'test/reader', path: root })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'dock')
   await dockRowFor(page, 'test/reader').getByTestId('open-dock').click()
   await page.getByTestId('entry:page.html').click()
@@ -134,7 +135,7 @@ test('失效 HTML 链接保留恢复目标，可重试或返回 Dock', async ({ 
   await jsonPost(server.baseURL, '/api/docks', { id: 'test/reader', path: root })
   const url = new URL(server.baseURL)
   url.search = new URLSearchParams({ source: 'library', readerDock: 'test/reader', readerFile: 'missing.html', readerScroll: '300' }).toString()
-  await page.goto(url.href)
+  await openApp(page, url.href)
   await expect(page.getByTestId('html-reader-error')).toBeVisible()
   expect(new URL(page.url()).searchParams.get('readerFile')).toBe('missing.html')
   expect(new URL(page.url()).searchParams.get('readerScroll')).toBe('300')
@@ -149,9 +150,9 @@ test('失效 HTML 链接保留恢复目标，可重试或返回 Dock', async ({ 
   expect(new URL(page.url()).searchParams.has('readerFile')).toBe(false)
   expect(new URL(page.url()).searchParams.get('source')).toBe('library')
 
-  const removed = await page.request.delete(`${server.baseURL}/api/docks`, { data: { id: 'test/reader' } })
+  const removed = await apiRequest(page.request, 'DELETE', `${server.baseURL}/api/docks`, { data: { id: 'test/reader' } })
   expect(removed.ok()).toBe(true)
-  await page.goto(url.href)
+  await openApp(page, url.href)
   await expect(page.getByTestId('reader-recovery').getByRole('alert')).toContainText('已取消登记')
   expect(new URL(page.url()).searchParams.get('readerFile')).toBe('missing.html')
   await page.getByRole('button', { name: '返回 Dock', exact: true }).click()

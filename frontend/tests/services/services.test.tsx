@@ -7,6 +7,8 @@ import { fetchServices, serviceLinks, type Service } from '../../src/controllers
 import { ServicePanel } from '../../src/services/ServicePanel'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 
+vi.mock('../../src/security/eventStream', () => ({ openEventStream: (url: string) => new FakeSessionEventSource(url) }))
+
 const service: Service = {
   id: 'preview', name: '预览', description: '本地文档', workingDirectory: 'C:\\docs', useProxy: false,
   startCommand: 'start.cmd', stopCommand: 'stop.cmd', urlMode: 'command', urls: [], urlCommand: 'get-link.cmd',
@@ -18,7 +20,6 @@ function resolved(urls: string[], localBrowser = true, localIps: string[] = []) 
 }
 
 function show(services: Service[], mutate: (url: string, init: RequestInit) => Response | Promise<Response>) {
-  vi.stubGlobal('EventSource', FakeSessionEventSource)
   vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
     if (url === '/api/services' && !init.method) return Promise.resolve(Response.json({ services }))
     return Promise.resolve(mutate(url, init))
@@ -142,7 +143,7 @@ it('saves only the selected address source and preserves multiple fixed URLs in 
   })
 })
 
-it.each(['192.168.1.100', 'pi-argonauts.local', '100.64.1.20', '[2001:db8::1]'])(
+it.each(['192.168.1.100', 'panel.example.test', '100.64.1.20', '[2001:db8::1]'])(
   'uses the remote page host %s and deduplicates only complete matching URLs', async hostname => {
     const original = window.location.href
     onTestFinished(() => jsdom.reconfigure({ url: original }))

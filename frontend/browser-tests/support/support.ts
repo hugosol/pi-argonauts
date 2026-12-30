@@ -12,6 +12,7 @@ import net from 'node:net'
 import { createServer, type RequestListener } from 'node:http'
 import { randomInt } from 'node:crypto'
 import { launchReceiver } from './launchReceiver'
+import { fetchApi, forgetLogin, signIn } from './auth'
 import type { HistoryFixture } from './history'
 import path from 'node:path'
 import readline from 'node:readline'
@@ -64,14 +65,10 @@ export type StartServerOptions = {
   nodePath?: string
   herdr?: HerdrFixtureSetup
   history?: HistoryFixture[]
-  /** Axum 数值监听地址；普通入口只允许 127/8 或 [::1]，非回环仅供 startManualServer。 */
-  listenAddr?: string
 }
 
 export type E2EServer = {
   baseURL: string
-  /** 同一进程在指定主机名/IP 上的入口；用来真实请求局域网地址。 */
-  urlForHost: (host: string) => string
   storageFile: string
   dataDirectory: string
   metadataFile: string
@@ -140,7 +137,7 @@ export function postWorkflowFixture(server: E2EServer, route: string, data: obje
     if (!('agentId' in data) || typeof data.agentId !== 'string') throw new Error(`Missing Agent actor for ${route}`)
     return postAsAgent(server, route, fixtureAgentConnection(server, { agentId: data.agentId }), data)
   }
-  return fetch(`${server.baseURL}${route}`, {
+  return fetchApi(`${server.baseURL}${route}`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data),
   })
 }
@@ -194,35 +191,11 @@ export function configureScheduler(server: E2EServer, values: Record<string, str
   fs.writeFileSync(server.configPath, lines.join('\n'))
 }
 
-/**
- * 本机可用于局域网访问的 IPv4；没有时返回 null（调用方跳过用例）。
- *
- * 优先取常见私网地址，排除回环与链路本地地址——后者不是手机日常访问的入口。
- */
-export function lanIPv4(): string | null {
-  const candidates: string[] = []
-  for (const entries of Object.values(os.networkInterfaces())) {
-    for (const entry of entries ?? []) {
-      if (entry.family !== 'IPv4' || entry.internal) continue
-      if (entry.address.startsWith('169.254.')) continue
-      candidates.push(entry.address)
-    }
-  }
-  const privateAddress = candidates.find(
-    (address) =>
-      address.startsWith('192.168.') ||
-      address.startsWith('10.') ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(address),
-  )
-  return privateAddress ?? candidates[0] ?? null
-}
+const localHost = '127.0.0.1'
 
 // Windows may allocate port 0 inside Fetch/Chrome's forbidden service-port range
 // (for example 6566 or 6667). Probe the unrestricted dynamic range instead.
-async function browserListenAddress(address: string): Promise<string> {
-  if (!address.endsWith(':0')) return address
-  const host = address.slice(0, -2)
-  const bindHost = host.replace(/^\[|\]$/g, '')
+async function browserListenPort(): Promise<number> {
   for (let attempt = 0; attempt < 32; attempt++) {
     const port = randomInt(49152, 65536)
     const server = net.createServer()
@@ -231,8 +204,8 @@ async function browserListenAddress(address: string): Promise<string> {
       if (error.code === 'EADDRINUSE' || error.code === 'EACCES') resolve(false)
       else reject(error)
     })
-    server.listen(port, bindHost, () => server.close(error => error ? reject(error) : resolve(true)))
-    if (await promise) return `${host}:${port}`
+    server.listen(port, localHost, () => server.close(error => error ? reject(error) : resolve(true)))
+    if (await promise) return port
   }
   throw new Error('无法为浏览器夹具分配安全的动态端口')
 }
@@ -241,16 +214,17 @@ export type LoopbackServer = { baseURL: string; close: () => Promise<void> }
 
 /** A controlled HTTP dependency for browser scenarios, never exposed off-machine. */
 export async function startLoopbackHttpServer(listener: RequestListener): Promise<LoopbackServer> {
-  const address = await browserListenAddress('127.0.0.1:0')
-  const port = Number(address.slice(address.lastIndexOf(':') + 1))
+  const port = await browserListenPort()
   const server = createServer(listener)
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
-    server.listen(port, '127.0.0.1', () => resolve())
+    server.listen(port, localHost, () => resolve())
   })
+  const address = server.address() as net.AddressInfo
   return {
-    baseURL: 'http://' + address,
+    baseURL: `http://${address.address}:${address.port}`,
     close: () => new Promise<void>((resolve, reject) => {
+      forgetLogin(`http://${localHost}:${port}`)
       server.close(error => error ? reject(error) : resolve())
       server.closeAllConnections()
     }),
@@ -261,7 +235,7 @@ function writeConfig(
   directory: string,
   storage: string,
   herdr: { workspaceName: string; executable?: string },
-  listenAddr: string,
+  port: number,
   cwd: string,
 ): string {
   const configPath = path.join(directory, 'pi-argonauts.toml')
@@ -277,7 +251,7 @@ function writeConfig(
   fs.writeFileSync(
     configPath,
     [
-      `core.server.listen_addr = "${listenAddr}"`,
+      `core.server.port = ${port}`,
       `local_file = '${localConfigName}'`,
       `static_directory = '${path.join(repoRoot, 'backend', 'static')}'`,
       '',
@@ -285,9 +259,6 @@ function writeConfig(
       `map_directory = '${path.join(cwd, 'meta-data', 'workflow-maps')}'`,
       `behavior_directory = '${path.join(cwd, 'meta-data', 'behaviors')}'`,
       `run_instructions = '${path.join(repoRoot, 'docs', 'workflow-runtime.md')}'`,
-      '',
-      '[mdns]',
-      'enabled = false',
       '',
       ...herdrLines,
       '',
@@ -315,7 +286,7 @@ async function waitForEndpoint(url: string): Promise<void> {
   const deadline = Date.now() + 20_000
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(url)
+      const response = await fetchApi(url)
       if (response.ok) return
     } catch {
       // 进程尚未开始监听。
@@ -329,7 +300,7 @@ type ServerProcess = {
   child: ChildProcess
   port: number
   diagnostics: () => string
-  listening: Promise<void>
+  listening: Promise<string>
 }
 
 function startProcess(configPath: string, executable: string, cwd: string): ServerProcess {
@@ -338,6 +309,7 @@ function startProcess(configPath: string, executable: string, cwd: string): Serv
     // The copied fixture must never inherit a developer's external data root.
     env: {
       ...process.env,
+      PI_ARGONAUTS_API_TOKEN: undefined,
       ...Object.fromEntries(['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'OMP_CODING_AGENT_DIR', 'PI_CODING_AGENT_DIR'].map(key => [key, path.join(path.dirname(configPath), 'environment', key)])),
       HERDR_FIXTURE_DIR: path.join(path.dirname(configPath), 'herdr'),
     },
@@ -346,7 +318,8 @@ function startProcess(configPath: string, executable: string, cwd: string): Serv
   })
   const log: string[] = []
   let port = 0
-  const listening = Promise.withResolvers<void>()
+  let login: RegExpMatchArray | null = null
+  const listening = Promise.withResolvers<string>()
   let settled = false
   const timer = setTimeout(() => {
     if (settled) return
@@ -356,13 +329,24 @@ function startProcess(configPath: string, executable: string, cwd: string): Serv
 
   const reader = readline.createInterface({ input: child.stdout })
   reader.on('line', (line) => {
+    if (line.includes('#login=')) {
+      if (!settled && line.startsWith('[pi-argonauts] Sign in ')) {
+        login = line.match(/http:\/\/127\.0\.0\.1:(\d+)\/#login=(\S+)$/)
+      }
+      return
+    }
     log.push(`${line}\n`)
-    const match = line.match(/http:\/\/([^\s/]+):(\d+)\//)
-    if (match === null || settled) return
+    const match = line.match(/(?:Listening on |监听：)http:\/\/127\.0\.0\.1:(\d+)\//)
+    if (!match || settled) return
     settled = true
-    port = Number(match[2])
     clearTimeout(timer)
-    listening.resolve()
+    if (!login || login[1] !== match[1]) {
+      listening.reject(new Error('Missing login link for the listening port'))
+      return
+    }
+    port = Number(match[1])
+    listening.resolve(login[2])
+    login = null
   })
   child.stderr.on('data', (chunk: Buffer) => {
     log.push(chunk.toString('utf8'))
@@ -382,32 +366,7 @@ function startProcess(configPath: string, executable: string, cwd: string): Serv
   return { child, get port() { return port }, diagnostics: () => log.join(''), listening: listening.promise }
 }
 
-/** 普通浏览器验收只允许数值回环地址，不解析 hostname。 */
 export async function startServer(options: StartServerOptions = {}): Promise<E2EServer> {
-  const address = options.listenAddr ?? '127.0.0.1:0'
-  const match = /^(\[[^\]]+\]|[^:]+):(\d+)$/.exec(address)
-  const host = match?.[1].replace(/^\[|\]$/g, '') ?? ''
-  const family = net.isIP(host)
-  const loopback = family === 4
-    ? host.startsWith('127.')
-    : family === 6 && new URL(`http://[${host}]`).hostname === '[::1]'
-  if (!loopback || Number(match?.[2]) > 65535) {
-    throw new Error(`普通浏览器测试只允许数值回环监听地址，收到 ${address}；真实网卡验收请运行 npm run test:browser:manual。`)
-  }
-  return startServerImpl(options, address)
-}
-
-/** 仅显式手动验收入口授权真实网卡监听；普通 helper 永不接受此授权。 */
-export async function startManualServer(options: StartServerOptions = {}): Promise<E2EServer> {
-  if (process.env.PI_ARGONAUTS_MANUAL_NETWORK !== '1') {
-    throw new Error('真实网卡验收需要 PI_ARGONAUTS_MANUAL_NETWORK=1；请运行 npm run test:browser:manual。')
-  }
-  return startServerImpl(options, options.listenAddr ?? '127.0.0.1:0')
-}
-
-async function startServerImpl(options: StartServerOptions, listenAddr: string): Promise<E2EServer> {
-  const listenHost = listenAddr.slice(0, listenAddr.lastIndexOf(':'))
-  const localHost = listenHost === '0.0.0.0' ? '127.0.0.1' : listenHost === '[::]' ? '[::1]' : listenHost
   const executable = options.safeShutdown
     ? path.join(targetDirectory, 'debug', 'examples', 'safe_shutdown_shell.exe')
     : binary
@@ -499,7 +458,7 @@ check_params = ["--version"]
         workspaceName: options.herdr?.workspaceName ?? 'bot-playground',
         executable: herdrExecutable,
       },
-      await browserListenAddress(listenAddr),
+      await browserListenPort(),
       cwd,
     )
 
@@ -511,20 +470,21 @@ check_params = ["--version"]
     async function start() {
       for (let attempt = 0; ; attempt++) {
         running = startProcess(configPath, executable, cwd)
+        let token: string
         try {
-          await running.listening
+          token = await running.listening
         } catch (error) {
           // The probe cannot reserve its port across process creation. Only a
-          // confirmed bind collision may allocate another dynamic fixture port;
-          // fixed addresses and every other startup failure remain failures.
+          // confirmed bind collision may allocate another dynamic fixture port.
           const bindCollision = /绑定监听地址失败：[\s\S]*os error (?:10048|98|48)\)/.test(running.diagnostics())
-          if (!listenAddr.endsWith(':0') || !bindCollision || attempt >= 31) throw error
-          const address = await browserListenAddress(listenAddr)
+          if (!bindCollision || attempt >= 31) throw error
+          const port = await browserListenPort()
           const config = fs.readFileSync(configPath, 'utf8')
-          fs.writeFileSync(configPath, config.replace(/^core\.server\.listen_addr = "[^"]*"/m, `core.server.listen_addr = "${address}"`))
+          fs.writeFileSync(configPath, config.replace(/^core\.server\.port = \d+$/m, `core.server.port = ${port}`))
           continue
         }
-        const endpoint = options.firstRunSetup === undefined ? '/api/tasks' : '/api/config/mode'
+        await signIn(server.baseURL, token)
+        const endpoint = options.firstRunSetup === undefined ? '/api/tasks' : '/api/security/me'
         await waitForEndpoint(`http://${localHost}:${running.port}${endpoint}`)
         if (herdrExecutable !== undefined) {
           fs.writeFileSync(path.join(herdrDirectory, 'launch_endpoint.txt'), `${localHost}:${running.port}`, 'utf8')
@@ -538,10 +498,6 @@ check_params = ["--version"]
         if (running === null) throw new Error('pi-argonauts 进程未运行')
         return `http://${localHost}:${running.port}`
       },
-      urlForHost(host: string) {
-        if (running === null) throw new Error('pi-argonauts 进程未运行')
-        return `http://${host}:${running.port}`
-      },
       storageFile,
       dataDirectory,
       metadataFile,
@@ -550,7 +506,7 @@ check_params = ["--version"]
       cwd,
       diagnostics() { return running?.diagnostics() ?? '' },
       async getTasks() {
-        const response = await fetch(`${this.baseURL}/api/tasks`)
+        const response = await fetchApi(`${this.baseURL}/api/tasks`)
         if (!response.ok) {
           throw new Error(`Task 列表读取失败：HTTP ${response.status}`)
         }
@@ -595,8 +551,9 @@ check_params = ["--version"]
   }
 
   async function stop() {
-    const child = running?.child
-    if (child === undefined) return
+    if (!running) return
+    const child = running.child
+    if (running.port) forgetLogin(`http://${localHost}:${running.port}`)
     if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
       running = null
       return

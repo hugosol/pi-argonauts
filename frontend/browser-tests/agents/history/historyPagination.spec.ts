@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import { expect, test, type Page } from '@playwright/test'
 import { appendFileSync } from 'node:fs'
 import { postAsAgent, registerAgent, retireAgent, startServer, type E2EServer } from '../../support/support'
@@ -40,7 +41,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     const context = await browser.newContext({ viewport, isMobile: viewport.width < 600, hasTouch: viewport.width < 600 })
     try {
       const page = await context.newPage()
-      await page.goto(server.baseURL)
+      await openApp(page, server.baseURL)
       await clickMainTab(page, 'agent')
       await expect(page.getByRole(viewport.width < 600 ? 'tab' : 'heading', { name: '当前会话', exact: true })).toBeVisible()
       await (viewport.width < 600 ? page.getByRole('tab', { name: 'Agent 历史' }) : page.getByRole('button', { name: '查看 Agent 历史' })).click()
@@ -99,7 +100,7 @@ test('Agent search waits for composition and pages whole groups across the catal
     const url = new URL(request.url())
     if (url.pathname === '/api/agents/history') reads.push(url)
   })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   await names(page, range(123, 74))
@@ -154,7 +155,7 @@ for (const width of [1280, 390]) {
       if (url.pathname.startsWith('/api/agents/console/history/')) transcripts.push(url.pathname)
     })
     await page.setViewportSize({ width, height: 844 })
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'console')
     await expect(page.getByRole('tabpanel', { name: 'console', exact: true })).toBeVisible()
     await page.getByRole('tab', { name: '历史', exact: true }).click()
@@ -262,7 +263,7 @@ test('Agent history refreshes a filtered second page on reconnect and keeps the 
   const host = server = await startServer()
   const original = await register('original', 'Original')
   await retireAgent(host, original)
-  await page.goto(host.baseURL)
+  await openApp(page, host.baseURL)
   const fork = await registerAgent(host, 'fork', {
     harness: 'omp', cwd: 'C:/updated', sessionName: 'Conversation fork',
     forkSources: [{ kind: 'fork', sessionId: 'fork', parentSessionId: 'original' }],
@@ -270,7 +271,7 @@ test('Agent history refreshes a filtered second page on reconnect and keeps the 
   expect(fork.agentId).toBe(original.agentId)
   await retireAgent(host, fork)
   const group = async () => {
-    const response = await page.request.get(`${host.baseURL}/api/agents/history?agentId=${original.agentId}`)
+    const response = await apiRequest(page.request, 'GET', `${host.baseURL}/api/agents/history?agentId=${original.agentId}`)
     expect(response.ok()).toBe(true)
     return (await response.json()).sessions[0]
   }
@@ -326,7 +327,7 @@ test('history follows membership changes without polling and reopens with fresh 
   server = await startServer({ history: conversations(123) })
   const reads: string[] = []
   page.on('request', (request) => { if (new URL(request.url()).pathname === '/api/agents/history') reads.push(request.url()) })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'agent')
   await expect(page.getByRole('heading', { name: '当前会话', exact: true })).toBeVisible()
   expect(reads).toHaveLength(0)
@@ -365,7 +366,7 @@ test('history follows membership changes without polling and reopens with fresh 
 for (const count of [0, 1, 50, 51]) {
   test(`history boundary ${count} has truthful navigation`, async ({ page }) => {
     server = await startServer({ history: conversations(count) })
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'agent')
     await page.getByRole('button', { name: '查看 Agent 历史' }).click()
     if (count === 0) {
@@ -392,7 +393,7 @@ for (const count of [0, 1, 50, 51]) {
 
 test('a history deep link bypasses paging and can reopen the full catalog', async ({ page }) => {
   server = await startServer({ history: conversations(51) })
-  await page.goto(server.baseURL + '/#agent/history/agent-native-001')
+  await openApp(page, server.baseURL + '/#agent/history/agent-native-001')
   await names(page, ['Conversation 1'])
   await expect(page.getByRole('navigation', { name: '历史分页' })).toHaveCount(0)
   await expect(page.getByRole('searchbox', { name: '搜索历史' })).toHaveCount(0)
@@ -406,7 +407,7 @@ test('a history deep link bypasses paging and can reopen the full catalog', asyn
 // leave stale rows labelled as the new page. Recovery uses the existing toggle.
 test('page read failure is explicit and never a fabricated empty page', async ({ page }) => {
   server = await startServer({ history: conversations(51) })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   await names(page, range(51, 2))

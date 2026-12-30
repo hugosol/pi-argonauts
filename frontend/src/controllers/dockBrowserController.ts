@@ -5,6 +5,8 @@
  * Dock 时读取一次整树快照，之后只有手动刷新会重读；单目录与单文件入口保留给直接读取。
  */
 
+import { apiFetch } from '../security/client'
+
 export type EntryKind = 'directory' | 'file' | 'link'
 
 /** 目录里的一个条目。链接条目会带上目标与不可进入原因。 */
@@ -46,7 +48,7 @@ export type DockTree = {
 /** 只发送登记 ID；服务端独立检查请求来源和当前本机绑定。 */
 export async function openDockRoot(dockId: string): Promise<BrowseResult<void>> {
   try {
-    const response = await fetch('/api/docks/open-root', {
+    const response = await apiFetch('/api/docks/open-root', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ dockId }),
@@ -192,7 +194,7 @@ async function browseRequest<T>(
 ): Promise<BrowseResult<T>> {
   let response: Response
   try {
-    response = await fetch(url)
+    response = await apiFetch(url)
   } catch {
     return { kind: 'unreachable' }
   }

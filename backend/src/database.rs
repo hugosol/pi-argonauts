@@ -24,16 +24,27 @@ fn validate_existing_tables(db: &Connection) -> rusqlite::Result<()> {
 /// Open before binding the listener. Only a new database gets initialized;
 /// opening a damaged or incompatible database must never recreate its tables.
 pub fn open(directory: &Path) -> Result<Connection> {
+    open_database(directory, true)
+}
+
+pub(crate) fn open_existing(directory: &Path) -> Result<Connection> {
+    open_database(directory, false)
+}
+
+fn open_database(directory: &Path, create: bool) -> Result<Connection> {
     let path = directory.join("pi-argonauts.db");
     FileStore
         .with(&[directory.to_owned()], |files| -> Result<Connection> {
             files.check_directory_path(directory)?;
-            files.create_dir_all(directory)?;
+            if create {
+                files.create_dir_all(directory)?;
+            }
             ensure!(
                 !files.try_exists(&directory.join("herdr-bot.db"))?,
                 "发现不支持的数据库 herdr-bot.db。为保护历史记录，服务拒绝启动。请备份数据并核对 core.roots.data 指向的目录。"
             );
             let existing = files.try_exists(&path)?;
+            ensure!(existing || create, "运行数据库尚未创建");
             let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
             if existing {
                 let metadata = files.symlink_metadata(&path)?;

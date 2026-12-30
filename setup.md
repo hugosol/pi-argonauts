@@ -1,6 +1,8 @@
 # 首次启动与本机设置
 
-源码版和发布版首次启动时，都在 `pi-argonauts.toml` 旁生成 `config.toml`。自定义部署以主配置中的 `local_file` 为准。启动后打开 `http://127.0.0.1:18787`。
+源码版和发布版首次启动时，都在 `pi-argonauts.toml` 旁生成 `config.toml`。自定义部署以主配置中的 `local_file` 为准。首次打开终端打印的一次性登录链接（10 分钟内有效）。在运行中的终端输入 `login` 可重新生成，后续直接打开 `http://127.0.0.1:18787`。
+
+可选的 `core.tailscale` 用于在本机「安全」中启用远程 HTTPS 访问。先安装并登录 Tailscale，开启 MagicDNS 和 HTTPS Certificates。「检查依赖」只验证 `tailscale version`，不创建转发。找不到程序时可在 `config.toml` 的 `[environment.core.tailscale.executable]` 下设置 `type = 'file'` 和 `entry = 'C:/Program Files/Tailscale/tailscale.exe'`，保存后重启。不使用 Tailscale 时不必安装。
 
 已有安装请先停服，备份 `config.toml`、定义和运行数据。发布版的更新步骤见 `GETTING-STARTED.md` 的“升级并保留数据”。
 

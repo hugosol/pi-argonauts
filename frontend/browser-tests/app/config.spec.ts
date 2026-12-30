@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../support/auth'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -48,8 +49,9 @@ for (const mode of ['normal', 'config-only']) {
       page.on('request', request => {
         const { pathname } = new URL(request.url())
         if (pathname === '/api/config/environment' && request.method() === 'GET') return
+        if (pathname === '/api/security/me' && request.method() === 'GET') return
         if (pathname === '/api/config/source' || pathname === '/api/config' ||
-          (configOnly && pathname.startsWith('/api/') && pathname !== '/api/config/mode')) {
+          (configOnly && pathname.startsWith('/api/'))) {
           sourceRequests.push(`${request.method()} ${pathname}`)
         }
       })
@@ -83,7 +85,7 @@ for (const mode of ['normal', 'config-only']) {
       }
 
       await page.setViewportSize({ width: 1280, height: 1000 })
-      const goto = () => page.goto(server.baseURL)
+      const goto = () => openApp(page, server.baseURL)
       if (!configOnly) await goto()
       await readConfig(configOnly ? goto : () => clickMainTab(page, 'config'), 'initial')
       const browser = page.getByRole('group', { name: '配置浏览' })
@@ -159,7 +161,7 @@ api_token = 'PRIVATE-LOCAL'
     fs.writeFileSync(server.localConfigPath, local.replace('${features.name}', 'edited-on-disk').replace('startup-name', 'new-name'))
 
     await page.setViewportSize({ width: 1280, height: 1000 })
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     const response = page.waitForResponse(result => new URL(result.url()).pathname === '/api/config/source')
     await clickMainTab(page, 'config')
     expect(await (await response).text()).not.toMatch(/PRIVATE-|edited-on-disk|new-name/)
@@ -212,7 +214,7 @@ test('first launch stays in Config until Node is repaired, then starts with unse
       if (pathname === '/api/config/environment' && request.method() === 'GET') return
       if (pathname.startsWith('/api/')) requests.push(`${request.method()} ${pathname}`)
     })
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await expect(page.getByRole('heading', { name: 'Config', level: 1 })).toBeVisible()
     await expect(page.getByText('仅配置模式', { exact: true })).toBeVisible()
     const blockers = page.getByRole('group', { name: '阻止正常启动' })
@@ -235,18 +237,19 @@ test('first launch stays in Config until Node is repaired, then starts with unse
     await expect(sources.getByText('当前生效值')).toBeVisible()
     await expect(data).toContainText('未生效（仅配置模式）')
     const services = `${server.baseURL}/api/services`
-    expect((await page.request.get(services)).status()).toBe(404)
-    expect((await page.request.post(services, { data: {} })).status()).toBe(404)
+    expect((await apiRequest(page.request, 'GET', services)).status()).toBe(404)
+    expect((await apiRequest(page.request, 'POST', services, { data: {} })).status()).toBe(404)
     expect(fs.existsSync(path.join(server.dataDirectory, 'pi-argonauts.db'))).toBe(false)
-    expect(requests).toEqual(['GET /api/config/mode', 'GET /api/config/source'])
+    const configReads = ['GET /api/security/me', 'GET /api/config/source']
+    expect(requests).toEqual(configReads)
 
     fs.appendFileSync(server.localConfigPath, `\n[environment.core.node.executable]\ntype = 'file'\nentry = '${process.execPath}'\n`)
     await page.setViewportSize({ width: 1280, height: 900 })
     await page.reload()
     await expect(blockers.getByText('environment.core.node', { exact: true })).toBeVisible()
-    expect(requests.slice(2)).toEqual(['GET /api/config/mode', 'GET /api/config/source'])
+    expect(requests.slice(configReads.length)).toEqual(configReads)
     await server.restart()
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'config')
     await expect(page.getByText('仅配置模式', { exact: true })).toHaveCount(0)
     const pending = page.getByRole('group', { name: '待填项' })
@@ -290,7 +293,7 @@ test('first launch stays in Config until Node is repaired, then starts with unse
   }
 })
 
-test('a failed mode request leaves navigation and business feeds offline', async ({ page }) => {
+test('a failed login and mode check leaves navigation and business feeds offline', async ({ page }) => {
   const server = await startServer()
   try {
     const paths: string[] = []
@@ -298,11 +301,12 @@ test('a failed mode request leaves navigation and business feeds offline', async
       const pathname = new URL(request.url()).pathname
       if (pathname.startsWith('/api/')) paths.push(pathname)
     })
-    await page.route(`${server.baseURL}/api/config/mode`, route => route.abort(), { times: 1 })
-    await page.goto(server.baseURL)
-    await expect(page.getByRole('alert')).toContainText('无法确认启动模式')
+    await page.route(`${server.baseURL}/api/security/me`, route => route.abort(), { times: 1 })
+    await openApp(page, server.baseURL)
+    await expect(page.getByRole('heading', { name: '登录 Pi-Argonauts' })).toBeVisible()
+    await expect(page.getByRole('alert')).toContainText('无法确认登录状态')
     await expect(page.getByRole('tab')).toHaveCount(0)
-    expect(paths).toEqual(['/api/config/mode'])
+    expect(paths).toEqual(['/api/security/me'])
     await page.reload()
     await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible()
     await expect.poll(() => paths).toContain('/api/sessions/events')
@@ -330,7 +334,7 @@ test('Config displays original per-file configuration read-only', async ({ page 
     fs.writeFileSync(server.configPath, changedMain)
     fs.writeFileSync(server.localConfigPath, changedLocal)
 
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     const configResponse = page.waitForResponse(response =>
       new URL(response.url()).pathname === '/api/config/source' && response.request().method() === 'GET')
     await clickMainTab(page, 'config')
@@ -361,7 +365,7 @@ test('Config displays original per-file configuration read-only', async ({ page 
     expect(rootItems.slice(0, firstGroup).map(item => item.label)).toEqual(expect.arrayContaining(['static_directory', 'local_file']))
     expect(rootItems.slice(firstGroup).every(item => item.grouped)).toBe(true)
     await expect(value(mainGroup.getByText('suites', { exact: true }).locator('..'), 'directory')).toHaveText('${core.roots.meta_data}/suites')
-    await expect(value(mainGroup.getByText('mdns', { exact: true }).locator('..'), 'enabled')).toHaveText('false')
+    await expect(value(mainGroup.getByText('server', { exact: true }).locator('..'), 'port')).toHaveText(new URL(server.baseURL).port)
     const mainHerdr = mainGroup.getByText('agent_host', { exact: true }).locator('..')
     await expect(value(mainHerdr, 'active')).toHaveText('tui')
     await expect(mainHerdr.getByText('backend', { exact: true })).toHaveCount(0)

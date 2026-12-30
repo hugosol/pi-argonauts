@@ -1,3 +1,4 @@
+import { openApp } from '../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
@@ -46,7 +47,7 @@ for (const profile of [
       prompt: '第一行：检查发布\n第二行：保留中文、"引号" 与 C:\\alpha',
     }
     try {
-      await page.goto(server.baseURL)
+      await openApp(page, server.baseURL)
       await clickMainTab(page, 'task')
       actions.push('click task tab')
       if (profile.name === 'mobile-viewport') {

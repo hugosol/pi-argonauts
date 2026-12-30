@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -70,21 +71,21 @@ for (const [harness, source] of dispatches) test(`native chief delegates ${harne
       ? { source: 'herdr:pi', agent: harness, kind: 'path', value: sessionFile }
       : { source: 'herdr:omp', agent: harness, kind: 'id', value: sessionId }, native_cwd: dock })
     await server.restart()
-    const dockReply = await page.request.post(server.baseURL + '/api/docks', { data: { id: args.dockId, path: dock } })
+    const dockReply = await apiRequest(page.request, 'POST', server.baseURL + '/api/docks', { data: { id: args.dockId, path: dock } })
     expect(dockReply.ok(), await dockReply.text()).toBe(true)
     const taskInput = { name: 'Delegated original Task', taskType: 'normal', harness, model: 'default', thinking: 'default',
       skill: 'code-review', prompt: 'TASK-BEFORE-APPROVAL', suite }
-    const taskReply = await page.request.post(server.baseURL + '/api/tasks', { data: taskInput })
+    const taskReply = await apiRequest(page.request, 'POST', server.baseURL + '/api/tasks', { data: taskInput })
     expect(taskReply.ok(), await taskReply.text()).toBe(true)
     const leaf = (await taskReply.json()).tasks.find((task: { name: string }) => task.name === taskInput.name)
     fs.writeFileSync(path.join(behaviors, 'chief-task.json'), JSON.stringify({ id: args.behaviorId, name: 'Direct Task Behavior', visible: true,
       when: '', description: '', input_rule: '', output_rule: '', task_id: leaf.id }))
-    const chiefReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
+    const chiefReply = await apiRequest(page.request, 'POST', server.baseURL + '/api/tasks', { data: {
       name: 'Direct Task chief', taskType: 'chief', harness: 'pi-durable', defaultDock: args.dockId,
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(chiefReply.ok(), await chiefReply.text()).toBe(true)
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'console')
     await page.getByRole('button', { name: 'chief', exact: true }).click()
     const chiefTask = (await chiefReply.json()).tasks.find((item: { name: string }) => item.name === 'Direct Task chief')
@@ -104,7 +105,7 @@ for (const [harness, source] of dispatches) test(`native chief delegates ${harne
     await page.getByRole('button', { name: '确认拒绝', exact: true }).click()
     await expect(page.getByRole('dialog')).toBeHidden()
     await expect(page.getByText('已拒绝本次操作。', { exact: true })).toBeVisible()
-    await expect.poll(async () => (await (await page.request.get(agentUrl)).json()).confirmations).toEqual([])
+    await expect.poll(async () => (await (await apiRequest(page.request, 'GET', agentUrl)).json()).confirmations).toEqual([])
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toEqual([])
     await page.getByRole('textbox', { name: '消息', exact: true }).fill('TASK-DELEGATE-APPROVE')
     await page.getByRole('button', { name: '发送', exact: true }).click()
@@ -119,9 +120,9 @@ for (const [harness, source] of dispatches) test(`native chief delegates ${harne
     await dialog.getByLabel('材料名称 1').fill('brief')
     await dialog.getByLabel('绝对路径 1').fill(outside)
     await dialog.getByLabel('交付名称 1').fill('edited-result')
-    const pending = (await (await page.request.get(agentUrl)).json()).confirmations[0]
+    const pending = (await (await apiRequest(page.request, 'GET', agentUrl)).json()).confirmations[0]
     expect(pending.delegation).toMatchObject({ kind: 'task', behaviorId: args.behaviorId, userInput: args.input })
-    const edited = await page.request.put(server.baseURL + '/api/tasks/' + leaf.id, { data: { ...taskInput, prompt: 'TASK-LOADED-AT-EXECUTION' } })
+    const edited = await apiRequest(page.request, 'PUT', server.baseURL + '/api/tasks/' + leaf.id, { data: { ...taskInput, prompt: 'TASK-LOADED-AT-EXECUTION' } })
     expect(edited.ok(), await edited.text()).toBe(true)
     const confirm = dialog.getByRole('button', { name: '确认发起', exact: true })
     const automatic = dialog.getByRole('button', { name: '派发并自动完成', exact: true })
@@ -156,16 +157,16 @@ for (const [harness, source] of dispatches) test(`native chief delegates ${harne
       await expect(lookup).toHaveCount(0)
       expect(pageRequests.filter(request => request === 'POST ' + decision.url())).toHaveLength(1)
     } else expect(decision.postDataJSON().selection).not.toHaveProperty('autoComplete')
-    const duplicate = await page.request.post(decision.url(), { data: decision.postDataJSON() })
+    const duplicate = await apiRequest(page.request, 'POST', decision.url(), { data: decision.postDataJSON() })
     expect(duplicate.ok(), await duplicate.text()).toBe(true)
     await expect.poll(() => server.herdrCalls().filter(call => call.kind === 'agent_start').length).toBe(1)
     const historyUrl = server.baseURL + '/api/agents/console/history/' + identity.agentId
     await expect.poll(async () => {
-      const history = await (await page.request.get(historyUrl)).json()
+      const history = await (await apiRequest(page.request, 'GET', historyUrl)).json()
       return history.messages.filter((message: { role: string; text: string }) => message.role === 'assistant' && message.text === '委派调用已返回，未等待业务完成。').length
     }).toBe(2)
     expect(fs.existsSync(artifact)).toBe(false)
-    expect((await (await page.request.get(agentUrl)).json()).workflow.calls).toEqual([])
+    expect((await (await apiRequest(page.request, 'GET', agentUrl)).json()).workflow.calls).toEqual([])
     const tree = page.getByRole('region', { name: '会话树' })
     const delegation = tree.getByRole('listitem', { name: 'Task 委派 chief-task', exact: true })
     await expect(delegation).toBeVisible()
@@ -219,15 +220,15 @@ for (const [harness, source] of dispatches) test(`native chief delegates ${harne
     await expect.poll(closedTabs).toEqual(expectedClosed)
     reportId = submitted.report.id
     await expect(page.getByText('已读取后续 Task 报告。', { exact: true })).toBeVisible()
-    const receiptResponse = await page.request.get(server.baseURL + '/api/chief/reports/' + reportId + '/receipt')
+    const receiptResponse = await apiRequest(page.request, 'GET', server.baseURL + '/api/chief/reports/' + reportId + '/receipt')
     expect(receiptResponse.ok(), await receiptResponse.text()).toBe(true)
     const receipt = await receiptResponse.json()
     expect(receipt.received).toBe(true)
     await page.getByRole('textbox', { name: '消息', exact: true }).fill('TASK-READ original report')
     await page.getByRole('button', { name: '发送', exact: true }).click()
     await expect(page.getByText('已按要求查看原报告。', { exact: true })).toBeVisible()
-    expect(await (await page.request.get(server.baseURL + '/api/chief/reports/' + reportId + '/receipt')).json()).toEqual(receipt)
-    const history = await (await page.request.get(historyUrl)).json()
+    expect(await (await apiRequest(page.request, 'GET', server.baseURL + '/api/chief/reports/' + reportId + '/receipt')).json()).toEqual(receipt)
+    const history = await (await apiRequest(page.request, 'GET', historyUrl)).json()
     expect(history.messages.filter((message: { role: string; text: string }) => message.role === 'user' && message.text.startsWith('Chief report\n'))).toHaveLength(1)
     expect(JSON.stringify(requests)).toContain('TASK-REPORT-CONTENT')
     expect(JSON.stringify(requests)).toContain('TASK-REVIEWED-INPUT')

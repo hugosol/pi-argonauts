@@ -4,7 +4,7 @@ local_file = "config.toml"
 static_directory = "${core.roots.project}/backend/static"
 
 [core.server]
-listen_addr = '127.0.0.1:18787'
+port = 18787 # 只监听 127.0.0.1
 
 [core.roots]
 project = '.'
@@ -87,7 +87,7 @@ run_instructions = '${core.roots.meta_data}/docs/workflow-runtime.md'
 directory = '${core.roots.meta_data}/suites'
 
 # Task 设置（可选，缺省为本配置文件目录下的 meta-data/tasks.json）。
-# Task 由后端保存，本机与局域网设备共享；电脑与手机在“Task”tab 中管理。
+# Task 由后端保存，已登录的浏览器共享；电脑与手机在“Task”tab 中管理。
 # 普通相对路径按本配置文件目录解析；拼错的字段／段名会让启动明确失败。
 [tasks]
 storage_file = '${core.roots.meta_data}/tasks.json'

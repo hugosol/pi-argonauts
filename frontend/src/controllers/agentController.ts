@@ -6,6 +6,8 @@
  * 发起请求返回后端拥有的生命周期，页面只轮询同一次发起，不把“请求已发出”或“启动已排队”当成成功。
  */
 
+import { apiFetch } from '../security/client'
+import { openEventStream, type EventStream } from '../security/eventStream'
 import type { Task, TaskSelection } from './taskController'
 import type { MapLaunchInput, RunFileInput } from './workflowController'
 import type { MapFileInput } from './schedulerController'
@@ -154,7 +156,7 @@ async function request<T>(
 ): Promise<AgentResult<T>> {
   let response: Response
   try {
-    response = await fetch(input, init)
+    response = await apiFetch(input, init)
   } catch {
     return { kind: 'unreachable' }
   }
@@ -231,7 +233,7 @@ export async function launchConsoleAgent(input: {
   sendInitialMessage?: boolean
 }): Promise<AgentResult<ConsoleAgent>> {
   try {
-    const response = await fetch('/api/agents/console', jsonInit('POST', input))
+    const response = await apiFetch('/api/agents/console', jsonInit('POST', input))
     const body = await response.json()
     if (body?.status === 'ready' && typeof body.agentId === 'string' && typeof body.runId === 'string' &&
         typeof body.name === 'string' && Number.isSafeInteger(body.conversationId) && body.conversationId > 0 &&
@@ -675,7 +677,7 @@ export function fetchScriptOutputPreviews(agentId: string, attemptIds: string[],
 
 export async function resumeConsoleAgent(agentId: string): Promise<AgentResult<ConsoleAgent>> {
   try {
-    const response = await fetch(consoleAgentUrl(agentId) + '/resume', { method: 'POST' })
+    const response = await apiFetch(consoleAgentUrl(agentId) + '/resume', { method: 'POST' })
     const body = await response.json()
     if (isHistoryItem(body) && body.agentId === agentId && 'runId' in body && isString(body.runId)) {
       if ((response.status === 200 || response.status === 201) && (body.status === 'ready' || body.status === 'aborting')) {
@@ -776,7 +778,7 @@ export function observeConsoleAgents(agents: readonly ConsoleAgent[], receive: (
   const expectedRuns = new Map(agents.map(agent => [agent.agentId, agent.runId]))
   const query = new URLSearchParams({ ids: [...expectedRuns.keys()].join(',') })
   const url = consoleBase + '/events?' + query
-  let source: EventSource | undefined
+  let source: EventStream | undefined
   function pause() {
     source?.close()
     source = undefined
@@ -785,9 +787,9 @@ export function observeConsoleAgents(agents: readonly ConsoleAgent[], receive: (
     // Safari can silently lose an OPEN stream while the page is suspended.
     if (document.visibilityState === 'hidden') return pause()
     if (source) return
-    const current = new EventSource(url)
+    const current = openEventStream(url)
     source = current
-    // Both a fresh stream and a native reconnect need the missed transcript.
+    // Both a fresh stream and a reconnect need the missed transcript.
     current.addEventListener('open', () => { if (source === current) reconnect() })
     current.addEventListener('snapshot', event => {
       if (source !== current) return
@@ -927,7 +929,7 @@ export async function fetchAgentHistory(selection: { page: number; q: string } |
     query.set('page', String(selection.page))
     if (selection.q) query.set('q', selection.q)
   }
-  const response = await fetch(`/api/agents/history?${query}`, { signal, cache: 'no-store' })
+  const response = await apiFetch(`/api/agents/history?${query}`, { signal, cache: 'no-store' })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   return await response.json() as HistoryPage
 }
@@ -936,7 +938,7 @@ export type HistoryDirectory = 'agent' | 'console'
 
 export async function saveAgentMemo(directory: HistoryDirectory, agentId: string, memo: string): Promise<string> {
   const history = directory === 'console' ? consoleHistoryUrl : '/api/agents/history'
-  const response = await fetch(history + '/memo', jsonInit('PUT', { agentId, memo }))
+  const response = await apiFetch(history + '/memo', jsonInit('PUT', { agentId, memo }))
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   const body: unknown = await response.json()
   if (typeof body !== 'object' || body === null || !('agentId' in body) || body.agentId !== agentId || !('memo' in body) || typeof body.memo !== 'string') {
@@ -951,7 +953,7 @@ export type AgentResumeResult = {
 } & ({ failed: true } | { failed: false; sessionId: string })
 
 export async function resumeAgent(record: NativeRecordSelector): Promise<AgentResumeResult> {
-  const response = await fetch('/api/agents/resume', jsonInit('POST', record))
+  const response = await apiFetch('/api/agents/resume', jsonInit('POST', record))
   const body: unknown = await response.json()
   if (typeof body !== 'object' || body === null || !('message' in body) || typeof body.message !== 'string') {
     throw new Error('unconfirmed response')
@@ -986,7 +988,7 @@ export type ChiefOpenResult =
 
 /** Resolve on every click; a different browser may have changed chief authority. */
 export async function openChiefAgent(): Promise<ChiefOpenResult> {
-  const response = await fetch('/api/chief', { cache: 'no-store' })
+  const response = await apiFetch('/api/chief', { cache: 'no-store' })
   if (!response.ok) throw new Error('unconfirmed authority')
   const body = await response.json()
   if (!body || !Object.hasOwn(body, 'current')) throw new Error('unconfirmed authority')
@@ -1001,7 +1003,7 @@ export async function openChiefAgent(): Promise<ChiefOpenResult> {
       : { kind: 'unavailable', agentId: body.current.target.agentId, message: '当前 chief 不在线，请从 Console 历史恢复。' }
   }
   if (typeof body.current.agentId === 'string') {
-    const reply = await fetch('/api/chief/locate', { method: 'POST' })
+    const reply = await apiFetch('/api/chief/locate', { method: 'POST' })
     const result: unknown = await reply.json()
     if (typeof result !== 'object' || result === null || !('message' in result) || typeof result.message !== 'string') {
       throw new Error('unconfirmed navigation')

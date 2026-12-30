@@ -4,12 +4,11 @@
 #[path = "../common/mod.rs"]
 mod common;
 
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::process::{Command, Stdio};
+#[cfg(windows)]
+use std::{thread, time::Instant};
+use std::time::Duration;
 
 use common::TempDir;
 
@@ -24,10 +23,9 @@ fn write_config(dir: &TempDir, herdr_section: &str) -> PathBuf {
     std::fs::write(
         &path,
         format!(
-            "core.server.listen_addr = \"127.0.0.1:0\"\n\
+            "core.server.port = 0\n\
              static_directory = '{}'\n\n\
              [tasks]\nmetadata_file = '{}'\n\n\
-             [mdns]\nenabled = false\n\n\
              {herdr_section}",
             page.display(),
             common::test_metadata_file().display(),
@@ -77,15 +75,45 @@ fn shipped_setup_needs_only_machine_inputs_and_respects_overrides_across_restart
     assert_eq!(config.data_directory, root.join(".data"));
     assert_eq!(fs::read_to_string(&local).unwrap(), filled);
 
-    settings["core"]["server"].as_table_mut().unwrap().insert("listen_addr".into(), "127.0.0.1:0".into());
+    settings["core"]["server"].as_table_mut().unwrap().insert("port".into(), 0.into());
     let custom = format!("{}\n[core.agent_host]\nactive = 'direct'\n[core.agent.pi-durable.native_workflow]\nmodule = 'old-install.mjs'\n", toml::to_string(&settings).unwrap());
     fs::write(&local, &custom).unwrap();
     let Startup::Normal(config) = Config::load_for_startup(&main).unwrap() else { panic!("local overrides rejected") };
-    assert_eq!(config.listen_addr, "127.0.0.1:0");
+    assert_eq!(config.listen_addr, std::net::SocketAddr::from(([127, 0, 0, 1], 0)));
     assert_eq!(config.agent_host.active, "direct");
     assert_eq!(config.agent_host.implementations["direct"].entry, root.join("agent-host/direct/index.mts"));
     assert_eq!(config.pi_durable.unwrap().native_workflow.module, root.join("lib/extensions/durable-workflow.mjs"));
     assert_eq!(fs::read_to_string(&local).unwrap(), custom);
+
+    // The optional CLI must honor the same local executable as dependency checks.
+    let program = std::env::current_exe().unwrap();
+    let entry = toml::Value::try_from(&program).unwrap();
+    fs::write(&local, format!("{custom}\n[environment.core.tailscale.executable]\ntype = 'file'\nentry = {entry}\n")).unwrap();
+    assert_eq!(Config::load(&main).unwrap().tailscale_executable(), Some(program));
+    fs::write(&local, format!("{custom}\n[environment.core.tailscale.executable]\ntype = 'file'\nentry = 'absent.exe'\n")).unwrap();
+    assert_eq!(Config::load(&main).unwrap().tailscale_executable(), None);
+}
+
+#[test]
+fn config_only_does_not_guess_the_database_when_a_local_root_is_unknown() {
+    use pi_argonauts::{Config, config::Startup};
+    use std::fs;
+    let dir = TempDir::new("config only root");
+    let root = dir.path();
+    let main = root.join("pi-argonauts.toml");
+    fs::create_dir(root.join("page")).unwrap();
+    fs::create_dir(root.join("machine")).unwrap();
+    fs::write(root.join("page/index.html"), "config page").unwrap();
+    fs::write(&main, "local_file = 'machine/local.toml'\nstatic_directory = 'page'\ncore.server.port = 0\ncore.roots.data = 'unrelated'\n").unwrap();
+    for (local, expected) in [
+        ("core.roots.data = 'broken", None),
+        ("core.roots.data = '${core.roots.missing}'", None),
+        ("core.roots.data = 'state'\nshutdown.countdown_seconds = 0", Some(root.join("machine/state"))),
+    ] {
+        fs::write(root.join("machine/local.toml"), local).unwrap();
+        let Startup::ConfigOnly(page) = Config::load_for_startup(&main).unwrap() else { panic!("{local}") };
+        assert_eq!(page.security_directory(), expected, "{local}");
+    }
 }
 
 #[tokio::test]
@@ -103,8 +131,8 @@ async fn startup_gates_business_routes_and_uses_only_published_configuration() {
     fs::write(root.join("page/index.html"), "config page").unwrap();
     fs::write(&main, r#"local_file = 'local.toml'
 static_directory = 'page'
-core.server.listen_addr = '${core.values.listen}'
-core.values.listen = '0.0.0.0:0'
+core.server.port = '${core.values.listen}'
+core.values.listen = 0
 core.roots.data = 'state'
 core.roots.packages = 'workspace/packages'
 suites.directory = '${core.roots.packages}'
@@ -136,9 +164,10 @@ check_params = ['--version']
     let suite = common::write_suite(&root.join("workspace/packages"), "legacy", serde_json::json!({"name":"Legacy","harness":"omp"}));
     let ignored = "[features.legacy.config]\nfeatures.legacy.value = 'not a declaration'";
     fs::write(suite.join("setup.toml"), ignored).unwrap();
-    fs::write(&machine, "core.server.listen_addr = 'bad-address'\n").unwrap();
+    fs::write(&machine, "core.server.port = 65536\n").unwrap();
     let Startup::ConfigOnly(page) = Config::load_for_startup(&main).unwrap() else { panic!("invalid listener") };
-    assert!(page.listen_addr.ip().is_loopback());
+    assert_eq!(page.listen_addr, std::net::SocketAddr::from(([127, 0, 0, 1], 0)));
+    assert_eq!(page.security_directory(), Some(root.join("state")));
     let app = page.into_router();
     for (method, route) in [("GET", "/api/config"), ("GET", "/api/tasks"), ("GET", "/api/sessions/events"), ("POST", "/api/services")] {
         let request = Request::builder().method(method).uri(route).body(Body::empty()).unwrap();
@@ -196,7 +225,7 @@ check_params = ['--version']
     assert_eq!(files[0]["path"], serde_json::json!(main));
     assert_eq!(files[1]["path"], serde_json::json!(machine));
     assert_eq!(fs::read_to_string(&machine).unwrap(), generated);
-    let edited = generated.replace("bad-address", "127.0.0.1:0");
+    let edited = generated.replace("65536", "0");
     fs::write(&machine, &edited).unwrap();
     fs::write(&broken, r#"{"tasks":[]}"#).unwrap();
     assert_eq!(read_config("/api/config/source").await, data);
@@ -204,7 +233,7 @@ check_params = ['--version']
     assert!(!root.join("state").exists());
     assert!(!data.to_string().contains("hide-"));
     let issues = data["diagnostics"].as_array().unwrap();
-    assert!(issues.iter().any(|d| d["kind"] == "required" && d["key"] == "core.server.listen_addr"));
+    assert!(issues.iter().any(|d| d["kind"] == "required" && d["key"] == "core.server.port"));
     assert!(issues.iter().any(|d| d["kind"] == "unset" && d["key"] == "core.agent.toolkit"));
     assert_eq!(issues.iter().filter(|d| d["kind"] == "unset" && d["key"] == "features.share.temp").count(), 1);
     assert!(issues.iter().any(|d| d["kind"] == "conflict" && d["key"] == "features.share.token"));
@@ -387,46 +416,21 @@ implementations.tui.config = {{ workspace_name = 'existing', executable = 'herdr
     }
 }
 
-fn wait_for_listener(child: &mut Child) -> String {
-    let stdout = child.stdout.take().expect("stdout");
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if tx.send(line).is_err() { break; }
-        }
-    });
-    let deadline = Instant::now() + STARTUP_DEADLINE;
-    let mut log = String::new();
-    while let Ok(line) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        log.push_str(&line);
-        if line.contains("Listening on http://127.0.0.1:") { return log; }
-        log.push('\n');
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-    let mut stderr = String::new();
-    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
-    panic!("服务未开始监听：\n{log}\n{stderr}");
-}
-
 fn start(config_path: &Path, active: &str) {
     let target = format!("AgentHost: {active}");
     let observed = config_path.with_extension("imports");
     std::fs::write(&observed, "").unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
-        .current_dir(common::repo_root())
-        .arg("--config")
-        .arg(&config_path)
-        .stdin(Stdio::null())
-        .env("OBSERVED_IMPORTS", &observed)
-        .env("NODE_OPTIONS", "--import=data:text/javascript,import{registerHooks}from'node:module';import{appendFileSync}from'node:fs';registerHooks({load(u,c,next){const%20r=next(u,c);if(u.endsWith('.mts'))appendFileSync(process.env.OBSERVED_IMPORTS,u+'%5Cn');return%20r}})")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("启动真实二进制");
-
-    let guard = KillOnDrop(&mut child);
-    let joined = wait_for_listener(guard.0);
+    let panel = common::process::Process::launch(
+        Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
+            .current_dir(common::repo_root())
+            .arg("--config")
+            .arg(&config_path)
+            .env("OBSERVED_IMPORTS", &observed)
+            .env("NODE_OPTIONS", "--import=data:text/javascript,import{registerHooks}from'node:module';import{appendFileSync}from'node:fs';registerHooks({load(u,c,next){const%20r=next(u,c);if(u.endsWith('.mts'))appendFileSync(process.env.OBSERVED_IMPORTS,u+'%5Cn');return%20r}})")
+            .stderr(Stdio::piped()),
+        STARTUP_DEADLINE,
+    );
+    let joined = panel.log_text();
     let imports = std::fs::read_to_string(observed).unwrap();
     let loaded: Vec<_> = imports.lines().filter_map(|line| line.rsplit_once("/agent-host/"))
         .map(|(_, entry)| entry).filter(|entry| entry.ends_with("/index.mts")).collect();
@@ -440,12 +444,4 @@ fn start(config_path: &Path, active: &str) {
 #[path = "worker_config.rs"]
 mod worker_config;
 
-/// 测试失败或提前返回时也结束真实进程。
-struct KillOnDrop<'a>(&'a mut Child);
 
-impl Drop for KillOnDrop<'_> {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}

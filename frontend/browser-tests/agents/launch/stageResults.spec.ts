@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
@@ -29,9 +30,9 @@ for (const entry of ['manual', 'trigger']) {
         const base = server.baseURL
         const cwd = path.join(server.cwd, 'work')
         fs.mkdirSync(cwd)
-        const dock = await page.request.post(base + '/api/docks', { data: { id: 'work', path: cwd } })
+        const dock = await apiRequest(page.request, 'POST', base + '/api/docks', { data: { id: 'work', path: cwd } })
         expect(dock.ok(), await dock.text()).toBe(true)
-        const task = await page.request.post(base + '/api/tasks', { data: { name: 'Review', harness: 'omp',
+        const task = await apiRequest(page.request, 'POST', base + '/api/tasks', { data: { name: 'Review', harness: 'omp',
           model: 'default', thinking: 'default', skill: null, prompt: '' } })
         expect(task.ok(), await task.text()).toBe(true)
         const taskId = (await task.json()).tasks[0].id
@@ -56,7 +57,7 @@ for (const entry of ['manual', 'trigger']) {
         }
         await page.setViewportSize({ width: 1280, height: 1200 })
         const stream = page.waitForResponse(r => r.url() === server.baseURL + '/api/sessions/events')
-        await page.goto(server.baseURL)
+        await openApp(page, server.baseURL)
         expect((await stream).headers()['content-type']).toContain('text/event-stream')
         const surface = page.getByTestId('agent-launch-dialog')
         let launchId: string
@@ -71,7 +72,7 @@ for (const entry of ['manual', 'trigger']) {
           await expect(rule.getByRole('heading', { name: 'review', exact: true })).toBeVisible()
           await expect(rule).toContainText('Worker')
           await expect(rule).not.toContainText(/Agent 发起结果|harness 已启动|业务已完成|模型已处理/)
-          const doc = await (await page.request.get(server.baseURL + '/api/triggers')).json()
+          const doc = await (await apiRequest(page.request, 'GET', server.baseURL + '/api/triggers')).json()
           const [definition] = JSON.parse(fs.readFileSync(path.join(server.cwd, 'meta-data', 'triggers.json'), 'utf8'))
           expect(doc.items).toEqual([{ index: 0, definition, error: null }])
         } else {
@@ -117,7 +118,7 @@ for (const entry of ['manual', 'trigger']) {
         if (entry === 'manual' && input) await surface.getByTestId('agent-launch-close').click()
         await clickMainTab(page, 'agent')
         const { sessions } = await currentSnapshot(server)
-        const history = await (await page.request.get(server.baseURL + '/api/agents/history')).json()
+        const history = await (await apiRequest(page.request, 'GET', server.baseURL + '/api/agents/history')).json()
         const card = page.getByTestId('session-card')
         if (admitted) {
           expect(result.agentId).toBeTruthy()

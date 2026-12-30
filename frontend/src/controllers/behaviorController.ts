@@ -1,3 +1,4 @@
+import { apiFetch } from '../security/client'
 import type { Task } from './taskController'
 
 export function behaviorTaskUse(task: Task | undefined): 'worker' | 'trigger-only' | null {
@@ -57,7 +58,7 @@ function isBehaviorCatalog(value: unknown): value is BehaviorCatalog {
 }
 
 export async function listBehaviors(signal?: AbortSignal): Promise<BehaviorCatalog> {
-  const response = await fetch('/api/scheduler/behaviors', { signal })
+  const response = await apiFetch('/api/scheduler/behaviors', { signal })
   const value = await response.json()
   if (!response.ok) throw new Error(typeof value?.message === 'string' ? value.message : `共享 Behavior 目录读取失败：HTTP ${response.status}`)
   if (!isBehaviorCatalog(value)) throw new Error('共享 Behavior 目录响应无效。')
@@ -67,7 +68,7 @@ export async function listBehaviors(signal?: AbortSignal): Promise<BehaviorCatal
 export type BehaviorRevision = { file: string; original: string }
 
 export async function loadBehaviorDraft(id: string | null): Promise<{ id: string; content: string; revision: BehaviorRevision | null }> {
-  const response = await fetch(id === null ? '/api/scheduler/behaviors/new' : '/api/scheduler/behaviors/edit', id === null ? undefined : {
+  const response = await apiFetch(id === null ? '/api/scheduler/behaviors/new' : '/api/scheduler/behaviors/edit', id === null ? undefined : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
   })
   const value = await response.json()
@@ -81,7 +82,7 @@ async function writeDefinition(url: string, payload: unknown, valid: (value: unk
   let response: Response
   let value: unknown
   try {
-    response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+    response = await apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
     value = await response.json()
   } catch {
     throw new Error(`无法确认${label}结果：未取得有效响应。请先核实当前定义，不要盲目重复提交；不会自动重试。`)
@@ -99,7 +100,7 @@ export async function saveBehavior(draft: { id: string; content: string; revisio
 }
 
 export async function checkBehaviorDelete(id: string): Promise<{ id: string; revision: BehaviorRevision }> {
-  const response = await fetch('/api/scheduler/behaviors/check-delete', {
+  const response = await apiFetch('/api/scheduler/behaviors/check-delete', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
   })
   const value = await response.json()
@@ -112,7 +113,7 @@ export async function deleteBehavior(target: { id: string; revision: BehaviorRev
 }
 
 export async function updateBehaviorGroup(id: string, group: string | null): Promise<BehaviorRevision> {
-  const response = await fetch(`/api/scheduler/behaviors/${encodeURIComponent(id)}/group`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ group }) })
+  const response = await apiFetch(`/api/scheduler/behaviors/${encodeURIComponent(id)}/group`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ group }) })
   const value = await response.json()
   if (!response.ok) throw new Error(value?.message ?? `分组保存失败：HTTP ${response.status}`)
   if (typeof value !== 'object' || value === null || (value.group ?? null) !== group || typeof value.revision?.file !== 'string' || typeof value.revision?.original !== 'string') throw new Error('无法确认分组保存结果：响应无效。请刷新核实。')

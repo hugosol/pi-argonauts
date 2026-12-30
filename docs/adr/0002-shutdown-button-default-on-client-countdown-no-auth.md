@@ -3,6 +3,8 @@
 - 状态：accepted；倒计时与时长配置决策 superseded by [ADR-0005](0005-backend-authoritative-shutdown-countdown.md)
 - 日期：2026-09-30
 
+> [ADR 0049](0049-main-interface-authentication-and-remote-access.md) 取代本文保留的局域网免认证约定。关机操作也须取得主界面访问资格。
+
 > 决策更新（2026-10-08）：[ADR-0005](0005-backend-authoritative-shutdown-countdown.md) 替代本文关于前端倒计时、刷新／关闭页面放弃安排、前端归零后请求立即关机、后端无倒计时与取消状态、时长为前端构建期常量的决定。新设计由后端统一持有手动与自动关机倒计时，时长由后端配置，默认 10 秒；关闭前端不取消安排，后端重启清空安排。后端现已持有倒计时和取消状态，当前操作见[使用说明](../usage.md#关机)。本文其余已接受边界仍保留；下文记载原决策。
 
 > 术语注记（2026-10-01）：本文保留当时用词「控制面板」；整页现称 **omp-bot 主界面**，术语以 [`GLOSSARY.md`](../../GLOSSARY.md) 为准。

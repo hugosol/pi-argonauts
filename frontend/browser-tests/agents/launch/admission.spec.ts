@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import fs from 'node:fs'
@@ -34,7 +35,7 @@ for (const controls of [true, false]) {
         `core.agent_host.implementations.owned.entry = '${file('host.mts')}'`, fs.readFileSync(server.localConfigPath, 'utf8')].join('\n'))
       await server.restart()
       const post = async (route: string, data: object) => {
-        const reply = await page.request.post(server.baseURL + route, { data })
+        const reply = await apiRequest(page.request, 'POST', server.baseURL + route, { data })
         expect(reply.ok(), await reply.text()).toBe(true)
         return reply.json()
       }
@@ -43,7 +44,7 @@ for (const controls of [true, false]) {
         model: 'default', thinking: 'default', skill: null, prompt: '' })
       const selection = { dock: 'owned', taskId: tasks[0].id }
       const { agentNo } = await post('/api/agents/preview', selection)
-      await page.goto(server.baseURL)
+      await openApp(page, server.baseURL)
       const input = 'Keep this conversation'
       const { launchId: acceptedLaunchId } = await post('/api/agents', { ...selection, agentNo, sendInitialMessage: true, input })
       // appendFileSync creates the file before the Worker writes the launch ID.

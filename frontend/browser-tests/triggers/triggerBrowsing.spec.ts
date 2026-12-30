@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
@@ -54,7 +55,7 @@ test('browses configured Trigger definitions without changing files or executing
       if (new URL(request.url()).pathname.startsWith('/api/') && request.method() !== 'GET') writes.push(`${request.method()} ${request.url()}`)
     })
 
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'trigger')
     await expect(page.getByRole('tab', { name: 'trigger', exact: true })).toBeFocused()
     const panel = page.getByRole('tabpanel', { name: 'trigger', exact: true })
@@ -166,7 +167,7 @@ test('creates Trigger rules from an empty list using the inline editor without d
       id: 'review', name: 'Review Behavior', when: '', description: '', input_rule: '', output_rule: '', map_file: 'review.json',
     }))
     fs.writeFileSync(path.join(metadata, 'workflow-maps', 'review.json'), JSON.stringify({ title: 'Review', description: '', variables: [], nodes: {} }))
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'trigger')
     const panel = page.getByRole('tabpanel', { name: 'trigger', exact: true })
     const create = panel.getByRole('button', { name: '新增 Trigger', exact: true })
@@ -314,7 +315,7 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     const triggerFile = path.join(root, 'meta-data', 'triggers.json')
     const dockPath = path.join(root, 'work')
     fs.mkdirSync(dockPath, { recursive: true })
-    const dockResponse = await request.post(`${server.baseURL}/api/docks`, { data: { id: 'work', path: dockPath } })
+    const dockResponse = await apiRequest(request, 'POST', `${server.baseURL}/api/docks`, { data: { id: 'work', path: dockPath } })
     expect(dockResponse.status()).toBe(200)
 
     const behaviorDirectory = path.join(server.cwd, 'meta-data', 'behaviors')
@@ -324,7 +325,7 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     const behaviorFields = { when: '', description: '', input_rule: '', output_rule: '' }
     const tasksByBehavior: Record<string, string> = {}
     for (const [id, name, prompt] of [['first', 'First Task', 'first default'], ['second', 'Second Task', 'second default']]) {
-      const response = await request.post(`${server.baseURL}/api/tasks`, { data: {
+      const response = await apiRequest(request, 'POST', `${server.baseURL}/api/tasks`, { data: {
         name, taskType: 'normal', harness: 'omp', model: 'default', thinking: 'default', skill: null, prompt,
         defaultDock: 'work',
       } })
@@ -350,7 +351,7 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     fs.writeFileSync(triggerFile, original)
     await server.restart()
 
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'trigger')
     const panel = page.getByRole('tabpanel', { name: 'trigger', exact: true })
     const button = (name: string) => panel.getByRole('button', { name, exact: true })

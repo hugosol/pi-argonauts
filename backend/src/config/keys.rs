@@ -7,7 +7,7 @@ use super::{Config, Diagnostic, view};
 use crate::paths::{self, Roots, Setting};
 
 const FIELDS: [(&str, &str); 5] = [
-    ("listen_addr", "core.server.listen_addr"),
+    ("port", PORT),
     ("agent_host", "core.agent_host"),
     ("pi_durable", "core.agent.pi-durable"),
     ("values", "core.values"),
@@ -18,6 +18,7 @@ const TOOLKIT: &str = "core.agent.toolkit";
 const DOCK_PARENT: &str = "docks.create_parent_directory";
 pub(crate) const AUTH_FILE: &str = "core.agent.pi-durable.auth_file";
 const RETIRED_WORKFLOW_MODULE: &str = "core.agent.pi-durable.native_workflow.module";
+const PORT: &str = "core.server.port";
 const PROXY: &str = "core.server.proxy";
 pub(crate) const UNSET: &str = "/*unset*/";
 pub(crate) const API_URL: &str = "core.values.api_url";
@@ -101,9 +102,9 @@ const GROUPS: &[&str] = &[
 pub(super) fn service_input(key: &str) -> bool {
     if key == DOCK_PARENT { return false; }
     GROUPS.contains(&key)
-        || matches!(key, "core.server.listen_addr" | "core.roots.data" | "static_directory" | "local_file")
+        || matches!(key, PORT | "core.roots.data" | "static_directory" | "local_file")
         || key.starts_with("core.agent_host.")
-        || matches!(key.split('.').next(), Some("mdns" | "shutdown" | "sessions" | "tasks" | "suites" | "toolchain" | "git" | "scheduler" | "docks"))
+        || matches!(key.split('.').next(), Some("shutdown" | "sessions" | "tasks" | "suites" | "toolchain" | "git" | "scheduler" | "docks"))
 }
 
 struct Input<'a> {
@@ -242,8 +243,8 @@ impl<'a> Inputs<'a> {
 }
 
 pub(super) fn listen_addr(merged: &Table) -> Option<std::net::SocketAddr> {
-    let setting = Inputs::new(merged).resolve("core.server.listen_addr", &|_| Path::new("."));
-    setting.value.ok()?.as_str()?.parse().ok()
+    let setting = Inputs::new(merged).resolve(PORT, &|_| Path::new("."));
+    Some(super::loopback(u16::try_from(setting.value.ok()?.as_integer()?).ok()?))
 }
 
 pub(super) fn resolve_path<'a>(merged: &Table, key: &str, fallback: &Path,
@@ -281,8 +282,8 @@ fn validate(key: &str, value: &Value, base: &Path) -> Result<()> {
     }
     match key {
         _ if GROUPS.contains(&key) => bail!("配置必须是表"),
-        "core.server.listen_addr" if !value.as_str().is_some_and(|v| v.parse::<std::net::SocketAddr>().is_ok()) =>
-            bail!("监听地址必须是 IP:端口"),
+        PORT if !value.as_integer().is_some_and(|v| u16::try_from(v).is_ok()) =>
+            bail!("监听端口必须是 0 到 65535 之间的整数"),
         "core.agent_host.active" if !value.as_str().is_some_and(|v| !v.trim().is_empty()) => bail!("需要非空字符串"),
         PROXY if !value.as_str().is_some_and(super::valid_proxy_url) =>
             bail!("代理必须是无凭据的 http、socks5 或 socks5h 地址，且指定有效端口"),
@@ -301,7 +302,7 @@ pub(super) fn snapshot<'a>(table: &mut Table, base_for: impl Fn(&str) -> &'a Pat
     let mut settings = BTreeMap::new();
     let mut diagnostics = Vec::new();
     for (key, input) in &inputs.0 {
-        if input.value.is_table() && !core_path(key) && !matches!(key.as_str(), PROXY | "core.server.listen_addr") { continue; }
+        if input.value.is_table() && !core_path(key) && !matches!(key.as_str(), PROXY | PORT) { continue; }
         let mut setting = inputs.resolve(key, &base_for);
         if key == DOCK_PARENT && setting.sensitive {
             let chain = setting.chain.as_deref().unwrap_or(key);
@@ -355,9 +356,6 @@ pub(super) fn require_service(roots: &Roots, diagnostics: &[Diagnostic]) -> Resu
 pub(super) fn diagnostics(merged: &Table) -> Vec<Diagnostic> {
     let mut table = merged.clone();
     let (_, mut issues) = snapshot(&mut table, |_| Path::new("."));
-    if table.get("core").and_then(|v| v.get("server")).and_then(|v| v.get("listen_addr")).is_none() {
-        issues.push(diagnostic("core.server.listen_addr", "required", "缺少监听地址".into()));
-    }
     // The legacy host is migrated before strict loading and has its own checks.
     if let Some(core) = table.get_mut("core").and_then(Value::as_table_mut) {
         core.remove("herdr");

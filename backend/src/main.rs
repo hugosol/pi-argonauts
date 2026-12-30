@@ -48,6 +48,7 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("绑定监听地址失败：{}", config.listen_addr))?;
     let local_addr = listener.local_addr().context("读取监听地址失败")?;
 
+    let app = pi_argonauts::security::normal(app, &state, &config, &listener).await?;
     println!("[pi-argonauts] Server started");
     println!("[pi-argonauts] Configuration: {}", config_path.display());
     println!("[pi-argonauts] Static files: {}", static_dir.display());
@@ -79,15 +80,6 @@ async fn main() -> anyhow::Result<()> {
         config.git.command_timeout_seconds.get()
     );
     println!("[pi-argonauts] Listening on http://{local_addr}/");
-    if !local_addr.ip().is_loopback() {
-        println!(
-            "[pi-argonauts] LAN access: http://<LAN-IPv4>:{}/ (run ipconfig to find the address)",
-            local_addr.port()
-        );
-    }
-
-    // TCP 监听绑定成功后发布 mDNS：端口取实际监听端口，局域网设备于是能用固定主机名访问。
-    let mdns = pi_argonauts::mdns::publish(&config.mdns, local_addr.port());
 
     state.attach_listener(&listener).context("登记服务地址失败")?;
     // 时钟驱动的会话维护跟随进程的生命周期：句柄不保留（丢弃句柄只是让任务脱管，任务本身继续跑），
@@ -95,19 +87,15 @@ async fn main() -> anyhow::Result<()> {
     pi_argonauts::sessions::spawn_expiry_scan(sessions, Arc::clone(&state.shutdown));
     pi_argonauts::trigger::start(state);
 
-    let result = serve(listener, app).await;
-    if let Some(mdns) = mdns {
-        mdns.shutdown();
-        println!("[pi-argonauts] mDNS stopped");
-    }
-    result
+    serve(listener, app).await
 }
 
 async fn serve_config(page: pi_argonauts::config::ConfigOnly) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(page.listen_addr).await
         .with_context(|| format!("绑定监听地址失败：{}", page.listen_addr))?;
+    let app = pi_argonauts::security::config_only(page, &listener).await?;
     println!("[pi-argonauts] Configuration-only mode. Fix the configuration and restart. Listening on http://{}/", listener.local_addr()?);
-    serve(listener, page.into_router()).await
+    serve(listener, app).await
 }
 
 async fn serve(listener: tokio::net::TcpListener, app: axum::Router) -> anyhow::Result<()> {

@@ -13,6 +13,8 @@ import { pickLaunchOption, showLaunchOptions } from '../support/agentLaunch'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 import { fakeViewer } from '../support/fakeViewer'
 
+vi.mock('../../src/security/eventStream', () => ({ openEventStream: (url: string) => new FakeSessionEventSource(url) }))
+
 function jsonResponse(status: number, body: unknown): Response {
   return {
     ok: status >= 200 && status < 300,
@@ -193,7 +195,6 @@ async function submitLaunch(user: UserEvent) {
 
 it('console:launch selects each new initialized Agent and keeps failed attempts out of the tabs', async () => {
   // S1 / P3, P5, P10: even identically named launches have distinct IDs; pending or failed initialization is not a tab.
-  vi.stubGlobal('EventSource', FakeSessionEventSource)
   const user = userEvent.setup()
   const preset = { ...TASK, id: 'pi-durable-test', name: 'pi-durable-test', harness: 'pi-durable',
     defaultDock: 'test/alpha', model: 'pi-model', thinking: 'high', prompt: '固定指示' }

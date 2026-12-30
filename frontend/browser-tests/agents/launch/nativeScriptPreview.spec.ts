@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -97,19 +98,19 @@ test('shows bounded live Script Behavior output and recovers saved previews with
       '\n[core.agent.pi-durable]' +
       '\nauth_file = "auth.json"\n')
     await server.restart()
-    await json(await page.request.post(endpoint + '/api/docks', { data: { id: 'preview-dock', path: dock } }))
-    const task = await json(await page.request.post(endpoint + '/api/tasks', { data: { name: 'Preview manager', taskType: 'manager', harness: 'pi-durable',
+    await json(await apiRequest(page.request, 'POST', endpoint + '/api/docks', { data: { id: 'preview-dock', path: dock } }))
+    const task = await json(await apiRequest(page.request, 'POST', endpoint + '/api/tasks', { data: { name: 'Preview manager', taskType: 'manager', harness: 'pi-durable',
       model: 'script-preview', thinking: 'off', skill: null, prompt: '' } }))
     const managerTaskId = task.tasks.find((entry: { name: string }) => entry.name === 'Preview manager').id
     async function launch(mode: Mode) {
-      const { previewId } = await json(await page.request.post(`${endpoint}/api/scheduler/maps/${mode}.json/launch-preview`, {
+      const { previewId } = await json(await apiRequest(page.request, 'POST', `${endpoint}/api/scheduler/maps/${mode}.json/launch-preview`, {
         data: { managerTaskId, dock: 'preview-dock', userInput: mode },
       }))
-      const { agent } = await json(await page.request.post(`${endpoint}/api/workflow/launches/${previewId}/commit`, { data: { approved: true } }))
+      const { agent } = await json(await apiRequest(page.request, 'POST', `${endpoint}/api/workflow/launches/${previewId}/commit`, { data: { approved: true } }))
       return agent as { agentId: string; name: string }
     }
     const [success, failure] = await Promise.all([launch('success'), launch('failure')])
-    await page.goto(endpoint)
+    await openApp(page, endpoint)
     await clickMainTab(page, 'console')
     async function select(agent: { name: string }) {
       await page.getByRole('tab', { name: agent.name, exact: true }).click()
@@ -174,7 +175,7 @@ test('shows bounded live Script Behavior output and recovers saved previews with
     gate('failure', 'finish')
     await expectOutput(failurePreviews, '执行已结束', lastLines('failure', 'partial-done'))
     await expect(failurePanel.getByText('Collected business outcome.', { exact: true })).toBeVisible()
-    const failed = await json(await page.request.get(`${endpoint}/api/agents/console/${failure.agentId}`))
+    const failed = await json(await apiRequest(page.request, 'GET', `${endpoint}/api/agents/console/${failure.agentId}`))
     expect(failed.workflow.calls[0].nodes[0].status).toBe('failed')
     await expect(failurePanel.getByRole('button', { name: '1 失败', exact: true })).toBeVisible()
     await expect(failurePanel.getByLabel('节点 Work work 执行失败', { exact: true })).toBeVisible()

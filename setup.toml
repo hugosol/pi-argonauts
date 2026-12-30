@@ -22,6 +22,11 @@ type = "command"
 command = "git"
 check_params = ["--version"]
 
+[core.tailscale.executable]
+type = "command"
+command = "tailscale"
+check_params = ["version"]
+
 [core.pi]
 required = true
 dependencies = ["core.node"]

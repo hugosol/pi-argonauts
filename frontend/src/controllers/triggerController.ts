@@ -1,3 +1,5 @@
+import { apiFetch } from '../security/client'
+
 export type TriggerItem = { index: number; definition: unknown; error: string | null }
 
 function isItem(value: unknown): value is TriggerItem {
@@ -15,7 +17,7 @@ export class TriggerRejection extends Error {
 async function request(action: string, label: string, init?: RequestInit): Promise<unknown> {
   let response: Response
   try {
-    response = await fetch(`/api/triggers${action}`, init)
+    response = await apiFetch(`/api/triggers${action}`, init)
   } catch {
     throw new Error(action === '' ? '无法读取 Trigger 配置。' : `无法确认 Trigger ${label}结果；请先核实当前配置。`)
   }

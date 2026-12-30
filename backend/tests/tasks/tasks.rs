@@ -9,6 +9,7 @@ mod sources;
 
 use std::path::Path;
 
+use common::process::Process;
 use common::{HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
 
@@ -880,90 +881,13 @@ async fn accepts_every_supported_combination_and_empty_or_multiline_prompt() {
     }
 }
 
-/// 受测的真实交付进程：启动后从 stdout 取得它实际监听的端口。
-struct Panel {
-    child: std::process::Child,
-    port: u16,
-}
-
-impl Panel {
-    fn start(config_path: &Path) -> Self {
-        use std::process::{Command, Stdio};
-
-        let mut child = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
-            .current_dir(common::repo_root())
-            .arg("--config")
-            .arg(config_path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("启动 pi-argonauts 进程");
-
-        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        for source in [
-            Box::new(child.stdout.take().expect("stdout")) as Box<dyn std::io::Read + Send>,
-            Box::new(child.stderr.take().expect("stderr")) as Box<dyn std::io::Read + Send>,
-        ] {
-            let log = std::sync::Arc::clone(&log);
-            std::thread::spawn(move || {
-                let mut source = source;
-                let mut buffer = [0_u8; 4096];
-                loop {
-                    match source.read(&mut buffer) {
-                        Ok(0) | Err(_) => break,
-                        Ok(read) => log
-                            .lock()
-                            .expect("读取日志")
-                            .extend_from_slice(&buffer[..read]),
-                    }
-                }
-            });
-        }
-
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        let port = loop {
-            let text = String::from_utf8_lossy(&log.lock().expect("读取日志")).into_owned();
-            if let Some(port) = text.lines().find_map(|line| {
-                let rest = line.split("http://").nth(1)?;
-                rest.trim_end_matches('/')
-                    .rsplit(':')
-                    .next()?
-                    .parse::<u16>()
-                    .ok()
-            }) {
-                break port;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "pi-argonauts 没有在 30 秒内打印监听端口：{text}"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(25));
-        };
-
-        Self { child, port }
-    }
-
-    fn addr(&self) -> std::net::SocketAddr {
-        std::net::SocketAddr::from(([127, 0, 0, 1], self.port))
-    }
-}
-
-impl Drop for Panel {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-/// 写一份隔离真实进程的配置：回环临时端口、关闭 mDNS、Task 存储指向临时文件。
+/// 写一份隔离真实进程的配置：回环临时端口、Task 存储指向临时文件。
 fn write_process_config(dir: &TempDir, storage: &Path) -> std::path::PathBuf {
     let config_path = dir.path().join("pi-argonauts.toml");
     std::fs::write(
         &config_path,
         format!(
-            "core.server.listen_addr = \"127.0.0.1:0\"\n\n\
-             [mdns]\nenabled = false\n\n\
+            "core.server.port = 0\n\n\
              [core.roots]\nproject = '{project}'\n\n\
              [suites]\ndirectory = 'suites'\n\n\
              [tasks]\nstorage_file = '{storage}'\nmetadata_file = '{metadata}'\n",
@@ -983,7 +907,7 @@ async fn cutover_survives_restart_without_rewriting_the_task_or_accepting_invali
     let config = write_process_config(&dir, &storage);
     let route = "/api/settings/model-cutover";
     let mut choice = json!({"enabled":true,"model":"deepseek-flash","thinking":"high"});
-    let panel = Panel::start(&config);
+    let panel = Process::from_config(&config);
     let created = ok_body(&post_json_over_tcp(panel.addr(), "/api/tasks", r#"{"name":"Default","harness":"pi"}"#).await);
     assert!(created["options"].get("cutover").is_none());
     let original = std::fs::read(&storage).unwrap();
@@ -997,13 +921,13 @@ async fn cutover_survives_restart_without_rewriting_the_task_or_accepting_invali
         assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "cutover-invalid");
     }
     drop(panel);
-    let restarted = Panel::start(&config);
+    let restarted = Process::from_config(&config);
     assert_eq!(ok_body(&get_over_tcp(restarted.addr(), "/api/tasks").await)["options"]["cutover"], choice);
     choice["enabled"] = json!(false);
     let disabled = common::request_json_over_tcp(restarted.addr(), "PUT", route, Some(&choice.to_string())).await;
     assert_eq!(ok_body(&disabled)["options"]["cutover"], choice);
     drop(restarted);
-    let reopened = Panel::start(&config);
+    let reopened = Process::from_config(&config);
     assert_eq!(ok_body(&get_over_tcp(reopened.addr(), "/api/tasks").await)["options"]["cutover"], choice);
     assert_eq!(std::fs::read(&storage).unwrap(), original);
 }
@@ -1022,7 +946,7 @@ async fn delivered_chief_preset_keeps_identity_when_edited_and_restarted() {
     std::fs::write(&storage, shipped).unwrap();
     let config_path = write_process_config(&dir, &storage);
     let saved = {
-        let panel = Panel::start(&config_path);
+        let panel = Process::from_config(&config_path);
         let tasks = tasks_of(&get_over_tcp(panel.addr(), "/api/tasks").await);
         let chiefs: Vec<_> = tasks.iter().filter(|task| task["taskType"] == "chief").collect();
         assert_eq!(chiefs.len(), 1, "one shipped chief preset: {chiefs:?}");
@@ -1042,7 +966,7 @@ async fn delivered_chief_preset_keeps_identity_when_edited_and_restarted() {
         }
         updated
     };
-    let restarted = Panel::start(&config_path);
+    let restarted = Process::from_config(&config_path);
     assert_eq!(tasks_of(&get_over_tcp(restarted.addr(), "/api/tasks").await), saved);
     let selected = get_over_tcp(restarted.addr(), "/api/tasks/durable-chief-bot").await;
     assert_eq!(selected.status, 200, "{}", selected.body);
@@ -1078,7 +1002,7 @@ async fn predetermined_tasks_survive_a_real_process_restart() {
     });
 
     let saved = {
-        let first = Panel::start(&config_path);
+        let first = Process::from_config(&config_path);
         let response =
             post_json_over_tcp(first.addr(), "/api/tasks", &old.to_string()).await;
         assert_eq!(response.status, 200, "重启前保存应成功：{}", response.body);
@@ -1090,7 +1014,7 @@ async fn predetermined_tasks_survive_a_real_process_restart() {
     assert_eq!(saved["name"], old["name"]);
 
     // 第一个进程已停止；同一个配置文件启动的第二个真实进程从磁盘读取。
-    let restarted = Panel::start(&config_path);
+    let restarted = Process::from_config(&config_path);
     let restored = tasks_of(&get_over_tcp(restarted.addr(), "/api/tasks").await);
     assert_eq!(
         restored,
@@ -1116,7 +1040,7 @@ async fn write_failure_is_reported_and_keeps_previously_saved_tasks() {
     let dir = TempDir::new("task task write failure");
     let storage = dir.path().join("tasks.json");
     let config_path = write_process_config(&dir, &storage);
-    let panel = Panel::start(&config_path);
+    let panel = Process::from_config(&config_path);
 
     let first = json!({
         "name": "已保存Task",
@@ -1151,7 +1075,7 @@ async fn write_failure_is_reported_and_keeps_previously_saved_tasks() {
     drop(panel);
 
     // 重启后读取到的仍是写入失败之前的 Task。
-    let restarted = Panel::start(&config_path);
+    let restarted = Process::from_config(&config_path);
     assert_eq!(
         tasks_of(&get_over_tcp(restarted.addr(), "/api/tasks").await),
         before,
@@ -1167,7 +1091,7 @@ async fn corrupt_storage_is_reported_and_never_overwritten() {
     for corrupt in [b"{ this is not a task store".as_slice(), br#"{"bots":[]}"#.as_slice()] {
         std::fs::write(&storage, corrupt).expect("写入损坏内容");
         let config_path = write_process_config(&dir, &storage);
-        let panel = Panel::start(&config_path);
+        let panel = Process::from_config(&config_path);
 
         let list = ok_body(&get_over_tcp(panel.addr(), "/api/tasks").await);
         assert_eq!(list["tasks"], json!([]));
@@ -1192,7 +1116,7 @@ async fn corrupt_storage_is_reported_and_never_overwritten() {
         );
         drop(panel);
 
-        let restarted = Panel::start(&config_path);
+        let restarted = Process::from_config(&config_path);
         let list = ok_body(&get_over_tcp(restarted.addr(), "/api/tasks").await);
         assert_eq!(list["tasks"], json!([]));
         assert_storage_issue(&list, &storage, "tasks-corrupt");

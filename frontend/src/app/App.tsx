@@ -24,6 +24,8 @@ import { ConsoleAgentHistory } from '../agents/ConsoleAgentHistory'
 import { fetchActiveConsoleAgents, type ConsoleAgent } from '../controllers/agentController'
 import { SchedulerPanel } from '../scheduler/SchedulerPanel'
 import { TriggerPanel } from '../triggers/TriggerPanel'
+import { SecurityPanel } from '../security/SecurityPanel'
+import type { BrowserLogin } from '../security/api'
 import { ConfigPanel } from '../config/ConfigPanel'
 import { createConfigSession } from '../config/DetailList'
 import { EMPTY_SESSION_FEED, type SessionFeed } from '../sessions/sessionFeed'
@@ -37,18 +39,18 @@ import type { SchedulerNavigation } from '../scheduler/navigation'
 const TAB_GROUPS = [
   ['tasks', 'files', 'agent', 'viewer', 'suite', 'brick'],
   ['scheduler', 'console', 'behavior', 'trigger'],
-  ['service', 'config'],
+  ['service', 'config', 'security'],
 ] as const
 const TAB_ORDER = TAB_GROUPS.flat()
 type TabKey = (typeof TAB_ORDER)[number]
 const TAB_LABELS: Record<TabKey, string> = {
   tasks: 'task', files: 'dock', scheduler: 'scheduler', console: 'console', service: 'service',
-  agent: 'agent', viewer: 'viewer', suite: 'suite', brick: 'brick', behavior: 'behavior', trigger: 'trigger', config: 'config',
+  agent: 'agent', viewer: 'viewer', suite: 'suite', brick: 'brick', behavior: 'behavior', trigger: 'trigger', config: 'config', security: 'security',
 }
 const TAB_ICONS: Record<TabKey, AppIconName> = {
   tasks: 'task', files: 'dock', agent: 'agent', viewer: 'viewer', suite: 'suite', brick: 'brick',
   scheduler: 'map', console: 'console', behavior: 'behavior', trigger: 'trigger',
-  service: 'service', config: 'config',
+  service: 'service', config: 'config', security: 'security',
 }
 
 function groupForTab(tab: TabKey) {
@@ -65,7 +67,9 @@ function groupForTab(tab: TabKey) {
 export default function App({
   sessionFeed = EMPTY_SESSION_FEED,
   dockWatchFeed,
+  login,
 }: {
+  login?: BrowserLogin
   sessionFeed?: SessionFeed
   dockWatchFeed?: DockWatchFeed
 } = {}) {
@@ -259,14 +263,15 @@ export default function App({
     let nextIndex: number
     switch (event.key) {
       case 'ArrowDown':
-        nextIndex = (index + columns) % visibleTabs.length
+        nextIndex = index + columns < visibleTabs.length ? index + columns : index % columns
         break
       case 'ArrowUp':
-        nextIndex = (index - columns + visibleTabs.length) % visibleTabs.length
+        nextIndex = index >= columns ? index - columns : index + Math.floor((visibleTabs.length - 1 - index) / columns) * columns
         break
       case 'ArrowRight':
       case 'ArrowLeft':
-        // With two columns either direction selects the other cell in the row.
+        // A final unpaired cell has no horizontal neighbour.
+        if (!mobile && index % 2 === 0 && index === visibleTabs.length - 1) return
         nextIndex = mobile
           ? (index + (event.key === 'ArrowRight' ? 1 : -1) + visibleTabs.length) % visibleTabs.length
           : index % 2 === 0 ? index + 1 : index - 1
@@ -430,6 +435,10 @@ export default function App({
 
       <div id="panel-trigger" role="tabpanel" aria-labelledby="tab-trigger" className="tabpanel" hidden={tab !== 'trigger'}>
         {page(tab === 'trigger', <TriggerPanel active={tab === 'trigger'} />)}
+      </div>
+
+      <div id="panel-security" role="tabpanel" aria-labelledby="tab-security" className="tabpanel" hidden={tab !== 'security'}>
+        {tab === 'security' && login && page(true, <SecurityPanel login={login} />)}
       </div>
 
       <div id="panel-config" role="tabpanel" aria-labelledby="tab-config" className="tabpanel" tabIndex={0} hidden={tab !== 'config'}>

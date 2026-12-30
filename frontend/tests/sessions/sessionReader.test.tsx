@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import App from '../../src/app/App'
 import { createSseSessionFeed } from '../../src/sessions/sseSessionFeed'
 import { FakeSessionEventSource } from '../support/fakeSessionEventSource'
+import { pictureResponse, stubObjectUrls } from '../support/media'
 import { fakeViewer } from '../support/fakeViewer'
 import { clickMainTab } from '../support/navigation'
 import { emptyTaskCatalog } from '../support/taskCatalog'
@@ -28,7 +29,12 @@ function mount(
   const source = new FakeSessionEventSource('/api/sessions/events')
   const viewer = fakeViewer({ branch, ...options })
   const reads: string[] = []
+  const imageReads: URLSearchParams[] = []
   vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+    if (input.startsWith('/api/conversation-images?')) {
+      if (!init?.signal?.aborted) imageReads.push(new URL(input, location.origin).searchParams)
+      return pictureResponse()
+    }
     const response = emptyTaskCatalog(input, init) ?? viewer.fetch(input, init)
     if (response) return response
     if (input.startsWith(url + '?')) {
@@ -41,7 +47,7 @@ function mount(
   act(() => source.emit('snapshot', { sessions: [pi, omp], shutdown }))
   clickMainTab(fireEvent, 'agent')
   fireEvent.click(liveView(initial))
-  return { source, reads, sends: viewer.sends, snapshot: viewer.snapshot, removals: viewer.removals }
+  return { source, reads, imageReads, sends: viewer.sends, snapshot: viewer.snapshot, removals: viewer.removals }
 }
 
 const removal = () => screen.getByRole('dialog', { name: '确认解除 view？' })
@@ -595,6 +601,7 @@ it('deletes notes explicitly and confirms removal of an annotated Session even w
 })
 
 it('preserves user soft breaks without doubling Markdown breaks or changing assistant prose, code and galleries', async () => {
+  stubObjectUrls()
   const text = '第一行\r\n**第二行**  \r\n第三行\n\n```text\na\nb\n```\n\n![甲](a.png)\n![乙](b.png)'
   mount(() => Response.json({ cwd: pi.cwd, messages: [{ ...prompt, text }, { ...answer, text }], hasMore: false }))
   const user = await reader().findByRole('article', { name: '用户' })
@@ -604,25 +611,30 @@ it('preserves user soft breaks without doubling Markdown breaks or changing assi
   for (const message of [user, assistant]) {
     expect(message.querySelector('p strong')).toHaveTextContent('第二行')
     expect(message.querySelector('pre')?.textContent).toBe('a\nb')
-    expect(message.querySelectorAll('.reader-gallery img')).toHaveLength(2)
+    await vi.waitFor(() => expect(message.querySelectorAll('.reader-gallery img')).toHaveLength(2))
   }
 })
 
 it('keeps repeated user pictures in place and resolves the reply again when the runtime directory changes', async () => {
+  const blobs = stubObjectUrls()
   const blob = 'C:\\agent\\blobs\\' + 'a'.repeat(64)
   const question = { ...prompt, images: [{ offset: 0, src: blob }, { offset: 0, src: blob }] }
   let cwd = pi.cwd
-  const { source } = mount(() => Response.json({ cwd, messages: [question, { ...answer, text: '![截图](image.png)' }], hasMore: false }))
+  const { source, imageReads } = mount(() => Response.json({ cwd, messages: [question, { ...answer, text: '![截图](image.png)' }], hasMore: false }))
   const picture = await reader().findByRole<HTMLImageElement>('img', { name: '截图' })
   const rows = reader().getAllByRole('article')
   expect(rows.map(row => row.getAttribute('aria-label'))).toEqual(['用户', '助手'])
   const images = within(rows[0]).getAllByRole<HTMLImageElement>('img')
-  expect(images.map(img => new URL(img.src).searchParams.get('src'))).toEqual([blob, blob])
-  expect(new URL(picture.src).searchParams.get('cwd')).toBe('D:/work')
+  expect(images).toHaveLength(2)
+  for (const image of [...images, picture]) expect(blobs.has(image.src)).toBe(true)
+  expect(imageReads.filter(query => query.get('src') === blob).length).toBeGreaterThanOrEqual(2)
+  expect(imageReads.find(query => query.get('src') === 'image.png')?.get('cwd')).toBe('D:/work')
   cwd = 'D:/resumed'
   await act(async () => source.emit('upsert', { session: { ...pi, cwd } }))
-  const next = reader().getByRole<HTMLImageElement>('img', { name: '截图' })
-  expect(new URL(next.src).searchParams.get('cwd')).toBe('D:/resumed')
+  const next = await reader().findByRole<HTMLImageElement>('img', { name: '截图' })
+  expect(blobs.has(next.src)).toBe(true)
+  expect(blobs.has(picture.src)).toBe(false)
+  expect(imageReads.filter(query => query.get('src') === 'image.png').at(-1)?.get('cwd')).toBe('D:/resumed')
 })
 
 it('rejects network URLs in native image blocks without opening a network resource', async () => {

@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../support/auth'
 import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
@@ -11,12 +12,12 @@ test('Service preserves CMD timeout on start and stop and reports real batch err
       writeFileSync(path.join(server.cwd, `${action}.bat`),
         `@echo off\r\necho ${action}>>actions.txt\r\ntimeout /t 0 /nobreak >nul\r\n`)
     }
-    const created = await page.request.post(`${server.baseURL}/api/services`, { data: {
+    const created = await apiRequest(page.request, 'POST', `${server.baseURL}/api/services`, { data: {
       name: 'Batch', description: '', workingDirectory: server.cwd, useProxy: false, startCommand: 'start.bat',
       stopCommand: 'stop.bat', urlMode: 'none', urls: [], urlCommand: '', urlPattern: '',
     } })
     expect(created.ok()).toBe(true)
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'service')
     const card = page.getByRole('article', { name: 'Batch' })
     page.on('dialog', dialog => void dialog.accept())
@@ -41,7 +42,7 @@ test('Service saves proxy opt-in across desktop and mobile and reports a missing
   const server = await startServer({ safeShutdown: true })
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
   try {
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'service')
     await page.getByRole('button', { name: '新增服务' }).click()
     const form = page.getByRole('dialog', { name: '新增服务' })
@@ -60,7 +61,7 @@ test('Service saves proxy opt-in across desktop and mobile and reports a missing
     expect(await response.json()).toMatchObject({ code: 'service-proxy' })
     await expect(page.getByRole('alert')).toHaveText('Proxy preview · 启动：请先配置 core.server.proxy 或取消勾选「使用代理」。')
 
-    await mobile.goto(server.baseURL)
+    await openApp(mobile, server.baseURL)
     await clickMainTab(mobile, 'service', true)
     const more = mobile.getByRole('button', { name: '更多操作', exact: true })
     const add = mobile.getByRole('button', { name: '新增服务' })
@@ -105,13 +106,13 @@ test('Service previews the deduplicated local destination and opens the complete
   try {
     const { port } = new URL(server.baseURL)
     const path = '/api/config/mode?token=fixture#section'
-    const created = await page.request.post(`${server.baseURL}/api/services`, { data: {
+    const created = await apiRequest(page.request, 'POST', `${server.baseURL}/api/services`, { data: {
       name: 'Streaming', description: '', workingDirectory: server.cwd, useProxy: false, startCommand: 'echo started',
       stopCommand: '', urlMode: 'fixed', urls: ['my-streaming.local', 'localhost'].map(host => `http://${host}:${port}${path}`),
       urlCommand: '', urlPattern: '',
     } })
     expect(created.ok()).toBe(true)
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'service', true)
     const card = page.getByRole('article', { name: 'Streaming' })
     const preview = card.getByRole('button', { name: '预览网址' })
@@ -138,7 +139,7 @@ test('Service shares owned descendants across desktop and mobile without exposin
   const server = await startServer({ safeShutdown: true })
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
   try {
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'service')
     await page.getByRole('button', { name: '新增服务' }).click()
     const form = page.getByRole('dialog', { name: '新增服务' })
@@ -150,7 +151,7 @@ test('Service shares owned descendants across desktop and mobile without exposin
     await form.getByRole('button', { name: '保存' }).click()
     const desktopCard = page.getByRole('article', { name: 'Local preview' })
     await expect(desktopCard.getByText('未托管')).toBeVisible()
-    await mobile.goto(server.baseURL)
+    await openApp(mobile, server.baseURL)
     await clickMainTab(mobile, 'service', true)
     const phoneCard = mobile.getByRole('article', { name: 'Local preview' })
     await expect(phoneCard).toBeVisible()

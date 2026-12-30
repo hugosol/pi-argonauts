@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -19,7 +20,7 @@ async function setup(page: Page, source: unknown = original) {
   fs.mkdirSync(root, { recursive: true })
   fs.writeFileSync(path.join(root, 'work.JSON'), JSON.stringify(source))
   fs.writeFileSync(path.join(root, 'untouched.json'), '  ' + JSON.stringify(original) + '\n')
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'scheduler')
   await page.locator('[data-map-file="work.JSON"]').click()
   await expect(page.getByRole('region', { name: 'Map 预览', exact: true })).toBeVisible()
@@ -59,7 +60,7 @@ test('P30 deleting a Map retains its Run and frozen workflow graph', async ({ pa
 
   // Legacy Runs are offline archives. The live graph is reopened in nativeScheduler.spec.ts.
   await server!.restart()
-  await page.goto(server!.baseURL)
+  await openApp(page, server!.baseURL)
   await clickMainTab(page, 'scheduler')
   await expect(page.locator('[data-map-file="untouched.json"]')).toBeVisible()
   await expect(page.locator('[data-map-file="work.JSON"]')).toHaveCount(0)
@@ -69,7 +70,7 @@ test('P30 deleting a Map retains its Run and frozen workflow graph', async ({ pa
 })
 
 async function request(page: Page, operation: string, data: unknown) {
-  return page.request.post(`${server!.baseURL}/api/scheduler/maps/work.JSON/nodes/${operation}`, { data })
+  return apiRequest(page.request, 'POST', `${server!.baseURL}/api/scheduler/maps/work.JSON/nodes/${operation}`, { data })
 }
 async function select(page: Page, name: string) {
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name, exact: true }).click()
@@ -79,7 +80,7 @@ async function deleteSelected(page: Page) {
   await page.getByRole('button', { name: '删除 node', exact: true }).click()
 }
 async function readMap(page: Page) {
-  const response = await page.request.get(`${server!.baseURL}/api/scheduler/maps/work.JSON`)
+  const response = await apiRequest(page.request, 'GET', `${server!.baseURL}/api/scheduler/maps/work.JSON`)
   expect(response.ok()).toBe(true)
   return response.json()
 }

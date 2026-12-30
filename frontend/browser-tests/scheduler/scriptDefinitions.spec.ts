@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -62,7 +63,7 @@ async function evidence(page: Page, info: TestInfo, name: string, readback: unkn
   await info.attach(`${name}-page`, { path: screenshot, contentType: 'image/png' })
 }
 async function readBehavior(page: Page) {
-  const response = await page.request.post(`${server!.baseURL}/api/scheduler/behaviors/edit`, { data: { id: 'script-page-only' } })
+  const response = await apiRequest(page.request, 'POST', `${server!.baseURL}/api/scheduler/behaviors/edit`, { data: { id: 'script-page-only' } })
   expect(response.status()).toBe(200)
   return await response.json()
 }
@@ -82,7 +83,7 @@ const capability = 'custom/delegated.ts'
 test(`P30 ${capability} is maintained and reloaded without copying Task or Map configuration`, async ({ page }, info) => {
   server = await startServer({ separateCwd: true, herdr: {} })
   fs.cpSync(path.resolve('../meta-data/scripts'), path.join(server.cwd, 'meta-data/scripts'), { recursive: true })
-  const taskResponse = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: '页面普通 Task', taskType: 'normal', harness: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '' } })
+  const taskResponse = await apiRequest(page.request, 'POST', `${server.baseURL}/api/tasks`, { data: { name: '页面普通 Task', taskType: 'normal', harness: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '' } })
   expect(taskResponse.status()).toBe(200)
   const tasksBefore = await taskResponse.json()
   const task = tasksBefore.tasks.find((item: { name: string }) => item.name === '页面普通 Task')
@@ -90,7 +91,7 @@ test(`P30 ${capability} is maintained and reloaded without copying Task or Map c
   fs.mkdirSync(maps, { recursive: true })
   const child = { title: '页面 Map 目标', description: '', variables: [], nodes: {} }
   fs.writeFileSync(path.join(maps, 'page-child.json'), JSON.stringify(child))
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'behavior')
   await page.getByRole('button', { name: '新增 Behavior', exact: true }).click()
   await page.getByLabel('Behavior ID', { exact: true }).fill('script-page-only')
@@ -144,8 +145,8 @@ test(`P30 ${capability} is maintained and reloaded without copying Task or Map c
     expect(JSON.parse(await json.inputValue())).toEqual(expected)
   }
   await page.getByRole('button', { name: '取消编辑', exact: true }).click()
-  expect(await (await page.request.get(`${server.baseURL}/api/tasks`)).json()).toEqual(tasksBefore)
-  expect(await (await page.request.get(`${server.baseURL}/api/scheduler/maps/page-child.json`)).json()).toMatchObject(child)
+  expect(await (await apiRequest(page.request, 'GET', `${server.baseURL}/api/tasks`)).json()).toEqual(tasksBefore)
+  expect(await (await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps/page-child.json`)).json()).toMatchObject(child)
   expect(fs.readFileSync(path.join(maps, 'page-child.json'), 'utf8')).toBe(JSON.stringify(child))
   expect(server.herdrCalls()).toEqual([])
   await evidence(page, info, 'reloaded-rust-target', { definition: await readBehavior(page), hostCalls: server.herdrCalls() })
@@ -159,7 +160,7 @@ test('P30 P32 scheduler saves script nodes and reports Agent-only policy on expl
   fs.writeFileSync(path.join(behaviors, 'only-script.json'), JSON.stringify({ id: 'script-page-only', ...guides, script: 'register-dock.ts' }))
   const mapFile = path.join(maps, 'script-page.json')
   fs.writeFileSync(mapFile, JSON.stringify({ title: '独占脚本 Map', description: '', variables: [], nodes: { script: { title: '文件业务', behavior_id: 'draft-unbound', input_message: '', dock: 'test/script', blocked_by: [] } } }))
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '独占脚本 Map', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '文件业务 script', exact: true }).click()
@@ -175,7 +176,7 @@ test('P30 P32 scheduler saves script nodes and reports Agent-only policy on expl
   await expect(detail.getByLabel('输入内容', { exact: true })).toHaveValue('')
   await page.getByRole('button', { name: '保存 node', exact: true }).click()
   await expect(page.getByRole('form', { name: 'node 编辑', exact: true })).toHaveCount(0)
-  const before = await (await page.request.get(`${server.baseURL}/api/scheduler/maps/script-page.json`)).json()
+  const before = await (await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps/script-page.json`)).json()
   expect(before.nodes.script).toEqual({ title: '文件业务', behavior_id: 'script-page-only', input_message: '', inputs: {}, outputs: {}, auto_approved: true, auto_close: false, end_node: false, dock: 'test/script', blocked_by: [] })
   await page.reload()
   await clickMainTab(page, 'scheduler')
@@ -186,18 +187,18 @@ test('P30 P32 scheduler saves script nodes and reports Agent-only policy on expl
   const api = server.baseURL + '/api/scheduler/maps/script-page.json'
   const reports = []
   for (const patch of [{ auto_approved: false }, { auto_close: true }, { manager_task_id: 'forbidden-manager' }]) {
-    const edit = await (await page.request.post(api + '/nodes/edit', { data: { id: 'script' } })).json()
+    const edit = await (await apiRequest(page.request, 'POST', api + '/nodes/edit', { data: { id: 'script' } })).json()
     const content = { ...before.nodes.script, ...patch }
-    const response = await page.request.post(api + '/nodes/save', { data: { id: edit.id, revision: edit.revision, create: false, content: JSON.stringify(content) } })
+    const response = await apiRequest(page.request, 'POST', api + '/nodes/save', { data: { id: edit.id, revision: edit.revision, create: false, content: JSON.stringify(content) } })
     expect(response.ok()).toBe(true)
     expect((await response.json()).nodes.script).toEqual(content)
     const bytes = fs.readFileSync(mapFile, 'utf8')
-    const report = await (await page.request.post(api + '/check')).json()
+    const report = await (await apiRequest(page.request, 'POST', api + '/check')).json()
     expect(report.valid).toBe(false)
     expect(report.issues).toContainEqual(expect.objectContaining({ code: 'node-target-invalid', nodeId: 'script', severity: 'error',
       message: expect.stringContaining('manager_task_id' in patch ? 'manager_task_id' : 'auto_approved') }))
     reports.push({ patch, report })
-    expect((await (await page.request.get(api)).json()).nodes.script).toEqual(content)
+    expect((await (await apiRequest(page.request, 'GET', api)).json()).nodes.script).toEqual(content)
     expect(fs.readFileSync(mapFile, 'utf8')).toBe(bytes)
   }
   expect(server.herdrCalls()).toEqual([])
@@ -217,7 +218,7 @@ test('P32 existing script policy conflict retains original values until the user
   const node = { title: '修正策略', behavior_id: 'repair-script', input_message: '', dock: 'test/script', blocked_by: [], auto_approved: false, auto_close: true, manager_task_id: 'old-manager' }
   const mapFile = path.join(maps, 'repair-script.json'), original = JSON.stringify({ title: '显式修正脚本策略', description: '', variables: [], nodes: { script: node } })
   fs.writeFileSync(mapFile, original)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '显式修正脚本策略', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '修正策略 script', exact: true }).click()
@@ -234,12 +235,12 @@ test('P32 existing script policy conflict retains original values until the user
   await expect(page.getByRole('region', { name: 'Map 检查结果' })).toContainText('node-target-invalid')
   await page.getByRole('button', { name: '修改 node', exact: true }).click()
   await expect(detail.getByRole('combobox', { name: 'manager Task', exact: true })).toHaveCount(0)
-  await evidence(page, info, 'script-conflicting-draft', await (await page.request.get(`${server.baseURL}/api/scheduler/maps/repair-script.json`)).json())
+  await evidence(page, info, 'script-conflicting-draft', await (await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps/repair-script.json`)).json())
   await detail.getByRole('button', { name: '改为自动批准且不关闭会话', exact: true }).click()
   await detail.getByRole('button', { name: '移除 manager_task_id', exact: true }).click()
   await page.getByRole('button', { name: '保存 node', exact: true }).click()
   await expect(page.getByRole('form', { name: 'node 编辑', exact: true })).toHaveCount(0)
-  const saved = await (await page.request.get(`${server.baseURL}/api/scheduler/maps/repair-script.json`)).json()
+  const saved = await (await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps/repair-script.json`)).json()
   expect(saved.nodes.script).toEqual({ title: '修正策略', behavior_id: 'repair-script', input_message: '', dock: 'test/script', blocked_by: [], auto_approved: true, auto_close: false, end_node: false, inputs: {}, outputs: {} })
   expect(server.herdrCalls()).toEqual([])
   await evidence(page, info, 'script-explicitly-repaired', saved)

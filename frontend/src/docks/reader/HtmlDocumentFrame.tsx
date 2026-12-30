@@ -39,7 +39,19 @@ export function HtmlDocumentFrame({ dock, path, source, fragment, onNavigate, on
   const [doc, setDoc] = useState<Document | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const documentUrl = useMemo(() => readerAssetUrl(dock, path), [dock, path])
-  const srcDoc = useMemo(() => buildHtmlReaderDocument(source, documentUrl), [source, documentUrl])
+  const [srcDoc, setSrcDoc] = useState<string>()
+  useLayoutEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    setDoc(null)
+    const result = buildHtmlReaderDocument(source, documentUrl, signal)
+    if (typeof result === 'string') setSrcDoc(result)
+    else {
+      setSrcDoc(undefined)
+      void result.then(html => { if (!signal.aborted) setSrcDoc(html) })
+    }
+    return () => controller.abort()
+  }, [source, documentUrl])
   const open = useEffectEvent(onNavigate)
   const escape = useEffectEvent((event: KeyboardEvent) => {
     if (event.key !== 'Escape' || !onEscape) return
@@ -90,6 +102,7 @@ export function HtmlDocumentFrame({ dock, path, source, fragment, onNavigate, on
     }
   }, [doc, documentUrl, path])
 
+  if (srcDoc === undefined) return <p role="status">正在加载阅读资源…</p>
   return <>
     <iframe
       className="html-document-frame"

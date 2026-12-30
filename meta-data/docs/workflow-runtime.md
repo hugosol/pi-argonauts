@@ -27,7 +27,7 @@
 }
 ```
 
-填写仓库根地址，不附带查询、片段或子路径。父目录须为服务器已有、可写的 Windows 绝对目录。克隆目标不能已存在。脚本仍使用 SSH 做浅克隆，需准备 Git、SSH、认证和主机信任。登记成功后，结束节点从本地输入 `registered_dock` 的 JSON 文件读取 `dock_id`，在该目录打开探索会话。
+填写仓库根地址，不附带查询、片段或子路径。父目录须为服务器已有、可写的 Windows 绝对目录。克隆目标不能已存在。脚本仍使用 SSH 做浅克隆，需准备 Git、SSH、认证和主机信任。发起前另按[脚本说明](usage.md#动态-typescript-脚本)为 `register-dock.ts` 配置本机端口对应的专用主界面 API Token 文件；不把凭据作为 Map 输入。登记失败不会撤销已完成的克隆。登记成功后，结束节点从本地输入 `registered_dock` 的 JSON 文件读取 `dock_id`，在该目录打开探索会话。
 
 独立调用 `github-clone.ts` 时，`context.inputs` 必须有且仅有 `github_url`、`parent_directory` 两个文件。每份文件只写对应的 UTF-8 原文，不加引号、JSON 包装或末尾换行。`context.outputRule` 只声明 `cloned_repository`。不得把两个值合成一个参数或请求文件。脚本宿主接口见[动态 TypeScript 脚本](usage.md#动态-typescript-脚本)。
 
@@ -42,7 +42,7 @@
 | `GET /api/workflow/launches/{previewId}` | 查询原请求的结果。结果未知时不要重新提交。 |
 | `POST /api/workflow/node/context`、`/approve`、`/report` | 由具备业务接入资格的节点工具提交，归属限当前执行。工具的 `can_complete` 对应 HTTP 的 `canComplete`。 |
 
-Agent 只使用获准的接口。定义检查没有新增 Agent 专用工具。`/api/tools/scheduler/maps` 等定义查询仍限当前 chief。节点角色请求沿用有效 connect-argo 接入提供的 `x-argo-agent-id` 和授权凭据，正文 `agentId` 与身份一致。不从历史记录复制凭据或指定其他执行。管理者使用原生模块，不调用旧 manager HTTP 接口。
+普通业务接口需要[主界面授权](usage.md#自动化调用主界面接口)，Agent 只使用获准的接口。定义检查没有新增 Agent 专用工具。`/api/tools/scheduler/maps` 等定义查询仍限当前 chief。节点角色请求沿用有效 connect-argo 接入提供的 `x-argo-agent-id` 和授权凭据，正文 `agentId` 与身份一致。不从历史记录复制凭据或指定其他执行。管理者使用原生模块，不调用旧 manager HTTP 接口。
 
 ## 统一文件交接约定
 

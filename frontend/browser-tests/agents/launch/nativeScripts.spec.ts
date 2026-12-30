@@ -1,3 +1,4 @@
+import { apiRequest, fetchApi, openApp } from '../../support/auth'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -70,6 +71,7 @@ import { join } from 'node:path';
 const args = process.argv.slice(2);
 const trace = process.env.NATIVE_G2_GIT_TRACE;
 if (!trace) process.exit(95);
+if (process.env.PI_ARGONAUTS_API_TOKEN) process.exit(98);
 appendFileSync(trace, JSON.stringify(args) + '\\n');
 if (args.includes('clone')) {
   if (!args.includes('--depth=1') || !args.includes(${JSON.stringify(remote)})) process.exit(96);
@@ -117,22 +119,29 @@ else process.exit(97);
     seedDocks(server, existing)
     await server.restart()
     const endpoint = server.baseURL
-    const registered = await page.request.post(endpoint + '/api/docks', { data: { id: 'default/bot-playground', path: dock } })
+    const issued = await fetchApi(`${endpoint}/api/security/tokens`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: 'register-dock' }),
+    })
+    expect(issued.status).toBe(200)
+    const tokens = path.join(directory, 'environment', 'LOCALAPPDATA', 'pi-argonauts', 'register-dock')
+    fs.mkdirSync(tokens, { recursive: true })
+    fs.writeFileSync(path.join(tokens, `${new URL(endpoint).port}.token`), (await issued.json()).token, { mode: 0o600 })
+    const registered = await apiRequest(page.request, 'POST', endpoint + '/api/docks', { data: { id: 'default/bot-playground', path: dock } })
     expect(registered.ok(), await registered.text()).toBe(true)
-    const created = await page.request.post(endpoint + '/api/tasks', { data: { name: 'G2 manager', taskType: 'manager', harness: 'pi-durable',
+    const created = await apiRequest(page.request, 'POST', endpoint + '/api/tasks', { data: { name: 'G2 manager', taskType: 'manager', harness: 'pi-durable',
       model: 'native-g2', thinking: 'off', skill: null, prompt: '' } })
     expect(created.ok(), await created.text()).toBe(true)
     const manager = (await created.json()).tasks.find((task: { name: string }) => task.name === 'G2 manager').id as string
     const mapPath = path.join(definitions, 'workflow-maps', map)
     fs.writeFileSync(mapPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(mapPath, 'utf8')), default_manager_task_id: manager }))
-    const endCreated = await page.request.post(endpoint + '/api/tasks', { data: { name: 'G3 end task', taskType: 'normal', harness: 'pi',
+    const endCreated = await apiRequest(page.request, 'POST', endpoint + '/api/tasks', { data: { name: 'G3 end task', taskType: 'normal', harness: 'pi',
       model: 'default', thinking: 'default', skill: null, prompt: '' } })
     expect(endCreated.ok(), await endCreated.text()).toBe(true)
     const endTask = (await endCreated.json()).tasks.find((task: { name: string }) => task.name === 'G3 end task').id as string
     const endBehavior = path.join(definitions, 'behaviors', 'bot-1795076981245555700-2236-2.json')
     fs.writeFileSync(endBehavior, JSON.stringify({ ...JSON.parse(fs.readFileSync(endBehavior, 'utf8')), task_id: endTask }))
 
-    await page.goto(endpoint)
+    await openApp(page, endpoint)
     await clickMainTab(page, 'scheduler')
     await page.getByRole('button', { name: 'GitHub 仓库拉取与探索', exact: true }).click()
     await page.getByRole('button', { name: '发起 Map', exact: true }).click()
@@ -161,11 +170,11 @@ else process.exit(97);
     const launch = await committed.json()
     const agentUrl = `${endpoint}/api/agents/console/${launch.agent.agentId}`
     await expect.poll(async () => {
-      const response = await page.request.get(agentUrl)
+      const response = await apiRequest(page.request, 'GET', agentUrl)
       if (!response.ok()) return response.status()
       return (await response.json()).workflow.calls[0]?.status
     }).toBe('finished')
-    const observed = await page.request.get(agentUrl)
+    const observed = await apiRequest(page.request, 'GET', agentUrl)
     expect(observed.ok(), await observed.text()).toBe(true)
     const state = await observed.json()
     expect(state.confirmations).toEqual([])
@@ -200,7 +209,7 @@ else process.exit(97);
     expect(clone).toMatchObject({ repository_id: repository, ssh_url: remote, head_commit: commit, checks: { is_shallow: true } })
     expect(result).toMatchObject({ dock_id: repository, repository_directory: clone.repository_directory,
       head_commit: commit, checks: { repository_verified: true, read_back_matches: true } })
-    const docks = await page.request.get(endpoint + '/api/docks')
+    const docks = await apiRequest(page.request, 'GET', endpoint + '/api/docks')
     expect((await docks.json()).docks).toEqual(expect.arrayContaining([
       ...existing, { id: repository, path: clone.repository_directory },
     ]))

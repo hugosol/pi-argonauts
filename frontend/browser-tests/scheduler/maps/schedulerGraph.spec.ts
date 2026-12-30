@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
@@ -20,7 +21,7 @@ test('P10 P11 unordered Map keeps stable dependency layers in list and graph wit
     A: { title: '准备甲', behavior_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
     D: { title: '独立工作', behavior_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
   } }))
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '并行与汇合', exact: true }).click()
   const graph = page.getByRole('group', { name: 'Map 依赖图', exact: true })
@@ -28,7 +29,7 @@ test('P10 P11 unordered Map keeps stable dependency layers in list and graph wit
   // The persisted JSON is C/B/A/D, but the service serializes its parsed Map
   // in canonical key order. Preserve parallel order from the actual definition
   // the page receives, not the original file's insignificant JSON key order.
-  const current = await (await page.request.get(`${server.baseURL}/api/scheduler/maps/parallel.json`)).json()
+  const current = await (await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps/parallel.json`)).json()
   const peers = Object.keys(current.nodes).filter(id => id !== 'C')
   const expectedOrder = [...peers, 'C'].map(id => `${current.nodes[id].title} ${id}`)
   const outline = page.getByRole('region', { name: '节点列表', exact: true })
@@ -115,7 +116,7 @@ test('P13 P17 same-behavior nodes show only current direct JSON parameters and p
   fs.writeFileSync(path.join(maps, 'parameters.json'), mapBytes)
   const callsBefore = server.herdrCalls()
   const tabsBefore = server.herdrTabs()
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '<script>window.mapExecuted = true</script>', exact: true }).click()
   const graph = page.getByRole('region', { name: '节点列表', exact: true })

@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../../support/auth'
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -28,11 +29,11 @@ test('browser presents authoritative busy rejection and only runs again on a fre
     tab_create_gate: { wait_for_file: release },
     native_session: { source: 'herdr:pi', agent: 'pi', kind: 'path', value: native },
   })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   const row = page.getByRole('row').filter({ hasText: 'Concurrent Agent' })
-  const firstRequest = fetch(`${server.baseURL}/api/agents/resume`, {
+  const firstRequest = fetchApi(`${server.baseURL}/api/agents/resume`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agentId: connection.agentId, sessionId: 'concurrent-browser', harness: 'pi' }),
   })
   try {

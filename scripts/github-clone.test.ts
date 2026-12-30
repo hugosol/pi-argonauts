@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { randomInt } from "node:crypto";
 import { copyFile, link, lstat, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { createServer as createHttpServer } from "node:http";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -24,6 +25,7 @@ async function waitForParent(path) {
 }
 const [out, err] = [process.stdout, process.stderr];
 const args = process.argv.slice(2);
+if (process.env.PI_ARGONAUTS_API_TOKEN) process.exit(94);
 const clone = args.includes("clone");
 const target = clone ? args.at(-1) : args[args.indexOf("-C") + 1];
 if (clone) {
@@ -90,7 +92,56 @@ async function cloneResult(child: Bun.Subprocess<"ignore", "pipe", "pipe">) {
   return JSON.parse(stdout);
 }
 
-test.skipIf(process.platform !== "win32")("Git clone pipes stream live without polluting results, validation output or failure tails", async () => {
+async function checkRegistration(root: string, env: NodeJS.ProcessEnv) {
+  const entry = pathToFileURL(resolve(import.meta.dir, "../meta-data/scripts/register-dock.ts")).href;
+  const runner = join(root, "register.ts");
+  await mkdir(join(root, "success", ".git"));
+  await Bun.write(runner, `
+import register from ` + JSON.stringify(entry) + `;
+const [serviceUrl, executionId] = process.argv.slice(2);
+console.log(JSON.stringify(await register({
+  serviceUrl, executionId,
+  inputs: [{ id: "cloned_repository", path: process.cwd() + "/success.json" }],
+  outputRule: [{ id: "registered_dock" }],
+  async host(operation, { path }) {
+    if (operation !== "read_json") throw new Error("unexpected material");
+    return Bun.file(path).json();
+  },
+})));
+`);
+  const calls: string[] = [];
+  const marker = "api_owned-test-only";
+  const server = createHttpServer((req, res) => {
+    calls.push(req.method + " " + req.url + " " + (req.headers.authorization === "Bearer " + marker));
+    if (calls.length === 1) res.writeHead(307, { location: "/not-a-dock" }).end();
+    else res.writeHead(401).end(req.headers.authorization);
+  });
+  const port = await listenLocal(server);
+  try {
+    const base = "http://127.0.0.1:" + port;
+    async function run(url: string, managed = false) {
+      const child = Bun.spawn([process.execPath, runner, url, ...(managed ? ["owned-execution"] : [])], {
+        cwd: root, stdin: "ignore", stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(15_000),
+        env: { ...env, LOCALAPPDATA: root, PI_ARGONAUTS_API_TOKEN: marker, HTTP_PROXY: base, NO_PROXY: "" },
+      });
+      const [exit, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+      expect(exit).toBe(0);
+      expect((out + err).includes(marker)).toBe(false);
+      return JSON.parse(out).failure;
+    }
+    expect((await run(base + "@127.0.0.1:" + port)).code).toBe("invalid-service-url");
+    expect((await run(base, true)).code).toBe("dock-token-unavailable");
+    expect((await run(base)).stage).toBe("preflight");
+    expect(calls).toEqual(["GET /api/docks true"]);
+    expect(await run(base)).toMatchObject({ stage: "preflight", details: { status: 401 } });
+    expect(calls).toEqual(["GET /api/docks true", "GET /api/docks true"]);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+}
+
+test.skipIf(process.platform !== "win32")("Git clone pipes stream live without polluting results, validation output or failure tails; Dock registration isolates credentials", async () => {
   const root = await mkdtemp(join(await realpath(tmpdir()), "github-clone-仓库-"));
   try {
     const fixture = join(root, "fixture.ts");
@@ -101,7 +152,8 @@ test.skipIf(process.platform !== "win32")("Git clone pipes stream live without p
     if (build.exitCode !== 0) throw new Error(build.stderr.toString());
     // Only the fixture is reachable through this PATH; no real Git or SSH can run.
     await link(git, join(root, "ssh.exe"));
-    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "PATH"));
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+      !["PATH", "PI_ARGONAUTS_API_TOKEN", "LOCALAPPDATA", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY"].includes(name.toUpperCase())));
     env.PATH = root;
 
     async function run(repo: string, proxy?: null) {
@@ -142,6 +194,7 @@ test.skipIf(process.platform !== "win32")("Git clone pipes stream live without p
       repository_id: "local/success", parent_directory: root, repository_directory: join(root, "success"),
     });
     expect(success.display.trimEnd().split("\n").sort()).toEqual(["clone err 1", "clone err 2", "clone out 1", "clone out 2", "雪"].sort());
+    await checkRegistration(root, env);
     const failure = await run("failure", null);
     expect(failure.result).toMatchObject({ status: "failure", outputs: [], failure: { stage: "clone", code: "git-failed", details: {
       exit_code: 6, signal: null,

@@ -43,6 +43,10 @@ const icons = {
     outline: 'M2 3h20v7H2ZM2 14h20v7H2ZM14 6.5h4M14 17.5h4',
     accent: 'M5.5 5h4v3h-4ZM5.5 16h4v3h-4Z',
   },
+  security: {
+    outline: 'M12 2 3 5v6c0 5 5 9 9 11 4-2 9-6 9-11V5Z',
+    accent: 'M8 10h8v6H8ZM10 10V8a2 2 0 0 1 4 0v2',
+  },
   config: {
     outline: 'M2 5h4m5 0h11M2 12h12m5 0h3M2 19h6m5 0h9',
     accent: 'M6 2.5h5v5H6ZM14 9.5h5v5h-5ZM8 16.5h5v5H8Z',

@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
@@ -15,12 +16,12 @@ test('同一真实进程重新打开编辑、保存和发起各自读取当前�
   const original = fs.readFileSync(current.metadataFile, 'utf8')
   const literal = { name: '动态模型 Bot', harness: 'omp', model: 'gpt-6.1-sol', thinking: 'high', skill: 'teach', prompt: '固定第一行\n固定第二行' }
   async function post(endpoint: string, body: unknown) {
-    return fetch(`${current.baseURL}${endpoint}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    return fetchApi(`${current.baseURL}${endpoint}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   }
   const savedResponse = await post('/api/tasks', literal)
   expect(savedResponse.ok).toBe(true)
   const saved = (await savedResponse.json()).tasks[0]
-  await page.goto(current.baseURL)
+  await openApp(page, current.baseURL)
   await clickMainTab(page, 'task')
   await switchToTaskList(page)
   await page.getByTestId('task-edit').click()
@@ -58,7 +59,7 @@ thinking = { omp = ['low', 'high'], pi = ['off'] }
   const createdResponse = await post('/api/agents', { dock, taskId: saved.id, agentNo: preview.agentNo, input: '本次第一行\n本次第二行' })
   expect(createdResponse.status).toBe(202)
   const created = await createdResponse.json()
-  await expect.poll(async () => (await (await fetch(`${current.baseURL}/api/agents/${created.launchId}`)).json()).stage).toBe('succeeded')
+  await expect.poll(async () => (await (await fetchApi(`${current.baseURL}/api/agents/${created.launchId}`)).json()).stage).toBe('succeeded')
   const start = current.herdrCalls().find((call) => call.kind === 'agent_start')
   expect((start?.args as string[]).slice(0, 4)).toEqual(['--model', 'catalog-provider/updated-gpt', '--thinking', 'high'])
   const prompts = current.herdrCalls().filter((call) => call.kind === 'connect_input')

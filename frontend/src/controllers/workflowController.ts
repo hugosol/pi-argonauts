@@ -1,3 +1,4 @@
+import { apiFetch } from '../security/client'
 import type { ConsoleAgent } from './agentController'
 import type { Task } from './taskController'
 
@@ -29,7 +30,7 @@ function post(input: unknown): RequestInit {
 }
 
 export async function previewMapLaunch(file: string, input: MapLaunchInput & { quickTitle?: string }): Promise<{ previewId: string } | LaunchRejection> {
-  const response = await fetch(`/api/scheduler/maps/${encodeURIComponent(file)}/launch-preview`, post(input))
+  const response = await apiFetch(`/api/scheduler/maps/${encodeURIComponent(file)}/launch-preview`, post(input))
   const value = await response.json()
   if (response.ok && typeof value?.previewId === 'string' && value.previewId.length > 0 &&
       typeof value.title === 'string' && typeof value.message === 'string' && value.expiresAt === null) return value
@@ -51,7 +52,7 @@ function isMapLaunchResult(value: unknown): value is MapLaunchResult {
 
 async function mapLaunchReceipt(previewId: string, command?: RequestInit): Promise<MapLaunchReceipt> {
   try {
-    const response = await fetch(`/api/workflow/launches/${encodeURIComponent(previewId)}${command ? '/commit' : ''}`, command)
+    const response = await apiFetch(`/api/workflow/launches/${encodeURIComponent(previewId)}${command ? '/commit' : ''}`, command)
     const value = await response.json()
     if (response.ok && isMapLaunchResult(value)) return { kind: 'accepted', result: value }
     if (!response.ok && typeof value?.code === 'string' && typeof value.message === 'string') {

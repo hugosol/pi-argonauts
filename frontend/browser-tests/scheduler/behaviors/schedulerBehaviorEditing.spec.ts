@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import fs from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
@@ -9,7 +10,7 @@ let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 const content = { name: '人工审计', when: '', description: '只核对账目，不查询天气', input_rule: '已授权账目', output_rule: '差异报告' }
 async function open(page: Page) {
-  await page.goto(server!.baseURL)
+  await openApp(page, server!.baseURL)
   await clickMainTab(page, 'behavior')
 }
 const inventory = (root: string) => Object.fromEntries(fs.readdirSync(root).sort().map(name => [name, fs.readFileSync(path.join(root, name), 'utf8')]))
@@ -52,7 +53,7 @@ test('empty behavior list creates an independent-ID editable bundled draft and p
   const preview = page.getByRole('region', { name: 'Behavior 预览', exact: true })
   await expect(preview).toContainText('../outside:weather\\id')
   await expect(preview).toContainText('只核对账目，不查询天气')
-  const response = await page.request.get(`${server.baseURL}/api/scheduler/behaviors`)
+  const response = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/behaviors`)
   const expected = { ...content, id: '../outside:weather\\id', visible: true }
   expect((await response.json()).behaviors).toEqual([expected])
   const files = inventory(root)
@@ -91,7 +92,7 @@ test('chief visibility toggles, persists on reload, and never removes the Behavi
     await expect(form).toHaveCount(0)
     colors.push(await toggle.locator('span').first().evaluate(element => getComputedStyle(element).backgroundColor))
     await page.screenshot({ path: info.outputPath(`visible-${visible}.png`), fullPage: true })
-    const catalog = await page.request.get(`${server.baseURL}/api/scheduler/behaviors`)
+    const catalog = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/behaviors`)
     expect(catalog.ok()).toBe(true)
     expect(await catalog.json()).toEqual({ behaviors: [{ ...content, id, visible }] })
     expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ ...content, id, visible })
@@ -155,7 +156,7 @@ test('editing loads only real content, keeps immutable identity and original fil
   await expect(page.getByRole('region', { name: 'Behavior 预览', exact: true })).toContainText('审计新版本')
   expect(inventory(root)).toEqual({ 'personal-filename.JSON': expect.any(String) })
   expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ ...updated, id: 'audit-only' })
-  const response = await page.request.post(`${server.baseURL}/api/scheduler/behaviors/edit`, { data: { id: 'audit-only' } })
+  const response = await apiRequest(page.request, 'POST', `${server.baseURL}/api/scheduler/behaviors/edit`, { data: { id: 'audit-only' } })
   expect(response.status()).toBe(200)
   expect(await response.json()).toMatchObject({ id: 'audit-only', content: updated, revision: { file: 'personal-filename.JSON' } })
   await open(page)
@@ -182,7 +183,7 @@ test('invalid behavior content cannot bypass validation and keeps the original I
   const before = inventory(root)
   await page.getByRole('button', { name: '人工审计 · invalid-candidate', exact: true }).click()
   await page.getByRole('button', { name: '编辑 Behavior', exact: true }).click()
-  const edit = await (await page.request.post(`${server.baseURL}/api/scheduler/behaviors/edit`, { data: { id: 'invalid-candidate' } })).json()
+  const edit = await (await apiRequest(page.request, 'POST', `${server.baseURL}/api/scheduler/behaviors/edit`, { data: { id: 'invalid-candidate' } })).json()
   const id = page.getByLabel('Behavior ID', { exact: true }), json = page.getByLabel('Behavior 内容 JSON', { exact: true })
   const cases: { raw: string; diagnostic: string }[] = [
     { raw: '{ "name": ', diagnostic: 'JSON' },
@@ -214,7 +215,7 @@ test('invalid behavior content cannot bypass validation and keeps the original I
     await expect(json).toHaveValue(item.raw)
     await expect(page.getByRole('region', { name: 'Behavior 预览', exact: true })).toHaveCount(0)
     for (const revision of [null, edit.revision]) {
-      const response = await page.request.post(`${server.baseURL}/api/scheduler/behaviors/save`, { data: { id: 'invalid-candidate', content: item.raw, revision } })
+      const response = await apiRequest(page.request, 'POST', `${server.baseURL}/api/scheduler/behaviors/save`, { data: { id: 'invalid-candidate', content: item.raw, revision } })
       expect(response.ok(), item.raw).toBe(false)
       expect((await response.json()).message).toContain(item.diagnostic)
       expect(inventory(root)).toEqual(before)
@@ -224,33 +225,33 @@ test('invalid behavior content cannot bypass validation and keeps the original I
   await json.fill(JSON.stringify(validEmpty))
   await page.getByRole('button', { name: '保存 Behavior', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Behavior 预览', exact: true })).toContainText('invalid-candidate')
-  expect((await (await page.request.get(`${server.baseURL}/api/scheduler/behaviors`)).json()).behaviors).toEqual([{ ...validEmpty, id: 'invalid-candidate', visible: true }])
+  expect((await (await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/behaviors`)).json()).behaviors).toEqual([{ ...validEmpty, id: 'invalid-candidate', visible: true }])
 })
 
 test('Behavior save rejects legacy title fields and reads back only the name contract', async ({ request }) => {
   server = await startServer({ separateCwd: true })
-  const initial = await request.get(`${server.baseURL}/api/scheduler/behaviors`)
+  const initial = await apiRequest(request, 'GET', `${server.baseURL}/api/scheduler/behaviors`)
   expect(initial.status()).toBe(200)
   const root = path.join(server.cwd, 'meta-data/behaviors')
   const before = inventory(root)
   const { name, ...withoutName } = content
   const legacy = { ...withoutName, title: name }
   for (const candidate of [legacy, { ...content, title: 'Not a runtime alias' }]) {
-    const response = await request.post(`${server.baseURL}/api/scheduler/behaviors/save`, {
+    const response = await apiRequest(request, 'POST', `${server.baseURL}/api/scheduler/behaviors/save`, {
       data: { id: 'name-contract', content: JSON.stringify(candidate), revision: null },
     })
     expect(response.ok()).toBe(false)
     expect(inventory(root)).toEqual(before)
   }
-  const response = await request.post(`${server.baseURL}/api/scheduler/behaviors/save`, {
+  const response = await apiRequest(request, 'POST', `${server.baseURL}/api/scheduler/behaviors/save`, {
     data: { id: 'name-contract', content: JSON.stringify(content), revision: null },
   })
   expect(response.ok()).toBe(true)
   const expected = { ...content, id: 'name-contract', visible: true }
   expect(await response.json()).toEqual(expected)
-  const catalog = await request.get(`${server.baseURL}/api/scheduler/behaviors`)
+  const catalog = await apiRequest(request, 'GET', `${server.baseURL}/api/scheduler/behaviors`)
   expect((await catalog.json()).behaviors).toEqual([expected])
-  const draft = await request.post(`${server.baseURL}/api/scheduler/behaviors/edit`, { data: { id: 'name-contract' } })
+  const draft = await apiRequest(request, 'POST', `${server.baseURL}/api/scheduler/behaviors/edit`, { data: { id: 'name-contract' } })
   const saved = await draft.json()
   expect(saved.content).toEqual({ ...content, visible: true })
   expect(JSON.parse(fs.readFileSync(path.join(root, saved.revision.file), 'utf8'))).toEqual(expected)
@@ -275,7 +276,7 @@ test('confirmed Behavior save ends the draft even when catalog delivery fails, a
   await expect(page.getByRole('alert')).toContainText(/已保存/)
   await expect(page.getByRole('alert')).toContainText(/刷新/)
   await expect(page.getByRole('region', { name: 'Behavior 预览', exact: true })).toContainText(saved.description)
-  const catalog = await page.request.get(`${server.baseURL}/api/scheduler/behaviors`)
+  const catalog = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/behaviors`)
   expect((await catalog.json()).behaviors).toEqual([{ ...saved, id: 'saved-before-refresh-failure' }])
   await page.getByRole('button', { name: '刷新全部', exact: true }).click()
   const listing = page.getByRole('region', { name: '共享 Behavior 列表', exact: true })
@@ -303,7 +304,7 @@ test('a committed Behavior save whose response is lost retains the exact draft a
   await expect(page.getByRole('alert')).toContainText(/核实/)
   await expect(page.getByLabel('Behavior ID', { exact: true })).toHaveValue(id)
   await expect(page.getByLabel('Behavior 内容 JSON', { exact: true })).toHaveValue(raw)
-  const persisted = await page.request.post(`${server.baseURL}/api/scheduler/behaviors/edit`, { data: { id } })
+  const persisted = await apiRequest(page.request, 'POST', `${server.baseURL}/api/scheduler/behaviors/edit`, { data: { id } })
   expect(persisted.ok()).toBe(true)
   expect((await persisted.json()).content).toEqual(JSON.parse(raw))
   const root = path.join(server.cwd, 'meta-data/behaviors')
@@ -317,7 +318,7 @@ test('global duplicate and concurrent same-ID creation reject without overwritin
   server = await startServer({ separateCwd: true })
   await open(page)
   const root = path.join(server.cwd, 'meta-data/behaviors')
-  const requests = await Promise.all(['first contender', 'second contender'].map(description => page.request.post(`${server!.baseURL}/api/scheduler/behaviors/save`, {
+  const requests = await Promise.all(['first contender', 'second contender'].map(description => apiRequest(page.request, 'POST', `${server!.baseURL}/api/scheduler/behaviors/save`, {
     data: { id: 'one-global-id', content: JSON.stringify({ ...content, description }), revision: null },
   })))
   expect(requests.filter(response => response.ok())).toHaveLength(1)
@@ -338,11 +339,11 @@ test('global duplicate and concurrent same-ID creation reject without overwritin
   await expect(page.getByLabel('Behavior ID', { exact: true })).toHaveValue('one-global-id')
   await expect(page.getByLabel('Behavior 内容 JSON', { exact: true })).toHaveValue(raw)
   expect(inventory(root)).toEqual(before)
-  const edit = await (await page.request.post(`${server.baseURL}/api/scheduler/behaviors/edit`, { data: { id: 'one-global-id' } })).json()
+  const edit = await (await apiRequest(page.request, 'POST', `${server.baseURL}/api/scheduler/behaviors/edit`, { data: { id: 'one-global-id' } })).json()
   fs.writeFileSync(path.join(root, 'ambiguous.json'), JSON.stringify({ ...content, id: 'one-global-id' }))
   const ambiguous = inventory(root)
   for (const endpoint of ['edit', 'save']) {
-    const response = await page.request.post(`${server.baseURL}/api/scheduler/behaviors/${endpoint}`, { data: endpoint === 'edit' ? { id: 'one-global-id' } : { id: 'one-global-id', content: JSON.stringify(content), revision: edit.revision } })
+    const response = await apiRequest(page.request, 'POST', `${server.baseURL}/api/scheduler/behaviors/${endpoint}`, { data: endpoint === 'edit' ? { id: 'one-global-id' } : { id: 'one-global-id', content: JSON.stringify(content), revision: edit.revision } })
     expect(response.ok()).toBe(false)
     expect((await response.json()).message).toContain('ID 冲突')
     expect(inventory(root)).toEqual(ambiguous)
@@ -364,7 +365,7 @@ test('two clients and external modification or removal reject stale behavior dra
     await page.getByRole('button', { name: '人工审计 · revision-id', exact: true }).click()
     await page.getByRole('button', { name: '编辑 Behavior', exact: true }).click()
     await expect(page.getByLabel('Behavior ID', { exact: true })).toHaveValue('revision-id')
-    const edit = await (await page.request.post(`${server.baseURL}/api/scheduler/behaviors/edit`, { data: { id: 'revision-id' } })).json()
+    const edit = await (await apiRequest(page.request, 'POST', `${server.baseURL}/api/scheduler/behaviors/edit`, { data: { id: 'revision-id' } })).json()
     await page.getByLabel('Behavior 内容 JSON', { exact: true }).fill(raw)
     if (mode === 'second-client') {
       const other = await context.newPage()
@@ -384,7 +385,7 @@ test('two clients and external modification or removal reject stale behavior dra
     await expect(page.getByLabel('Behavior ID', { exact: true })).toHaveValue('revision-id')
     await expect(page.getByLabel('Behavior 内容 JSON', { exact: true })).toHaveValue(raw)
     await expect(page.getByRole('region', { name: 'Behavior 预览', exact: true })).toHaveCount(0)
-    const stale = await page.request.post(`${server.baseURL}/api/scheduler/behaviors/save`, { data: { id: 'revision-id', content: raw, revision: edit.revision } })
+    const stale = await apiRequest(page.request, 'POST', `${server.baseURL}/api/scheduler/behaviors/save`, { data: { id: 'revision-id', content: raw, revision: edit.revision } })
     expect(stale.ok()).toBe(false)
     expect((await stale.json()).message).toContain('重新加载')
     expect(inventory(root)).toEqual(newer)
@@ -411,7 +412,7 @@ test('a controlled filesystem write failure preserves the ID and raw JSON until 
     await expect(page.getByLabel('Behavior ID', { exact: true })).toHaveValue('write-denied')
     await expect(page.getByLabel('Behavior 内容 JSON', { exact: true })).toHaveValue(raw)
     await expect(page.getByRole('region', { name: 'Behavior 预览', exact: true })).toHaveCount(0)
-    const response = await page.request.post(`${server.baseURL}/api/scheduler/behaviors/save`, { data: { id: 'write-denied', content: raw, revision: null } })
+    const response = await apiRequest(page.request, 'POST', `${server.baseURL}/api/scheduler/behaviors/save`, { data: { id: 'write-denied', content: raw, revision: null } })
     expect(response.ok()).toBe(false)
     expect((await response.json()).message).toContain('写入失败')
     expect(inventory(root)).toEqual(before)
@@ -538,7 +539,7 @@ test('saving a shared capability updates all references and tab refresh invalida
   fs.writeFileSync(path.join(maps, 'first.json'), JSON.stringify(first))
   fs.writeFileSync(path.join(maps, 'second.json'), JSON.stringify(second))
   const mapBytes = inventory(maps)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: '原 Map', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '核对账目 A', exact: true }).click()
@@ -561,7 +562,7 @@ test('saving a shared capability updates all references and tab refresh invalida
     await expect(page.getByRole('region', { name: 'Behavior 预览', exact: true })).toContainText('三个引用者均看到新版核对说明')
     await clickMainTab(page, 'scheduler')
     await expect(page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: button, exact: true })).toHaveAttribute('aria-pressed', 'true')
-    const response = await page.request.get(`${server.baseURL}/api/scheduler/maps/${filename}`)
+    const response = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps/${filename}`)
     const actual = await response.json()
     const expected = filename === 'first.json' ? first : second
     expect(actual).toMatchObject(expected)
@@ -569,7 +570,7 @@ test('saving a shared capability updates all references and tab refresh invalida
   }
   expect(inventory(maps)).toEqual(mapBytes)
   expect(Object.keys(inventory(root))).toEqual(['shared-original.json'])
-  expect((await (await page.request.get(`${server.baseURL}/api/scheduler/behaviors`)).json()).behaviors).toEqual([{ ...content, id: 'shared-audit', name: '共享能力新版', description: '三个引用者均看到新版核对说明', visible: true }])
+  expect((await (await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/behaviors`)).json()).behaviors).toEqual([{ ...content, id: 'shared-audit', name: '共享能力新版', description: '三个引用者均看到新版核对说明', visible: true }])
   await clickMainTab(page, 'behavior')
   await page.getByRole('region', { name: '共享 Behavior 列表', exact: true }).getByRole('button', { name: '共享能力新版 · shared-audit', exact: true }).click()
   fs.writeFileSync(path.join(maps, 'second.json'), JSON.stringify({ ...second, nodes: {} }))

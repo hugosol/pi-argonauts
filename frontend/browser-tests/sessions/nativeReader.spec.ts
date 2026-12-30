@@ -1,3 +1,4 @@
+import { openApp, signInRelay } from '../support/auth'
 import { chromium, test, expect, type Locator, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
@@ -46,7 +47,7 @@ async function viewSession(page: Page, harness: string, touch = false) {
 }
 
 async function open(page: Page, touch = false) {
-  await page.goto(host.baseURL)
+  await openApp(page, host.baseURL)
   return viewSession(page, 'pi', touch)
 }
 
@@ -81,7 +82,7 @@ test('offline Agent history selects individual forks and ungrouped records witho
     body: JSON.stringify({kind: 'register', sessionId: 'solo', data: {cwd: host.cwd, harness: 'omp', sessionFile}}) })
   expect(saved.status).toBe(409)
   await join('omp', entry('live', null, '不要自动选择'))
-  await page.goto(host.baseURL)
+  await openApp(page, host.baseURL)
   await clickMainTab(page, 'agent')
   await button(page, '查看 Agent 历史').click()
   const start = page.url()
@@ -931,7 +932,7 @@ test('two devices share answers, collect across pages and discard late saves on 
     await field.press('Escape')
   }
   try {
-    await other.goto(host.baseURL)
+    await openApp(other, host.baseURL)
     await clickMainTab(other, 'viewer')
     await expect(viewer(other)).toContainText('末尾问题')
     await button(page, '加载更早消息').click()
@@ -1018,7 +1019,10 @@ test('two devices replay disconnected edits, prompt on conflicting drafts and wa
       for await (const part of request) buffers.push(part)
       const upstream = await fetch(host.baseURL + request.url, {
         method: request.method, signal: controller.signal,
-        headers: { 'content-type': request.headers['content-type'] ?? 'application/octet-stream' },
+        headers: {
+          'content-type': request.headers['content-type'] ?? 'application/octet-stream',
+          ...(request.headers.authorization && { authorization: request.headers.authorization }),
+        },
         body: buffers.length ? Buffer.concat(buffers) : undefined,
       })
       response.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/octet-stream' })
@@ -1040,7 +1044,8 @@ test('two devices replay disconnected edits, prompt on conflicting drafts and wa
     }
   }
   try {
-    await peer.goto(relay.baseURL)
+    await signInRelay(host.baseURL, relay.baseURL)
+    await openApp(peer, relay.baseURL)
     await clickMainTab(peer, 'viewer')
     await expect(viewer(peer)).toContainText('保留修改吗')
     const reconnect = await loseConnection()
@@ -1079,7 +1084,7 @@ test('a delayed submission cannot change another draft, erase newer text, or dup
   await open(page)
   const draft = page.getByRole('textbox', {name: '回复'})
   const peer = await context.newPage()
-  await peer.goto(host.baseURL)
+  await openApp(peer, host.baseURL)
   await clickMainTab(peer, 'viewer')
   await draft.fill('等回执')
   await expect(button(peer, '发送')).toBeEnabled()
@@ -1152,7 +1157,7 @@ test('OMP history hides read images and shows only screenshots referenced by the
   fs.writeFileSync(sessionFile, header('screens') + tool + '\n' + entry('reply', 'tool', answer))
   const agent = await registerAgent(host, 'screens', { harness: 'omp', sessionFile, cwd: host.cwd, sessionName: '截图记录' })
   await retireAgent(host, agent)
-  await page.goto(host.baseURL)
+  await openApp(page, host.baseURL)
   await clickMainTab(page, 'agent')
   await button(page, '查看 Agent 历史').click()
   const record = page.getByRole('listitem').filter({ has: page.getByText('截图记录', {exact: true}) })

@@ -11,7 +11,7 @@
 //! 返回 FALSE 就如实失败，**不**改走 `EWX_FORCE` 之类的强制路径，也不重试。
 //!
 //! 诊断输出（S3 诊断日志 seam）用固定类别词 `invoked` / `failed` 加稳定的 `key=value` 字段，
-//! 行首为 `[pi-argonauts] 关机状态：`，与 mDNS 状态一行的风格一致，因此关机结果可以被自动化断言。
+//! 行首为 `[pi-argonauts] 关机状态：`，便于自动化断言关机结果。
 
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, GetLastError, HANDLE, LUID};
 use windows_sys::Win32::Security::{

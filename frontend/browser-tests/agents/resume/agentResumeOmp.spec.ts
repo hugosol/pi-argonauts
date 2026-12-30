@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../../support/auth'
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -25,7 +26,7 @@ test('OMP continuation Resume registers the actual native identity without showi
   const connection = await reply.json()
   await retireAgent(server, connection)
   server.setHerdrBehavior({ session_name: 'Continued OMP record', native_session: { agent: 'omp', source: 'herdr:omp', kind: 'path', value: continued } })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   const row = page.getByRole('row').filter({ hasText: 'Original OMP record' })
@@ -44,7 +45,7 @@ test('OMP continuation Resume registers the actual native identity without showi
   expect(actualConnection.agentId).toBe(connection.agentId)
   expect(actualConnection.token).not.toBe(connection.token)
   expect(server.herdrCalls().some(call => call.kind === 'agent_prompt')).toBe(false)
-  const history = await (await fetch(`${server.baseURL}/api/agents/history`)).json()
+  const history = await (await fetchApi(`${server.baseURL}/api/agents/history`)).json()
   expect(history.sessions[0].records.map((record: { sessionId: string }) => record.sessionId).sort()).toEqual(['continued-omp', 'original-omp'])
   await expect(page.getByTestId('panel-agent')).toBeVisible()
   const records = row.getByRole('listitem')
@@ -73,14 +74,14 @@ test('OMP history Resume confirms identity and focus without input, and exposes 
     { type: 'model_change', provider: 'native-provider', modelId: 'native-model' },
     { type: 'thinking_level_change', thinkingLevel: 'low' },
   ].map((line) => JSON.stringify(line)).join('\n') + '\n')
-  const task = await fetch(`${server.baseURL}/api/tasks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Different Bot', harness: 'omp', model: 'gpt-6.1-sol', thinking: 'high', prompt: 'BOT INITIAL MUST NEVER BE SUBMITTED' }) })
+  const task = await fetchApi(`${server.baseURL}/api/tasks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Different Bot', harness: 'omp', model: 'gpt-6.1-sol', thinking: 'high', prompt: 'BOT INITIAL MUST NEVER BE SUBMITTED' }) })
   expect(task.status).toBe(200)
   const register = await fetch(`${server.baseURL}/api/sessions/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: 'omp-browser-9ed4-exact', kind: 'register', data: { cwd, harness: 'omp', sessionName: 'Historical OMP', sessionFile: native, forkSources: [{ kind: 'root', sessionId: 'omp-browser-9ed4-exact' }] } }) })
   expect(register.status).toBe(200)
   const connection = await register.json()
   await retireAgent(server, connection)
   server.setHerdrBehavior({ native_session: { agent: 'omp', source: 'herdr:omp', kind: 'path', value: native } })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   const row = page.getByRole('row').filter({ hasText: 'Historical OMP' })

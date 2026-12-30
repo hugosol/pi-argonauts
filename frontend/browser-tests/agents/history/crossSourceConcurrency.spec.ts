@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../../support/auth'
 import { expect, request, test, type Page, type TestInfo } from '@playwright/test'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -22,7 +23,7 @@ test.afterEach(async () => {
   }
 })
 async function post(endpoint: string, body: unknown) {
-  const response = await fetch(`${server!.baseURL}${endpoint}`, {
+  const response = await fetchApi(`${server!.baseURL}${endpoint}`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   })
   expect(response.ok, await response.clone().text()).toBe(true)
@@ -34,7 +35,7 @@ async function evidence(info: TestInfo, name: string, value: unknown) {
   await info.attach(name, { path: file, contentType: 'application/json' })
 }
 async function history() {
-  const response = await fetch(`${server!.baseURL}/api/agents/history`)
+  const response = await fetchApi(`${server!.baseURL}/api/agents/history`)
   expect(response.status).toBe(200)
   return response.json()
 }
@@ -52,7 +53,7 @@ async function waitForLaunch(launchId: string, stage: 'submitting' | 'succeeded'
   let lastLaunch: unknown
   try {
     await expect.poll(async () => {
-      const response = await fetch(`${server!.baseURL}/api/agents/${launchId}`)
+      const response = await fetchApi(`${server!.baseURL}/api/agents/${launchId}`)
       expect(response.status).toBe(200)
       const launch = await response.json()
       lastLaunch = launch
@@ -118,7 +119,7 @@ test('concurrent registrations allow one connection per native identity and reta
 })
 
 async function currentSnapshot() {
-  const response = await fetch(`${server!.baseURL}/api/sessions/events`)
+  const response = await fetchApi(`${server!.baseURL}/api/sessions/events`)
   expect(response.status).toBe(200)
   const reader = response.body!.getReader()
   const decoder = new TextDecoder()
@@ -159,7 +160,7 @@ for (const harness of ['pi', 'omp'] as const) {
         const rejected = `${harness}-rejected-write`
         server.setHerdrBehavior({ manual_launch_events: true, native_session: { ...behavior.native_session, value: rejected } })
         const { launchId } = await startLaunch(dock.id, taskId)
-        await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/agents/${launchId}`)).json()).stage).toBe('initializing')
+        await expect.poll(async () => (await (await fetchApi(`${server!.baseURL}/api/agents/${launchId}`)).json()).stage).toBe('initializing')
         const reporter = launchReporter(server, harness, dock.path, rejected)
         const saved = await history()
         const stored = historySnapshot(server)
@@ -201,7 +202,7 @@ for (const harness of ['pi', 'omp'] as const) {
 }
 
 async function displayedNames(page: Page, names: string[]) {
-  await page.goto(server!.baseURL)
+  await openApp(page, server!.baseURL)
   await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   const rows = page.locator('.history-table tbody tr td:first-child')

@@ -4,6 +4,14 @@
 
 本文描述当前实现。connect-argo 的 session 身份、fork 分组和输入就绪新契约见 [ADR 0022](../../docs/adr/0022-session-identity-and-fork-groups.md)，已接受但尚未实现；不能将下文的旧重连、切换规则当作新方案。pi-durable 行为不变。
 
+## 自动化调用主界面接口
+
+本机回环也要认证。登录后在 **安全** 页面为每个自动化程序单独签发具名的主界面 API Token。完整值只显示一次，不自动过期；不再使用或可能泄露时在该页撤销。退出浏览器不会撤销它。它能调用普通业务接口，不能管理安全设置、创建登录链接或代替 Agent 本次接入凭据。
+
+独立脚本由秘密管理工具仅向本次进程注入 `PI_ARGONAUTS_API_TOKEN`，读取值后在 HTTP 客户端中设置 `Authorization: Bearer <token>`。只发给核对过的本实例地址，本机使用 `http://127.0.0.1:<端口>`，禁用代理和重定向。不要把凭据放进 URL、命令行、日志、仓库、任务提示词或交接材料，也不要在系统、启动后端或 Agent 的父进程中设置该环境变量。收到 HTTP 401 时检查实例和凭据，不自动重投写入。
+
+本文中的“公开接口”指对外约定的接口，不代表免认证。Agent 调查或保存配置只能使用本次已授权且不向模型暴露凭据的工具。没有该工具时，说明需要核实的内容，请用户通过已登录页面或独立自动化程序完成操作并提供必要结果，不索取凭据、不自行查找令牌文件。
+
 ## 本机根目录与解析规则
 
 - 各根可指向不同磁盘上的绝对目录，也可引用其他根，例如 `data = '${core.roots.project}/.data'`。`${core.roots.name}` 只允许作为路径开头，后接可选的 `/相对位置`；不展开环境变量或提示词。根未定义、循环引用、空路径、非法表达式或指定根文件缺失，都会明确失败。
@@ -16,7 +24,7 @@
 提示词词典已合并为提示词配置引用，不再使用独立文件。服务启动时合并 `pi-argonauts.toml` 与 `local_file` 指定的本机 TOML，程序和提示词共用这份已加载配置。项目路径直接引用 `${core.roots.project}`，仅供提示词使用的参考文字可写在本机文件的 `[core.values]`。`${core.values.api_url}` 由服务按实际监听地址和端口提供，不要手填。提示词引用不设置 Dock 执行目录，也不修改 Toolkit 扩展的连接配置。不要写入不应暴露给 agent 的密钥。
 
 - Task 固定 prompt、Behavior 的 `when`、`description`、`input_rule`、`output_rule`、Map 的 `description` 和 node 的 `input_message` 保存 `${key}` 原文。引用已加载配置中的标量键，仅替换一次，不递归解释替换值。`$${key}` 输出字面量 `${key}`；临时输入、Run 本次要求、报告和 agent 产物不替换。修改配置后须重启。
-- agent 直接读定义仍会看到标签。只有替换前的 Task 固定 prompt 含未转义、完整闭合的 `${key}` 时，系统发起的 Agent（含流程派发）才收到配置读取说明，通过 `GET /api/config` 查询已加载值，不重新读取磁盘文件来猜测生效值。其他消息段、替换值、转义或未闭合标签不触发说明。系统不会改写原定义或自动注入 Behavior 能力摘要。
+- agent 直接读定义仍会看到标签。只有替换前的 Task 固定 prompt 含未转义、完整闭合的 `${key}` 时，系统发起的 Agent（含流程派发）才收到配置读取说明，通过[已授权的调用方](#自动化调用主界面接口)用 `GET /api/config` 查询已加载值，不重新读取磁盘文件来猜测生效值。其他消息段、替换值、转义或未闭合标签不触发说明。系统不会改写原定义或自动注入 Behavior 能力摘要。
 - 引用暂缺键时允许保存定义。发送时遇到未知标签、不可引用的表或数组会报告字段和标签并停止发送，不猜值。首次启动缺少本机文件时，服务按声明补缺。未填写的对话目录不影响无关功能。
 
 ## 定义数据与运行数据
@@ -325,7 +333,9 @@ Behavior 绑定 `"script":"export-result.ts"`。Map 声明 `document` 和 `inspe
 
 默认导出函数可同步或异步返回。最小结果为 `{status:"success"}` 或 `{status:"failure"}`。有成果时返回 `outputs:[{id,path}]`，地址为本机绝对路径。宿主检查脚本正常退出、结果格式、名称无重复且均已声明、文件可读。成功必须交齐所有约定文件，缺交按 `missing-output` 处理，不追问或自动重跑。失败记录不代表撤销了业务写入。合法成功成果也只是候选，要等管理者 `complete` 后才可供下游使用。
 
-context 提供 runId、executionId、Dock（节点工作目录）、input（节点的 `input_message`）、inputs（已按本地名解析的文件地址，文本输入也是文件）、outputRule（本地成果名组成的 `{id}` 数组）、outputDirectory（本次 Run/execution 的材料目录）和 serviceUrl（当前 Pi-Argonauts 的 HTTP origin，无末尾斜杠）。serviceUrl 来自已绑定 listener 的实际地址和端口；IPv4／IPv6 通配监听分别使用 127.0.0.1／[::1]，具体绑定地址保持不变。它不是新增配置项，不读取提示词词典或请求 Host，也不从执行 Dock 寻找配置。`register-dock.ts` 使用此地址登记和读回 Dock，并在结果材料中记录同一 service_url。输入绑定冻结不等于文件内容冻结。每次派发新建 Bun 进程，入口源码按接受时读取的内容执行；相对 import 仍从脚本原目录解析，依赖文件不作历史快照。修改用于之后的派发，不提供恢复旧脚本进程。
+context 提供 runId、executionId、Dock（节点工作目录）、input（节点的 `input_message`）、inputs（已按本地名解析的文件地址，文本输入也是文件）、outputRule（本地成果名组成的 `{id}` 数组）、outputDirectory（本次 Run/execution 的材料目录）和 serviceUrl（当前 Pi-Argonauts 的 HTTP origin，无末尾斜杠）。serviceUrl 固定使用 `http://127.0.0.1:<实际监听端口>`。它不是新增配置项，不读取提示词词典或请求 Host，也不从执行 Dock 寻找配置。`register-dock.ts` 使用此地址登记和读回 Dock，并在结果材料中记录同一 service_url。输入绑定冻结不等于文件内容冻结。每次派发新建 Bun 进程，入口源码按接受时读取的内容执行；相对 import 仍从脚本原目录解析，依赖文件不作历史快照。修改用于之后的派发，不提供恢复旧脚本进程。
+
+在 Map 中使用 `register-dock.ts` 前，请按[自动化调用主界面接口](#自动化调用主界面接口)单独签发一个 Token。用运行后端的 Windows 账户在 `%LOCALAPPDATA%\pi-argonauts\register-dock\` 下创建 `<实际监听端口>.token`，例如 `18787.token`。以 UTF-8 保存一行完整 Token，不加 `Bearer ` 前缀。目录和文件只允许该账户访问，不使用链接，不放进 Dock、项目或 Agent 工作目录。同一系统账户下运行的程序仍可能读取文件，只运行可信脚本与扩展。更换端口或实例时移除旧文件，核对新实例后重新配置。脚本每次派发读取当前端口对应文件，不继承环境变量中的凭据；文件缺失、不可读或凭据无效时登记失败。仅在独立调用该脚本（不带 `executionId`）时才使用 `PI_ARGONAUTS_API_TOKEN`。
 
 [Trigger 调用脚本](#trigger-调用脚本)时，快照的 `dock_id` 决定 Bun 的工作目录和 `context.dock`；`context.input` 保留动作原文，`context.inputs` 是本动作命名文件的绝对地址。没有 Agent、Run 或 node：`runId` 为 `null`，`executionId` 标识本次脚本调用，`outputRule` 为空，`outputDirectory` 为工作目录下的 `.trigger/<executionId>`（使用 `host('material', ...)` 时才创建）。脚本可以直接写入实际成果，但无需返回 node 的 `outputs`。后端分别记录启动和后续结果。失败不回滚已产生的效果。Windows 后端退出时，本次脚本及其所属进程不会继续运行；没有终态记录表示结果未知，不表示未执行。
 
@@ -913,7 +923,7 @@ Task 配置分为两组：
 
 ### Task 公开创建接口
 
-创建 normal Task 前，用 `GET /api/tasks` 读取已有 `tasks` 与当前 `options`，按本次需求选择合法执行配置。
+通过[已授权的调用方](#自动化调用主界面接口)操作。创建 normal Task 前，用 `GET /api/tasks` 读取已有 `tasks` 与当前 `options`，按本次需求选择合法执行配置。
 
 `POST /api/tasks` 接收 `name`、`harness`、`taskType`、`model`、`thinking`、`skill`、`prompt`、`suite`，可选 `group`、`defaultDock`、[卡面样式 `cardStyle`](#task-卡片和列表)；创建普通 Task 时 `taskType` 为 `normal`，无初始 Skill 或 Suite 时对应值为 null。ID 由服务分配，不提交 `id` 或已退役的 `extensions`。字段校验以当前 `backend/src/tasks/mod.rs` 的 `TaskInput` 为准。
 

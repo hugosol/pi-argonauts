@@ -1,3 +1,4 @@
+import { apiRequest, fetchApi, openApp } from '../../support/auth'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -40,7 +41,7 @@ test.afterEach(async () => {
 })
 
 async function jsonPost(baseURL: string, endpoint: string, body: unknown) {
-  const response = await fetch(`${baseURL}${endpoint}`, {
+  const response = await fetchApi(`${baseURL}${endpoint}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -84,7 +85,7 @@ async function waitForLaunchStage(
 ): Promise<LaunchView> {
   const deadline = Date.now() + timeout
   while (Date.now() < deadline) {
-    const response = await fetch(`${baseURL}/api/agents/${encodeURIComponent(launchId)}`)
+    const response = await fetchApi(`${baseURL}/api/agents/${encodeURIComponent(launchId)}`)
     if (response.ok) {
       const view = (await response.json()) as LaunchView
       if (view.stage === stage) return view
@@ -133,7 +134,7 @@ test('AH07 AH13 同一 Task 仅启动保留环境和登记，启动并发送才�
   await jsonPost(server.baseURL, '/api/tasks', {
     ...TASK, suite: 'review', model: 'deepseek-flash', thinking: 'high', prompt: '不会发送的固定指示', skill: 'teach',
   })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   const dialog = await openAgentDialog(page, dock)
   const send = dialog.getByRole('radio', { name: '启动并发送', exact: true })
   const startOnly = dialog.getByRole('radio', { name: '仅启动', exact: true })
@@ -176,7 +177,7 @@ test('AH07 AH13 同一 Task 仅启动保留环境和登记，启动并发送才�
   await again.getByRole('textbox', { name: 'Skill 参数' }).fill(args)
   const accepted = await submitAndCapture(page, again, '第二次原文')
   await waitForLaunchStage(server.baseURL, accepted.launchId, 'succeeded')
-  const history = await (await page.request.get(server.baseURL + '/api/agents/history')).json()
+  const history = await (await apiRequest(page.request, 'GET', server.baseURL + '/api/agents/history')).json()
   const expected = { suite: 'review', skillArgs: args, trigger: { model: 'deepseek-flash', thinking: 'high', skill: 'teach' } }
   const records = history.sessions.flatMap((group: { records: unknown[] }) => group.records)
   expect(records).toHaveLength(2)
@@ -214,7 +215,7 @@ test('已受理的发起按 Esc 保持打开，点击关闭后加入 viewer，�
     agent_start_delay_ms: 1_500, prompt_gate: { wait_for_file: gate, timeout_ms: 10_000 },
     native_session: { agent: 'omp', source: 'herdr:omp', kind: 'id', value: sessionId },
   })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'agent')
   await page.getByTestId('session-card').getByRole('button', { name: 'view' }).click()
   await expectLaunchViewer(page, { harness: 'pi', sessionId })
@@ -255,7 +256,7 @@ for (const resend of [false, true]) {
     server = await startServer({ herdr: { behavior: { native_session: native } } })
     const dock = await prepareDock(server.baseURL)
     await prepareTask(server.baseURL)
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     const dialog = await openAgentDialog(page, dock)
     const input = '关闭弹窗前提交的原文'
     let url = `${server.baseURL}/api/agents`
@@ -302,7 +303,7 @@ test('浏览器断线后，已接受的发起继续完成且页面不假报成�
   })
   const dock = await prepareDock(server.baseURL)
   await prepareTask(server.baseURL)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
 
   const dialog = await openAgentDialog(page, dock)
   const accepted = await submitAndCapture(page, dialog, '断线后继续的任务')
@@ -342,7 +343,7 @@ test('AH07 刷新页面只失去观察，不取消发起，也不承诺找回结
   })
   const dock = await prepareDock(server.baseURL)
   await prepareTask(server.baseURL)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
 
   const dialog = await openAgentDialog(page, dock)
   const accepted = await submitAndCapture(page, dialog, '刷新后继续的任务')
@@ -376,7 +377,7 @@ test('关闭页面只失去观察，已接受的发起仍在后端完成', async
   })
   const dock = await prepareDock(server.baseURL)
   await prepareTask(server.baseURL)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
 
   const dialog = await openAgentDialog(page, dock)
   const accepted = await submitAndCapture(page, dialog, '关闭页面后继续的任务')

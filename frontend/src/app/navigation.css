@@ -135,7 +135,7 @@
 .app-layout[data-layout='expanded'] .layout-nav-item {
   flex-direction: column;
   justify-content: center;
-  min-height: clamp(47px, calc((100dvh - var(--header-height) - 114px) / 6), 74px);
+  min-height: clamp(47px, calc((100dvh - var(--header-height) - 119px) / 7), 74px);
   padding: 0 2px;
   gap: 5px;
   font-size: 11px;

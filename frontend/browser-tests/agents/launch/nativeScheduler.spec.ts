@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -125,10 +126,10 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
         conversationWrites.push({ url: request.url(), runId, conversationId })
       }
     })
-    const registered = await page.request.post(endpoint + '/api/docks', { data: { id: 'scheduler-dock', path: dock } })
+    const registered = await apiRequest(page.request, 'POST', endpoint + '/api/docks', { data: { id: 'scheduler-dock', path: dock } })
     expect(registered.ok(), await registered.text()).toBe(true)
     async function createTask(data: { name: string } & Record<string, unknown>) {
-      const response = await page.request.post(endpoint + '/api/tasks', { data })
+      const response = await apiRequest(page.request, 'POST', endpoint + '/api/tasks', { data })
       expect(response.ok(), await response.text()).toBe(true)
       return (await response.json()).tasks.find((task: { name: string }) => task.name === data.name).id as string
     }
@@ -149,7 +150,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     writeMap(rootMap, mapTitle, 'nested', 'Gather results', 'scheduler-nested', '', manager)
     writeMap(childMap, 'Native scheduler child', 'worker', 'Prepare file', 'scheduler-external', 'External scheduler leaf input.')
 
-    await page.goto(endpoint)
+    await openApp(page, endpoint)
     await clickMainTab(page, 'scheduler')
     await page.getByRole('button', { name: mapTitle, exact: true }).click()
     await page.getByRole('button', { name: '发起 Map', exact: true }).click()
@@ -261,7 +262,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
       expect(historyReads.filter(url => new URL(url).pathname.split('/').pop() !== identity.agentId)).toEqual([])
     }
     await observeCompletedRoot()
-    const observed = await page.request.get(agentUrl)
+    const observed = await apiRequest(page.request, 'GET', agentUrl)
     expect(observed.ok(), await observed.text()).toBe(true)
     const state = await observed.json()
     const rootCallId = 'scheduler:' + identity.agentId
@@ -278,7 +279,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     ]))
     expect(fs.readFileSync(artifact, 'utf8')).toBe(resultText)
     expect(requests.flatMap(request => request.tools ?? []).filter(tool => tool.function.name.startsWith('chief_'))).toEqual([])
-    expect((await (await page.request.get(endpoint + '/api/chief')).json()).current).toBeNull()
+    expect((await (await apiRequest(page.request, 'GET', endpoint + '/api/chief')).json()).current).toBeNull()
     expect(fs.existsSync(path.join(server.dataDirectory, 'pi-durable-native', 'workflow-ledger.json'))).toBe(false)
     await page.screenshot({ path: info.outputPath('native-scheduler-completed.png'), fullPage: true })
     await info.attach('workflow-snapshot', { body: JSON.stringify(state.workflow, null, 2), contentType: 'application/json' })
@@ -409,7 +410,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     expect(followUpConversation).toContain('"map":"' + childMap + '"')
     expect(followUpConversation).not.toContain('"request":"' + requestText + '"')
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
-    expect((await (await page.request.get(endpoint + '/api/agents/console')).json()).agents).toHaveLength(1)
+    expect((await (await apiRequest(page.request, 'GET', endpoint + '/api/agents/console')).json()).agents).toHaveLength(1)
     const rootAfterInput = page.waitForResponse(response => response.url() ===
       `${endpoint}/api/agents/console/history/${identity.agentId}`)
     await details.getByRole('button', { name: '返回父 Manager', exact: true }).click()
@@ -427,14 +428,14 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
 
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
     await expect(page.getByText('尚无打开的 Console Agent。', { exact: true })).toBeVisible()
-    const deleted = await page.request.post(`${endpoint}/api/scheduler/maps/${rootMap}/delete`, { data: {} })
+    const deleted = await apiRequest(page.request, 'POST', `${endpoint}/api/scheduler/maps/${rootMap}/delete`, { data: {} })
     expect(deleted.ok(), await deleted.text()).toBe(true)
     expect(fs.existsSync(path.join(maps, rootMap))).toBe(false)
-    const replay = await page.request.post(committed.url(), { data: { approved: true } })
+    const replay = await apiRequest(page.request, 'POST', committed.url(), { data: { approved: true } })
     expect(replay.ok(), await replay.text()).toBe(true)
     expect(await replay.json()).toMatchObject({ kind: 'console', agent: { agentId: identity.agentId, runId: identity.runId,
       conversationId: identity.conversationId } })
-    const historyResponse = await page.request.get(`${endpoint}/api/agents/console/history/${identity.agentId}`)
+    const historyResponse = await apiRequest(page.request, 'GET', `${endpoint}/api/agents/console/history/${identity.agentId}`)
     expect(historyResponse.ok(), await historyResponse.text()).toBe(true)
     expect((await historyResponse.json()).messages.filter((message: { role: string; text: string }) => message.role === 'user')).toEqual([
       expect.objectContaining({ text: expect.stringContaining(requestText) }),
@@ -476,7 +477,7 @@ test('无关联 Behavior previews and commits edited Map parameters to the nativ
       fs.mkdirSync(dock, { recursive: true })
       await jsonPost(endpoint, '/api/docks', { id, path: dock })
     }
-    await page.goto(endpoint)
+    await openApp(page, endpoint)
     await clickMainTab(page, 'scheduler')
     await page.getByRole('button', { name: '创建task-V2', exact: true }).click()
     await page.getByRole('region', { name: 'Map 预览', exact: true }).getByRole('button', { name: '无关联 Behavior', exact: true }).click()
@@ -516,7 +517,7 @@ test('无关联 Behavior previews and commits edited Map parameters to the nativ
       const input = requests[0]?.messages.find(message => message.role === 'user')
       return input && JSON.parse(messageText(input.content).split('\n')[1])
     }).toMatchObject({ role: 'manager', map: mapFile })
-    const response = await page.request.get(`${endpoint}/api/agents/console/${launch.agent.agentId}`)
+    const response = await apiRequest(page.request, 'GET', `${endpoint}/api/agents/console/${launch.agent.agentId}`)
     expect(response.ok(), await response.text()).toBe(true)
     const state = await response.json()
     const [call] = state.workflow.calls

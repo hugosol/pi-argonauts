@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
@@ -42,7 +43,7 @@ codelldb = '${codelldb}'
     fs.writeFileSync(path.join(workspace, 'Cargo.toml'), '[workspace]\nmembers = ["member"]\n')
     fs.writeFileSync(path.join(member, 'Cargo.toml'), '[package]\nname = "member"\nversion = "0.1.0"\n[dependencies]\nserde = "1"\n')
     await server.restart()
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'suite')
     await page.getByRole('button', { name: / · rust-omp$/ }).click()
     await page.getByRole('button', { name: '编辑 Suite', exact: true }).click()
@@ -86,7 +87,7 @@ codelldb = '${codelldb}'
       const selection = { dock, taskId: task.id }
       const { agentNo } = await post('/api/agents/preview', selection)
       const job = await post('/api/agents', { ...selection, agentNo, sendInitialMessage, input: 'Check ownership' })
-      await expect.poll(async () => (await (await page.request.get(`${server.baseURL}/api/agents/${job.launchId}`)).json()).stage).toBe('succeeded')
+      await expect.poll(async () => (await (await apiRequest(page.request, 'GET', `${server.baseURL}/api/agents/${job.launchId}`)).json()).stage).toBe('succeeded')
       return native
     }
 

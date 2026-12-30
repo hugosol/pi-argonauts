@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
@@ -37,7 +38,7 @@ ${model}
 `
 }
 async function request(endpoint: string, body?: unknown, method = 'POST') {
-  const response = await fetch(`${server.baseURL}${endpoint}`, body === undefined ? undefined : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  const response = await fetchApi(`${server.baseURL}${endpoint}`, body === undefined ? undefined : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const value = await response.json()
   responses.push({ endpoint, status: response.status, body: value })
   return { status: response.status, body: value }
@@ -53,7 +54,7 @@ async function setup() {
   return { dock, saved: saved.body.tasks[0] as TaskView }
 }
 async function edit(page: Page, id: string) {
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'task')
   await switchToTaskList(page)
   await page.locator(`[data-task-id="${id}"]`).getByTestId('task-edit').click()
@@ -150,7 +151,7 @@ for (const scenario of [
     await expect(page.getByTestId('task-model')).toHaveValue('archive-model')
     await expect(page.getByTestId('task-thinking')).toHaveValue('high')
     const creator = await context.newPage()
-    await creator.goto(server.baseURL)
+    await openApp(creator, server.baseURL)
     await clickMainTab(creator, 'dock')
     await dockRowFor(creator, dock).getByTestId('dock-launch-agent').click()
     await expect(creator.getByTestId('agent-name-preview')).toHaveAttribute('data-state', 'ready')
@@ -225,7 +226,7 @@ for (const fault of ['损坏', '移走']) {
     const originalURL = server.baseURL
     await edit(page, saved.id)
     const creator = await context.newPage()
-    await creator.goto(server.baseURL)
+    await openApp(creator, server.baseURL)
     await clickMainTab(creator, 'dock')
     await dockRowFor(creator, dock).getByTestId('dock-launch-agent').click()
     await expect(creator.getByTestId('agent-name-preview')).toHaveAttribute('data-state', 'ready')

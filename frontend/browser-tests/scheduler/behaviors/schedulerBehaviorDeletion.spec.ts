@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -19,11 +20,11 @@ async function prepare() {
   return { behaviors, maps, file }
 }
 async function open(page: Page) {
-  await page.goto(server!.baseURL)
+  await openApp(page, server!.baseURL)
   await clickMainTab(page, 'behavior')
   await page.getByRole('button', { name: '共享审计 · shared', exact: true }).click()
 }
-const api = (page: Page, operation: string, data: unknown) => page.request.post(`${server!.baseURL}/api/scheduler/behaviors/${operation}`, { data })
+const api = (page: Page, operation: string, data: unknown) => apiRequest(page.request, 'POST', `${server!.baseURL}/api/scheduler/behaviors/${operation}`, { data })
 
 // Approved seams S1 and S2. P21's independent expectation is both literal
 // Map/node locations and byte-preserved definitions. A current-Map-only check
@@ -50,7 +51,7 @@ test('P21 cross-Map references block both page and direct final deletion and lis
   }
   expect(fs.readFileSync(file, 'utf8')).toBe(before)
   expect(fs.readFileSync(first, 'utf8')).toBe(north); expect(fs.readFileSync(second, 'utf8')).toBe(south)
-  expect((await (await page.request.get(`${server!.baseURL}/api/scheduler/behaviors`)).json()).behaviors).toEqual([behavior])
+  expect((await (await apiRequest(page.request, 'GET', `${server!.baseURL}/api/scheduler/behaviors`)).json()).behaviors).toEqual([behavior])
   expect(server!.herdrCalls()).toEqual([])
 })
 
@@ -83,7 +84,7 @@ test('P22 damaged and unreadable Maps and unreadable directory block deletion wi
     }
     expect(fs.readFileSync(file, 'utf8')).toBe(before)
     await expect(page.getByRole('region', { name: 'Behavior 预览', exact: true })).toContainText('shared')
-    expect((await (await page.request.get(`${server!.baseURL}/api/scheduler/behaviors`)).json()).behaviors).toEqual([behavior])
+    expect((await (await apiRequest(page.request, 'GET', `${server!.baseURL}/api/scheduler/behaviors`)).json()).behaviors).toEqual([behavior])
   }
   fs.writeFileSync(broken, '{ broken JSON')
   await refused('broken.json', '结构无效')
@@ -133,7 +134,7 @@ test('P23 P29 cancel preserves a behavior, confirm returns the updated list and 
   await expect(button).toBeEnabled()
   expect(requests).toEqual(['check-delete'])
   expect(fs.readFileSync(file, 'utf8')).toBe(before)
-  const catalog = await (await page.request.get(`${server!.baseURL}/api/scheduler/behaviors`)).json()
+  const catalog = await (await apiRequest(page.request, 'GET', `${server!.baseURL}/api/scheduler/behaviors`)).json()
   expect(catalog.behaviors).toHaveLength(2)
   expect(catalog.behaviors).toEqual(expect.arrayContaining([behavior, other]))
   // A direct caller must supply a current target revision, not just an ID.
@@ -149,7 +150,7 @@ test('P23 P29 cancel preserves a behavior, confirm returns the updated list and 
   expect(requests).toEqual(['check-delete', 'check-delete', 'delete'])
   expect(fs.existsSync(file)).toBe(false)
   expect(fs.readFileSync(otherFile, 'utf8')).toBe(otherBytes)
-  expect((await (await page.request.get(`${server!.baseURL}/api/scheduler/behaviors`)).json()).behaviors).toEqual([other])
+  expect((await (await apiRequest(page.request, 'GET', `${server!.baseURL}/api/scheduler/behaviors`)).json()).behaviors).toEqual([other])
   expect((await api(page, 'edit', { id: 'shared' })).ok()).toBe(false)
   await list.getByRole('button', { name: '保留能力 · remaining', exact: true }).click()
   page.once('dialog', dialog => dialog.accept())
@@ -157,7 +158,7 @@ test('P23 P29 cancel preserves a behavior, confirm returns the updated list and 
   await expect(page.getByTestId('scheduler-behavior-empty')).toBeVisible()
   await expect(page.getByRole('region', { name: 'Behavior 预览', exact: true })).toHaveCount(0)
   expect(fs.readdirSync(behaviors)).toEqual([])
-  expect((await (await page.request.get(`${server!.baseURL}/api/scheduler/behaviors`)).json()).behaviors).toEqual([])
+  expect((await (await apiRequest(page.request, 'GET', `${server!.baseURL}/api/scheduler/behaviors`)).json()).behaviors).toEqual([])
   expect(server!.herdrCalls()).toEqual([])
 })
 
@@ -180,7 +181,7 @@ test('a real filesystem deletion failure keeps the behavior preview and reports 
     expect(failed.ok()).toBe(false)
     expect(await failed.json()).toMatchObject({ code: 'behavior-delete-failed', message: expect.stringContaining('business-name.JSON') })
     expect(fs.readFileSync(file, 'utf8')).toBe(before)
-    expect((await (await page.request.get(`${server!.baseURL}/api/scheduler/behaviors`)).json()).behaviors).toEqual([behavior])
+    expect((await (await apiRequest(page.request, 'GET', `${server!.baseURL}/api/scheduler/behaviors`)).json()).behaviors).toEqual([behavior])
     expect(server!.herdrCalls()).toEqual([])
   } finally {
     execFileSync('icacls.exe', [file, '/remove:d', user])
@@ -199,16 +200,16 @@ test('deleting an unused behavior still permits a later node with that missing b
   expect(await deleted.json()).toEqual({ behaviors: [] })
   expect(fs.existsSync(file)).toBe(false)
   const base = `${server!.baseURL}/api/scheduler/maps/later.json/nodes`
-  const draft = await (await page.request.get(`${base}/new`)).json()
-  const saved = await page.request.post(`${base}/save`, { data: { id: 'allowedMissing', content: JSON.stringify(node), revision: draft.revision, create: true } })
+  const draft = await (await apiRequest(page.request, 'GET', `${base}/new`)).json()
+  const saved = await apiRequest(page.request, 'POST', `${base}/save`, { data: { id: 'allowedMissing', content: JSON.stringify(node), revision: draft.revision, create: true } })
   expect(saved.status()).toBe(200)
-  const reread = await (await page.request.get(`${server!.baseURL}/api/scheduler/maps/later.json`)).json()
+  const reread = await (await apiRequest(page.request, 'GET', `${server!.baseURL}/api/scheduler/maps/later.json`)).json()
   const persisted = JSON.parse(fs.readFileSync(path.join(maps, 'later.json'), 'utf8'))
   for (const actual of [await saved.json(), reread, persisted]) {
     expect(actual).toMatchObject(map({ allowedMissing: node }))
     expect(Object.keys(actual.nodes)).toEqual(['allowedMissing'])
   }
-  await page.goto(server!.baseURL)
+  await openApp(page, server!.baseURL)
   await clickMainTab(page, 'scheduler')
   await page.locator('[data-map-file="later.json"]').click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '审计任务 allowedMissing', exact: true }).click()
@@ -250,7 +251,7 @@ for (const change of ['target edit', 'target removal', 'new reference', 'ambiguo
     expect((await direct.json()).message).toContain(diagnostic)
     if (change === 'target removal') expect(fs.existsSync(file)).toBe(false)
     else expect(fs.readFileSync(file, 'utf8')).toBe(change === 'target edit' ? changed : before)
-    const catalog = await (await page.request.get(`${server!.baseURL}/api/scheduler/behaviors`)).json()
+    const catalog = await (await apiRequest(page.request, 'GET', `${server!.baseURL}/api/scheduler/behaviors`)).json()
     if (change === 'ambiguous ID') {
       expect(fs.readFileSync(duplicate, 'utf8')).toBe(duplicateBytes)
       expect(catalog.behaviors).toEqual([])
@@ -258,7 +259,7 @@ for (const change of ['target edit', 'target removal', 'new reference', 'ambiguo
     } else expect(catalog.behaviors).toEqual(change === 'target removal' ? [] : [{ ...behavior, ...(change === 'target edit' ? { description: '外部编辑的新版本' } : {}) }])
     if (change === 'new reference') {
       expect(fs.readFileSync(late, 'utf8')).toBe(lateBytes)
-      const lateMap = await (await page.request.get(`${server!.baseURL}/api/scheduler/maps/late.json`)).json()
+      const lateMap = await (await apiRequest(page.request, 'GET', `${server!.baseURL}/api/scheduler/maps/late.json`)).json()
       expect(lateMap).toMatchObject(map({ lateNode: node }))
       expect(Object.keys(lateMap.nodes)).toEqual(['lateNode'])
     }

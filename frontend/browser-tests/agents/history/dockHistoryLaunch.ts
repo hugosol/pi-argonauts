@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../../support/auth'
 import { expect, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -5,7 +6,7 @@ import { confirmAgentAdmission, registerAgent, type E2EServer } from '../../supp
 import { clickMainTab, dockRowFor } from '../../support/ui'
 
 export async function beginDockAgent(page: Page, server: E2EServer, dock: string) {
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'dock')
   await dockRowFor(page, dock).getByTestId('dock-launch-agent').click()
   const dialog = page.getByTestId('agent-launch-dialog')
@@ -63,7 +64,7 @@ export function launchReporter(server: E2EServer, harness: 'omp' | 'pi', cwd: st
 }
 
 export async function readLaunch(server: E2EServer, launchId: string) {
-  const response = await fetch(`${server.baseURL}/api/agents/${launchId}`)
+  const response = await fetchApi(`${server.baseURL}/api/agents/${launchId}`)
   expect(response.status).toBe(200)
   return response.json()
 }
@@ -76,7 +77,7 @@ export async function keepControlSessionOnline(server: E2EServer) {
 }
 
 export async function currentSnapshot(server: E2EServer) {
-  const response = await fetch(`${server.baseURL}/api/sessions/events`)
+  const response = await fetchApi(`${server.baseURL}/api/sessions/events`)
   expect(response.status).toBe(200)
   const reader = response.body!.getReader()
   const decoder = new TextDecoder()

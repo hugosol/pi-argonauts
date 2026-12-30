@@ -1,3 +1,4 @@
+import { apiRequest, fetchApi, openApp } from '../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -38,7 +39,7 @@ test('Task 操作提示在列表和编辑弹窗中均可关闭，切换入口后
   server = await startServer()
   const task = { name: '代码审查', harness: 'omp', taskType: 'normal', model: 'default', thinking: 'default', skill: null, prompt: '' }
   await jsonPost(server.baseURL, '/api/tasks', task)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'task')
   await switchToTaskList(page)
   const toast = page.getByTestId('task-feedback')
@@ -107,7 +108,7 @@ test('根和两个 Suite 的 Task 先汇总再分组，原位写回并在重号�
   await jsonPost(server.baseURL, '/api/docks', { id: 'test/preview', path: previewDock })
 
   await page.setViewportSize({ width: 1440, height: 1500 })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'task')
   await switchToTaskList(page)
   const list = page.getByTestId('task-list')
@@ -264,7 +265,7 @@ test('Task default dock persists and is used only while registered', async ({ pa
     launchRequests++
     return route.abort()
   })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'task')
   await createOpen(page)
   const editor = page.getByTestId('task-dialog')
@@ -290,7 +291,7 @@ test('Task default dock persists and is used only while registered', async ({ pa
   await launch.screenshot({ path: testInfo.outputPath('agent-default-dock.png') })
   await launch.getByTestId('agent-launch-close').click()
 
-  const unregistered = await page.request.delete(`${server.baseURL}/api/docks`, { data: { id: preferred } })
+  const unregistered = await apiRequest(page.request, 'DELETE', `${server.baseURL}/api/docks`, { data: { id: preferred } })
   expect(unregistered.ok()).toBe(true)
   expect((await server.getTasks()).tasks[0]).toMatchObject({ defaultDock: preferred })
   await row.getByTestId('task-launch-agent').click()
@@ -325,7 +326,7 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
   thinking: 'max',
   skill: 'code-review', prompt: '第一行：检查登录\n第二行：保留 "引号" 与反斜杠 \\' }
 
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await expect(page.getByTestId('tab-tasks')).toHaveText('task')
 
   // 既有 tab 仍可操作。
@@ -365,7 +366,7 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
   expect(saved.id.length).toBeGreaterThan(0)
   expect(fieldsOf(saved)).toEqual(literal)
 
-  const selected = await fetch(
+  const selected = await fetchApi(
     `${server.baseURL}/api/tasks/${encodeURIComponent(saved.id)}`,
   )
   expect(selected.status).toBe(200)
@@ -432,7 +433,7 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
   await expect(page.getByTestId('task-empty')).toBeVisible()
   expect(deletes).toBe(1)
   expect((await server.getTasks()).tasks).toEqual([])
-  const unavailable = await fetch(
+  const unavailable = await fetchApi(
     `${server.baseURL}/api/tasks/${encodeURIComponent(saved.id)}`,
   )
   expect(unavailable.status).toBe(404)
@@ -444,7 +445,7 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
 
 test('真实浏览器按 harness/model 能力限制 thinking 并处理切换', async ({ page }) => {
   server = await startServer()
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'task')
   await expect(page.getByTestId('task-empty')).toBeVisible()
   await createOpen(page)
@@ -568,7 +569,7 @@ test('保存失败不表示已保存；预先写定的 Task 经真实进程重�
   model: 'gpt-6.1-sol',
   thinking: 'high',
   skill: 'teach', prompt: '重启前的第一行\n重启前的第二行' }
-  const created = await fetch(`${server.baseURL}/api/tasks`, {
+  const created = await fetchApi(`${server.baseURL}/api/tasks`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(old),
@@ -576,7 +577,7 @@ test('保存失败不表示已保存；预先写定的 Task 经真实进程重�
   expect(created.status).toBe(200)
   const saved = (await created.json()).tasks[0] as TaskView
 
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'task')
   await expect(page.getByTestId('task-item')).toContainText('重启保留')
 
@@ -597,7 +598,7 @@ test('保存失败不表示已保存；预先写定的 Task 经真实进程重�
   await page.getByTestId('task-cancel').click()
   await server.restart()
   // 新进程可能监听新的临时端口：按新的公开入口重新打开页面，而不是重载旧地址。
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'task')
   await expect(page.getByTestId('task-item')).toContainText('重启保留')
   await expect(page.getByTestId('task-item')).not.toContainText('不应保存')

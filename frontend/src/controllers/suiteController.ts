@@ -1,3 +1,5 @@
+import { apiFetch } from '../security/client'
+
 export type SuiteType = 'system' | 'common' | 'feature'
 type Definition<Mode extends 'on' | 'only' | undefined> = {
   name: string
@@ -101,7 +103,7 @@ export async function readDefinitionIssues(): Promise<DefinitionIssues> {
 }
 
 export async function readBricks(): Promise<BrickList> {
-  const response = await fetch('/api/bricks')
+  const response = await apiFetch('/api/bricks')
   if (!response.ok) throw new Error('无法读取 Brick 清单。')
   const result: unknown = await response.json()
   if (!isObject(result) || !Array.isArray(result.bricks) || !result.bricks.every(isBrick) || !isBrickErrors(result.errors)) {
@@ -167,7 +169,7 @@ export async function readSuiteRemoval(id: string): Promise<SuiteRemovalPreview>
 }
 
 async function request(method: string, path: string, changes?: SuiteChanges | { revision: string } | Record<string, never>) {
-  const response = await fetch(path, {
+  const response = await apiFetch(path, {
     method,
     ...(changes && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changes) }),
   })

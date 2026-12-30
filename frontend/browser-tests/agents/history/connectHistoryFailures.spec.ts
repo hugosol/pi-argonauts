@@ -1,3 +1,4 @@
+import { openApp } from '../../support/auth'
 import { expect, test } from '@playwright/test'
 import { startServer } from '../../support/support'
 import { clickMainTab } from '../../support/ui'
@@ -13,7 +14,7 @@ test('history read failure is visible and cannot impersonate a fresh successful 
       body: JSON.stringify({ sessionId: 'browser-preserved-native-id', kind: 'register', data: { cwd: 'C:/literal/browser', sessionName: 'Preserved conversation', harness: 'pi', forkSources: [{ kind: 'root', sessionId: 'browser-preserved-native-id' }] } }),
     })
     expect(registered.status).toBe(200)
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'agent')
     await page.getByRole('button', { name: '查看 Agent 历史' }).click()
     await expect(page.getByRole('cell', { name: 'Preserved conversation', exact: true })).toBeVisible()

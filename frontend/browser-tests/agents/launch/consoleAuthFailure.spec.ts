@@ -1,3 +1,4 @@
+import { openApp } from '../../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -27,7 +28,7 @@ test('console:auth_errors shows a real structured authentication refusal in the 
     const { tasks } = await server.getTasks()
     const task = tasks.find(entry => entry.name === 'Auth feedback')!
 
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'dock')
     await dockRowFor(page, dock).getByTestId('dock-launch-agent').click()
     const dialog = page.getByTestId('agent-launch-dialog')

@@ -46,16 +46,16 @@ fn reject_module(dir: &TempDir, settings: &str, reason: &str) {
 }
 
 async fn node_configuration_only(dir: &TempDir, settings: &str, options: &str, reason: &str) -> String {
-    use std::io::Read;
-
     write_fallback(dir);
-    let mut child = command(dir, &config(dir, settings)).env("NODE_OPTIONS", options).spawn().unwrap();
-    let guard = KillOnDrop(&mut child);
-    let stdout = wait_for_listener(guard.0);
-    let (prefix, address) = stdout.rsplit_once("Listening on http://").unwrap();
-    assert!(prefix.contains("Configuration-only mode") && !prefix.contains("Server started"), "{stdout}");
-    let addr: std::net::SocketAddr = address.trim_end_matches('/').parse().unwrap();
-    assert!(addr.ip().is_loopback());
+    let errors = dir.path().join("backend.stderr");
+    let panel = common::process::Process::launch(
+        command(dir, &config(dir, settings)).env("NODE_OPTIONS", options)
+            .stderr(fs::File::create(&errors).unwrap()),
+        STARTUP_DEADLINE,
+    );
+    let stdout = panel.log_text();
+    assert!(stdout.contains("Configuration-only mode") && !stdout.contains("Server started"), "{stdout}");
+    let addr = panel.addr;
     let page = common::get_over_tcp(addr, "/").await;
     assert_eq!(page.status, 200);
     assert_eq!(page.body, "owned page");
@@ -72,10 +72,8 @@ async fn node_configuration_only(dir: &TempDir, settings: &str, options: &str, r
     assert!(problem["message"].as_str().unwrap().contains(reason), "{problem}");
     assert!(!dir.path().join("fallback").exists());
     assert!(!dir.path().join(".data").exists());
-    let mut errors = guard.0.stderr.take().unwrap();
-    drop(guard);
-    let mut stderr = String::new();
-    errors.read_to_string(&mut stderr).unwrap();
+    let stdout = panel.finish();
+    let stderr = fs::read_to_string(errors).unwrap();
     assert!(!stdout.contains("PRIVATE-CANARY") && !stderr.contains("PRIVATE-CANARY"));
     assert!(stderr.contains("environment.core.node"), "{stderr}");
     stderr

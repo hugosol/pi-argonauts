@@ -1,6 +1,6 @@
 //! One immutable startup catalog and one last check per service. No request supplies a command.
 mod catalog;
-mod probe;
+pub(crate) mod probe;
 #[cfg(test)]
 mod tests;
 
@@ -127,7 +127,7 @@ fn executable(path: &Path) -> bool {
     }
 }
 
-fn locate(entry: &Path) -> Option<PathBuf> {
+pub(crate) fn locate(entry: &Path) -> Option<PathBuf> {
     if entry.is_absolute() {
         return executable(entry).then(|| entry.to_owned());
     }

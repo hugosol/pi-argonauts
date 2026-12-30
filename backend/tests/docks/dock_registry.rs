@@ -7,8 +7,9 @@ mod common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 
+use common::process::Process;
 use common::{HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
 
@@ -533,88 +534,13 @@ async fn unregistering_keeps_every_directory_and_file_intact() {
     assert_eq!(docks_of(&response), Vec::<PathBuf>::new());
 }
 
-/// 受测的真实交付进程：启动后从 stdout 取得它实际监听的端口。
-struct Panel {
-    child: Child,
-    port: u16,
-}
-
-impl Panel {
-    fn start(config_path: &Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
-            .current_dir(common::repo_root())
-            .arg("--config")
-            .arg(config_path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("启动 pi-argonauts 进程");
-
-        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        for source in [
-            Box::new(child.stdout.take().expect("stdout")) as Box<dyn std::io::Read + Send>,
-            Box::new(child.stderr.take().expect("stderr")) as Box<dyn std::io::Read + Send>,
-        ] {
-            let log = std::sync::Arc::clone(&log);
-            std::thread::spawn(move || {
-                let mut source = source;
-                let mut buffer = [0_u8; 4096];
-                loop {
-                    match source.read(&mut buffer) {
-                        Ok(0) | Err(_) => break,
-                        Ok(read) => log
-                            .lock()
-                            .expect("读取日志")
-                            .extend_from_slice(&buffer[..read]),
-                    }
-                }
-            });
-        }
-
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        let port = loop {
-            let text = String::from_utf8_lossy(&log.lock().expect("读取日志")).into_owned();
-            if let Some(port) = text.lines().find_map(|line| {
-                let rest = line.split("http://").nth(1)?;
-                rest.trim_end_matches('/')
-                    .rsplit(':')
-                    .next()?
-                    .parse::<u16>()
-                    .ok()
-            }) {
-                break port;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "pi-argonauts 没有在 30 秒内打印监听端口：{text}"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(25));
-        };
-
-        Self { child, port }
-    }
-
-    fn addr(&self) -> std::net::SocketAddr {
-        std::net::SocketAddr::from(([127, 0, 0, 1], self.port))
-    }
-}
-
-impl Drop for Panel {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-/// 写一份隔离真实进程的配置：回环临时端口、关闭 mDNS。
+/// 写一份隔离真实进程的配置：回环临时端口。
 fn write_process_config(dir: &TempDir) -> PathBuf {
     let config_path = dir.path().join("pi-argonauts.toml");
     fs::write(
         &config_path,
         format!(
-            "core.server.listen_addr = \"127.0.0.1:0\"\n\n\
-             [mdns]\nenabled = false\n\n\
+            "core.server.port = 0\n\n\
              [core.roots]\nproject = '{project}'\ndata = '.'\n\n\
              [tasks]\nmetadata_file = '{metadata}'\n",
             metadata = common::test_metadata_file().display(),
@@ -635,7 +561,7 @@ async fn two_callers_share_the_registry_and_it_survives_a_real_process_restart()
     let config_path = write_process_config(&dir);
 
     // 第一个真实进程：登记后由两条独立 TCP 连接读取同一份列表。
-    let first = Panel::start(&config_path);
+    let first = Process::from_config(&config_path);
     let response = post_json_over_tcp(
         first.addr(),
         "/api/docks",
@@ -667,7 +593,7 @@ async fn two_callers_share_the_registry_and_it_survives_a_real_process_restart()
     drop(first);
 
     // 同一个配置文件启动的第二个真实进程：登记顺序和绑定都来自磁盘。
-    let restarted = Panel::start(&config_path);
+    let restarted = Process::from_config(&config_path);
     let listed = get_over_tcp(restarted.addr(), "/api/docks").await;
     assert_same_directories(&docks_of(&listed), &expected);
     assert_eq!(serde_json::from_str::<Value>(&listed.body).unwrap(), result);
@@ -686,7 +612,7 @@ async fn assert_registry_error_across_restart(dir: &TempDir, code: &str, assert_
     let dock = dir.path().join("candidate");
     fs::create_dir(&dock).unwrap();
     let config_path = write_process_config(dir);
-    let panel = Panel::start(&config_path);
+    let panel = Process::from_config(&config_path);
     let list = get_over_tcp(panel.addr(), "/api/docks").await;
     assert_rejected(&list, 500, code);
     let body: Value = serde_json::from_str(&list.body).unwrap();
@@ -698,7 +624,7 @@ async fn assert_registry_error_across_restart(dir: &TempDir, code: &str, assert_
     assert_intact();
     drop(panel);
 
-    let restarted = Panel::start(&config_path);
+    let restarted = Process::from_config(&config_path);
     assert_rejected(&get_over_tcp(restarted.addr(), "/api/docks").await, 500, code);
     assert_intact();
 }
@@ -740,7 +666,7 @@ async fn write_failure_is_reported_and_keeps_the_previous_registry() {
     fs::create_dir_all(&second).expect("创建第二个目录");
 
     let config_path = write_process_config(&dir);
-    let panel = Panel::start(&config_path);
+    let panel = Process::from_config(&config_path);
     let response = post_json_over_tcp(
         panel.addr(),
         "/api/docks",
@@ -766,7 +692,7 @@ async fn write_failure_is_reported_and_keeps_the_previous_registry() {
     drop(panel);
 
     // 重启后读取到的仍是写入失败之前的列表。
-    let restarted = Panel::start(&config_path);
+    let restarted = Process::from_config(&config_path);
     assert_same_directories(
         &docks_of(&get_over_tcp(restarted.addr(), "/api/docks").await),
         &[first],

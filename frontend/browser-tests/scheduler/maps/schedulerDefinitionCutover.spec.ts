@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import fs from 'node:fs'
 import { clickMainTab, openNodeJson } from '../../support/ui'
 import path from 'node:path'
@@ -16,7 +17,7 @@ test.afterEach(async () => { await server?.cleanup(); server = null })
 // or requiring Task binding before saving. All four documents must be visible together.
 test('P1.01 P2.01 P3.01 Behavior documents round-trip independently without a Task binding', async ({ page }, testInfo) => {
   server = await startServer({ separateCwd: true, herdr: {} })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'behavior')
   await page.getByRole('button', { name: '新增 Behavior', exact: true }).click()
   const content = { name: '合同能力', when: 'WHEN_ONLY **何时选用**', description: 'PLAN_ONLY\n- 规划说明', input_rule: 'NODE_ONLY\n# 非校验规则：必须有业务输入', output_rule: '', visible: true }
@@ -32,7 +33,7 @@ test('P1.01 P2.01 P3.01 Behavior documents round-trip independently without a Ta
     else await expect(preview.getByRole('status').filter({ hasText: `当前 ${field}：空文本` })).toBeVisible()
   }
   await page.screenshot({ path: testInfo.outputPath('unbound-behavior-documents.png'), fullPage: true })
-  const catalog = await (await page.request.get(`${server.baseURL}/api/scheduler/behaviors`)).json()
+  const catalog = await (await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/behaviors`)).json()
   const evidence = testInfo.outputPath('saved-unbound-behavior.json')
   fs.writeFileSync(evidence, JSON.stringify(catalog, null, 2))
   await testInfo.attach('saved-unbound-behavior.json', { path: evidence, contentType: 'application/json' })
@@ -40,12 +41,12 @@ test('P1.01 P2.01 P3.01 Behavior documents round-trip independently without a Ta
   const root = path.join(server.cwd, 'meta-data/behaviors')
   expect(fs.readdirSync(root)).toHaveLength(1)
   expect(JSON.parse(fs.readFileSync(path.join(root, fs.readdirSync(root)[0]), 'utf8'))).toEqual({ id: 'shared-contract', ...content })
-  const edit = await (await page.request.post(`${server.baseURL}/api/scheduler/behaviors/edit`, { data: { id: 'shared-contract' } })).json()
+  const edit = await (await apiRequest(page.request, 'POST', `${server.baseURL}/api/scheduler/behaviors/edit`, { data: { id: 'shared-contract' } })).json()
   const empty = { name: '', when: '', description: '', input_rule: '', output_rule: '', visible: true }
-  const saved = await page.request.post(`${server.baseURL}/api/scheduler/behaviors/save`, { data: { id: edit.id, content: JSON.stringify(empty), revision: edit.revision } })
+  const saved = await apiRequest(page.request, 'POST', `${server.baseURL}/api/scheduler/behaviors/save`, { data: { id: edit.id, content: JSON.stringify(empty), revision: edit.revision } })
   expect(saved.ok()).toBe(true)
   expect(await saved.json()).toEqual({ id: 'shared-contract', ...empty })
-  expect(await (await page.request.get(`${server.baseURL}/api/scheduler/behaviors`)).json()).toEqual({ behaviors: [{ id: 'shared-contract', ...empty }] })
+  expect(await (await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/behaviors`)).json()).toEqual({ behaviors: [{ id: 'shared-contract', ...empty }] })
   expect(server.herdrCalls()).toEqual([])
 })
 
@@ -55,17 +56,17 @@ test('P1.01 P2.01 P3.01 P4.01 Behavior rejects malformed or legacy definitions w
   server = await startServer({ separateCwd: true, herdr: {} })
   const api = `${server.baseURL}/api/scheduler/behaviors`
   const content = { name: '引用而非副本', when: 'WHEN', description: 'PLAN', input_rule: 'NODE', output_rule: '', visible: true, task_id: 'task-does-not-exist' }
-  const saved = await request.post(`${api}/save`, { data: { id: 'reference-only', content: JSON.stringify(content), revision: null } })
+  const saved = await apiRequest(request, 'POST', `${api}/save`, { data: { id: 'reference-only', content: JSON.stringify(content), revision: null } })
   expect(saved.ok()).toBe(true)
   expect(await saved.json()).toEqual({ id: 'reference-only', ...content })
-  let edit = await (await request.post(`${api}/edit`, { data: { id: 'reference-only' } })).json()
+  let edit = await (await apiRequest(request, 'POST', `${api}/edit`, { data: { id: 'reference-only' } })).json()
   // Clearing any single document does not require clearing or reading another.
   for (const key of ['when', 'description', 'input_rule', 'output_rule']) {
     const value = { ...content, [key]: '' }
-    const result = await request.post(`${api}/save`, { data: { id: edit.id, content: JSON.stringify(value), revision: edit.revision } })
+    const result = await apiRequest(request, 'POST', `${api}/save`, { data: { id: edit.id, content: JSON.stringify(value), revision: edit.revision } })
     expect(result.ok()).toBe(true)
     expect(await result.json()).toEqual({ id: 'reference-only', ...value })
-    edit = await (await request.post(`${api}/edit`, { data: { id: edit.id } })).json()
+    edit = await (await apiRequest(request, 'POST', `${api}/edit`, { data: { id: edit.id } })).json()
     expect(edit.content).toEqual(value)
   }
   const root = path.join(server.cwd, 'meta-data/behaviors')
@@ -78,15 +79,15 @@ test('P1.01 P2.01 P3.01 P4.01 Behavior rejects malformed or legacy definitions w
     { ...content, typo: true }, [],
   ]
   for (const value of invalid) {
-    const response = await request.post(`${api}/save`, { data: { id: edit.id, content: JSON.stringify(value), revision: edit.revision } })
+    const response = await apiRequest(request, 'POST', `${api}/save`, { data: { id: edit.id, content: JSON.stringify(value), revision: edit.revision } })
     expect(response.ok(), JSON.stringify(value)).toBe(false)
     expect((await response.json()).message).toBeTruthy()
     expect(fs.readFileSync(file, 'utf8')).toBe(bytes)
-    expect((await (await request.post(`${api}/edit`, { data: { id: edit.id } })).json()).content).toEqual(edit.content)
+    expect((await (await apiRequest(request, 'POST', `${api}/edit`, { data: { id: edit.id } })).json()).content).toEqual(edit.content)
   }
   // A positional Behavior array must not become a valid catalog entry either.
   fs.writeFileSync(path.join(root, 'array.json'), '["array-id","name","when","plan","node",null]')
-  const catalog = await (await request.get(api)).json()
+  const catalog = await (await apiRequest(request, 'GET', api)).json()
   expect(catalog.behaviors).toEqual([{ id: edit.id, ...edit.content }])
   expect(catalog.problems).toEqual([expect.objectContaining({ code: 'behavior-invalid', files: ['array.json'] })])
   expect(server.herdrCalls()).toEqual([])
@@ -105,7 +106,7 @@ test('P1.01 P3.01 P4.01 node input and dock save without external binding and in
   } }
   const file = path.join(root, 'contract.json')
   fs.writeFileSync(file, JSON.stringify(original))
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: original.title, exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '核对 B', exact: true }).click()
@@ -118,7 +119,7 @@ test('P1.01 P3.01 P4.01 node input and dock save without external binding and in
   await expect(page.getByRole('form', { name: 'node 编辑', exact: true })).toHaveCount(0)
   const expected = { ...original, nodes: { ...original.nodes, B: changed } }
   const api = `${server.baseURL}/api/scheduler/maps/contract.json`
-  const saved = await (await page.request.get(api)).json()
+  const saved = await (await apiRequest(page.request, 'GET', api)).json()
   expect(saved).toMatchObject(expected)
   expect(Object.keys(saved.nodes).sort()).toEqual(['A', 'B'])
   const persisted = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -129,7 +130,7 @@ test('P1.01 P3.01 P4.01 node input and dock save without external binding and in
   await expect(details).toContainText('test/does-not-exist')
   await expect(details.getByRole('alert')).toHaveText('缺失共享 Behavior：not-created')
   const bytes = fs.readFileSync(file, 'utf8')
-  const edit = await (await page.request.post(`${api}/nodes/edit`, { data: { id: 'B' } })).json()
+  const edit = await (await apiRequest(page.request, 'POST', `${api}/nodes/edit`, { data: { id: 'B' } })).json()
   const invalid = [
     { ...changed, parameters: {} }, { ...changed, schema_version: 1 }, { ...changed, state: 'running' },
     { ...changed, typo: true }, { ...changed, input_message: {} }, { ...changed, dock: null },
@@ -137,16 +138,16 @@ test('P1.01 P3.01 P4.01 node input and dock save without external binding and in
     { ...changed, input: '' }, { ...changed, input_rule: [] }, { ...changed, output_rule: [] },
   ]
   for (const value of invalid) {
-    const response = await page.request.post(`${api}/nodes/save`, { data: { id: 'B', content: JSON.stringify(value), revision: edit.revision, create: false } })
+    const response = await apiRequest(page.request, 'POST', `${api}/nodes/save`, { data: { id: 'B', content: JSON.stringify(value), revision: edit.revision, create: false } })
     expect(response.ok(), JSON.stringify(value)).toBe(false)
     expect((await response.json()).message).toBeTruthy()
     expect(fs.readFileSync(file, 'utf8')).toBe(bytes)
-    expect(await (await page.request.get(api)).json()).toEqual(saved)
+    expect(await (await apiRequest(page.request, 'GET', api)).json()).toEqual(saved)
   }
   // Semantically invalid edits persist; the read-only check reports them on demand.
-  const cycle = await page.request.post(api + '/nodes/save', { data: { id: 'A', content: JSON.stringify({ ...original.nodes.A, blocked_by: ['B'] }), revision: edit.revision, create: false } })
+  const cycle = await apiRequest(page.request, 'POST', api + '/nodes/save', { data: { id: 'A', content: JSON.stringify({ ...original.nodes.A, blocked_by: ['B'] }), revision: edit.revision, create: false } })
   expect(cycle.ok()).toBe(true)
-  expect((await (await page.request.post(api + '/check')).json()).issues).toContainEqual(expect.objectContaining({ code: 'dependency-cycle' }))
+  expect((await (await apiRequest(page.request, 'POST', api + '/check')).json()).issues).toContainEqual(expect.objectContaining({ code: 'dependency-cycle' }))
   await page.getByRole('button', { name: '修改 node', exact: true }).click()
   const badDraft = { ...changedContent, inputs: { source: 'undeclared' }, blocked_by: ['ghost'] }
   await (await openNodeJson(page)).fill(JSON.stringify(badDraft))

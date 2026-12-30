@@ -6,7 +6,10 @@ import { clickMainTab } from '../support/navigation'
 import type { ScriptOutputObservation } from '../../src/controllers/agentController'
 import { pickLaunchOption, showLaunchOptions } from '../support/agentLaunch'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
+import { pictureResponse, stubObjectUrls } from '../support/media'
 import { fakeViewer } from '../support/fakeViewer'
+
+vi.mock('../../src/security/eventStream', () => ({ openEventStream: (url: string) => new FakeSessionEventSource(url) }))
 
 const base = '/api/agents/console'
 const alpha = { agentId: 'alpha', runId: 'run-alpha', conversationId: 1, name: 'Alpha', model: 'fixture/alpha-model', thinking: 'high', status: 'ready', messages: [] }
@@ -23,7 +26,6 @@ function historyPage(agents: object[], page = 1, total = agents.length) {
 
 function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined) {
   window.history.replaceState(null, '', '/')
-  vi.stubGlobal('EventSource', FakeSessionEventSource)
   let launch = 0
   vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
@@ -684,7 +686,9 @@ it('combines purpose with name search without fetching transcripts or resuming o
 it('console:images keeps history and live pictures in order when tool details are hidden or shown', async () => {
   const src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
   const tool = { conversationId: 1, entryId: 2, callId: 'open', name: 'read', path: 'private.gif', status: 'done', isError: false }
+  const blobs = stubObjectUrls()
   const user = openApp(url => {
+    if (url === '/api/conversation-images?src=result.gif&cwd=C%3A%5Coriginal') return pictureResponse()
     if (url === base + '/history/alpha') return Response.json({ ...alpha, dockId: 'dock', cwd: 'C:\\original', tools: [tool],
       messages: [{ entryId: 1, role: 'user', text: 'see this', images: [{ offset: 4, src }] }] })
   })
@@ -698,7 +702,9 @@ it('console:images keeps history and live pictures in order when tool details ar
   expect(input.getByText('see')).toAppearBefore(input.getByRole('img'))
   expect(input.getByRole('img')).toAppearBefore(input.getByText('this'))
   const pictures = () => body.getAllByRole('img').map(image => image.getAttribute('src'))
-  const ordered = [src, '/api/conversation-images?src=result.gif&cwd=C%3A%5Coriginal']
+  await vi.waitFor(() => expect(pictures()).toHaveLength(2))
+  const ordered = [src, pictures()[1]]
+  expect(blobs.has(ordered[1]!)).toBe(true)
   expect(pictures()).toEqual(ordered)
   expect(body.queryByText('read')).not.toBeInTheDocument()
   expect(body.queryByText('private.gif')).not.toBeInTheDocument()

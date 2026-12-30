@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -32,7 +33,7 @@ for (const [harness, cutover] of [['pi', false], ['omp', false], ['omp', true]] 
       const selection = work.map === 'external.json'
         ? { model: 'child-model', thinking: 'high' }
         : { model: 'deepseek-flash', thinking: 'low' }
-      const updated = await page.request.put(`${server.baseURL}/api/settings/model-cutover`, { data: { enabled: true, ...selection } })
+      const updated = await apiRequest(page.request, 'PUT', `${server.baseURL}/api/settings/model-cutover`, { data: { enabled: true, ...selection } })
       expect(updated.ok(), await updated.text()).toBe(true)
     }
     const commands = work?.map === 'external-child.json' ? [
@@ -96,9 +97,9 @@ thinking = { omp = ['high'], pi = ['high'], pi-durable = ['high'] }
       ? { source: 'herdr:pi', agent: harness, kind: 'path', value: sessionFile }
       : { source: 'herdr:omp', agent: harness, kind: 'id', value: sessionId }, native_cwd: dock })
     await server.restart()
-    const registered = await page.request.post(server.baseURL + '/api/docks', { data: { id: 'external-dock', path: dock } })
+    const registered = await apiRequest(page.request, 'POST', server.baseURL + '/api/docks', { data: { id: 'external-dock', path: dock } })
     expect(registered.ok(), await registered.text()).toBe(true)
-    const leafReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
+    const leafReply = await apiRequest(page.request, 'POST', server.baseURL + '/api/tasks', { data: {
       name: 'Original leaf', taskType: 'normal', harness, model: 'default', thinking: 'default',
       skill: 'code-review', prompt: 'PRESERVED-TASK-PROMPT', suite: 'selected-' + harness,
     } })
@@ -111,7 +112,7 @@ thinking = { omp = ['high'], pi = ['high'], pi-durable = ['high'] }
     fs.writeFileSync(path.join(maps, 'external-child.json'), JSON.stringify({ title: 'External child', description: '', variables: [{ id: 'delivery' }], outputs: { result: 'delivery' },
       nodes: { worker: { title: 'Original leaf', behavior_id: 'external', input_message: 'EXTERNAL-WORK-INPUT', dock: 'external-dock',
         blocked_by: [], auto_approved: true, outputs: { result: 'delivery' } } } }))
-    const managerReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
+    const managerReply = await apiRequest(page.request, 'POST', server.baseURL + '/api/tasks', { data: {
       name: 'Native external manager', taskType: 'manager', harness: 'pi-durable',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
@@ -120,12 +121,12 @@ thinking = { omp = ['high'], pi = ['high'], pi-durable = ['high'] }
     fs.writeFileSync(path.join(maps, 'external.json'), JSON.stringify({ title: 'External root', description: '', variables: [{ id: 'delivery' }], outputs: { result: 'delivery' },
       nodes: { nested: { title: 'Native child Map', behavior_id: 'external-map', manager_task_id: managerTaskId, input_message: '', dock: 'external-dock',
         blocked_by: [], auto_approved: true, outputs: { result: 'delivery' } } } }))
-    const chiefReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
+    const chiefReply = await apiRequest(page.request, 'POST', server.baseURL + '/api/tasks', { data: {
       name: 'Native external chief', taskType: 'chief', harness: 'pi-durable', defaultDock: 'external-dock',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(chiefReply.ok(), await chiefReply.text()).toBe(true)
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'console')
     await page.getByRole('button', { name: 'chief', exact: true }).click()
     const chiefTask = (await chiefReply.json()).tasks.find((item: { name: string }) => item.name === 'Native external chief')
@@ -159,7 +160,7 @@ thinking = { omp = ['high'], pi = ['high'], pi-durable = ['high'] }
       canComplete: true, outputs: [{ id: 'result', path: artifact }] })
     expect(report.ok, await report.text()).toBe(true)
     await expect(page.getByText('外部节点已交付：' + artifact, { exact: true })).toBeVisible()
-    const state = await (await page.request.get(server.baseURL + '/api/agents/console/' + identity.agentId)).json()
+    const state = await (await apiRequest(page.request, 'GET', server.baseURL + '/api/agents/console/' + identity.agentId)).json()
     expect(state.workflow.calls).toEqual([
       expect.objectContaining({ mapTitle: 'external.json', status: 'finished', outputs: [{ id: 'result', path: artifact }],
         nodes: [expect.objectContaining({ nodeId: 'nested', approved: 'auto', collected: true, status: 'completed' })] }),

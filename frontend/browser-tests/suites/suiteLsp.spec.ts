@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
@@ -33,13 +34,13 @@ check_params = ${JSON.stringify(args)}
   await server.restart()
   const endpoint = `${server.baseURL}/api/bricks/check-paths/check`
   const before = fs.readFileSync(path.join(directory, 'brick.json'))
-  const readSuite = async () => (await page.request.get(`${server!.baseURL}/api/suites/tools`)).json()
+  const readSuite = async () => (await apiRequest(page.request, 'GET', `${server!.baseURL}/api/suites/tools`)).json()
   const saved = await readSuite()
   const probes: string[] = []
   page.on('request', request => {
     if (new URL(request.url()).pathname === '/api/config/environment/check') probes.push(request.url())
   })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'suite')
   await page.getByRole('button', { name: '开发工具 · tools', exact: true }).click()
   const lspCard = page.getByRole('button', { name: 'LSP', exact: true })
@@ -119,7 +120,7 @@ test('malformed LSP stays editable, failed saves retain the draft, and repair re
   fs.writeFileSync(target, malformed)
   await reloadSuiteDefinitions(server.baseURL)
   const suite = fs.readFileSync(path.join(directory, 'suite.json'))
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'suite')
   const repair = page.getByRole('button', { name: '修复 broken-lsp', exact: true })
   const errors = page.locator('summary').filter({ hasText: /配置错误.*1/ })

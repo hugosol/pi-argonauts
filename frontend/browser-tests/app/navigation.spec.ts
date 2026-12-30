@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../support/auth'
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -8,16 +9,17 @@ import { expectNoHorizontalOverflow, jsonPost, swipe, switchToTaskList } from '.
 const menuLabel = /^(展开|收起)导航$/
 const workTabs = ['task', 'dock', 'agent', 'viewer', 'suite', 'brick']
 const workflowTabs = ['scheduler', 'console', 'behavior', 'trigger']
-const systemTabs = ['service', 'config']
+const systemTabs = ['service', 'config', 'security']
 const allTabs = [...workTabs, ...workflowTabs, ...systemTabs]
 
 test('keyboard navigation keeps focus and selection together across Service and the other tabs', async ({ page, context }) => {
   server = await startServer({ safeShutdown: true })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   const originalURL = page.url()
   const navigation = page.getByRole('tablist', { name: 'Pi-Argonauts 主界面分区' })
   const selectedTab = navigation.getByRole('tab', { selected: true })
   const chief = page.getByRole('button', { name: 'chief', exact: true })
+  await expect(selectedTab).toBeVisible()
   await expect(chief).toBeHidden()
   await expect(page.getByRole('button', { name: menuLabel })).toHaveCount(0)
   await page.keyboard.press('Tab')
@@ -55,7 +57,11 @@ test('keyboard navigation keeps focus and selection together across Service and 
   await expect(page.getByRole('button', { name: '新增服务', exact: true })).toBeEnabled()
   expect(page.url()).toBe(originalURL)
   expect(context.pages()).toHaveLength(1)
-  await move('End', 'config')
+  await move('End', 'security')
+  await expect(page.getByRole('heading', { name: 'Security', exact: true })).toBeVisible()
+  await move('ArrowDown', 'task')
+  await move('ArrowRight', 'dock')
+  await move('ArrowUp', 'config')
   await move('ArrowDown', 'dock')
   await move('Home', 'task')
   await page.getByTestId('tab-service').press('Enter')
@@ -89,7 +95,7 @@ test('keyboard navigation keeps focus and selection together across Service and 
 test('mobile navigation preserves a Trigger draft across Escape, backdrop, Back, selection and desktop resize', async ({ page }) => {
   server = await startServer()
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   const toggle = page.getByRole('button', { name: '展开导航' })
   const navigation = page.getByRole('navigation', { name: '主导航' })
   const selected = navigation.getByRole('tab', { selected: true })
@@ -97,7 +103,7 @@ test('mobile navigation preserves a Trigger draft across Escape, backdrop, Back,
   await toggle.click()
   await expect(selected).toBeFocused()
   await page.keyboard.press('ArrowLeft')
-  await expect(selected).toHaveText('config')
+  await expect(selected).toHaveText('security')
   await page.keyboard.press('ArrowDown')
   await expect(selected).toHaveText('task')
   await trigger.click()
@@ -155,11 +161,11 @@ test.describe('mobile navigation interruption', () => {
   for (const input of ['touch', 'keyboard']) {
     test(`a countdown interrupts the drawer and accepts ${input} cancellation`, async ({ page }) => {
       server = await startServer({ safeShutdown: true })
-      await page.goto(server.baseURL)
+      await openApp(page, server.baseURL)
       const toggle = page.getByRole('button', { name: '展开导航' })
       await toggle.tap()
       await expect(page.getByRole('tab', { name: 'task', exact: true })).toBeFocused()
-      const start = await page.request.post(`${server.baseURL}/api/shutdown/start`)
+      const start = await apiRequest(page.request, 'POST', `${server.baseURL}/api/shutdown/start`)
       expect(start.ok()).toBe(true)
       const cancel = page.getByRole('button', { name: '取消关机' })
       await expect(cancel).toBeFocused()
@@ -192,7 +198,7 @@ test.describe('mobile navigation interruption', () => {
 
   test('touch navigation switches between viewer, Console and Service without leaking page actions', async ({ page }) => {
     server = await startServer({ safeShutdown: true })
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     const navigation = page.getByRole('navigation', { name: '主导航' })
     const toggle = page.getByRole('button', { name: '展开导航' })
     const chief = page.getByRole('button', { name: 'chief', exact: true })
@@ -225,7 +231,7 @@ test.describe('mobile navigation interruption', () => {
   test('the mobile header fits one row through rotation and the drawer closes across 900/901px', async ({ page }) => {
     server = await startServer()
     const shared = new URL('?layout=expanded&source=shared#anchor', server.baseURL)
-    await page.goto(shared.href)
+    await openApp(page, shared.href)
     const header = page.locator('.mobile-header')
     const toggle = header.getByRole('button', { name: '展开导航' })
     const main = page.locator('main')
@@ -307,7 +313,7 @@ test('linked Behavior reveals all groups without replacing the desktop preferenc
   fs.writeFileSync(path.join(behaviors, 'review.json'), JSON.stringify({
     id: 'review', name: 'Review behavior', task_id: task.id, visible: true, when: '', description: '', input_rule: '', output_rule: '',
   }))
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   const tabs = page.getByRole('navigation', { name: '主导航' }).getByRole('tab')
   await switchToTaskList(page)
   for (const expanded of [false, true]) {
@@ -327,7 +333,7 @@ test('linked Behavior reveals all groups without replacing the desktop preferenc
 test('drawer Home keeps a dirty Behavior and its focus until departure is confirmed', async ({ page }) => {
   server = await startServer({ separateCwd: true })
   await page.setViewportSize({ width: 900, height: 844 })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   const toggle = page.getByRole('button', { name: '展开导航' })
   const selected = page.getByRole('navigation', { name: '主导航' }).getByRole('tab', { selected: true })
   await toggle.click()
@@ -353,7 +359,7 @@ test('drawer Home keeps a dirty Behavior and its focus until departure is confir
 
 test('Agent remembers explicit view changes but not a history link', async ({ page }) => {
   server = await startServer()
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   const agent = page.getByTestId('tab-agent')
   const current = page.getByRole('button', { name: '查看当前会话' })
   const history = page.getByRole('button', { name: '查看 Agent 历史' })
@@ -362,9 +368,9 @@ test('Agent remembers explicit view changes but not a history link', async ({ pa
   await page.reload()
   await agent.click()
   await current.click()
-  await page.goto(new URL('#agent/history/alpha', server.baseURL).href)
+  await openApp(page, new URL('#agent/history/alpha', server.baseURL).href)
   await expect(current).toBeVisible()
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await agent.click()
   await expect(history).toBeVisible()
 })
@@ -374,7 +380,7 @@ test.afterEach(async () => { await server?.cleanup(); server = null })
 
 test('Console keeps chief accessible as the desktop brand gives way to the mobile header', async ({ page }) => {
   server = await startServer()
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await expect(page).toHaveTitle('Pi-Argonauts')
   const brand = page.locator('.layout-brand')
   const chief = page.getByRole('button', { name: 'chief', exact: true })
@@ -399,7 +405,7 @@ test('Console keeps chief accessible as the desktop brand gives way to the mobil
 test('P1: desktop ignores a compact link and reload returns to Task with all tabs', async ({ page }) => {
   server = await startServer()
   const shared = new URL('?layout=compact&source=shared#anchor', server.baseURL)
-  await page.goto(shared.href)
+  await openApp(page, shared.href)
   const navigation = page.getByRole('navigation', { name: '主导航' })
   const selected = navigation.getByRole('tab', { selected: true })
   await expect(selected).toHaveText('task')
@@ -419,18 +425,20 @@ test('P1: desktop ignores a compact link and reload returns to Task with all tab
   for (let i = 0; i < cells.length; i += 2) {
     const left = cells[i], right = cells[i + 1]
     expect(left.x).toBe(task.x)
-    expect(right.x).toBe(dock.x)
     expect(left.width).toBeCloseTo(task.width, 1)
+    if (i > 0) expect(left.y).toBeGreaterThanOrEqual(cells[i - 2].y + cells[i - 2].height)
+    if (!right) break
+    expect(right.x).toBe(dock.x)
     expect(right.width).toBeCloseTo(task.width, 1)
     expect(right.y).toBe(left.y)
     expect(right.height).toBe(left.height)
-    if (i > 0) expect(left.y).toBeGreaterThanOrEqual(cells[i - 2].y + cells[i - 2].height)
   }
   expect(disclosure.x).toBe(task.x)
   expect(disclosure.x + disclosure.width).toBe(dock.x + dock.width)
   expect(disclosure.y).toBeGreaterThanOrEqual(cells[5].y + cells[5].height)
   expect(disclosure.y + disclosure.height).toBeLessThanOrEqual(cells[6].y)
   await expect(navigation.getByRole('tab', { name: 'config', exact: true })).toBeInViewport({ ratio: 1 })
+  await expect(navigation.getByRole('tab', { name: 'security', exact: true })).toBeInViewport({ ratio: 1 })
   await navigation.getByRole('tab', { name: 'scheduler', exact: true }).click()
   await expect(page.getByTestId('panel-scheduler')).toBeVisible()
   await expect(page).toHaveURL(shared.href)

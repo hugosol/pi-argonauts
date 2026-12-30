@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import { registerServiceCanary } from './serviceCanary'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -34,7 +35,7 @@ function assertNoExecution(marker: string) {
 }
 
 async function openScheduler(page: Page) {
-  await page.goto(server!.baseURL)
+  await openApp(page, server!.baseURL)
   await clickMainTab(page, 'scheduler')
 }
 
@@ -115,12 +116,12 @@ test('P18 P27 P28 business text and path parameters stay inert through preview e
   }
   await page.getByRole('button', { name: html, exact: true }).click()
   await selectAndExpand()
-  const read = await page.request.get(`${server.baseURL}/api/scheduler/maps/safe.json`)
+  const read = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps/safe.json`)
   expect(read.status()).toBe(200)
   const readMap = await read.json()
   expect(readMap).toMatchObject(plan)
   expect(Object.keys(readMap.nodes).sort()).toEqual(['A', 'B'])
-  const catalog = await page.request.get(`${server.baseURL}/api/scheduler/behaviors`)
+  const catalog = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/behaviors`)
   expect(catalog.status()).toBe(200)
   expect((await catalog.json()).behaviors).toEqual([capability])
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: 'Broken capability B', exact: true }).click()
@@ -130,7 +131,7 @@ test('P18 P27 P28 business text and path parameters stay inert through preview e
   await page.getByRole('button', { name: 'broken.json', exact: true }).click()
   await expect(page.getByRole('alert').filter({ hasText: 'Map 文件 broken.json' })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Map 预览', exact: true })).toHaveCount(0)
-  const broken = await page.request.get(`${server.baseURL}/api/scheduler/maps/broken.json`)
+  const broken = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps/broken.json`)
   expect(broken.status()).toBe(500)
   expect(await broken.json()).toMatchObject({ code: 'map-structure-invalid' })
   await unchanged()
@@ -175,12 +176,12 @@ test('P27 actual Map and behavior readers reject traversal requests and outside 
   await clickMainTab(page, 'behavior')
   await page.getByRole('region', { name: '共享 Behavior 列表', exact: true }).getByRole('button', { name: 'Inside capability · safe', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Inside capability', exact: true })).toBeVisible()
-  const inside = await page.request.get(`${server.baseURL}/api/scheduler/maps/inside.json`)
+  const inside = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps/inside.json`)
   expect(inside.status()).toBe(200)
   const insideMap = await inside.json()
   expect(insideMap).toMatchObject(map)
   expect(Object.keys(insideMap.nodes)).toEqual(['A'])
-  const catalog = await page.request.get(`${server.baseURL}/api/scheduler/behaviors`)
+  const catalog = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/behaviors`)
   expect(catalog.status()).toBe(200)
   expect(await catalog.json()).toEqual({ behaviors: [behavior] })
   const noLeak = (body: string) => {
@@ -188,7 +189,7 @@ test('P27 actual Map and behavior readers reject traversal requests and outside 
     expect(body).not.toContain('PRIVATE OUTSIDE TEMPLATE CANARY')
   }
   for (const name of [outsideMap, '../outside/secret-map.json', '..\\outside\\secret-map.json', 'inside.json:stream', 'linked.json', 'linked.json/secret-map.json']) {
-    const response = await page.request.get(`${server.baseURL}/api/scheduler/maps/${encodeURIComponent(name)}`)
+    const response = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps/${encodeURIComponent(name)}`)
     expect(response.status()).toBe(500)
     const text = await response.text()
     expect(JSON.parse(text)).toMatchObject({ code: 'map-read-failed' })
@@ -197,16 +198,16 @@ test('P27 actual Map and behavior readers reject traversal requests and outside 
   }
   for (const endpoint of ['/api/scheduler/maps', '/api/scheduler/maps/inside.json', '/api/scheduler/behaviors']) {
     for (const query of [`path=${encodeURIComponent(outsideMap)}`, `directory=${encodeURIComponent(outside)}`, `filename=..%5Coutside%5Csecret-template.json`, 'dock=outside']) {
-      const response = await page.request.get(`${server.baseURL}${endpoint}?${query}`)
+      const response = await apiRequest(page.request, 'GET', `${server.baseURL}${endpoint}?${query}`)
       expect(response.status()).toBe(400)
       const text = await response.text()
       expect(JSON.parse(text)).toMatchObject({ code: 'invalid-request' })
       noLeak(text)
     }
-    const body = await page.request.get(`${server.baseURL}${endpoint}`, { data: { path: outsideBehavior } })
+    const body = await apiRequest(page.request, 'GET', `${server.baseURL}${endpoint}`, { data: { path: outsideBehavior } })
     expect(body.status()).toBe(400)
     noLeak(await body.text())
-    const post = await page.request.post(`${server.baseURL}${endpoint}`, { data: { path: outsideMap } })
+    const post = await apiRequest(page.request, 'POST', `${server.baseURL}${endpoint}`, { data: { path: outsideMap } })
     expect(post.status()).toBe(405)
     noLeak(await post.text())
   }
@@ -245,7 +246,7 @@ test('P28 preparing Map and behavior parents only creates empty directories and 
   await expect(page.getByTestId('scheduler-empty')).toBeVisible()
   await expect(page.getByTestId('scheduler-behavior-empty')).toBeVisible()
   for (const [endpoint, expected] of [['maps', { files: [], groups: {} }], ['behaviors', { behaviors: [] }]] as const) {
-    const response = await page.request.get(`${server.baseURL}/api/scheduler/${endpoint}`)
+    const response = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/${endpoint}`)
     expect(response.status()).toBe(200)
     expect(await response.json()).toEqual(expected)
   }
@@ -297,7 +298,7 @@ for (const kind of ['maps', 'behaviors'] as const) {
       await expect(page.getByTestId(kind === 'maps' ? 'scheduler-error' : 'scheduler-behavior-error')).toContainText('不能经过')
       const endpoints = kind === 'maps' ? ['/api/scheduler/maps', '/api/scheduler/maps/outside.json'] : ['/api/scheduler/behaviors']
       for (const endpoint of endpoints) {
-        const rejected = await page.request.get(`${server.baseURL}${endpoint}`)
+        const rejected = await apiRequest(page.request, 'GET', `${server.baseURL}${endpoint}`)
         expect(rejected.status()).toBe(500)
         const response = await rejected.text()
         expect(JSON.parse(response)).toMatchObject({ code: `${kind === 'maps' ? 'map' : 'behavior'}-directory-link-rejected` })

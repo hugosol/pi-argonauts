@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import { fixtureAgentConnection, postAsAgent, registerAgent, retireAgent, startServer } from '../../support/support'
@@ -25,7 +26,7 @@ for (const [scenario, behavior, start, admission, stage] of [
     try {
       const original = await registerAgent(server, sessionId, { cwd: server.cwd, harness: 'omp', sessionName: 'Selected record' })
       await retireAgent(server, original)
-      await page.goto(server.baseURL)
+      await openApp(page, server.baseURL)
       await clickMainTab(page, 'agent')
       await page.getByRole('button', { name: '查看 Agent 历史' }).click()
       const row = page.getByRole('row').filter({ hasText: 'Selected record' })
@@ -61,7 +62,7 @@ for (const [scenario, behavior, start, admission, stage] of [
         await expect(card).toHaveCount(0)
       }
       await page.screenshot({ path: info.outputPath('current.png'), fullPage: true })
-      const history = await (await page.request.get(server.baseURL + '/api/agents/history')).json()
+      const history = await (await apiRequest(page.request, 'GET', server.baseURL + '/api/agents/history')).json()
       expect(history.sessions).toMatchObject([{ agentId: original.agentId, records: [{ sessionId }] }])
       expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
       expect(server.herdrCalls().filter(call => call.kind === 'connect_input')).toHaveLength(0)

@@ -26,7 +26,7 @@ describe('App navigation', () => {
     const nav = within(screen.getByRole('navigation', { name: '主导航' }))
     expect(nav.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['task', 'dock', 'agent', 'viewer', 'suite', 'brick'])
     await user.click(nav.getByRole('button', { name: '展开更多入口' }))
-    expect(nav.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['task', 'dock', 'agent', 'viewer', 'suite', 'brick', 'scheduler', 'console', 'behavior', 'trigger', 'service', 'config'])
+    expect(nav.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['task', 'dock', 'agent', 'viewer', 'suite', 'brick', 'scheduler', 'console', 'behavior', 'trigger', 'service', 'config', 'security'])
     expect(nav.getByRole('tab', { selected: true })).toHaveAccessibleName('task')
     expect(screen.getByRole('tabpanel', { name: 'task' })).toBeVisible()
     await user.click(nav.getByRole('tab', { name: 'console' }))
@@ -68,11 +68,13 @@ describe('App navigation', () => {
     await move('ArrowDown', 'config')
     await move('ArrowDown', 'dock')
     await move('ArrowLeft', 'task')
+    await move('ArrowUp', 'security')
+    await move('ArrowRight', 'security')
     await move('ArrowUp', 'service')
     await move('ArrowUp', 'behavior')
     await move('ArrowUp', 'scheduler')
     await move('ArrowUp', 'suite')
-    await move('End', 'config')
+    await move('End', 'security')
   })
 
   it.each(['desktop', 'mobile'])('shows Suite and Brick errors before opening the %s catalog and clears them on reload', async layout => {
@@ -148,18 +150,18 @@ describe('App navigation', () => {
     await user.keyboard('{Enter}')
     const nav = within(screen.getByRole('navigation', { name: '主导航' }))
     expect(nav.getAllByRole('tab').map(tab => tab.textContent)).toEqual([
-      'task', 'dock', 'agent', 'viewer', 'suite', 'brick', 'scheduler', 'console', 'behavior', 'trigger', 'service', 'config',
+      'task', 'dock', 'agent', 'viewer', 'suite', 'brick', 'scheduler', 'console', 'behavior', 'trigger', 'service', 'config', 'security',
     ])
     expect(nav.getByRole('tab', { selected: true, name: 'task' })).toHaveFocus()
     const move = async (key: string, name: string) => {
       await user.keyboard(`{${key}}`)
       expect(nav.getByRole('tab', { selected: true, name })).toHaveFocus()
     }
-    await move('ArrowLeft', 'config')
+    await move('ArrowLeft', 'security')
     await move('ArrowRight', 'task')
-    await move('ArrowUp', 'config')
+    await move('ArrowUp', 'security')
     await move('ArrowDown', 'task')
-    await move('End', 'config')
+    await move('End', 'security')
     await move('Home', 'task')
     await user.tab()
     expect(nav.getByRole('tab', { name: 'dock' })).toHaveFocus()

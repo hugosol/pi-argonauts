@@ -1,4 +1,5 @@
 import { configLabel, configTree, pathSegments, type ConfigEntry, type ConfigNodes } from '../config/configTree'
+import { apiFetch } from '../security/client';
 
 type ConfigDocument = { path: string; entries: ConfigEntry[]; error: string | null }
 type ConfigFile = { path: string; nodes: ConfigNodes; error: string | null }
@@ -76,28 +77,15 @@ function isDiagnostic(value: unknown): value is ConfigDiagnostic {
       Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string' && typeof pair[1] === 'string')
 }
 
-async function requestConfig(endpoint: 'mode' | 'source', signal?: AbortSignal): Promise<unknown> {
+export async function loadConfig(signal: AbortSignal): Promise<ConfigSnapshot> {
   let response: Response
   try {
-    response = await fetch(`/api/config/${endpoint}`, { signal, cache: 'no-store', redirect: 'error' })
+    response = await apiFetch('/api/config/source', { signal })
   } catch {
     throw new Error('无法读取配置。')
   }
   if (!response.ok) throw new Error(`配置读取失败：HTTP ${response.status}`)
-  return response.json().catch(() => null)
-}
-
-export async function loadConfigMode(): Promise<'normal' | 'config-only'> {
-  const value = await requestConfig('mode')
-  if (value === null || typeof value !== 'object' || !('mode' in value) ||
-    (value.mode !== 'normal' && value.mode !== 'config-only')) {
-    throw new Error('启动模式无效。')
-  }
-  return value.mode
-}
-
-export async function loadConfig(signal: AbortSignal): Promise<ConfigSnapshot> {
-  const value = await requestConfig('source', signal)
+  const value: unknown = await response.json().catch(() => null)
   if (value === null || typeof value !== 'object' || !('files' in value) ||
     !Array.isArray(value.files) || !value.files.every(isFile) || !('diagnostics' in value) ||
     !Array.isArray(value.diagnostics) || !value.diagnostics.every(isDiagnostic)) {

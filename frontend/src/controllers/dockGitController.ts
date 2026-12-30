@@ -5,6 +5,8 @@
  * 读取失败必须显示为明确错误，不能当作「没有待提交变更」。
  */
 
+import { apiFetch } from '../security/client'
+
 export type DiffSide =
   | { kind: 'absent' }
   | { kind: 'text'; content: string; size: number }
@@ -465,7 +467,7 @@ async function gitRequest<T>(
 ): Promise<GitResult<T>> {
   let response: Response
   try {
-    response = await fetch(url, init)
+    response = await apiFetch(url, init)
   } catch {
     return { kind: 'unreachable' }
   }

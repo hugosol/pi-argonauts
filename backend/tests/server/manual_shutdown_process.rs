@@ -2,8 +2,7 @@
 //!
 //! 这里启动的是**安全壳**（`examples/safe_shutdown_shell.rs`）：与交付运行时同一份路由与装配，但关机
 //! 动作是记录型替身，**不接触任何系统调用**。本票的全部真实进程验证都复用这条既有 adapter；交付二进制
-//! 只接受真实 Win32 关机动作，因此不由它驱动关机安排（它的启动与配置路径由 `session_window_config.rs`
-//! 与 `mdns_*.rs` 覆盖）。
+//! 只接受真实 Win32 关机动作，因此不由它驱动关机安排（它的启动与配置路径由 `session_window_config.rs` 覆盖）。
 //!
 //! 只有真正的独立进程启动才能证明「登记、监听意图与安排都不持久化、重启即清空」与「倒计时时长只在
 //! 启动期读取一次，运行中改写文件不生效」：这些都是进程内状态，跨进程不可恢复。到期输出本身由
@@ -14,13 +13,12 @@
 mod common;
 
 use std::ffi::OsStr;
-use std::io::Read;
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::process::{Command, Stdio};
+use std::sync::LazyLock;
+use std::time::Duration;
 
+use common::process::Process as Panel;
 use common::sse::SseConnection;
 use common::{HttpResponse, TempDir, post_json_over_tcp, post_over_tcp};
 use serde_json::{Value, json};
@@ -35,79 +33,12 @@ const RESTART_COUNTDOWN_SECONDS: u32 = 3600;
 const STARTUP_COUNTDOWN_SECONDS: u32 = 600;
 const REWRITTEN_COUNTDOWN_SECONDS: u32 = 1200;
 
-/// 受测的真实独立进程（安全壳：记录型关机替身）。
-struct Panel {
-    child: Child,
-    log: Arc<Mutex<Vec<u8>>>,
-    port: u16,
-    _config_dir: TempDir,
-}
-
 impl Panel {
-    /// 用给定配置文件启动安全壳；返回时已经拿到它实际监听的端口。
-    fn start(config_path: &Path, name: &str) -> Self {
-        let mut child = Command::new(SAFE_SHELL_BINARY.as_path())
-            .arg("--config")
-            .arg(config_path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("启动安全壳进程");
-
-        let log = Arc::new(Mutex::new(Vec::new()));
-        for source in [
-            Box::new(child.stdout.take().expect("stdout")) as Box<dyn Read + Send>,
-            Box::new(child.stderr.take().expect("stderr")) as Box<dyn Read + Send>,
-        ] {
-            capture(source, Arc::clone(&log));
-        }
-
-        let mut panel = Panel {
-            child,
-            log,
-            port: 0,
-            _config_dir: TempDir::new(name),
-        };
-        panel.port = panel.wait_for_listen_port();
-        panel
-    }
-
-    fn addr(&self) -> SocketAddr {
-        SocketAddr::from(([127, 0, 0, 1], self.port))
-    }
-
-    fn log_text(&self) -> String {
-        String::from_utf8_lossy(&self.log.lock().expect("读取日志")).into_owned()
-    }
-
-    /// 从启动输出里取得实际监听端口（配置用 0 端口，端口由系统分配）。
-    fn wait_for_listen_port(&mut self) -> u16 {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            let text = self.log_text();
-            if let Some(line) = text
-                .lines()
-                .find(|line| line.contains("[pi-argonauts] 监听：http://"))
-            {
-                let host_port = line
-                    .split("//")
-                    .nth(1)
-                    .and_then(|after| after.split('/').next())
-                    .expect("监听行含主机与端口");
-                return host_port
-                    .rsplit(':')
-                    .next()
-                    .expect("监听行含端口")
-                    .parse()
-                    .expect("监听端口是数字");
-            }
-            assert!(
-                Instant::now() < deadline,
-                "等待启动输出超时；已收到的输出：\n{text}"
-            );
-            std::thread::sleep(Duration::from_millis(50));
-        }
+    fn start(config_path: &Path) -> Self {
+        Self::launch(
+            Command::new(SAFE_SHELL_BINARY.as_path()).arg("--config").arg(config_path).stderr(Stdio::piped()),
+            Duration::from_secs(30),
+        )
     }
 
     /// 提交一次手动开始意图。
@@ -156,36 +87,6 @@ impl Panel {
         self.log_text().contains(SHUTDOWN_CALL_MARKER)
     }
 
-    fn is_running(&mut self) -> bool {
-        self.child.try_wait().expect("查询子进程状态失败").is_none()
-    }
-
-    /// 结束进程：安排只属于当前进程，进程结束后不应留下任何可恢复的意图。
-    fn stop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-impl Drop for Panel {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
-/// 把一路输出持续读进共享缓冲区。
-fn capture(mut source: Box<dyn Read + Send>, log: Arc<Mutex<Vec<u8>>>) {
-    std::thread::spawn(move || {
-        let mut buffer = [0u8; 1024];
-        while let Ok(read) = source.read(&mut buffer) {
-            if read == 0 {
-                return;
-            }
-            log.lock()
-                .expect("写入日志")
-                .extend_from_slice(&buffer[..read]);
-        }
-    });
 }
 
 /// 安全壳可执行文件的位置：与本次测试可执行文件同一次构建的 examples 产物。
@@ -248,15 +149,14 @@ fn sessions_of(frame: &Value) -> Vec<Value> {
     frame["sessions"].as_array().cloned().unwrap_or_default()
 }
 
-/// 写一份只发布本地回环、关闭 mDNS的配置。
+/// 写一份使用本机临时端口的配置。
 fn write_config(dir: &TempDir, countdown_seconds: u32) -> PathBuf {
     let config_path = dir.path().join("pi-argonauts.toml");
     std::fs::write(
         &config_path,
         format!(
-            "core.server.listen_addr = \"127.0.0.1:0\"\n\n\
+            "core.server.port = 0\n\n\
              [shutdown]\ncountdown_seconds = {countdown_seconds}\n\n\
-             [mdns]\nenabled = false\n\n\
              [core.roots]\nproject = '{project}'\n",
             project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display(),
         ),
@@ -287,7 +187,9 @@ async fn restarting_the_process_clears_registrations_and_the_active_arrangement(
     let config_path = write_config(&dir, RESTART_COUNTDOWN_SECONDS);
 
     // 旧实例：一条在线、工作中的登记，以及一次已经开始的倒计时（组织内状态只属于这个进程）。
-    let mut first = Panel::start(&config_path, "shutdown restart a");
+    let mut first = Panel::start(&config_path);
+    let anonymous = first.anonymous("POST", "/api/shutdown/start").await;
+    assert_eq!(anonymous.status, 401, "loopback access alone must not schedule shutdown");
     let agent = first.register_working("sess-a").await;
     let arranged = arrangement_of(&first.start_request().await);
     assert_eq!(arranged["phase"], json!("counting-down"));
@@ -316,7 +218,7 @@ async fn restarting_the_process_clears_registrations_and_the_active_arrangement(
     first.stop();
     assert!(!first.is_running(), "进程必须已经结束");
 
-    let mut restarted = Panel::start(&config_path, "shutdown restart b");
+    let mut restarted = Panel::start(&config_path);
     let frame = restarted.observe().await;
     let shutdown = shutdown_of(&frame);
     assert_eq!(
@@ -372,7 +274,7 @@ async fn restarting_the_process_clears_monitoring_and_the_automatic_arrangement(
     let config_path = write_config(&dir, RESTART_COUNTDOWN_SECONDS);
 
     // 第一个进程：只建立监听集合（成员还在工作，因此还没有倒计时）。
-    let mut first = Panel::start(&config_path, "monitoring restart a");
+    let mut first = Panel::start(&config_path);
     let original = first.register_working("sess-a").await;
     let monitored = first.monitor(&original.agent_id, true).await;
     assert_eq!(
@@ -396,7 +298,7 @@ async fn restarting_the_process_clears_monitoring_and_the_automatic_arrangement(
     assert!(!first.is_running(), "进程必须已经结束");
 
     // 重启后：首帧没有旧监听，也没有旧登记。
-    let mut restarted = Panel::start(&config_path, "monitoring restart b");
+    let mut restarted = Panel::start(&config_path);
     let empty = restarted.observe().await;
     let shutdown = shutdown_of(&empty);
     assert_eq!(
@@ -439,7 +341,7 @@ async fn restarting_the_process_clears_monitoring_and_the_automatic_arrangement(
 
     // 再次重启：旧安排也不恢复，而且不会被补执行一次。
     restarted.stop();
-    let mut final_process = Panel::start(&config_path, "monitoring restart c");
+    let mut final_process = Panel::start(&config_path);
     let first_frame = final_process.observe().await;
     let shutdown = shutdown_of(&first_frame);
     assert_eq!(
@@ -474,7 +376,7 @@ async fn a_running_process_keeps_the_countdown_it_started_with() {
     let dir = TempDir::new("shutdown no hot reload");
     let config_path = write_config(&dir, STARTUP_COUNTDOWN_SECONDS);
 
-    let mut panel = Panel::start(&config_path, "shutdown no hot reload");
+    let mut panel = Panel::start(&config_path);
     // 运行中把文件改成另一个时长：它只影响**下一次**启动。
     write_config(&dir, REWRITTEN_COUNTDOWN_SECONDS);
 

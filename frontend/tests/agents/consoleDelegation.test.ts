@@ -2,13 +2,14 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { observeConsoleAgents, type ConsoleAgent, type ConsoleDelegation } from '../../src/controllers/agentController'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 
+vi.mock('../../src/security/eventStream', () => ({ openEventStream: (url: string) => new FakeSessionEventSource(url) }))
+
 afterEach(() => {
   vi.unstubAllGlobals()
   resetFakeEventSources()
 })
 
 it('Console 接受旧审批和原始空文本，拒绝格式错误的公开输入与节点要求', () => {
-  vi.stubGlobal('EventSource', FakeSessionEventSource)
   const agent: ConsoleAgent = { agentId: 'chief', runId: 'run', conversationId: 1, status: 'ready', name: 'chief', model: 'local', thinking: 'off' }
   const receive = vi.fn()
   const stop = observeConsoleAgents([agent], receive, vi.fn())

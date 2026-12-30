@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import { registerServiceCanary } from './serviceCanary'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -18,14 +19,14 @@ test('P22 missing blocked_by identifies the Map file, node and required field', 
   fs.mkdirSync(maps, { recursive: true })
   const bytes = '{"title":"Missing dependency field","description":"","variables":[],"nodes":{"work":{"title":"Work","behavior_id":"shared","input_message":"","dock":""}}}'
   fs.writeFileSync(path.join(maps, 'missing-blocked-by.json'), bytes)
-  const response = await page.request.get(`${server.baseURL}/api/scheduler/maps/missing-blocked-by.json`)
+  const response = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps/missing-blocked-by.json`)
   expect(response.status()).toBe(500)
   const problem = await response.json()
   expect(problem.code).toBe('map-structure-invalid')
   expect(problem.message).toContain('missing-blocked-by.json')
   expect(problem.message).toContain('nodes.work')
   expect(problem.message).toContain('missing field `blocked_by`')
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: 'missing-blocked-by.json', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('nodes.work')
@@ -44,7 +45,7 @@ test('P22 node arrays are not accepted as named node definitions', async ({ requ
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
   fs.mkdirSync(maps, { recursive: true })
   fs.writeFileSync(path.join(maps, 'node-array.json'), '{"title":"Bad node","description":"","variables":[],"nodes":{"work":["Work","shared",{},[]]}}')
-  const response = await request.get(`${server.baseURL}/api/scheduler/maps/node-array.json`)
+  const response = await apiRequest(request, 'GET', `${server.baseURL}/api/scheduler/maps/node-array.json`)
   expect(response.status()).toBe(500)
   expect((await response.json()).message).toContain('nodes.work')
 })
@@ -95,10 +96,10 @@ test('P22 Map and node required fields, types, unknown keys and versions are str
     { name: 'empty-node-object', value: { ...valid, nodes: { work: {} } }, expected: ['nodes.work', 'missing field'] },
   )
   for (const item of cases) fs.writeFileSync(path.join(maps, `${item.name}.json`), JSON.stringify(item.value))
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'scheduler')
   for (const item of cases) {
-    const response = await page.request.get(`${server.baseURL}/api/scheduler/maps/${item.name}.json`)
+    const response = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps/${item.name}.json`)
     expect(response.status(), item.name).toBe(500)
     const problem = await response.json()
     expect(problem.code).toBe('map-structure-invalid')
@@ -124,12 +125,12 @@ test('P23 missing, self and cyclic dependencies stay accessible and match the ex
     }, code: 'dependency-cycle', sources: ['A', 'B'] },
   ]
   for (const item of cases) fs.writeFileSync(path.join(maps, item.name), JSON.stringify({ title: item.name, description: '', variables: [], nodes: item.nodes }))
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'scheduler')
   for (const item of cases) {
     const url = server.baseURL + '/api/scheduler/maps/' + item.name
     const source = fs.readFileSync(path.join(maps, item.name), 'utf8')
-    const response = await page.request.get(url)
+    const response = await apiRequest(page.request, 'GET', url)
     expect(response.ok()).toBe(true)
     expect((await response.json()).nodes).toMatchObject(item.nodes)
     await page.getByRole('button', { name: item.name, exact: true }).click()
@@ -141,7 +142,7 @@ test('P23 missing, self and cyclic dependencies stay accessible and match the ex
     await expect(page.getByRole('button', { name: '修改 node', exact: true })).toBeEnabled()
     const result = page.getByRole('region', { name: 'Map 检查结果', exact: true })
     await expect(result).toHaveCount(0)
-    const report = await (await page.request.post(url + '/check')).json()
+    const report = await (await apiRequest(page.request, 'POST', url + '/check')).json()
     expect(report.valid).toBe(false)
     expect(report.issues).toContainEqual(expect.objectContaining({ code: item.code, sources: item.sources }))
     await page.getByRole('button', { name: '检查', exact: true }).click()
@@ -166,10 +167,10 @@ test('P22 empty Map and empty node text remain legal without external bindings',
     ['text-input.json', '{"title":"Text input","description":"","variables":[],"nodes":{"P":{"title":"Input","behavior_id":"missing-behavior","input_message":"# required: city; {not JSON}","dock":"unregistered-dock","blocked_by":[]}}}'],
   ])
   for (const [name, bytes] of originals) fs.writeFileSync(path.join(maps, name), bytes)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'scheduler')
   for (const [name, bytes] of originals) {
-    const response = await page.request.get(`${server.baseURL}/api/scheduler/maps/${name}`)
+    const response = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps/${name}`)
     expect(response.status(), name).toBe(200)
     const actual = await response.json()
     const expected = JSON.parse(bytes)
@@ -219,7 +220,7 @@ for (const failure of ['json', 'trailing-json', 'structure', 'binding', 'file-lo
     const originals = { 'a.json': a, 'b.json': badInputs[failure], 'c.json': c }
     for (const [name, bytes] of Object.entries(originals)) fs.writeFileSync(path.join(maps, name), bytes)
     const callsBefore = server.herdrCalls(), tabsBefore = server.herdrTabs()
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'scheduler')
     const list = page.getByTestId('scheduler-map-list')
     await expect.poll(async () => (await list.getByRole('listitem').allTextContents()).sort()).toEqual(['Healthy A', 'Healthy C', failure === 'file-load' ? 'Healthy A' : 'b.json'].sort())
@@ -233,7 +234,7 @@ for (const failure of ['json', 'trailing-json', 'structure', 'binding', 'file-lo
     await expect(page.getByRole('region', { name: 'Behavior 预览', exact: true })).toBeVisible()
     await clickMainTab(page, 'scheduler')
     if (failure === 'file-load') fs.unlinkSync(path.join(maps, 'b.json'))
-    const response = await page.request.get(`${server.baseURL}/api/scheduler/maps/b.json`)
+    const response = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps/b.json`)
     expect(response.status()).toBe(500)
     expect((await response.json()).message).toContain(expected[failure])
     await list.locator('[data-map-file="b.json"]').click()

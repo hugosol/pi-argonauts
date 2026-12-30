@@ -1,3 +1,4 @@
+import { apiRequest, fetchApi, openApp } from '../../support/auth'
 import { expect, test } from '@playwright/test'
 import { registerAgent, startServer, type E2EServer } from '../../support/support'
 import { historyAgent, seedHistory } from '../../support/history'
@@ -19,7 +20,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     const workspaceId = 'workspace-' + 'stable-id-'.repeat(20)
     seedHistory(server, [historyAgent({ sessionId: 'history-unknown-full-session-id-not-a-prefix', harness: 'unknown', firstRecordedAt: 1 })])
     await registerAgent(server, 'history-long-full-id', { cwd: longPath, sessionName: longName, harness: 'omp', model: 'SECRET-MODEL', sessionFile: 'C:/private/native.jsonl' })
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'agent')
     await expect(page.getByTestId('session-board')).toBeVisible()
     await (viewport.width < 600 ? page.getByRole('tab', { name: 'Agent 历史' }) : page.getByRole('button', { name: '查看 Agent 历史' })).click()
@@ -78,7 +79,7 @@ test('durable history survives refresh, browser closure and backend restart for 
   const startedAt = Date.now()
   const one = await registerAgent(server, 'durable-native-one-full-id', { cwd: 'C:/durable/one', sessionName: 'Durable one', harness: 'pi' })
   const two = await registerAgent(server, 'durable-native-two-full-id', { cwd: 'C:/durable/two', harness: 'omp' })
-  const first = await fetch(`${server.baseURL}/api/agents/history`).then((response) => response.json())
+  const first = await fetchApi(`${server.baseURL}/api/agents/history`).then((response) => response.json())
   // On Windows Node's wall clock can still show the previous tick when Rust
   // has already timestamped and persisted both records. Bound them by the next tick.
   const readAt = Date.now()
@@ -91,7 +92,7 @@ test('durable history survives refresh, browser closure and backend restart for 
   const desktop = await browser.newContext({ viewport: { width: 1280, height: 900 } })
   try {
     const page = await desktop.newPage()
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'agent')
     await page.getByRole('button', { name: '查看 Agent 历史' }).click()
     await expect(page.getByRole('row').filter({ hasText: 'Durable one' })).toBeVisible()
@@ -101,15 +102,15 @@ test('durable history survives refresh, browser closure and backend restart for 
     await expect(page.getByRole('heading', { name: 'Agent 历史', exact: true })).toBeVisible()
     await expect(page.getByRole('row').filter({ hasText: 'Durable one' })).toBeVisible()
   } finally { await desktop.close() }
-  expect(await fetch(`${server.baseURL}/api/agents/history`).then((response) => response.json())).toEqual(first)
+  expect(await fetchApi(`${server.baseURL}/api/agents/history`).then((response) => response.json())).toEqual(first)
   await server.restart()
-  expect(await fetch(`${server.baseURL}/api/agents/history`).then((response) => response.json())).toEqual(first)
+  expect(await fetchApi(`${server.baseURL}/api/agents/history`).then((response) => response.json())).toEqual(first)
   const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
   try {
     const reopened = await mobile.newPage()
     const url = server.baseURL
     test.info().annotations.push({ type: 'independent browser read', description: url })
-    await reopened.goto(url)
+    await openApp(reopened, url)
     await expect(reopened.getByRole('tabpanel', { name: 'task', exact: true })).toBeVisible()
     await clickMainTab(reopened, 'agent')
     await expect(reopened.getByRole('tabpanel', { name: '当前会话', exact: true })).toBeVisible()
@@ -119,7 +120,7 @@ test('durable history survives refresh, browser closure and backend restart for 
     await expect(history.getByRole('row')).toHaveCount(3)
     await expect(history.getByRole('row').filter({ hasText: 'Durable one' })).toBeVisible()
     await expect(history.getByRole('cell', { name: 'durable-native-two-full-id', exact: true })).toBeVisible()
-    const readback = await reopened.request.get(`${url}/api/agents/history`)
+    const readback = await apiRequest(reopened.request, 'GET', `${url}/api/agents/history`)
     expect(readback.status()).toBe(200)
     expect(await readback.json()).toEqual(first)
     await reopened.reload()
@@ -127,6 +128,6 @@ test('durable history survives refresh, browser closure and backend restart for 
     await clickMainTab(reopened, 'agent')
     await expect(history.getByRole('row')).toHaveCount(3)
     await expect(history.getByRole('cell', { name: 'durable-native-two-full-id', exact: true })).toBeVisible()
-    expect(await fetch(`${server.baseURL}/api/agents/history`).then((response) => response.json())).toEqual(first)
+    expect(await fetchApi(`${server.baseURL}/api/agents/history`).then((response) => response.json())).toEqual(first)
   } finally { await mobile.close() }
 })

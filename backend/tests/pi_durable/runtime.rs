@@ -87,7 +87,7 @@ impl Fixture {
         let observer = self.observe_worker(&entries.join("herdr-app/index.mts"));
         fs::write(&source, format!(r#"
             local_file = 'local/override.toml'
-            core.server.listen_addr = '127.0.0.1:49152'
+            core.server.port = 49152
             core.agent_host.active = 'app'
             core.agent_host.implementations.app.entry = '{}'
             core.agent_host.implementations.app.config.workspace_name = 'absent'
@@ -99,7 +99,6 @@ impl Fixture {
             core.agent.pi-durable.auth_file = 'auth.json'
             core.agent.harnesses.omp = 'owned-omp'
             core.agent.harnesses.pi = 'owned-pi'
-            mdns.enabled = false
         "#, observer.display(), entries.join("herdr-tui/index.mts").display())).unwrap();
         fs::write(self.path("auth.json"), r#"{"fixture":{"type":"api_key","key":"owned-test-key"}}"#).unwrap();
         source

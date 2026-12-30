@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
@@ -14,13 +15,13 @@ const fixedList = (page: Page) => page.getByLabel('显示固定 Suite')
 
 async function openSuiteList(page: Page, instance: E2EServer) {
   await reloadSuiteDefinitions(instance.baseURL)
-  await page.goto(instance.baseURL)
+  await openApp(page, instance.baseURL)
   await clickMainTab(page, 'suite')
   await expect(fixedList(page)).not.toBeChecked()
 }
 
 async function detail(page: Page, instance: E2EServer, id: string) {
-  const response = await page.request.get(`${instance.baseURL}/api/suites/${id}`)
+  const response = await apiRequest(page.request, 'GET', `${instance.baseURL}/api/suites/${id}`)
   expect(response.ok(), await response.text()).toBe(true)
   return (await response.json()).files as Record<string, { text: string; hash: string }>
 }
@@ -143,7 +144,7 @@ for (const harness of ['pi', 'omp'] as const) {
     await button(page, '保存 Suite').click()
     await expect(edit).toBeVisible()
     await server.restart()
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'suite')
     await fixedList(page).check()
     await open.click()
@@ -168,7 +169,7 @@ test('P11–13 P24 P28–29 P32 P34: partial Common diagnostics and effective or
   fs.writeFileSync(path.join(directory, 'mcp.json'), '{"mcpServers":{"search":{"command":"./not-installed.exe"}}}')
   await server.restart()
   const common = { name: 'OMP Common', harness: 'omp', bricks: ['omp-model-cost', 'shared', 'extra', 'missing', 'damaged', 'pi-model-cost'], skills: ['./same'] }
-  const setup = await page.request.put(`${server.baseURL}/api/suites/omp-common`, { data: { id: 'omp-common', files: {
+  const setup = await apiRequest(page.request, 'PUT', `${server.baseURL}/api/suites/omp-common`, { data: { id: 'omp-common', files: {
     'suite.json': { text: JSON.stringify(common), hash: null },
     'mcp.json': { text: '{"mcpServers":{"search":{"command":"local","args":["--old"]},"mine":{"command":"shared-tool"}}}', hash: null },
   } } })
@@ -274,7 +275,7 @@ test('P31 P35 P36: replace or clear a broken Feature for one launch without modi
   const common = await detail(page, server, 'omp-common')
   fs.writeFileSync(path.join(dir, 'suite.json'), '{"name":"Broken","harness":"omp","bricks":["missing"]}')
   await reloadSuiteDefinitions(server.baseURL)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   const launches = []
   for (const choice of ['working', 'working', '']) {
     if (launches.length === 1) {

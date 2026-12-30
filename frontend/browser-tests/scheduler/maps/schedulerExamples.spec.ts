@@ -1,3 +1,4 @@
+import { openApp } from '../../support/auth'
 import fs from 'node:fs'
 import { showMapNodes, showMapDirectory, clickMainTab } from '../../support/ui'
 import path from 'node:path'
@@ -26,7 +27,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
       await page.getByRole('button', { name: '刷新全部', exact: true }).click()
     }
     server = await startServer({ separateCwd: true, herdr: {} })
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'scheduler')
     await expect(page.getByTestId('scheduler-empty')).toBeVisible()
     await expect(page.getByTestId('scheduler-behavior-empty')).toBeVisible()
@@ -45,7 +46,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     }
     for (const name of ['weather-capability.json', 'quota-capability.json', 'summary-capability.json']) fs.copyFileSync(path.join(examples, 'behaviors', name), path.join(root, 'capabilities', name))
     await server.restart()
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'scheduler')
     await expect(page.getByTestId('scheduler-map-list').locator('[data-map-file]')).toHaveText(['另一张出行计划（人工示例）', '出行准备核对（人工示例）'])
     await page.getByRole('button', { name: '出行准备核对（人工示例）', exact: true }).click()

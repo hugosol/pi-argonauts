@@ -1,3 +1,4 @@
+import { openApp } from '../support/auth'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -24,7 +25,7 @@ test('WebKit 禁脚本阅读器记录滚动并在刷新后恢复', async ({ page
     await jsonPost(server.baseURL, '/api/docks', { id: 'test/webkit-reader', path: root })
     const url = new URL(server.baseURL)
     url.search = new URLSearchParams({ readerDock: 'test/webkit-reader', readerFile: 'page.html', readerScroll: '0' }).toString()
-    await page.goto(url.href)
+    await openApp(page, url.href)
     const frame = page.frameLocator('[data-testid="html-reader-frame"]')
     await expect(frame.getByRole('heading', { name: 'WebKit 阅读' })).toBeVisible()
     await expect(page.getByTestId('html-reader-frame')).toHaveAttribute('sandbox', 'allow-same-origin')

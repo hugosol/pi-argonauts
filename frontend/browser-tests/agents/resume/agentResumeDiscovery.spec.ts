@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../../support/auth'
 import { managedArgs } from '../../support/fixedSuites'
 import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
@@ -11,12 +12,12 @@ let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 
 async function post(endpoint: string, body: unknown) {
-  const response = await fetch(`${server!.baseURL}${endpoint}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const response = await fetchApi(`${server!.baseURL}${endpoint}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
   expect(response.ok, await response.clone().text()).toBe(true)
   return response.json()
 }
 async function resumeOnPage(page: Page, name: string) {
-  await page.goto(server!.baseURL)
+  await openApp(page, server!.baseURL)
   await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   const row = page.getByRole('row').filter({ hasText: name })
@@ -53,9 +54,9 @@ for (const harness of ['pi', 'omp'] as const) {
         const dock = (await post('/api/docks', { id: 'test/dock', path: root })).docks[0].id
         const preview = await post('/api/agents/preview', { dock, taskId: source })
         const created = await post('/api/agents', { dock, taskId: source, agentNo: preview.agentNo, input: 'INITIAL ONLY' })
-        await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/agents/${created.launchId}`)).json()).stage).toBe('succeeded')
-        await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/agents/history`)).json()).total).toBe(1)
-        expect((await fetch(`${server.baseURL}/api/tasks/${source}`, { method: 'DELETE' })).status).toBe(200)
+        await expect.poll(async () => (await (await fetchApi(`${server!.baseURL}/api/agents/${created.launchId}`)).json()).stage).toBe('succeeded')
+        await expect.poll(async () => (await (await fetchApi(`${server!.baseURL}/api/agents/history`)).json()).total).toBe(1)
+        expect((await fetchApi(`${server.baseURL}/api/tasks/${source}`, { method: 'DELETE' })).status).toBe(200)
         await post('/api/tasks', preset(harness))
       }
       const before = historySnapshot(server)
@@ -178,13 +179,13 @@ test('history reads and page ignore Workspace changes without persistent enrichm
     server.setHerdrBehavior({ fail_workspace_list: label === null })
     await server.restart()
     for (let i = 0; i < 3; i++) {
-      const response = await fetch(`${server.baseURL}/api/agents/history`)
+      const response = await fetchApi(`${server.baseURL}/api/agents/history`)
       expect(response.status).toBe(200)
       const row = (await response.json()).sessions[0].records[0]
       expect(row).not.toHaveProperty("originalWorkspaceId")
       expect(row).not.toHaveProperty("originalWorkspaceName")
     }
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'agent')
     const history = page.getByRole('region', { name: 'Agent 历史' })
     if (!await history.isVisible()) await page.getByRole('button', { name: '查看 Agent 历史' }).click()

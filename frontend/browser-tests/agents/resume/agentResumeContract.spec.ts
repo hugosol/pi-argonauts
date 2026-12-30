@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../../support/auth'
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -25,7 +26,7 @@ for (const kind of ['pi', 'omp'] as const) {
     const register = await fetch(`${server.baseURL}/api/sessions/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: 'structured-timeout-native', kind: 'register', data: { cwd, harness: kind, sessionName: 'Structured timeout', forkSources: [{ kind: 'root', sessionId: 'structured-timeout-native' }] } }) })
     expect(register.status).toBe(200)
     await retireAgent(server, await register.json())
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'agent')
     await page.getByRole('button', { name: '查看 Agent 历史' }).click()
     const row = page.getByRole('row').filter({ hasText: 'Structured timeout' })
@@ -68,7 +69,7 @@ for (const kind of ['pi', 'omp'] as const) {
     const before = historySnapshot(server)
     await server.restart()
     const readHistory = async () => {
-      const reply = await fetch(`${server!.baseURL}/api/agents/history`)
+      const reply = await fetchApi(`${server!.baseURL}/api/agents/history`)
       expect(reply.status).toBe(200)
       const body = await reply.json()
       expect(body.total).toBe(3)
@@ -80,7 +81,7 @@ for (const kind of ['pi', 'omp'] as const) {
     }
     await readHistory()
     server.setHerdrBehavior({ native_session: { agent: kind, source: `herdr:${kind}`, kind: 'path', value: native } })
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'agent')
     await page.getByRole('button', { name: '查看 Agent 历史' }).click()
     // Names deliberately collide; the independently seeded first-recorded
@@ -104,7 +105,7 @@ for (const kind of ['pi', 'omp'] as const) {
     expectOnlyConnectionTimeChanged(server, before, kind, selected)
 
     const connection = fixtureAgentConnection(server, { agentId })
-    const direct = () => fetch(`${server!.baseURL}/api/agents/resume`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agentId, sessionId: selected, harness: kind }) })
+    const direct = () => fetchApi(`${server!.baseURL}/api/agents/resume`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agentId, sessionId: selected, harness: kind }) })
     const occupied = await direct()
     expect(occupied.status).toBe(409)
     expect((await occupied.json()).code).toBe('session-occupied')
@@ -114,13 +115,13 @@ for (const kind of ['pi', 'omp'] as const) {
     expect(reused.agentId).toBe(agentId)
     await retireAgent(server, reused)
     await server.restart()
-    const after = await (await fetch(`${server.baseURL}/api/agents/history`)).json()
+    const after = await (await fetchApi(`${server.baseURL}/api/agents/history`)).json()
     expect(after.total).toBe(3)
     expect(after.sessions.filter((entry: { records: { sessionId: string }[] }) => entry.records.some(record => record.sessionId === selected)).map((entry: { agentId: string }) => entry.agentId).sort()).toEqual([agentId])
 
     server.setHerdrBehavior({ agents: [started], native_session: { agent: kind, source: `herdr:${kind}`, kind: 'path', value: native }, fail_agent_focus: true })
     const sameOrigin = new URL(page.url()).origin === server.baseURL
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'agent')
     if (!sameOrigin) await page.getByRole('button', { name: '查看 Agent 历史' }).click()
     const failedResponse = page.waitForResponse(r => r.url().endsWith('/api/agents/resume') && r.request().method() === 'POST')

@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
@@ -16,7 +17,7 @@ test('P23 创建 Behavior V2：核对两阶段材料交接、Task 绑定及完�
     await server.restart()
     installCreateBehavior(server)
 
-    const response = await request.get(`${server.baseURL}/api/scheduler/maps/${mapFile}`)
+    const response = await apiRequest(request, 'GET', `${server.baseURL}/api/scheduler/maps/${mapFile}`)
     expect(response.status()).toBe(200)
     const map = await response.json()
     record.maps = { [mapFile]: map }
@@ -39,7 +40,7 @@ test('P23 创建 Behavior V2：核对两阶段材料交接、Task 绑定及完�
       blocked_by: ['align_requirements'], outputs: { created_behavior: 'created_behavior' },
     })
 
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'scheduler')
     await page.getByRole('button', { name: map.title, exact: true }).click()
     const preview = page.getByRole('region', { name: 'Map 预览', exact: true })
@@ -90,7 +91,7 @@ test('P23 创建 Behavior V2：核对两阶段材料交接、Task 绑定及完�
       expect(shipped).toMatchObject({ id: behavior, task_id: task })
       const target = tasks.find(item => item.id === task)
       expect(target).toMatchObject({ taskType: 'normal' })
-      const edit = await request.post(`${server.baseURL}/api/scheduler/behaviors/edit`, { data: { id: behavior } })
+      const edit = await apiRequest(request, 'POST', `${server.baseURL}/api/scheduler/behaviors/edit`, { data: { id: behavior } })
       expect(edit.status()).toBe(200)
       const actual = await edit.json()
       definitions[behavior] = actual
@@ -98,7 +99,7 @@ test('P23 创建 Behavior V2：核对两阶段材料交接、Task 绑定及完�
       const { id, ...content } = shipped
       expect(actual.content).toEqual(content)
 
-      await page.goto(server.baseURL)
+      await openApp(page, server.baseURL)
       await clickMainTab(page, 'behavior')
       await page.getByRole('button', { name: '仅显示 visible Behavior', pressed: true }).click()
       await page.getByRole('button', { name: `${shipped.name} · ${id}`, exact: true }).click()

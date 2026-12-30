@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -27,7 +28,7 @@ async function prepare() {
 }
 
 async function openPlan(page: Page) {
-  await page.goto(server!.baseURL)
+  await openApp(page, server!.baseURL)
   await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: plan.title, exact: true }).click()
 }
@@ -63,7 +64,7 @@ test('P20 P29 malformed JSON is a local file problem and normal behavior remains
   fs.writeFileSync(bad, '{ broken JSON')
   await openPlan(page)
   await completeGraph(page)
-  const response = await page.request.get(`${server!.baseURL}/api/scheduler/behaviors`)
+  const response = await apiRequest(page.request, 'GET', `${server!.baseURL}/api/scheduler/behaviors`)
   expect(response.status()).toBe(200)
   expect(await response.json()).toMatchObject({ behaviors: [normal], problems: [{ code: 'behavior-invalid', files: ['broken.json'], message: expect.stringContaining('结构无效') }] })
   await expect(page.getByRole('region', { name: 'Behavior 问题', exact: true })).toContainText('broken.json')
@@ -86,7 +87,7 @@ test('P20 P29 an actual unreadable behavior file leaves the valid graph and norm
     expect(fs.readdirSync(behaviors)).toEqual(['normal.json', 'unreadable.json'])
     await openPlan(page)
     await completeGraph(page)
-    const response = await page.request.get(`${server!.baseURL}/api/scheduler/behaviors`)
+    const response = await apiRequest(page.request, 'GET', `${server!.baseURL}/api/scheduler/behaviors`)
     expect(response.status()).toBe(200)
     expect(await response.json()).toMatchObject({ behaviors: [normal], problems: [{ code: 'behavior-read-failed', files: ['unreadable.json'], message: expect.stringContaining('读取失败') }] })
     await expect(page.getByRole('region', { name: 'Behavior 问题', exact: true })).toContainText('unreadable.json')
@@ -115,7 +116,7 @@ test('P5 P35 duplicate identity diagnoses every conflicting file in list and nod
   await openPlan(page)
   const graph = await completeGraph(page)
   await expect(page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '问题工作 A', exact: true })).toContainText('冲突')
-  const response = await page.request.get(`${server!.baseURL}/api/scheduler/behaviors`)
+  const response = await apiRequest(page.request, 'GET', `${server!.baseURL}/api/scheduler/behaviors`)
   expect(response.status()).toBe(200)
   expect(await response.json()).toMatchObject({ behaviors: [normal], problems: [{ code: 'behavior-id-conflict', behavior_id: 'problem', files: ['first.json', 'second.json'] }] })
   const issues = page.getByRole('region', { name: 'Behavior 问题', exact: true })
@@ -148,7 +149,7 @@ test('P21 invalid duplicate declaration cannot make another file an unambiguous 
   fs.writeFileSync(path.join(behaviors, 'invalid.json'), JSON.stringify({ ...normal, id: 'problem', implementation: {} }))
   await openPlan(page)
   await completeGraph(page)
-  const response = await page.request.get(`${server!.baseURL}/api/scheduler/behaviors`)
+  const response = await apiRequest(page.request, 'GET', `${server!.baseURL}/api/scheduler/behaviors`)
   expect(response.status()).toBe(200)
   expect(await response.json()).toMatchObject({ behaviors: [normal], problems: [
     { code: 'behavior-id-conflict', behavior_id: 'problem', files: ['first.json', 'invalid.json'] },
@@ -196,7 +197,7 @@ for (const example of invalidDefinitions) {
     fs.writeFileSync(filename, bytes)
     await openPlan(page)
     await completeGraph(page)
-    const response = await page.request.get(`${server!.baseURL}/api/scheduler/behaviors`)
+    const response = await apiRequest(page.request, 'GET', `${server!.baseURL}/api/scheduler/behaviors`)
     expect(response.status()).toBe(200)
     const catalog = await response.json()
     expect(catalog.behaviors).toEqual([normal])
@@ -227,7 +228,7 @@ test('P22 explicit empty descriptions named objects and long text are valid rath
   fs.writeFileSync(path.join(behaviors, 'named.json'), JSON.stringify(named))
   await openPlan(page)
   const graph = await completeGraph(page)
-  const response = await page.request.get(`${server!.baseURL}/api/scheduler/behaviors`)
+  const response = await apiRequest(page.request, 'GET', `${server!.baseURL}/api/scheduler/behaviors`)
   expect(response.status()).toBe(200)
   const catalog = await response.json()
   expect(catalog.behaviors).toHaveLength(3)
@@ -271,10 +272,10 @@ test('P5 P35 missing behavior ID stays distinct from an empty directory and pres
   await expect(node.getByTestId('node-input')).toHaveText('{"target":"原始参数"}')
   await clickMainTab(page, 'behavior')
   await expect(page.getByRole('region', { name: '共享 Behavior 列表', exact: true }).getByRole('button', { name: /· problem$/, exact: true })).toHaveCount(0)
-  const catalog = await page.request.get(`${server!.baseURL}/api/scheduler/behaviors`)
+  const catalog = await apiRequest(page.request, 'GET', `${server!.baseURL}/api/scheduler/behaviors`)
   expect(catalog.status()).toBe(200)
   expect(await catalog.json()).toEqual({ behaviors: [normal] })
-  const mapResponse = await page.request.get(`${server!.baseURL}/api/scheduler/maps/plan.json`)
+  const mapResponse = await apiRequest(page.request, 'GET', `${server!.baseURL}/api/scheduler/maps/plan.json`)
   expect(mapResponse.status()).toBe(200)
   const actualMap = await mapResponse.json()
   expect(actualMap).toMatchObject(plan)

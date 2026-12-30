@@ -1,3 +1,4 @@
+import { apiFetch } from '../security/client'
 import { createContext, useMemo, useSyncExternalStore } from 'react'
 import { NierButton } from '../app/NierButton'
 import type { ResendStatus, SessionTarget } from '../controllers/agentController'
@@ -32,7 +33,7 @@ const emptyDraft: Viewer['draft'] = { text: '', annotations: new Map() }
 
 async function request(command: ViewerCommand, keepalive: boolean) {
   try {
-    const response = await fetch('/api/sessions/viewer', {
+    const response = await apiFetch('/api/sessions/viewer', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(command),
       cache: 'no-store', keepalive, signal: AbortSignal.timeout(30000),
     })

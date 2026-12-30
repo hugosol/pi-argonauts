@@ -13,20 +13,20 @@
 
 ## 2. 首次启动并填写 `config.toml`
 
-1. 双击 `pi-argonauts.exe`。服务在 EXE 旁生成 `config.toml`。打开 <http://127.0.0.1:18787/>。不填写对话目录也能打开主界面。若只能访问 **Config**，查看「阻止正常启动」中的原因，检查本机文件格式和 Node.js 入口。页面打不开时，在安装目录的 PowerShell 运行 `.\pi-argonauts.exe` 查看端口或静态文件错误。
+1. 双击 `pi-argonauts.exe`。服务在 EXE 旁生成 `config.toml`。首次打开终端打印的 `Sign in` 链接，10 分钟内仅可使用一次。过期后在运行中的服务终端输入 `login` 并回车。之后直接打开 <http://127.0.0.1:18787/>，重启无需重新授权。不填写对话目录也能打开主界面。若只能访问 **Config**，查看「阻止正常启动」中的原因，检查本机文件格式和 Node.js 入口。页面打不开时，在安装目录的 PowerShell 运行 `.\pi-argonauts.exe` 查看端口或静态文件错误。
 2. 按 `setup.md` 填写要用的目录。终端对话需要对应的 `core.agent.harnesses.omp` 或 `core.agent.harnesses.pi`。替换原有的 `/*unset*/`，不要重复添加同名表或键。`auth_file` 默认由 Pi 目录派生。未启用的功能可保留占位符。
 3. 保存，关闭服务再启动。**Config** 显示这次启动的配置诊断。展开底部的「配置浏览」，选择主配置或本机配置，可按完整键名的一部分查找原值。坏声明或冲突要修正对应的 `setup.toml`，填写本机值不能消除声明冲突。本机文件损坏时先从备份恢复，不要用安装包覆盖。
 
 **Config** 中的星号标记依赖声明中的「启动必需」。默认标记 Node.js 和 Pi，不标记 OMP。星号不会触发检测，也不决定能否启动。后端仍会单独运行 Node.js 并检查所需能力。
 
-`pi-argonauts.toml` 是升级会替换的系统配置。以下默认值不复制到本机文件。要覆盖某项，在 `config.toml` 添加对应的完整键，例如在文件开头写 `core.server.listen_addr = '127.0.0.1:19000'`，保存并重启。
+`pi-argonauts.toml` 是升级会替换的系统配置。以下默认值不复制到本机文件。要覆盖某项，在 `config.toml` 添加对应的完整键，例如在文件开头写 `core.server.port = 19000`，保存并重启。
 
 - 服务默认从 `PATH` 查找 `node`。要指定文件，在 `config.toml` 的 `[environment.core.node.executable]` 下分两行填写 `type = 'file'` 和 `entry = 'C:/Program Files/nodejs/node.exe'`。也可改用 `type = 'command'` 和 `command = 'node-dev'`。两种写法只选一种，换成本机实际入口。无效时不会回退。
 - `[core.roots]` 的 `project = '.'` 指向安装目录。保留默认的 `meta_data` 和 `data`，定义保存在 `meta-data/`，Dock 登记、对话历史和运行记录保存在 `.data/`。把 `[core.roots]` 下的 `dock_parent` 改为本机已有的项目父目录，例如 `'D:/Projects'`，用于新建 Dock。
-- `[core.server]` 的 `listen_addr` 默认是 `'127.0.0.1:18787'`。提示词中的 `${core.values.api_url}` 自动使用实际监听地址和端口。
+- `[core.server]` 的 `port` 默认是 `18787`，只监听 `127.0.0.1`。提示词中的 `${core.values.api_url}` 自动使用实际监听地址和端口。
 - `[core.agent_host]` 的 `active` 默认是 `'direct'`。Pi 和 OMP 共用这个入口，各自在独立的 Windows 终端中运行，不需要 Herdr。
 
-**网页没有登录验证。** 能访问服务的人可以执行脚本、修改文件和关闭主机。先保留本机监听。确需远程访问时，只监听可信网络接口，并用防火墙限制来源。不要在 TOML 或提示词中填写密钥。
+**远程访问默认关闭。** 在本机登录后打开 `security`（安全），选择 Tailscale（默认 HTTPS 端口 `8443`）或自定义同机 HTTPS 代理，使用完整的 HTTPS 地址。Tailscale 需要安装客户端并登录、开启 MagicDNS 和 HTTPS Certificates。自定义代理须保留外部 Host 和 Origin，覆盖 `X-Forwarded-Proto` 为 `https`。不要公开到互联网。为手机生成独立的一次性登录二维码；不要转发登录码或在 TOML、提示词中填写密钥。登录闲置 400 天后失效，也可单独撤销。
 
 ## 3. 按使用方式准备工具
 
@@ -146,6 +146,8 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 ```
 
 ## 升级并保留数据
+
+旧版用户请先移除 `config.toml` 的 `[mdns]` 配置段，把 `core.server.listen_addr` 改为整数 `core.server.port`，例如 `18787`。不再允许外部 IP 直连。用启动链接登录，在「安全」中为原有自动化脚本签发独立 API Token，调用主界面业务接口时发送 `Authorization: Bearer <凭据>`。API Token 不随浏览器退出而失效，停用脚本时请单独撤销。升级包不覆盖用户脚本；如使用随附的登记 Dock 脚本，请同步更新安装包中的 `meta-data/scripts/register-dock.ts`，按配套说明为该端口配置专用凭据。
 
 **已有安装只使用 `pi-argonauts-<版本>-windows-x64-update.zip`。** 安装包包含初始定义，直接覆盖会替换你的 `meta-data/`。
 

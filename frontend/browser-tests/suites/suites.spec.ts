@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
@@ -32,7 +33,7 @@ test('Brick cards open a workspace with shared search and a narrow-screen switch
   writeBrick(server, 'docs', { name: '文档助手', harnesses: ['pi'], description: '编写开发说明', prompts: ['templates/docs.md'] })
   writeSuite(server, { id: 'tools', name: '开发工具', harness: 'omp', bricks: ['review', 'trace'] })
   await server.restart()
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'brick')
   const selected = page.getByRole('navigation', { name: '主导航' }).getByRole('tab', { selected: true })
   const brickPanel = page.getByRole('tabpanel', { name: 'brick', exact: true })
@@ -128,7 +129,7 @@ test('Brick values resolve on demand and keep diagnostics outside native JSON', 
     const { pathname } = new URL(request.url())
     if (/^\/api\/bricks\/[^/]+\/(resolved|check)$/.test(pathname)) requests.push(`${request.method()} ${pathname}`)
   })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'brick')
   await button(page, 'Tools · tools').click()
   const detail = page.getByRole('region', { name: 'Brick 详情' })
@@ -172,7 +173,7 @@ test('Brick sources show ordered repository links and match the second URL', asy
     sources: [{ role: 'upstream', url: upstream }, { role: 'adaptation', url: adaptation }],
   }))
   await reloadSuiteDefinitions(server.baseURL)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'brick')
   const search = page.getByRole('searchbox', { name: '搜索 Brick', exact: true })
   await search.fill('unrelated')
@@ -209,7 +210,7 @@ test('Brick selection persists only references and shows the winning source afte
     fs.writeFileSync(path.join(dir, 'mcp.json'), JSON.stringify({ mcpServers: { search: { command: `run-${id}` } } }))
   }
   await reloadSuiteDefinitions(server.baseURL)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'brick')
   await page.getByRole('searchbox', { name: '搜索 Brick', exact: true }).fill('unused')
   await button(page, 'Tools unused · unused').click()
@@ -300,7 +301,7 @@ test('重新加载定义 isolates invalid Bricks, updates valid siblings and res
   fs.writeFileSync(manifest, JSON.stringify({ ...tools, prompts: ['./pi-only.md'] }))
   fs.writeFileSync(unused, '{')
   writeSuite(server, { ...review, name: '新版审阅' })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'suite')
   const work = button(page, '开发 · work')
   const reload = button(page, '重新加载定义')
@@ -388,11 +389,11 @@ test('P3 creates, edits and deletes only managed files in one Suite package', as
   const directory = path.join(path.dirname(server.configPath), 'meta-data', 'suites', 'review-tools')
   const manifest = path.join(directory, 'suite.json')
   const endpoint = `${server.baseURL}/api/suites`
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'suite')
   const list = page.getByRole('region', { name: 'Suite 列表', exact: true })
   await expect(list).toContainText('尚未定义 Suite')
-  const catalog = await (await page.request.get(endpoint)).json()
+  const catalog = await (await apiRequest(page.request, 'GET', endpoint)).json()
   expect(catalog.suites).toHaveLength(4)
   expect(catalog.errors).toEqual([])
   expect(catalog).not.toHaveProperty('fixedExtensions')
@@ -474,7 +475,7 @@ test('P3 creates, edits and deletes only managed files in one Suite package', as
   await save.click()
   await expect(sidebar.getByRole('button', { name: '新的评审工具 · review-tools', exact: true })).toBeVisible()
   expect(JSON.parse(fs.readFileSync(manifest, 'utf8'))).toEqual(updated)
-  expect(await (await page.request.get(endpoint)).json()).toEqual({
+  expect(await (await apiRequest(page.request, 'GET', endpoint)).json()).toEqual({
     ...catalog, suites: expect.arrayContaining([...catalog.suites, { id: 'review-tools', suiteType: 'feature', ...updated }]), nativeNames: { 'review-tools': { mcp: ['search'] } },
   })
   fs.writeFileSync(path.join(directory, 'entry.ts'), 'user-owned extension')
@@ -524,7 +525,7 @@ test('P3 creates, edits and deletes only managed files in one Suite package', as
   await expect(button(page, 'Pi System · pi-system')).toBeVisible()
   expect(fs.readdirSync(directory)).toEqual(['entry.ts'])
   expect(fs.readFileSync(path.join(directory, 'entry.ts'), 'utf8')).toBe('user-owned extension')
-  expect(await (await page.request.get(endpoint)).json()).toEqual(catalog)
+  expect(await (await apiRequest(page.request, 'GET', endpoint)).json()).toEqual(catalog)
 })
 
 for (const harness of ['pi', 'omp']) {
@@ -539,7 +540,7 @@ for (const harness of ['pi', 'omp']) {
     const edited = ['./team skills', project, '${cwd}/.agents/skills']
 
     async function expectSaved(skills: string[]) {
-      const catalog = await (await page.request.get(endpoint)).json()
+      const catalog = await (await apiRequest(page.request, 'GET', endpoint)).json()
       expect(catalog.suites.filter((s: { suiteType: string }) => s.suiteType === 'feature')).toEqual([expect.objectContaining({ id, harness, skills })])
       const text = fs.readFileSync(manifest, 'utf8')
       expect(JSON.parse(text).skills).toEqual(skills)
@@ -556,7 +557,7 @@ for (const harness of ['pi', 'omp']) {
       return result.json()
     }
 
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'suite')
     await page.getByRole('button', { name: '创建 Suite', exact: true }).click()
     await page.getByLabel('适用宿主', { exact: true }).selectOption(harness)
@@ -600,7 +601,7 @@ test('desktop filters by name, ID and host and retains only compatible open capa
   await reloadSuiteDefinitions(server.baseURL)
   const manifest = path.join(directory, 'suite.json')
   const original = fs.readFileSync(manifest)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'suite')
   const list = page.getByRole('region', { name: 'Suite 列表', exact: true })
   const search = list.getByRole('searchbox', { name: '搜索 Suite', exact: true })
@@ -672,7 +673,7 @@ test('Brick hover surfaces hidden contributions without moving the inspected row
   writeBrick(server, 'redundant', { skills: [paths[0]] })
   writeSuite(server, { id: 'dev', name: '开发', harness: 'omp', bricks: ['starter', 'starter', 'rust-skill', 'redundant'], skills: ['./mine'] })
   await reloadSuiteDefinitions(server.baseURL)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'suite')
   await button(page, '开发 · dev').click()
   const starter = page.getByRole('button', { name: '查看 Brick starter 详情' })
@@ -735,7 +736,7 @@ test('dense Suite previews keep five entries per capability and narrow screens c
   const manifest = path.join(pi, 'suite.json')
   fs.writeFileSync(manifest, JSON.stringify({ ...JSON.parse(fs.readFileSync(manifest, 'utf8')), prompts: names.map(name => `./${name}.md`) }))
   await reloadSuiteDefinitions(server.baseURL)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'suite')
   await button(page, '开发环境 · atlas').click()
   await page.setViewportSize({ width: 1280, height: 720 })
@@ -794,7 +795,7 @@ test('MCP shortcut opens a service match and saving a replacement updates only t
   for (const folder of [directory, sibling]) fs.writeFileSync(path.join(folder, 'mcp.json'), original)
   writeSuite(server, { id: 'blank', name: 'Blank', harness: 'omp' })
   await reloadSuiteDefinitions(server.baseURL)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'suite')
   const list = page.getByRole('region', { name: 'Suite 列表', exact: true })
   const search = list.getByRole('searchbox', { name: '搜索 Suite', exact: true })
@@ -855,7 +856,7 @@ test('Brick setup shows instructions and the declaration inline and stays read-o
   fs.writeFileSync(path.join(directory, 'setup.md'), instructions)
   fs.writeFileSync(path.join(docs, 'setup.md'), '# 仅有说明\n')
   await reloadSuiteDefinitions(server.baseURL)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'suite')
   const detail = page.getByRole('region', { name: 'Brick 详情' })
   const toml = detail.getByRole('region', { name: 'setup.toml', exact: true })
@@ -940,7 +941,7 @@ test('P4 reload and restart both use the configured package directory rather tha
   fs.appendFileSync(server.localConfigPath, `authority = '${root}'\n`)
   fs.appendFileSync(server.configPath, "\n[suites]\ndirectory = '${core.roots.authority}/shared definitions with spaces'\n")
   await server.restart()
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'suite')
   await page.getByRole('button', { name: '外部定义 · external', exact: true }).click()
   const edit = page.getByRole('button', { name: '编辑 Suite', exact: true })
@@ -963,7 +964,7 @@ test('P4 reload and restart both use the configured package directory rather tha
   await button(page, 'Skills').click()
   await expect(skills).toHaveValue('./collections\n./individual')
   await server.restart()
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'suite')
   await revised.click()
   await edit.click()
@@ -985,7 +986,7 @@ test('P25 Pi paths, prompts and explicit codemode round-trip independently of a 
   await reloadSuiteDefinitions(server.baseURL)
   const directory = path.join(path.dirname(omp), 'first-pi')
   const manifest = path.join(directory, 'suite.json')
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'suite')
   const list = page.getByRole('region', { name: 'Suite 列表', exact: true })
   const create = page.getByRole('button', { name: '创建 Suite', exact: true })

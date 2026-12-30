@@ -4,6 +4,8 @@
  * 登记列表由后端持久保存，电脑与手机读取同一份；页面不缓存列表，也不使用客户端文件选择器。
  */
 
+import { apiFetch } from '../security/client'
+
 /** 一个已登记的 Dock：稳定 ID 与服务器上的绝对目录绑定。 */
 export type DockRegistration = {
   id: string
@@ -99,7 +101,7 @@ async function dockRequest(
 ): Promise<DockResult> {
   let response: Response
   try {
-    response = await fetch(input, init)
+    response = await apiFetch(input, init)
   } catch {
     return { kind: 'unreachable' }
   }

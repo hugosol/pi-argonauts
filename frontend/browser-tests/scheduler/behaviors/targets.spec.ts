@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
@@ -8,7 +9,7 @@ import { clickMainTab, showMapDirectory } from '../../support/ui'
 // cancelling or refusing Map deletion leaves both definitions byte-preserved.
 test('Map node manager is editable and referenced Map deletion is refused without unbinding', async ({ page }) => {
   server = await startServer({ separateCwd: true, herdr: {} })
-  const response = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: 'Literal manager', taskType: 'manager', harness: 'pi-durable', model: 'default', thinking: 'default', skill: null, prompt: 'MANAGER' } })
+  const response = await apiRequest(page.request, 'POST', `${server.baseURL}/api/tasks`, { data: { name: 'Literal manager', taskType: 'manager', harness: 'pi-durable', model: 'default', thinking: 'default', skill: null, prompt: 'MANAGER' } })
   expect(response.ok()).toBe(true)
   const manager = (await response.json()).tasks.find((item: { name: string }) => item.name === 'Literal manager')
   const maps = path.join(server.cwd, 'meta-data/workflow-maps'), behaviors = path.join(server.cwd, 'meta-data/behaviors')
@@ -18,14 +19,14 @@ test('Map node manager is editable and referenced Map deletion is refused withou
   fs.writeFileSync(path.join(maps, 'child.json'), target)
   fs.writeFileSync(path.join(behaviors, 'nested.json'), capability)
   fs.writeFileSync(path.join(maps, 'parent.json'), JSON.stringify({ title: 'Parent', description: '', variables: [], nodes: { call: { title: 'Call child', behavior_id: 'nested', input_message: 'literal input', dock: 'node-dock', blocked_by: [] } } }))
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: 'Parent', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: 'Call child call', exact: true }).click()
   await page.getByRole('button', { name: '修改 node', exact: true }).click()
   await page.getByRole('combobox', { name: 'manager Task', exact: true }).selectOption(manager.id)
   await page.getByRole('button', { name: '保存 node', exact: true }).click()
-  const read = await page.request.get(`${server.baseURL}/api/scheduler/maps/parent.json`)
+  const read = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps/parent.json`)
   expect((await read.json()).nodes.call.manager_task_id).toBe(manager.id)
   await page.reload()
   await clickMainTab(page, 'scheduler')
@@ -57,13 +58,13 @@ test.afterEach(async () => { await server?.cleanup(); server = null })
 // alternative targets. A JSON-only addition cannot pass the form/reload check.
 test('P01 task and Map targets save through forms and reload without dual-binding overwrite', async ({ page }) => {
   server = await startServer({ separateCwd: true, herdr: {} })
-  const taskResponse = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: 'Literal worker', taskType: 'normal', harness: 'omp', model: 'default', thinking: 'default', skill: null, prompt: 'WORKER' } })
+  const taskResponse = await apiRequest(page.request, 'POST', `${server.baseURL}/api/tasks`, { data: { name: 'Literal worker', taskType: 'normal', harness: 'omp', model: 'default', thinking: 'default', skill: null, prompt: 'WORKER' } })
   expect(taskResponse.ok()).toBe(true)
   const task = (await taskResponse.json()).tasks.find((item: { name: string }) => item.name === 'Literal worker')
   const maps = path.join(server.cwd, 'meta-data/workflow-maps')
   fs.mkdirSync(maps, { recursive: true })
   fs.writeFileSync(path.join(maps, 'literal-child.json'), JSON.stringify({ title: 'Literal child', description: '', variables: [], nodes: {} }))
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'behavior')
   await page.getByRole('button', { name: '新增 Behavior', exact: true }).click()
   await page.getByLabel('Behavior ID', { exact: true }).fill('literal-capability')
@@ -90,12 +91,12 @@ test('P01 task and Map targets save through forms and reload without dual-bindin
   await page.getByRole('button', { name: 'Literal capability · literal-capability', exact: true }).click()
   await page.getByRole('button', { name: '编辑 Behavior', exact: true }).click()
   await expect(page.getByRole('combobox', { name: 'Map', exact: true })).toHaveValue('literal-child.json')
-  const edit = await (await page.request.post(`${server.baseURL}/api/scheduler/behaviors/edit`, { data: { id: 'literal-capability' } })).json()
+  const edit = await (await apiRequest(page.request, 'POST', `${server.baseURL}/api/scheduler/behaviors/edit`, { data: { id: 'literal-capability' } })).json()
   const dual = JSON.stringify({ ...edit.content, task_id: task.id })
   await page.getByLabel('Behavior 内容 JSON', { exact: true }).fill(dual)
   await page.getByRole('button', { name: '保存 Behavior', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('互斥')
   await expect(page.getByLabel('Behavior 内容 JSON', { exact: true })).toHaveValue(dual)
-  expect(await (await page.request.post(`${server.baseURL}/api/scheduler/behaviors/edit`, { data: { id: 'literal-capability' } })).json()).toEqual(edit)
+  expect(await (await apiRequest(page.request, 'POST', `${server.baseURL}/api/scheduler/behaviors/edit`, { data: { id: 'literal-capability' } })).json()).toEqual(edit)
   expect(server.herdrCalls()).toEqual([])
 })

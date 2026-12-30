@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Locator } from '@playwright/test'
@@ -53,7 +54,7 @@ test('static handoffs preserve direct branches, nested scopes and each reading p
     variables: [...root.variables, ...Array.from({ length: 28 }, (_, i) => ({ id: `note_${i}`, description: '材料说明。'.repeat(200) }))] }
   for (const [name, map] of Object.entries({ root, publish: child, prepare: nested, long })) fs.writeFileSync(path.join(maps, `${name}.json`), JSON.stringify(map))
   await page.setViewportSize({ width: 1860, height: 900 })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'scheduler')
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   const filesTab = page.getByRole('tab', { name: '文件流转' }), nodesTab = page.getByRole('tab', { name: '节点视图' })
@@ -178,7 +179,7 @@ test('static handoffs preserve direct branches, nested scopes and each reading p
   await nodesTab.click(); await expect(selected).toHaveAttribute('aria-pressed', 'true')
   await filesTab.click(); await expect(view).toHaveCSS('transform', moved)
   for (const { file, title, type, identity, producer } of parents) {
-    const response = await page.request.get(`${server.baseURL}/api/scheduler/maps/${file}`)
+    const response = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps/${file}`)
     expect(response.ok(), await response.text()).toBe(true)
     const parent = await response.json()
     expect(parent.variables).toContainEqual(expect.objectContaining({ id: 'target_type', default: { text: type } }))

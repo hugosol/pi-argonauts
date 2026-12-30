@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../../support/auth'
 import { managedArgs, setCommonExtensions } from '../../support/fixedSuites'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -25,7 +26,7 @@ for (const harness of ['pi', 'omp']) {
     fs.writeFileSync(native, `${JSON.stringify({ type: 'session', version: 3, id, cwd })}\n`)
     const identity = { native_session: { source: `herdr:${harness}`, agent: harness, kind: 'path', value: native } }
     server.setHerdrBehavior(identity)
-    const post = (endpoint: string, body: unknown) => fetch(`${server!.baseURL}${endpoint}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    const post = (endpoint: string, body: unknown) => fetchApi(`${server!.baseURL}${endpoint}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     expect((await post('/api/docks', { id: 'test/dock', path: cwd })).status).toBe(200)
     const saved = await post('/api/tasks', { name: `Filter ${harness}`, harness, model: 'default', thinking: 'default', skill: null, prompt: 'ONLY INITIAL' })
     expect(saved.status).toBe(200)
@@ -35,15 +36,15 @@ for (const harness of ['pi', 'omp']) {
     expect(launch.status).toBe(202)
     const job = await launch.json()
     await expect.poll(async () => {
-      const state = await (await fetch(`${server!.baseURL}/api/agents/${job.launchId}`)).json()
+      const state = await (await fetchApi(`${server!.baseURL}/api/agents/${job.launchId}`)).json()
       expect(state.stage, JSON.stringify({ state, diagnostics: server!.diagnostics() })).not.toBe('failed')
       return state.stage
     }).toBe('succeeded')
-    await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/agents/history`)).json()).total).toBe(1)
+    await expect.poll(async () => (await (await fetchApi(`${server!.baseURL}/api/agents/history`)).json()).total).toBe(1)
     await retireAgent(server, fixtureAgentConnection(server, { sessionId: id }))
     fs.unlinkSync(selected)
     const before = server.herdrCalls().length
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'agent')
     await page.getByRole('button', { name: '查看 Agent 历史' }).click()
     const row = page.getByRole('row').filter({ hasText: `Filter ${harness}` })

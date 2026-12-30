@@ -526,20 +526,15 @@ async fn resumes_same_conversation_with_the_actual_options_and_never_replays_ini
     fixture.close().await;
 }
 
-pub(super) struct Backend {
-    process: std::process::Child,
-    addr: std::net::SocketAddr,
-}
+pub(super) use super::super::common::process::Process as Backend;
 
 impl Backend {
-    pub(super) fn addr(&self) -> std::net::SocketAddr { self.addr }
-
     pub(super) async fn start(fixture: &Fixture, source: &Path) -> Self {
         // Reserve a numeric high loopback port; only this owned child binds it.
         let listener = super::super::common::reserve_high_loopback();
         let addr = listener.local_addr().unwrap();
         let saved = fixture.path(&format!("backend-{}.toml", addr.port()));
-        let config = fs::read_to_string(source).unwrap().replace("127.0.0.1:49152", &addr.to_string());
+        let config = fs::read_to_string(source).unwrap().replace("core.server.port = 49152", &format!("core.server.port = {}", addr.port()));
         fs::write(&saved, config).unwrap();
         fs::create_dir_all(fixture.path("meta-data")).unwrap();
         let options = fixture.path("meta-data/task-options.toml");
@@ -547,28 +542,18 @@ impl Backend {
         let log = fixture.path(&format!("backend-{}.log", addr.port()));
         let output = fs::File::create(&log).unwrap();
         drop(listener);
-        let process = Command::new(env!("CARGO_BIN_EXE_pi-argonauts")).args(["--config"]).arg(saved)
-            .current_dir(fixture.root.path()).stdout(output.try_clone().unwrap()).stderr(output).spawn().unwrap();
-        let mut backend = Self { process, addr };
-        timeout(WAIT, async {
-            while tokio::net::TcpStream::connect(addr).await.is_err() {
-                assert!(backend.process.try_wait().unwrap().is_none(), "{}", fs::read_to_string(&log).unwrap());
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        }).await.unwrap_or_else(|_| panic!("backend listening timeout: {}", fs::read_to_string(log).unwrap()));
+        let backend = Self::launch_logged(
+            Command::new(env!("CARGO_BIN_EXE_pi-argonauts")).arg("--config").arg(saved)
+                .current_dir(fixture.root.path()).stderr(output.try_clone().unwrap()),
+            WAIT,
+            Some(output),
+        );
+        assert_eq!(backend.addr, addr, "reserved loopback listener");
         backend
     }
 
     fn terminate(&mut self) {
-        self.process.kill().unwrap();
-        // Child owns the Windows process handle acquired at spawn.
-        assert!(!self.process.wait().unwrap().success());
-    }
-}
-
-impl Drop for Backend {
-    fn drop(&mut self) {
-        if self.process.try_wait().unwrap().is_none() { self.terminate(); }
+        assert!(!self.stop().success());
     }
 }
 

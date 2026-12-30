@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../../support/auth'
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -27,7 +28,7 @@ test('AH19 Resume ignores retired placement and selects by cwd after restart', a
   await server.restart()
   fs.writeFileSync(path.join(directory, 'herdr', 'workspaces.json'), JSON.stringify([{ workspace_id: 'w-other', label: 'other' }, { workspace_id: 'w-cwd', label: path.basename(cwd) }]))
   server.setHerdrBehavior({ native_session: { agent: 'pi', source: 'herdr:pi', kind: 'path', value: native } })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   const row = page.getByRole('row').filter({ hasText: 'Remembered Workspace' })
@@ -72,7 +73,7 @@ test('AH19 Resume ignores retired placement and selects by cwd after restart', a
   expect(server.herdrTabs().map(t => t.workspace)).toEqual(['w-cwd', 'w-target'])
   await page.screenshot({ path: test.info().outputPath('deleted-original-fallback.png'), fullPage: true })
   await server.restart()
-  const history = await (await fetch(`${server.baseURL}/api/agents/history`)).json()
+  const history = await (await fetchApi(`${server.baseURL}/api/agents/history`)).json()
   expect(history.sessions).toMatchObject([{ agentId, records: [{ sessionId: 'pi-workspace-browser-001', harness: 'pi' }] }])
   expect(history.sessions[0].records[0]).not.toHaveProperty('originalWorkspaceId')
   expect(fs.readFileSync(native, 'utf8')).toBe(bytes)

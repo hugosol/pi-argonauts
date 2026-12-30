@@ -1,3 +1,4 @@
+import { apiRequest, fetchApi, openApp } from '../../support/auth'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -34,7 +35,7 @@ test.afterEach(async () => {
 })
 
 async function jsonPost(baseURL: string, endpoint: string, body: unknown) {
-  const response = await fetch(`${baseURL}${endpoint}`, {
+  const response = await fetchApi(`${baseURL}${endpoint}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -102,7 +103,7 @@ test('发起 Agent 只标记入口带入的选项，改回原值不恢复，切�
   const first = await prepareTask(server.baseURL, preset)
   const second = await prepareTask(server.baseURL, { ...preset, name: '复核' })
   await prepareTask(server.baseURL, { ...TASK, name: '无预设' })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   const dialog = await openAgentDialog(page, docks.git)
   const dock = dialog.getByTestId('agent-dock')
   const task = dialog.getByTestId('task')
@@ -187,7 +188,7 @@ test('发起 Agent 和 Task 页按 Behavior 可见性筛选，隐藏项不可发
       }))
     }
   }
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   const dialog = await openAgentDialog(page, docks.normal)
   const select = dialog.getByRole('combobox', { name: 'Task', exact: true })
   await expect(select).toBeEnabled()
@@ -247,7 +248,7 @@ for (const [choice, expected] of [
     const docks = await prepareDocks(server.baseURL)
     const task = await prepareTask(server.baseURL, { ...TASK, taskType: 'normal', suite: null, skill: 'teach', prompt: '固定指示' })
     const other = await prepareTask(server.baseURL, { ...TASK, taskType: 'normal', suite: null, name: '另一 Task', skill: 'code-review' })
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     let dialog = await openAgentDialog(page, docks.normal)
     await selectAgentOption(dialog.getByTestId('task'), task.id)
     await openAgentOptions(dialog)
@@ -297,7 +298,7 @@ test('AH19 Agent 单次切换 harness 和 Suite 后保存实际启动选项，�
   const tasksBefore = await server.getTasks()
   const taskFileBefore = fs.readFileSync(server.storageFile)
 
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   const dialog = await openAgentDialog(page, docks.normal)
   await openAgentOptions(dialog)
   const harness = dialog.getByTestId('agent-harness')
@@ -360,7 +361,7 @@ test('AH07 App 发起使用默认 Space 并等待原生 ready', async ({ page },
   await server.restart()
   const docks = await prepareDocks(server.baseURL)
   await prepareTask(server.baseURL)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   const dialog = await openAgentDialog(page, docks.normal)
   await dialog.getByTestId('agent-input').fill('App placement business input')
   const submit = dialog.getByTestId('agent-launch-submit')
@@ -411,7 +412,7 @@ test('从普通目录与 Git 工作树对应的 Dock 行发起 Agent：预览名
   const docks = await prepareDocks(server.baseURL)
   await prepareTask(server.baseURL)
   const tasksBefore = await server.getTasks()
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
 
   // 两个 Dock 行都有独立的“+”；分别打开时绑定正确的 Dock。
   const gitDialog = await openAgentDialog(page, docks.git)
@@ -499,7 +500,7 @@ test('viewer 只在确认关闭后台 Tab 后解除，关闭失败保留草稿',
   } } })
   const docks = await prepareDocks(backend.baseURL)
   await prepareTask(backend.baseURL)
-  await page.goto(backend.baseURL)
+  await openApp(page, backend.baseURL)
   const launch = await openAgentDialog(page, docks.normal)
   await launch.getByTestId('agent-input').fill('检查工作目录')
   await launch.getByTestId('agent-launch-submit').click()
@@ -561,7 +562,7 @@ test('AH07 手动重新投递保留原始失败，刷新不重发', async ({ pag
   page.on('request', request => {
     if (request.url().endsWith('/resend')) sends.push(`${request.method()} ${request.url()}`)
   })
-  await page.goto(backend.baseURL)
+  await openApp(page, backend.baseURL)
   const dialog = await openAgentDialog(page, docks.normal)
   await dialog.getByTestId('agent-input').fill('检查工作目录')
   const accepted = page.waitForResponse(r => r.status() === 202 && r.url() === backend.baseURL + '/api/agents')
@@ -585,7 +586,7 @@ test('AH07 手动重新投递保留原始失败，刷新不重发', async ({ pag
   await resend.click()
   const session = { harness: 'omp', sessionId: native.value } as const
   await expectLaunchViewer(page, session)
-  expect(await (await page.request.get(launchURL)).json()).toMatchObject({
+  expect(await (await apiRequest(page.request, 'GET', launchURL)).json()).toMatchObject({
     stage: 'failed', inputSubmitted: false, inputOutcome: 'rejected', session,
     failure: { message: expect.stringContaining('原接收端已拒绝') },
   })
@@ -613,7 +614,7 @@ for (const rejected of [true, false]) {
     const docks = await prepareDocks(backend.baseURL)
     await prepareTask(backend.baseURL, { ...TASK, skill: 'teach', prompt: '固定指示' })
     const events = page.waitForResponse(r => r.url() === backend.baseURL + '/api/sessions/events')
-    await page.goto(backend.baseURL)
+    await openApp(page, backend.baseURL)
     expect((await events).headers()['content-type']).toContain('text/event-stream')
     const dialog = await openAgentDialog(page, docks.normal)
     await openAgentOptions(dialog)
@@ -635,7 +636,7 @@ for (const rejected of [true, false]) {
     await expect(facts).toContainText('Agent 已接入')
     await expect(facts).toContainText(rejected ? '初始指示被拒绝' : '初始指示投递结果未确认')
     const { agentId, token } = fixtureAgentConnection(backend, { sessionId: nativeId })
-    const result = await (await page.request.get(backend.baseURL + '/api/agents/' + launchId)).json()
+    const result = await (await apiRequest(page.request, 'GET', backend.baseURL + '/api/agents/' + launchId)).json()
     expect(result).toMatchObject({ agentId, stage: 'failed', harnessStartOutcome: 'started', inputSubmitted: false,
       inputOutcome: rejected ? 'rejected' : 'unknown', failure: { message: expect.stringContaining(reason) } })
     const tabs = backend.herdrTabs()
@@ -655,7 +656,7 @@ for (const rejected of [true, false]) {
     await expect(card).toContainText('不会自动重发')
     await expect(card).toContainText('原生终端继续')
     await page.screenshot({ path: info.outputPath('session.png'), fullPage: true })
-    const history = await page.request.get(backend.baseURL + '/api/agents/history?agentId=' + encodeURIComponent(agentId))
+    const history = await apiRequest(page.request, 'GET', backend.baseURL + '/api/agents/history?agentId=' + encodeURIComponent(agentId))
     expect((await history.json()).sessions).toMatchObject([{ agentId, records: [{ sessionId: nativeId,
       launchOptions: { skillArgs: '--file "two words"', input: '附加说明' } }] }])
     expect(callsOfKind('agent_start')).toHaveLength(1)
@@ -674,7 +675,7 @@ test('目标 Workspace 不存在时失败留在弹窗，不假报成功也不自
   })
   const docks = await prepareDocks(server.baseURL)
   await prepareTask(server.baseURL)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
 
   const dialog = await openAgentDialog(page, docks.normal)
   await expect(dialog.getByTestId('agent-name-preview')).toHaveText(/^\[审查\] normal · [0-9a-f]{6}$/)
@@ -721,7 +722,7 @@ test('AH07 Skill、固定 prompt 与本次 input 经真实页面合成一次原�
     skill: 'code-review',
     prompt,
   })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
 
   const dialog = await openAgentDialog(page, docks.normal)
   await expect(dialog.getByTestId('agent-name-preview')).toHaveText(/^\[审查\] normal · [0-9a-f]{6}$/)

@@ -1,3 +1,4 @@
+import { openApp } from '../support/auth'
 import fs from 'node:fs'
 import { expect, test } from '@playwright/test'
 import { startServer } from '../support/support'
@@ -6,7 +7,7 @@ import { activate, clickMainTab, expectNoHorizontalOverflow, saveTask, switchToT
 test('卡面预览与保存结果一致，滚出视口停止播放，两种视图的分组悬停色相同', async ({ page }, info) => {
   const server = await startServer()
   try {
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'task')
     await page.getByTestId('task-create-open').click()
     const editor = page.getByTestId('task-dialog')
@@ -89,7 +90,7 @@ for (const touch of [false, true]) {
           { ...manager, cardStyle: { front: 'starfield', back: 'starfield' } },
         ] }))
         async function openTasks() {
-          await page.goto(server.baseURL)
+          await openApp(page, server.baseURL)
           await clickMainTab(page, 'task', touch)
         }
         await openTasks()
