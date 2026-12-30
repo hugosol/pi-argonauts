@@ -13,9 +13,9 @@ beforeEach(() => {
 
 afterEach(() => { vi.unstubAllGlobals() })
 
-function mobileViewport() {
+function mobileViewport(reducedMotion = false) {
   const media = Object.assign(new EventTarget(), { matches: true })
-  vi.stubGlobal('matchMedia', (query: string) => query.includes('max-width') ? media : { matches: false })
+  vi.stubGlobal('matchMedia', (query: string) => query.includes('max-width') ? media : { matches: reducedMotion && query.includes('prefers-reduced-motion') })
   return media
 }
 
@@ -126,7 +126,7 @@ describe('App navigation', () => {
   })
 
   it('retains native keyboard activation and wraps through visible mobile entries', async () => {
-    mobileViewport()
+    mobileViewport(true)
     const user = userEvent.setup()
     render(<App />)
     screen.getByRole('tab', { name: 'task' }).focus()
@@ -138,10 +138,15 @@ describe('App navigation', () => {
     expect(screen.getByRole('tab', { name: 'agent' })).toHaveFocus()
     expect(screen.getByTestId('panel-agent')).toBeVisible()
     await user.keyboard('{ArrowRight}')
-    expect(screen.getByRole('tab', { name: 'viewer', selected: true })).toHaveFocus()
     expect(screen.getByRole('tabpanel', { name: 'viewer' })).toBeVisible()
+    expect(screen.queryByRole('navigation', { name: '主导航' })).toBeNull()
+    expect(screen.getByRole('button', { name: '展开导航' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(screen.getByRole('tab', { name: 'viewer', selected: true })).toHaveFocus()
     await user.keyboard('{ArrowRight}')
     expect(screen.getByRole('tab', { name: 'suite' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    screen.getByRole('tab', { name: 'suite' }).focus()
     expect(screen.queryByRole('tabpanel', { name: 'viewer' })).toBeNull()
     await user.keyboard('{ArrowRight}')
     expect(screen.getByRole('tab', { name: 'brick', selected: true })).toHaveFocus()

@@ -12,6 +12,7 @@ import { SuitesPanel } from '../suites/SuitesPanel'
 import { DocksPanel } from '../docks/DocksPanel'
 import { AgentPanel, selectedHistoryAgentId } from '../agents/AgentPanel'
 import { SessionReader } from '../sessions/SessionReader'
+import { useMobileBack } from '../sessions/useMobileBack'
 import { LaunchView, useViewer } from '../sessions/useViewer'
 import { ChiefEntry } from '../agents/ChiefEntry'
 import { AgentLaunchDialog } from '../agents/AgentLaunchDialog'
@@ -102,15 +103,40 @@ export default function App({
   const appLayout = useRef<HTMLDivElement>(null)
   const conversationVisible = tab === 'viewer' || (consoleActive && consoleView === 'conversation')
 
-  useEffect(() => {
+  const mobileViewer = mobile && tab === 'viewer'
+  const [keyboard, setKeyboard] = useState(false)
+  useMobileBack(mobileViewer && drawerOpen, dismissDrawer)
+  useMobileBack(mobileViewer && keyboard, () => {
+    appLayout.current?.querySelector<HTMLTextAreaElement>('#panel-viewer textarea:focus')?.blur()
+    setKeyboard(false)
+  }, true)
+  useLayoutEffect(() => {
     const element = appLayout.current
     if (!conversationVisible || !element) return
-    return observeVisualViewport(element, 'conversation', () => {
-      if (document.activeElement?.matches('.console-composer textarea, #panel-viewer textarea')) {
-        document.activeElement.scrollIntoView?.({ block: 'nearest' })
+    let width = window.innerWidth
+    let restingHeight = window.innerHeight
+    const stop = observeVisualViewport(element, 'conversation', height => {
+      if (!mobileViewer) {
+        if (document.activeElement?.matches('.console-composer textarea, #panel-viewer textarea')) {
+          document.activeElement.scrollIntoView?.({ block: 'nearest' })
+        }
+        return
       }
+      // WebKit pans the visual viewport. Some Android hosts resize both viewports.
+      // Reset the resting size on rotation rather than treating landscape as a keyboard.
+      if (width !== window.innerWidth) {
+        width = window.innerWidth
+        restingHeight = window.innerHeight
+      }
+      const focused = document.activeElement?.matches('#panel-viewer textarea')
+      if (!focused) restingHeight = window.innerHeight
+      setKeyboard(height < Math.max(restingHeight, window.innerHeight) * .85)
     })
-  }, [conversationVisible])
+    return () => {
+      stop?.()
+      setKeyboard(false)
+    }
+  }, [conversationVisible, mobileViewer])
 
   useLayoutEffect(() => {
     if (!mobile) setDrawer('closed')
@@ -122,10 +148,22 @@ export default function App({
     tabRefs.current[tab]?.focus({ preventScroll: true })
   }, [drawerOpen, tab])
 
+  const restoreMenuFocus = useRef(false)
   function dismissDrawer() {
+    restoreMenuFocus.current = true
     setDrawer(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'closed' : 'closing')
-    layoutToggle.current?.focus({ preventScroll: true })
   }
+
+  function focusMenu() {
+    const toggle = layoutToggle.current ?? appLayout.current?.querySelector<HTMLButtonElement>('#panel-viewer [aria-controls="main-navigation"]')
+    toggle?.focus({ preventScroll: true })
+  }
+
+  useLayoutEffect(() => {
+    if (drawerOpen || !restoreMenuFocus.current) return
+    restoreMenuFocus.current = false
+    focusMenu()
+  }, [drawerOpen, mobileViewer])
 
   function selectTab(next: TabKey, guarded = true) {
     if (next !== tab && guarded && schedulerTab && schedulerNavigationGuard.current?.() === false) return false
@@ -257,7 +295,7 @@ export default function App({
       setDrawer('closed')
     } else if (!shutdownTakeover && interruptedDrawer.current) {
       interruptedDrawer.current = false
-      layoutToggle.current?.focus({ preventScroll: true })
+      focusMenu()
     }
   }, [shutdownTakeover, drawerOpen])
   // 后端权威的关机状态与观察流健康度：与 agent 入口同一条观察流，因此同一次订阅就够。
@@ -295,15 +333,19 @@ export default function App({
     // 方向键只属于顶层入口：阻止页面滚动，并同步选中态与焦点。
     event.preventDefault()
     const next = visibleTabs[nextIndex]
-    if (selectTab(next)) tabRefs.current[next]?.focus()
+    if (selectTab(next)) {
+      if (mobile && next === 'viewer' && !drawerOpen) restoreMenuFocus.current = true
+      else tabRefs.current[next]?.focus()
+    }
   }
 
   return (
-    <div ref={appLayout} className="app-layout" data-layout={layout} data-conversation={conversationVisible || undefined} data-drawer={layout === 'drawer' ? drawer : undefined}
+    <div ref={appLayout} className="app-layout" data-layout={layout} data-mobile-viewer={mobileViewer || undefined}
+      data-viewer-keyboard={mobileViewer && keyboard || undefined} data-conversation={conversationVisible || undefined} data-drawer={layout === 'drawer' ? drawer : undefined}
       onKeyDown={event => { if (drawerOpen && event.key === 'Escape') dismissDrawer() }}>
       <header className="layout-header">
         <div className="layout-header-start">
-          {mobile && <button type="button" ref={layoutToggle} data-action="layout" aria-label={drawerOpen ? '收起导航' : '展开导航'} aria-expanded={drawerOpen} aria-controls="main-navigation" onClick={() => drawerOpen ? dismissDrawer() : setDrawer('open')}>
+          {mobile && !mobileViewer && <button type="button" ref={layoutToggle} data-action="layout" aria-label={drawerOpen ? '收起导航' : '展开导航'} aria-expanded={drawerOpen} aria-controls="main-navigation" onClick={() => drawerOpen ? dismissDrawer() : setDrawer('open')}>
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16" /><path d="M4 12h16" /><path d="M4 19h16" /></svg>
           </button>}
           <p className="layout-brand">
@@ -315,7 +357,7 @@ export default function App({
       </header>
       <div className="layout-shell">
         {layout === 'drawer' && <div className="layout-nav-backdrop" aria-hidden="true" onClick={dismissDrawer} />}
-        <nav ref={navigation} id="main-navigation" className="layout-nav" aria-label="主导航" inert={drawer === 'closing'}
+        <nav ref={navigation} id="main-navigation" className="layout-nav" aria-label="主导航" hidden={mobileViewer && layout === 'compact'} inert={drawer === 'closing'}
           onAnimationEnd={event => { if (drawer === 'closing' && event.target === event.currentTarget) setDrawer('closed') }}
           onTouchStart={(event) => { cancelSwipe(); const touch = event.touches[0]; touchStart.current = layout === 'compact' && event.touches.length === 1 ? { id: touch.identifier, x: touch.clientX, y: touch.clientY, horizontal: false } : null }}
           onTouchCancel={cancelSwipe} onTouchEnd={finishSwipe}>
@@ -399,7 +441,7 @@ export default function App({
       </div>
 
       <div id="panel-viewer" role="tabpanel" aria-labelledby="tab-viewer" className="tabpanel" hidden={tab !== 'viewer'}>
-        <SessionReader feed={sessionFeed} viewer={viewer} active={tab === 'viewer'} />
+        <SessionReader feed={sessionFeed} viewer={viewer} active={tab === 'viewer'} openMenu={() => setDrawer('open')} />
       </div>
 
       <div

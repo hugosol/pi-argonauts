@@ -231,7 +231,7 @@ const components: Components = {
 
 export type ProseRenderer = ComponentType<{ source: string; offset: number; separator?: boolean; children: ReactNode }>
 
-function readerBlocks(user: boolean): Components {
+function readerBlocks(user: boolean, offset: number): Components {
   return {
     ...directiveComponents,
     ...semanticComponents,
@@ -251,7 +251,8 @@ function readerBlocks(user: boolean): Components {
       if (!user && (format === 'svg' || format === 'mermaid' || format === 'html')) {
         return <GraphicBlock key={content} language={format} content={content} />
       }
-      return <ReaderCode language={language} content={content} />
+      const start = node?.position?.start.offset
+      return <ReaderCode language={language} content={content} offset={start === undefined ? undefined : offset + start} />
     },
   }
 }
@@ -301,7 +302,7 @@ export const ConsoleMarkdown = memo(function ConsoleMarkdown({ text, cwd, prose:
         <hr {...props} data-offset={offset + start} />
       </Prose>
     }
-    return { ...components, ...readerBlocks(user), hr: Rule, p: Paragraph, h1: Paragraph, h2: Paragraph, h3: Paragraph, h4: Paragraph, h5: Paragraph, h6: Paragraph }
+    return { ...components, ...readerBlocks(user, offset), hr: Rule, p: Paragraph, h1: Paragraph, h2: Paragraph, h3: Paragraph, h4: Paragraph, h5: Paragraph, h6: Paragraph }
   }, [Prose, offset, user])
   return <div ref={fragment} className="console-markdown dock-syntax">
     <PictureDirectory value={cwd}>

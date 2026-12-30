@@ -1,4 +1,4 @@
-import { memo, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, memo, useContext, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { NierButton } from '../app/NierButton'
 import { HighlightedCode, type CodeRows } from '../docks/browser/CodePreview'
 import { CopyButton } from './CopyButton'
@@ -61,10 +61,21 @@ const CodeLines = memo(function CodeLines({ language, content, count, preview }:
   return <HighlightedCode language={language} content={content} renderLines={renderLines} />
 })
 
-export function ReaderCode({ language, content, action }: Source & { action?: ReactNode }) {
+export const CodeExpansion = createContext<{ id: string; blocks: Map<string, boolean> } | null>(null)
+
+export function ReaderCode({ language, content, action, offset }: Source & { action?: ReactNode; offset?: number }) {
   const count = useMemo(() => lineCount(content), [content])
   const long = count > previewLines
-  const [open, setOpen] = useState<boolean>()
+  const saved = useContext(CodeExpansion)
+  const key = saved && offset !== undefined ? `${saved.id}:${offset}` : undefined
+  const [open, setOpen] = useState(() => key ? saved?.blocks.get(key) : undefined)
+  function disclose(next: boolean) {
+    if (saved && key) {
+      if (next === !long) saved.blocks.delete(key)
+      else saved.blocks.set(key, next)
+    }
+    setOpen(next)
+  }
   const [wrap, setWrap] = useState(false)
   const expanded = open ?? !long
   const id = useId()
@@ -76,7 +87,7 @@ export function ReaderCode({ language, content, action }: Source & { action?: Re
       <span className="reader-code-language" title={language || 'text'}>{language || 'text'}</span>
       <span className="reader-code-count">{count} 行</span>
       <NierButton className="reader-code-toggle" variant="quiet" ref={toggle} aria-label={label} title={label}
-        aria-expanded={expanded} aria-controls={id} onClick={() => setOpen(!expanded)}>
+        aria-expanded={expanded} aria-controls={id} onClick={() => disclose(!expanded)}>
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
           <path d={expanded ? 'M4 2l4 4 4-4M4 14l4-4 4 4' : 'M4 6l4-4 4 4M4 10l4 4 4-4'} />
         </svg>
@@ -100,7 +111,7 @@ export function ReaderCode({ language, content, action }: Source & { action?: Re
       </div>
     </div>
     {long && !expanded && <NierButton className="reader-code-more" variant="quiet" aria-controls={id}
-      onClick={() => { toggle.current?.focus({ preventScroll: true }); setOpen(true) }}>
+      onClick={() => { toggle.current?.focus({ preventScroll: true }); disclose(true) }}>
       展开其余 {count - previewLines} 行
     </NierButton>}
   </div>

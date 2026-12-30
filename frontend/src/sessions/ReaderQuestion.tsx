@@ -1,7 +1,8 @@
-import { createContext, useContext, useLayoutEffect, useRef } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { questionLabel } from '../agents/readerSemantics'
 import type { ProseRenderer } from '../agents/ConsoleMarkdown'
 import { NierButton } from '../app/NierButton'
+import { useIsMobile } from '../app/viewport'
 import { positionAnswer } from './positionAnswer'
 
 type Question = { label: string; offset: number; end: number }
@@ -29,7 +30,7 @@ function questionsIn(article: HTMLElement) {
   return questions
 }
 
-function enter(notes: MessageNotes, questions: Question[], index: number) {
+export function enterQuestion(notes: MessageNotes, questions: Question[], index: number) {
   const question = questions[index]
   if (!notes.answers?.has(question.offset)) notes.annotate(notes.id, question, '是')
   notes.navigate({ id: notes.id, questions, index })
@@ -54,13 +55,16 @@ function QuestionButton({ label, offset }: Pick<Question, 'label' | 'offset'>) {
   const saved = answers?.has(offset)
   const active = editing?.questions[editing.index].offset === offset
   return <NierButton variant="quiet" aria-label={`${label} ${saved ? '已批注' : '批注'}`}
-    aria-expanded={active} onClick={event => {
+    aria-expanded={active} onMouseDown={event => {
+      // Moving focus before click can dismiss the keyboard and shift the tapped question.
+      if (document.activeElement?.matches('.mobile-composer textarea')) event.preventDefault()
+    }} onClick={event => {
       if (active) {
         notes.navigate({ ...editing })
         return
       }
       const questions = questionsIn(event.currentTarget.closest('article')!)
-      enter(notes, questions, questions.findIndex(question => question.offset === offset))
+      enterQuestion(notes, questions, questions.findIndex(question => question.offset === offset))
     }}>
     {active ? '批注中' : saved ? '已批注' : '批注'}
   </NierButton>
@@ -68,10 +72,30 @@ function QuestionButton({ label, offset }: Pick<Question, 'label' | 'offset'>) {
 
 export function ReaderAnswer({ end = Infinity }: { end?: number }) {
   const { editing, answers, ends } = useContext(MessageNotes)!
-  if (editing?.questions[editing.index].end === end) return <AnswerEditor editing={editing} />
   const offset = ends?.get(end)
   const saved = offset === undefined ? undefined : answers?.get(offset)
-  return saved && <div className="reader-question-answer"><strong>{saved.label}</strong> <span>{saved.text}</span></div>
+  const answer = saved && <div className="reader-question-answer"><strong>{saved.label}</strong> <span>{saved.text}</span></div>
+  return editing?.questions[editing.index].end === end ? <ActiveAnswer editing={editing}>{answer}</ActiveAnswer> : answer
+}
+
+function ActiveAnswer({ editing, children }: { editing: Editing; children: ReactNode }) {
+  return useIsMobile() ? children : <AnswerEditor editing={editing} />
+}
+
+export function answerShortcut(event: KeyboardEvent<HTMLTextAreaElement>, index: number) {
+  if (event.nativeEvent.isComposing || event.keyCode === 229 || event.shiftKey || event.metaKey || event.altKey || event.ctrlKey) return
+  if (event.key === 'Tab') {
+    event.preventDefault()
+    if (!event.repeat) return 'next'
+  } else if (event.key === 'Escape') {
+    event.preventDefault()
+    return 'exit'
+  } else if (event.key === 'ArrowUp' && index > 0 &&
+    !event.currentTarget.value.slice(0, event.currentTarget.selectionStart).includes('\n')) {
+    event.preventDefault()
+    return 'previous'
+  }
+  return undefined
 }
 
 function AnswerEditor({ editing }: { editing: Editing }) {
@@ -94,7 +118,7 @@ function AnswerEditor({ editing }: { editing: Editing }) {
 
   function advance() {
     if (last) notes.finish()
-    else enter(notes, questions, index + 1)
+    else enterQuestion(notes, questions, index + 1)
   }
 
   return <div className="reader-question-editor nier-form" onBlur={event => {
@@ -106,18 +130,12 @@ function AnswerEditor({ editing }: { editing: Editing }) {
     <textarea ref={field} rows={1} aria-label={`${label} 批注内容`} defaultValue={notes.answers?.get(offset)?.text}
       placeholder="留空跳过" onChange={event => notes.annotate(id, question, event.target.value)}
       onKeyDown={event => {
-        if (event.nativeEvent.isComposing || event.keyCode === 229 || event.shiftKey || event.metaKey || event.altKey || event.ctrlKey) return
-        if (event.key === 'Tab') {
-          event.preventDefault()
-          if (!event.repeat) advance()
-        } else if (event.key === 'Escape') {
-          event.preventDefault()
+        const action = answerShortcut(event, index)
+        if (action === 'next') advance()
+        if (action === 'previous') enterQuestion(notes, questions, index - 1)
+        if (action === 'exit') {
           notes.navigate(null)
           trigger.current!.focus({ preventScroll: true })
-        } else if (event.key === 'ArrowUp' && index > 0 &&
-          !event.currentTarget.value.slice(0, event.currentTarget.selectionStart).includes('\n')) {
-          event.preventDefault()
-          enter(notes, questions, index - 1)
         }
       }} />
     <NierButton onClick={advance}>{last ? '完成' : '下一题'}</NierButton>

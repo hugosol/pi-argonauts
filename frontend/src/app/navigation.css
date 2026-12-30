@@ -56,6 +56,18 @@
   overflow: hidden;
 }
 #panel-viewer { height: 100%; min-height: 0; }
+.app-layout[data-mobile-viewer] {
+  --header-height: 0px;
+  overflow: hidden;
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  .layout-header, &[data-layout='compact'] .layout-nav { display: none; }
+  .layout-shell { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+  .layout-shell .layout-content { grid-row: 1; }
+  .layout-nav { max-height: 100%; }
+  &[data-viewer-keyboard] .mobile-reader-header,
+  .session-reader-conversation:has(.is-fullscreen) .mobile-reader-header { display: none; }
+}
 .layout-nav {
   min-width: 0;
   touch-action: pan-y;

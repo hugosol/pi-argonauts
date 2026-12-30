@@ -524,6 +524,7 @@ it('cancels old reads and keeps drafts and delayed receipts with their own Sessi
   change('下一条')
   fireEvent.keyDown(draft(), { key: 'Enter', ctrlKey: true })
   expect(posts).toEqual([{ harness: 'pi', sessionId: 'same', text: submitted }])
+  fireEvent.click(button('更多操作'))
   fireEvent.click(button('刷新'))
   fireEvent.click(button('切换会话'))
   fireEvent.click(list().getByText('乙'))
@@ -594,7 +595,9 @@ it('distinguishes empty history from failed verification and revokes sending aft
   expect(button('发送')).toBeEnabled()
 })
 
-it('clears only confirmed submissions, never inserts a reply or retries on an ambiguous receipt', async () => {
+it.each(['desktop', 'mobile'])('clears only confirmed submissions, never inserts a reply or retries on an ambiguous receipt (%s)', async layout => {
+  const mobile = layout === 'mobile'
+  if (mobile) vi.stubGlobal('matchMedia', (query: string) => Object.assign(new EventTarget(), { matches: query.includes('max-width') }))
   const results = [Response.json({ status: 'rejected' }), Response.json({ status: 'unavailable' }, { status: 409 }), Response.json({ status: 'unknown' }), Response.json({ accepted: true }), Response.json({ status: 'submitted' }, { status: 503 }), Response.error(), Response.json({ status: 'submitted' })]
   const { posts } = mount(page, () => results.shift()!, '乙')
   await reader().findByText('旧回答')
@@ -603,11 +606,12 @@ it('clears only confirmed submissions, never inserts a reply or retries on an am
     await act(async () => { fireEvent.click(button('发送')) })
     expect(reader().getByText(expected)).toBeVisible()
     expect(draft()).toHaveValue('确认前\n保留')
+    if (mobile) fireEvent.click(button('更多操作'))
     await act(async () => { fireEvent.click(button('刷新')) })
   }
   expect(posts).toHaveLength(6)
-  fireEvent.click(button('发送'))
-  expect(await reader().findByText(/已提交/)).toBeVisible()
+  await act(async () => { fireEvent.click(button('发送')) })
+  if (!mobile) expect(await reader().findByText(/已提交/)).toBeVisible()
   expect(draft()).toHaveValue('')
   expect(reader().getAllByRole('article')).toHaveLength(2)
   expect(posts).toHaveLength(7)

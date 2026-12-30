@@ -1,15 +1,23 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ConversationBody } from '../agents/ConversationBody'
+import { memo, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
-import { MessageActions, Outline, SelectionActions, type QuoteText } from './ReaderActions'
+import { ConversationBody } from '../agents/ConversationBody'
+import { CodeExpansion } from '../agents/ReaderCode'
 import { NierButton } from '../app/NierButton'
+import { useIsMobile } from '../app/viewport'
 import type { SessionConversation, SessionMessage } from '../controllers/agentController'
+import { MessageActions, Outline, SelectionActions, type QuoteText } from './ReaderActions'
 import { MessageNotes, ReaderAnswer, ReaderProse, type Annotations, type Editing, type QuestionActions } from './ReaderQuestion'
+import './reader-transcript.css'
+
+type Expansion = { blocks: Map<string, boolean>; outlines: Set<string> }
 
 export type Bookmark = {
   limit: number
   from?: string
   anchor?: { id: string; offset: number; scrollTop: number }
+  expansion?: Expansion
+  latest?: string | null
+  unread?: boolean
 }
 
 type TranscriptProps = QuestionActions & {
@@ -20,14 +28,31 @@ type TranscriptProps = QuestionActions & {
   working: boolean
   quote: QuoteText
   loadEarlier: () => void
+  onTop?: () => void
+  bottomRequest?: number
   annotations: Annotations
   editing: Editing | null
 }
 
+// A pan never produces a click. Don't intercept touchstart, native text selection or controls.
+function dismissKeyboard(event: MouseEvent<HTMLDivElement>) {
+  const field = document.activeElement
+  if (!(field instanceof HTMLTextAreaElement) || !field.closest('.session-reader-reply')) return
+  if ((event.target as Element).closest('button, a, input, textarea, summary') || window.getSelection()?.isCollapsed === false) return
+  field.blur()
+}
+
 export const Transcript = memo(function Transcript({
-  page, bookmark, loading, failed, working, quote, loadEarlier, annotations, editing, navigate, annotate, finish,
+  page, bookmark, loading, failed, working, quote, loadEarlier, onTop, bottomRequest, annotations, editing, navigate, annotate, finish,
 }: TranscriptProps) {
+  const mobile = useIsMobile()
+  const expansion = useMemo(() => mobile ? bookmark.expansion ?? {
+    blocks: new Map<string, boolean>(), outlines: new Set<string>(),
+  } : undefined, [bookmark, mobile])
+  useLayoutEffect(() => { if (expansion) bookmark.expansion = expansion }, [bookmark, expansion])
+
   const [seeking, setSeeking] = useState(false)
+  const [jumps, setJumps] = useState<'none' | 'turn' | 'away' | 'unread'>('none')
   const lastUser = useMemo(() => {
     if (page) {
       for (let i = page.messages.length - 1; i >= 0; i--) {
@@ -57,18 +82,49 @@ export const Transcript = memo(function Transcript({
         { duration: 180, easing: 'ease-out' })
     }
   }, [page])
+
+  const requestEarlier = useEffectEvent(() => {
+    if (!loading && !failed && !seeking) onTop?.()
+  })
+  const sent = useRef(bottomRequest)
+  const question = mobile ? editing : null
+  const alignQuestion = useRef(false)
+  useLayoutEffect(() => {
+    if (!question) return
+    const list = content.current!
+    alignQuestion.current = true
+    return () => {
+      alignQuestion.current = false
+      list.style.removeProperty('padding-bottom')
+    }
+  }, [question])
+
   useLayoutEffect(() => {
     if (!page) return
-    const { messages } = page
+    const { messages, hasMore } = page
     const region = viewport.current!
     const list = content.current!
     const rows = list.children
-    let followedTop: number | undefined
+    const title = question && list.querySelector('.reader-question-title button[aria-expanded=true]')?.parentElement
+    const wasSent = sent.current !== bottomRequest
+    sent.current = bottomRequest
+    const latest = messages.at(-1)?.id ?? null
+    const appended = mobile && bookmark.latest !== undefined && bookmark.latest !== latest &&
+      (bookmark.latest === null || messages.some(message => message.id === bookmark.latest))
+    bookmark.latest = latest
+    const composing = mobile && (question || region.parentElement!.querySelector('.session-reader-reply:focus-within, .session-reader-reply.is-fullscreen'))
+    if (appended && (bookmark.anchor || composing)) bookmark.unread = true
+
+    let lastTop = region.scrollTop
+    let requested = false
+    function updateJumps() {
+      if (!mobile) return
+      const distance = region.scrollHeight - region.clientHeight
+      const gap = distance - region.scrollTop
+      if (gap <= 4) bookmark.unread = false
+      setJumps(bookmark.unread ? 'unread' : gap > 48 ? 'away' : distance > 4 || hasMore ? 'turn' : 'none')
+    }
     function remember() {
-      // A queued scroll from following the bottom can arrive after the keyboard
-      // or a growing draft shrinks the region, before ResizeObserver runs again.
-      if (region.scrollTop === followedTop) return
-      followedTop = undefined
       if (!rows.length || region.scrollHeight - region.clientHeight - region.scrollTop <= 4) {
         bookmark.anchor = undefined
         return
@@ -84,42 +140,79 @@ export const Transcript = memo(function Transcript({
       }
       bookmark.anchor = { id: messages[low].id, offset: rows[low].getBoundingClientRect().top - top, scrollTop: region.scrollTop }
     }
-    function restore() {
-      if (region.querySelector('.reader-question-editor:focus-within')) {
-        remember()
-        return
-      }
-      const anchor = bookmark.anchor
-      if (!anchor) {
-        region.scrollTop = region.scrollHeight
-        followedTop = region.scrollTop
-        return
-      }
-      const row = rows[messages.findIndex(message => message.id === anchor.id)]
-      if (row) region.scrollTop += row.getBoundingClientRect().top - region.getBoundingClientRect().top - anchor.offset
-      else {
-        region.scrollTop = anchor.scrollTop
-        remember()
+    function interrupt() { alignQuestion.current = false }
+    function scrolled() {
+      // Ignore queued events from our own positioning, including after a keyboard resize.
+      const top = region.scrollTop
+      if (top === lastTop) return
+      const reachedTop = top <= 16 && lastTop > top && lastTop > 0
+      lastTop = top
+      interrupt()
+      remember()
+      updateJumps()
+      if (mobile && reachedTop && !requested && hasMore) {
+        requested = true
+        requestEarlier()
       }
     }
-    if (jumpAfter >= 0) {
+    function restore() {
+      if (title && region.clientHeight) {
+        // A short last question still needs room to reach the top before the keyboard opens.
+        const space = Math.ceil(region.clientHeight - list.lastElementChild!.getBoundingClientRect().bottom + title.getBoundingClientRect().top)
+        list.style.paddingBottom = space > 0 ? `${space}px` : ''
+      }
+      const anchor = bookmark.anchor
+      if (title && alignQuestion.current) {
+        const delta = title.getBoundingClientRect().top - region.getBoundingClientRect().top
+        if (Math.abs(delta) > 1) region.scrollTop += delta
+        remember()
+      } else if (!mobile && region.querySelector('.reader-question-editor:focus-within')) remember()
+      else if (!anchor) region.scrollTop = region.scrollHeight
+      else {
+        const row = rows[messages.findIndex(message => message.id === anchor.id)]
+        if (row) region.scrollTop += row.getBoundingClientRect().top - region.getBoundingClientRect().top - anchor.offset
+        else {
+          region.scrollTop = anchor.scrollTop
+          remember()
+        }
+      }
+      lastTop = region.scrollTop
+      updateJumps()
+    }
+    if (mobile && wasSent) bookmark.anchor = undefined
+    else if (jumpAfter >= 0 && !composing) {
       const answer = rows[jumpAfter + 1]
       // Let the browser clamp short rounds to the bottom and resume following new messages.
       if (answer) region.scrollTop += answer.getBoundingClientRect().top - region.getBoundingClientRect().top
       else region.scrollTop = region.scrollHeight
       remember()
-    } else restore()
-    region.addEventListener('scroll', remember)
+    } else if (appended && composing && !bookmark.anchor) remember()
+    restore()
+    region.addEventListener('scroll', scrolled)
+    if (title) {
+      region.addEventListener('pointerdown', interrupt, { passive: true })
+      region.addEventListener('touchstart', interrupt, { passive: true })
+      region.addEventListener('wheel', interrupt, { passive: true })
+    }
     const observer = new ResizeObserver(restore)
     observer.observe(region)
     observer.observe(list)
-    return () => { region.removeEventListener('scroll', remember); observer.disconnect() }
-  }, [bookmark, page, jumpAfter])
+    return () => {
+      region.removeEventListener('scroll', scrolled)
+      region.removeEventListener('pointerdown', interrupt)
+      region.removeEventListener('touchstart', interrupt)
+      region.removeEventListener('wheel', interrupt)
+      observer.disconnect()
+    }
+  }, [bookmark, page, jumpAfter, mobile, question, bottomRequest])
 
+  const canSeek = lastUser >= 0 || page?.hasMore
+  function bottom() { viewport.current!.scrollTop = viewport.current!.scrollHeight }
   return <>
-    <div className="session-reader-messages" tabIndex={0} role="region" aria-label="对话正文" aria-busy={loading} ref={viewport}>
-      <div className="session-reader-list" ref={content}>
-        {page?.messages.map(message => <Message key={message.id} quote={quote} {...message} cwd={page.cwd}
+    <div className="session-reader-messages" tabIndex={0} role="region" aria-label="对话正文" aria-busy={loading}
+      ref={viewport} onClick={mobile ? dismissKeyboard : undefined}>
+      <div className="session-reader-list" ref={content} data-turn={mobile && canSeek && jumps !== 'none' ? '' : undefined}>
+        {page?.messages.map(message => <Message key={message.id} quote={quote} {...message} cwd={page.cwd} expansion={expansion}
           answers={annotations.get(message.id)} editing={editing?.id === message.id ? editing : undefined}
           navigate={navigate} annotate={annotate} finish={finish} />)}
       </div>
@@ -127,28 +220,38 @@ export const Transcript = memo(function Transcript({
       {!page && loading && <p className="console-transcript-empty">正在读取对话…</p>}
     </div>
     <SelectionActions viewport={viewport} quote={quote} />
-    <div className="session-reader-navigation">
+    {mobile ? !editing && jumps !== 'none' && <div className="reader-jump-slot">
+      <div className="reader-jumps">
+        {canSeek && <NierButton variant="quiet" aria-label="回到上次用户回复" disabled={loading} onClick={() => setSeeking(true)}>
+          <ChevronUp size={20} aria-hidden="true" />
+        </NierButton>}
+        {jumps !== 'turn' && <NierButton variant="quiet" onClick={bottom} aria-label={jumps === 'unread' ? '有新消息，回到底部' : '回到底部'}>
+          {jumps === 'unread' && <span role="status">新消息</span>}<ChevronDown size={20} aria-hidden="true" />
+        </NierButton>}
+      </div>
+    </div> : <div className="session-reader-navigation">
       {working && <span className="session-reader-working" role="status" aria-label="会话工作中">
         <span /><span /><span />
         <span /><span /><span />
         <span /><span /><span />
       </span>}
-      <NierButton variant="quiet" onClick={() => setSeeking(true)} disabled={loading || (lastUser < 0 && !page?.hasMore)}>
+      <NierButton variant="quiet" onClick={() => setSeeking(true)} disabled={loading || !canSeek}>
         <ChevronUp size={15} aria-hidden="true" />回到上次用户回复
       </NierButton>
-      <NierButton variant="quiet" onClick={() => { viewport.current!.scrollTop = viewport.current!.scrollHeight }}>
+      <NierButton variant="quiet" onClick={bottom}>
         回到底部<ChevronDown size={15} aria-hidden="true" />
       </NierButton>
-    </div>
+    </div>}
   </>
 })
 
-type MessageProps = SessionMessage & MessageNotes & { cwd: string; quote: QuoteText }
+type MessageProps = SessionMessage & MessageNotes & { cwd: string; quote: QuoteText; expansion?: Expansion }
 
-const Message = memo(function Message({ answers, editing, navigate, annotate, finish, quote, ...message }: MessageProps) {
+const Message = memo(function Message({ answers, editing, navigate, annotate, finish, quote, expansion, ...message }: MessageProps) {
   const [raw, setRaw] = useState(false)
   const body = useRef<HTMLDivElement>(null)
   const { id, role, timestamp } = message
+  const code = useMemo(() => expansion ? { id, blocks: expansion.blocks } : null, [id, expansion])
   const ends = useMemo(() => {
     if (!answers) return
     const result = new Map<number, number>()
@@ -157,21 +260,25 @@ const Message = memo(function Message({ answers, editing, navigate, annotate, fi
   }, [answers])
   const date = timestamp == null ? null : new Date(timestamp)
   const label = role === 'user' ? '用户' : '助手'
+  const actions = message.text && <MessageActions mobile={!!expansion} text={message.text} raw={raw} quote={quote} toggle={() => {
+    if (editing) navigate(null)
+    setRaw(!raw)
+  }} />
   return <article className="console-message" data-role={role} data-message-id={id} aria-label={label}>
     <header>
       <strong>{label}</strong>
       {date && Number.isFinite(date.getTime()) && <time dateTime={date.toISOString()}>{date.toLocaleString('zh-CN')}</time>}
+      {expansion && actions}
     </header>
-    {!raw && role === 'assistant' && <Outline body={body} text={message.text} />}
+    {!raw && role === 'assistant' && <Outline body={body} text={message.text} id={id} expanded={expansion?.outlines} />}
     <div className="reader-body" ref={body}>
       <MessageNotes value={{ id, answers, ends, editing, navigate, annotate, finish }}>
-        <ConversationBody {...message} prose={ReaderProse} raw={raw} />
+        <CodeExpansion value={code}>
+          <ConversationBody {...message} prose={ReaderProse} raw={raw} />
+        </CodeExpansion>
         {!raw && role === 'assistant' && <ReaderAnswer />}
       </MessageNotes>
     </div>
-    {message.text && <MessageActions text={message.text} raw={raw} quote={quote} toggle={() => {
-      if (editing) navigate(null)
-      setRaw(!raw)
-    }} />}
+    {!expansion && actions}
   </article>
 })
