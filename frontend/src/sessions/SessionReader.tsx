@@ -5,7 +5,7 @@ import { useReplyHeight } from './useReplyHeight'
 import { MobileComposer } from './MobileComposer'
 import { MobileReaderHeader } from './MobileReaderHeader'
 import { ViewerRemoval } from './ViewerRemoval'
-import { ContextMeter } from '../agents/ContextMeter'
+import { ContextMeter, exactTokens } from '../agents/ContextMeter'
 import { PictureRevision } from '../agents/LocalPicture'
 import { NierButton } from '../app/NierButton'
 import { useIsMobile } from '../app/viewport'
@@ -269,16 +269,22 @@ function Conversation({ positions, feed, target, mobile, viewer, remove }: Conve
   const canSend = !working && !reason && reading.kind === 'ready' && draft.receipt !== 'pending' && !!draft.text.trim()
   const offline = snapshot.connection === 'live' && !selected?.online
   const stale = snapshot.connection === 'interrupted' ? '连接中断' : offline ? '离线' : undefined
-  const tokens = viewer.contextUsage?.tokens
-  const contextWindow = viewer.contextUsage?.contextWindow
+  const { tokens, contextWindow, provider, budget } = viewer.contextUsage ?? {}
   const contextMeter = useMemo(() => {
+    const limit = budget ?? contextWindow
+    const ratio = tokens !== undefined && limit !== undefined ? tokens / limit : 0
+    const level = ratio >= 0.82 ? 'negative' : ratio >= 0.64 ? 'warning' : ratio >= 0.36 ? 'positive' : 'muted'
     const lastReport = stale && tokens !== undefined
-    return <div className="reader-context" data-stale={!!stale}>
-      <ContextMeter tokens={tokens} contextWindow={contextWindow} placeholder="--" hideLabel={!mobile}
-        title={stale ? `上下文 · ${stale}` : '上下文'} caption={lastReport ? '上次上报' : '当前占用'}
-        status={lastReport ? (mobile ? '上次上报' : `${stale} · 上次上报`) : mobile ? undefined : stale} />
+    const caption = lastReport ? '上次上报' : '当前占用'
+    return <div className="reader-context" data-level={level} data-stale={!!stale}>
+      <ContextMeter tokens={tokens} contextWindow={limit} placeholder="--" hideLabel
+        title={stale ? `上下文 · ${stale}` : '上下文'} caption={budget === undefined ? caption : `${caption} / 预算`}
+        status={lastReport ? (mobile ? '上次上报' : `${stale} · 上次上报`) : mobile ? undefined : stale}>
+        <dt>模型窗口</dt><dd>{exactTokens(contextWindow)}</dd>
+        <dt>供应商</dt><dd>{provider ?? '未知'}</dd>
+      </ContextMeter>
     </div>
-  }, [tokens, contextWindow, stale, mobile])
+  }, [tokens, contextWindow, provider, budget, stale, mobile])
   const earlier = useCallback(() => {
     if (pending.current || !page?.hasMore) return
     bookmark.limit = Math.max(bookmark.limit, page.messages.length) + PAGE_SIZE

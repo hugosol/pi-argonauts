@@ -6,8 +6,9 @@ use toml::{Table, Value};
 use super::{Config, Diagnostic, view};
 use crate::paths::{self, Roots, Setting};
 
-const FIELDS: [(&str, &str); 5] = [
+const FIELDS: [(&str, &str); 6] = [
     ("listen_addr", "core.server.listen_addr"),
+    ("viewer", "core.viewer"),
     ("agent_host", "core.agent_host"),
     ("pi_durable", "core.agent.pi-durable"),
     ("values", "core.values"),
@@ -95,14 +96,14 @@ pub(crate) fn feature(key: &str) -> bool {
 
 const GROUPS: &[&str] = &[
     "core", "features", "core.agent", "core.roots", "core.agent.harnesses", "core.server",
-    "core.values", "core.agent_host", "core.agent.pi-durable",
+    "core.values", "core.agent_host", "core.agent.pi-durable", "core.viewer", "core.viewer.context_budget",
 ];
 
 pub(super) fn service_input(key: &str) -> bool {
     if key == DOCK_PARENT { return false; }
     GROUPS.contains(&key)
         || matches!(key, "core.server.listen_addr" | "core.roots.data" | "static_directory" | "local_file")
-        || key.starts_with("core.agent_host.")
+        || key.starts_with("core.agent_host.") || key.starts_with("core.viewer.")
         || matches!(key.split('.').next(), Some("mdns" | "shutdown" | "sessions" | "tasks" | "suites" | "toolchain" | "git" | "scheduler" | "docks"))
 }
 

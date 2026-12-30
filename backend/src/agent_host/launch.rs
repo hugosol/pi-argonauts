@@ -29,11 +29,13 @@ pub(crate) fn same_launch_path(left: &str, right: &str) -> bool {
 
 pub(crate) const READY_TIMEOUT: Duration = Duration::from_secs(30);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ContextUsage {
     tokens: u64,
-    context_window: std::num::NonZeroU64,
+    pub(crate) context_window: std::num::NonZeroU64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) provider: Option<Arc<str>>,
 }
 
 #[derive(Deserialize)]

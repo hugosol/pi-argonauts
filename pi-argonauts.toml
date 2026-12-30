@@ -11,6 +11,12 @@ project = '.'
 meta_data = '${core.roots.project}/meta-data'
 data = '${core.roots.project}/.data'
 
+# Viewer 按当前供应商显示上下文预算占比。预算为正整数（token），不改变模型窗口或自动压缩策略。
+# 可在 config.toml 按供应商覆盖或新增；预算高于模型窗口时按窗口计算，未配置时也按窗口计算。
+[core.viewer.context_budget]
+openai-codex = 272000
+deepseek = 450000
+
 [core.agent_host]
 active = 'app' # app、tui 或 direct；修改后重启
 implementations.direct.entry = '${core.roots.project}/agent-host/direct/index.mts'

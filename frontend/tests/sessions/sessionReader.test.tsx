@@ -163,6 +163,58 @@ it('shows only the selected native context, including zero and a cleared reading
   await reader().findByText('旧回答')
 })
 
+it('uses the current provider’s budget and updates open details when only the provider changes', async () => {
+  const { source, snapshot, reads } = mount(page)
+  await reader().findByText('旧回答')
+  const meter = button('上下文 --')
+  const report = (provider?: string, budget?: number) => {
+    snapshot.entries[0].contextUsage = { tokens: 340_001, contextWindow: 1_000_000, provider, budget }
+    snapshot.revision++
+    act(() => source.emit('viewer', snapshot))
+  }
+  report('openai-codex', 272_000)
+  expect(meter).toHaveAccessibleName('上下文 340K / 272K 125.0%')
+  expect(meter.querySelector('.context-meter-fill')).toHaveStyle({ width: '100%' })
+  fireEvent.mouseEnter(meter)
+  const details = screen.getByRole('tooltip')
+  expect(details).toHaveTextContent(/当前占用 \/ 预算.*340,001 \/ 272,000/)
+  expect(details).toHaveTextContent(/模型窗口.*1,000,000/)
+  expect(details).toHaveTextContent(/供应商.*openai-codex/)
+  report('deepseek', 450_000)
+  expect(meter).toHaveAccessibleName('上下文 340K / 450K 75.6%')
+  expect(details).toHaveTextContent('340,001 / 450,000')
+  expect(details).toHaveTextContent('deepseek')
+  report('custom', 450_000)
+  expect(details).toHaveTextContent('custom')
+  report('custom')
+  expect(meter).toHaveAccessibleName('上下文 340K / 1000K 34.0%')
+  expect(details).toHaveTextContent('340,001 / 1,000,000')
+  report()
+  expect(details).toHaveTextContent(/供应商.*未知/)
+  expect(meter).toHaveAccessibleName('上下文 340K / 1000K 34.0%')
+  expect(reads).toHaveLength(1)
+})
+
+it('colors Viewer usage by the unrounded ratio for both budgets and full windows', async () => {
+  const { source, snapshot } = mount(page)
+  await reader().findByText('旧回答')
+  const meter = button('上下文 --')
+  for (const policy of [{ contextWindow: 20_000, provider: 'custom', budget: 10_000 }, { contextWindow: 10_000 }]) {
+    for (const [tokens, percent, level] of [
+      [3599, '36.0%', 'muted'], [3600, '36.0%', 'positive'],
+      [6399, '64.0%', 'positive'], [6400, '64.0%', 'warning'],
+      [8199, '82.0%', 'warning'], [8200, '82.0%', 'negative'],
+      [12_346, '123.5%', 'negative'],
+    ] as const) {
+      snapshot.entries[0].contextUsage = { ...policy, tokens }
+      snapshot.revision++
+      act(() => source.emit('viewer', snapshot))
+      expect(meter).toHaveTextContent(percent)
+      expect(meter.closest('[data-level]')).toHaveAttribute('data-level', level)
+    }
+  }
+})
+
 it('keeps the last good reading on invalid frames and distinguishes offline from an interrupted feed', async () => {
   const { source, snapshot } = mount(page)
   await reader().findByText('旧回答')
@@ -172,7 +224,10 @@ it('keeps the last good reading on invalid frames and distinguishes offline from
   act(() => source.emit('viewer', snapshot))
   const meter = button('上下文 75 / 100 75.0%')
   for (const contextUsage of [{ tokens: -1, contextWindow: 100 }, { tokens: 1.5, contextWindow: 100 },
-    { tokens: 0, contextWindow: 0 }, { tokens: 100 }, { contextWindow: 100 }]) {
+    { tokens: 0, contextWindow: 0 }, { tokens: 100 }, { contextWindow: 100 },
+    { tokens: 1, contextWindow: 100, provider: 42 }, { tokens: 1, contextWindow: 100, provider: ' ' },
+    { tokens: 1, contextWindow: 100, budget: 80 }, { tokens: 1, contextWindow: 100, provider: 'custom', budget: 0 },
+    { tokens: 1, contextWindow: 100, provider: 'custom', budget: 101 }]) {
     act(() => source.emit('viewer', { ...snapshot, revision: ++snapshot.revision, entries: [{ ...entry, contextUsage }] }))
     expect(meter).toHaveAccessibleName('上下文 75 / 100 75.0%')
   }
@@ -196,12 +251,15 @@ it('opens exact usage from the mobile header while keeping the session state and
   await reader().findByText('旧回答')
   const header = within(screen.getByRole('button', { name: '切换会话' }).closest('header')!)
   const meter = header.getByRole('button', { name: '上下文 --' })
-  snapshot.entries[0].contextUsage = { tokens: 53_211, contextWindow: 100_000 }
+  snapshot.entries[0].contextUsage = { tokens: 53_211, contextWindow: 200_000, provider: 'custom', budget: 100_000 }
   snapshot.revision++
   act(() => source.emit('viewer', snapshot))
-  expect(meter).toHaveTextContent('53.2%')
+  expect(meter).toHaveTextContent(/^53\.2K \/ 100K\s*53\.2%$/)
   fireEvent.click(meter)
-  expect(screen.getByRole('tooltip')).toHaveTextContent('53,211 / 100,000')
+  const details = screen.getByRole('tooltip')
+  expect(details).toHaveTextContent('53,211 / 100,000')
+  expect(details).toHaveTextContent(/模型窗口.*200,000/)
+  expect(details).toHaveTextContent(/供应商.*custom/)
   fireEvent.click(meter)
   expect(screen.queryByRole('tooltip')).toBeNull()
   fail = true

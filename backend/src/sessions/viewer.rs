@@ -1,7 +1,7 @@
 use std::{collections::HashMap, sync::{Arc, Mutex}};
 
 use serde::{Deserialize, Serialize};
-use crate::{AppState, agent_host::launch::ContextUsage};
+use crate::{AppState, agent_host::launch::ContextUsage, config::ViewerConfig};
 use super::{conversation::{self, Receipt}, observation::{Hub, Observation}};
 
 #[derive(Deserialize)]
@@ -29,6 +29,14 @@ struct Note {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct ViewerContextUsage {
+    #[serde(flatten)]
+    reading: ContextUsage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    budget: Option<std::num::NonZeroU64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Entry {
     id: Arc<str>,
@@ -36,7 +44,7 @@ struct Entry {
     session_id: Arc<str>,
     display_name: Arc<str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    context_usage: Option<ContextUsage>,
+    context_usage: Option<ViewerContextUsage>,
     text: Arc<String>,
     draft_version: u64,
     annotations: Arc<Vec<Arc<Note>>>,
@@ -145,10 +153,11 @@ struct ViewerState {
 pub(crate) struct Viewer {
     state: Mutex<ViewerState>,
     hub: Arc<Hub>,
+    config: Arc<ViewerConfig>,
 }
 
 impl Viewer {
-    pub(crate) fn new(hub: Arc<Hub>) -> std::io::Result<Self> {
+    pub(crate) fn new(hub: Arc<Hub>, config: Arc<ViewerConfig>) -> std::io::Result<Self> {
         let epoch = crate::agent_host::secure_id()?.into();
         Ok(Self {
             state: Mutex::new(ViewerState {
@@ -156,6 +165,7 @@ impl Viewer {
                 usage: HashMap::from([("pi", HashMap::new()), ("omp", HashMap::new())]),
             }),
             hub,
+            config,
         })
     }
 
@@ -178,9 +188,17 @@ impl Viewer {
         Ok(Arc::clone(current))
     }
 
+    fn viewer_usage(&self, reading: &ContextUsage) -> ViewerContextUsage {
+        let budget = reading.provider.as_deref()
+            .and_then(|provider| self.config.context_budget.get(provider))
+            .map(|&limit| limit.min(reading.context_window));
+        ViewerContextUsage { reading: reading.clone(), budget }
+    }
+
     pub(super) fn set_context_usage(&self, harness: &str, session_id: &str, usage: Option<ContextUsage>) {
         let mut state = self.state.lock().unwrap();
-        let readings = state.usage.get_mut(harness).expect("validated native harness");
+        let ViewerState { current, usage: readings } = &mut *state;
+        let readings = readings.get_mut(harness).expect("validated native harness");
         match usage {
             Some(value) => match readings.get_mut(session_id) {
                 Some(old) if *old == value => return,
@@ -189,10 +207,10 @@ impl Viewer {
             },
             None => if readings.remove(session_id).is_none() { return; },
         }
-        let Some(index) = state.current.position(harness, session_id) else { return; };
-        let snapshot = Arc::make_mut(&mut state.current);
-        Arc::make_mut(&mut snapshot.entries[index]).context_usage = usage;
-        self.publish(&mut state.current);
+        let Some(index) = current.position(harness, session_id) else { return; };
+        let snapshot = Arc::make_mut(current);
+        Arc::make_mut(&mut snapshot.entries[index]).context_usage = readings.get(session_id).map(|reading| self.viewer_usage(reading));
+        self.publish(current);
     }
 
     fn open(&self, harness: String, session_id: String, display_name: String) -> Result<Arc<ViewerSnapshot>, Arc<ViewerSnapshot>> {
@@ -200,7 +218,7 @@ impl Viewer {
         let Some(readings) = state.usage.get(harness.as_str()) else { return Err(Arc::clone(&state.current)); };
         if session_id.trim().is_empty() { return Err(Arc::clone(&state.current)); }
         if state.current.position(&harness, &session_id).is_some() { return Ok(Arc::clone(&state.current)); }
-        let context_usage = readings.get(&session_id).copied();
+        let context_usage = readings.get(&session_id).map(|reading| self.viewer_usage(reading));
         let snapshot = Arc::make_mut(&mut state.current);
         snapshot.entries.insert(0, Arc::new(Entry {
             id: format!("{}-{}", snapshot.epoch, snapshot.revision + 1).into(),

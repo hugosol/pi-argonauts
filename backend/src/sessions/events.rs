@@ -363,7 +363,7 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
     let row = inner.rows.get_mut(&generation).expect("authorized row");
     let mut changed = !sessions.policy.is_online(row.last_seen, now);
     match change {
-        Change::Status(update, session_name) => {
+        Change::Status(mut update, session_name) => {
             if !row.registration.accepts(&update) { return Ok(()); }
             if let Some(name) = session_name && name != row.session_name {
                 state.history.refresh_name(RecordSelector { agent_id: agent_id.clone(), harness: row.harness.clone(), session_id: row.session_id.clone() }, Some(name.clone())).await
@@ -371,8 +371,8 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
                 row.session_name = name;
                 changed = true;
             }
-            if let StatusUpdate::Report(snapshot) = &update {
-                state.viewer.set_context_usage(&row.harness, &row.session_id, snapshot.context_usage);
+            if let StatusUpdate::Report(snapshot) = &mut update {
+                state.viewer.set_context_usage(&row.harness, &row.session_id, snapshot.context_usage.take());
             }
             let could_close = row.close_target().is_some();
             changed |= row.registration.report(update);
