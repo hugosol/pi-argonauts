@@ -1,5 +1,6 @@
 {
   "name": "typescript-language-server",
+  "icon": "eye",
   "description": "为 TypeScript 和 JavaScript 项目提供语言服务。",
   "sources": [
     {

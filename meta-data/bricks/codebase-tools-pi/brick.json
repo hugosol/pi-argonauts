@@ -1,5 +1,6 @@
 {
   "name": "codebase-tools (Pi)",
+  "icon": "armor",
   "description": "Pi-Babel 代码库工具，需在本机配置 core.agent.toolkit。",
   "sources": [{"role": "upstream", "url": "https://github.com/hugosol/pi-babel"}],
   "harnesses": ["pi"],

@@ -2,6 +2,8 @@ import { lazy, memo, Suspense, useEffect, useState } from 'react'
 import { NierButton } from '../app/NierButton'
 import { brickCheckLabels, type BrickCheck } from '../controllers/environmentController'
 import { brickSourceLabels, checkBrick, harnessLabels, readBrickSetup, readResolvedBrick, type Brick, type BrickSetup, type ResolvedBrick } from '../controllers/suiteController'
+import { Equipment } from './Equipment'
+import { capabilities, type Capability } from './SuiteCapabilities'
 import './brickDetail.css'
 
 const SetupDocuments = lazy<typeof import('./SuiteDocuments').SetupDocuments>(() => import('./SuiteDocuments').then(
@@ -81,7 +83,7 @@ type Preview = { brick: Brick } & (
   | { status: 'failed'; message: string }
 )
 
-const BrickResources = memo(function BrickResources({ brick }: { brick: Brick }) {
+const BrickResources = memo(function BrickResources({ brick, catalog }: { brick: Brick; catalog: boolean }) {
   const [preview, setPreview] = useState<Preview>()
   const current = preview?.brick === brick ? preview : undefined
   const resolved = current?.status === 'ready' ? current.resources : undefined
@@ -103,6 +105,9 @@ const BrickResources = memo(function BrickResources({ brick }: { brick: Brick })
     setPreview(previous => previous === pending ? next : previous)
   }
 
+  function heading(kind: Capability) {
+    return <h4 data-kind={catalog ? kind : undefined}>{capabilities[kind][0]}</h4>
+  }
   function pathList(key: 'skills' | 'extensions' | 'prompts') {
     return <Paths paths={resources[key]} issues={resolved?.issues.filter(issue => issue.resource === key)} />
   }
@@ -122,7 +127,7 @@ const BrickResources = memo(function BrickResources({ brick }: { brick: Brick })
     </div>
     {current?.status === 'failed' && <p className="suites-alert" role="alert">无法解析 Brick：{current.message}</p>}
     {!!resources.skills.length && <>
-      <h4>Skills</h4>
+      {heading('skills')}
       {pathList('skills')}
       <p className="brick-detail__note">
         {brick.harnesses.includes('pi') && 'Pi 会递归查找技能。'}
@@ -130,38 +135,90 @@ const BrickResources = memo(function BrickResources({ brick }: { brick: Brick })
         {brick.harnesses.length > 1 && '要同时支持两者，建议使用单个技能目录，或将技能放在集合目录的直接子目录中。'}
       </p>
     </>}
-    {!!resources.extensions.length && <><h4>Extensions</h4>{pathList('extensions')}</>}
-    {!!resources.prompts.length && <><h4>Prompt Templates</h4>{pathList('prompts')}</>}
+    {!!resources.extensions.length && <>{heading('extensions')}{pathList('extensions')}</>}
+    {!!resources.prompts.length && <>{heading('prompts')}{pathList('prompts')}</>}
     {!!paths && !resolved && <p className="brick-detail__note">相对路径基于部署根目录（主配置 pi-argonauts.toml 所在目录）。</p>}
-    {mcp && <><h4>MCP</h4>{native('mcpServers', 'mcpServers')}</>}
-    {lsp && <><h4>LSP</h4>{native('lspServers', 'servers')}</>}
-    {dap && <><h4>DAP</h4>{native('dapAdapters', 'adapters')}</>}
+    {mcp && <>{heading('mcp')}{native('mcpServers', 'mcpServers')}</>}
+    {lsp && <>{heading('lsp')}{native('lspServers', 'servers')}</>}
+    {dap && <>{heading('dap')}{native('dapAdapters', 'adapters')}</>}
   </section>
 })
 
-export function BrickDetail({ brick, result, showName = true }: { brick: Brick; result: Result; showName?: boolean }) {
+const fitting = <svg viewBox="0 0 75 50" fill="currentColor">
+  <path d="M0 50V0H75L68 3H21L4 20V41Z" />
+  <path d="M7 41V22L23 7H59M11 45V29M32 11H48" fill="none" stroke="var(--nier-border)" />
+  <path d="M7 4.5 9.5 7 7 9.5 4.5 7Z" fill="var(--nier-raised)" />
+  <path d="M61 5l2 2-2 2-2-2Z" />
+</svg>
+const frame = <span className="brick-detail__frame" aria-hidden="true">{fitting}{fitting}{fitting}{fitting}</span>
+const divider = <span className="brick-detail__divider" aria-hidden="true">
+  <svg viewBox="-96 -9 192 18" fill="currentColor">
+    <path d="M-91 0H-39L-31 -4H-10M10 -4H31L39 0H91" fill="none" stroke="currentColor" strokeWidth="1.2" />
+    <path d="M-93 -2.5l2.5 2.5-2.5 2.5-2.5-2.5ZM93 -2.5l2.5 2.5-2.5 2.5-2.5-2.5Z" />
+    <path d="M0 -8 8 0 0 8-8 0Z" fill="var(--nier-surface)" stroke="currentColor" />
+    <path d="M0 -4 4 0 0 4-4 0Z" fill="var(--nier-muted)" />
+  </svg>
+</span>
+const dial = <svg viewBox="-135 -135 270 270" stroke="currentColor" fill="none">
+  <path d="M-135 0H135M0 -126V126" strokeDasharray="2 6" />
+  <circle r="84" /><circle r="88" /><circle r="102" strokeWidth="1.2" />
+  <circle r="96" strokeWidth="6" strokeDasharray="1 5.28" />
+  {[0, 45, 90, 135, 180, 225, 270, 315].map(angle => <g key={angle} transform={`rotate(${angle})`}>
+    <path d="M-32 -98Q0 -109 32 -98M-20 -84Q0 -89 20 -84" strokeWidth="2" />
+    <path d="M0 -112 -5 -102 0 -79 5 -102Z" fill="currentColor" stroke="none" />
+    <path d="M0 -103 2 -101 0 -99-2 -101Z" fill="var(--nier-surface)" stroke="none" />
+  </g>)}
+  <path d="M0 -76 67 -37V37L0 76 -67 37V-37Z" strokeWidth="1.4" />
+  <path d="M0 -71 62 -34V34L0 71 -62 34V-34Z" />
+</svg>
+
+export function BrickDetail({ brick, result, mobile }: { brick: Brick; result: Result; mobile?: boolean }) {
   const check = typeof result === 'string' ? undefined : result
-  return <section aria-label="Brick 详情" className="brick-detail">
+  const builtin = brick.brickType === 'builtin'
+  const type = builtin ? 'Builtin Brick' : 'Feature Brick'
+  const owner = builtin ? '产品内置' : '用户维护的文件'
+  const hosts = <span>{brick.harnesses.map(host => harnessLabels[host]).join('、')}</span>
+  const status = <div>Config 检测结果 <BrickStatus result={result} /></div>
+  // The Suite dialog shares the content, not the catalog's presentation.
+  const layout = mobile === undefined ? undefined : mobile ? 'handheld' : 'inspection'
+  const insignia = mobile !== undefined && <span className="brick-insignia" aria-hidden="true">
+    <Equipment brick={brick} mobile={mobile} />
+  </span>
+  return <section aria-label="Brick 详情" className="brick-detail" data-layout={layout}>
+    {layout === 'inspection' && frame}
     <header className="brick-detail__overview">
-      <div className="brick-detail__title">
-        {showName && <h2>{brick.name}</h2>}
+      {layout === 'inspection' && <div className="brick-detail__inlay" aria-hidden="true">
+        <div className="brick-detail__dial">{dial}{insignia}</div>
+      </div>}
+      {mobile ? <div className="brick-detail__nameplate">
+        {insignia}
+        <div>
+          <strong>{brick.name}</strong>
+          {brick.id !== brick.name && <code>{brick.id}</code>}
+          <small>{type}</small>
+        </div>
+        {hosts}
+      </div> : <div className="brick-detail__title">
+        <h2>{brick.name}</h2>
         <code>{brick.id}</code>
-        <div>Config 检测结果 <BrickStatus result={result} /></div>
-      </div>
+        {status}
+      </div>}
+      {mobile && <div className="brick-detail__meta">{status}<span>{owner}</span></div>}
       {!!check?.issues.length && <ul className="brick-problem">{check.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>}
-      <div className="brick-detail__meta">
-        <span>{brick.brickType === 'builtin' ? 'Builtin Brick · 产品内置' : 'Feature Brick · 用户维护的文件'}</span>
-        <span>{brick.harnesses.map(host => harnessLabels[host]).join('、')}</span>
+      {(!mobile || brick.condition) && <div className="brick-detail__meta">
+        {!mobile && <><span>{type} · {owner}</span>{hosts}</>}
         {brick.condition && <span>适用条件：{brick.condition}</span>}
-      </div>
+      </div>}
       {brick.description?.trim() && <p>{brick.description}</p>}
       {!!brick.sources.length && <div className="brick-detail__sources">{brick.sources.map(({ role, url }, index) =>
-        <a key={index} href={url} target="_blank" rel="noopener noreferrer"><span>{brickSourceLabels[role]}</span> {url}</a>
+        <a key={index} href={url} target="_blank" rel="noopener noreferrer"><span>{brickSourceLabels[role]}</span> <span>{url}</span></a>
       )}</div>}
+      {mobile && <span className="brick-detail__pixel-rule" aria-hidden="true" />}
+      {layout === 'inspection' && divider}
     </header>
     <div className="brick-detail__columns">
       <div>
-        <BrickResources brick={brick} />
+        <BrickResources brick={brick} catalog={layout !== undefined} />
         <section>
           <h3>引用此 Brick 的 Suite</h3>
           {brick.suites.length ? <Paths paths={brick.suites} /> : <p className="brick-detail__note">暂无 Suite 引用。</p>}

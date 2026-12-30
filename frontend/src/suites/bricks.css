@@ -72,44 +72,99 @@
 .suite-paths .suite-origin { flex: none; max-width: 46%; }
 .suite-paths .suite-origin + code { margin-right: auto; }
 
-.brick-search { gap: 8px 16px; }
+.suite-search.brick-search { justify-content: flex-start; gap: 8px 16px; }
+.brick-search input.suite-input {
+  padding-inline-start: 39px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' fill='none' stroke='%2357544a' stroke-width='1.7'%3E%3Ccircle cx='8' cy='8' r='6'/%3E%3Cpath d='m13 13 5 5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: 12px center;
+}
+#panel-brick .suite-catalog > header .nier-button { background: var(--nier-control); box-shadow: inset 3px 0 var(--nier-muted); }
+#panel-brick .suite-catalog > header .nier-button:enabled:is(:hover, :focus-visible, :active) { background: var(--nier-ink); color: var(--nier-raised); }
 .brick-search > span, .brick-group small, .brick-switcher small { font-size: 13px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .brick-search > span, .brick-group :is(h3, h4) small, .brick-switcher h3 small { color: var(--nier-muted); }
 .brick-errors { margin-top: 16px; color: var(--nier-negative); border-block: 1px solid var(--nier-line); padding: 12px 0; }
 .brick-errors > div { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; }
 .brick-errors > div > :last-child { color: var(--nier-muted); }
-.brick-group { margin-top: 20px; }
+#panel-brick {
+  --brick-step: polygon(0 4px, 4px 4px, 4px 0, calc(100% - 4px) 0, calc(100% - 4px) 4px, 100% 4px,
+    100% calc(100% - 4px), calc(100% - 4px) calc(100% - 4px), calc(100% - 4px) 100%, 4px 100%, 4px calc(100% - 4px), 0 calc(100% - 4px));
+  --brick-teal: #3d5c56;
+  --brick-paper: #ede5ca;
+  --brick-gold: #e2b473;
+  --brick-cream: #fff4d6;
+}
+#panel-brick .work-actions h1 { display: flex; align-items: center; gap: 12px; }
+.brick-sign { position: relative; width: 66px; height: 60px; color: var(--nier-muted); transform-origin: 50% 8%; }
+.brick-sign svg:last-child { position: absolute; left: 18px; top: 21px; width: 30px; height: 30px; color: var(--nier-raised); }
+.brick-group { margin-top: 18px; container-type: inline-size; }
 .brick-group h3, .brick-group h4 { display: flex; align-items: center; gap: 10px; }
 .brick-group h3 { font-size: 18px; }
-.brick-group h3::after { content: ''; flex: 1; height: 1px; background: var(--nier-line); }
 .brick-group h4 { margin: 12px 0 8px; font-size: 14px; }
-.brick-group .suite-plates { grid-template-columns: repeat(auto-fill, minmax(min(100%, 246px), 1fr)); gap: 12px; }
-.suite-plate.brick-card {
-  padding: 12px 14px 9px; min-height: 108px; font: inherit; border: 0; text-align: left; align-items: stretch;
+.brick-scenery { position: relative; flex: 1; border-bottom: 1px solid var(--nier-line); pointer-events: none; }
+.brick-scenery::before { content: ''; position: absolute; inset: -2px auto auto 0; width: 5px; height: 5px; rotate: 45deg; background: var(--nier-border); }
+.brick-scenery::after {
+  content: ''; position: absolute; bottom: 0; right: 0; width: min(35cqw, 346px); aspect-ratio: 365/108;
+  background: url('./equipment/rack.svg') center bottom / contain no-repeat; opacity: .22;
+  mask-image: linear-gradient(to right, transparent, black 43% 88%, transparent);
 }
-.brick-caption { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.brick-group + .brick-group { margin-top: 58px; }
+.brick-group + .brick-group .brick-scenery::after, .brick-errors + .brick-group .brick-scenery::after { width: 206px; }
+.brick-group[data-stock='builtin'] .brick-scenery::after { background-image: url('./equipment/regalia.svg'); }
+@container (width < 840px) {
+  .brick-group .brick-scenery::after { display: none; }
+}
+.brick-group .suite-plates { grid-template-columns: repeat(auto-fill, minmax(min(100%, 292px), 1fr)); gap: 20px 16px; padding-bottom: 10px; }
+.brick-slot { position: relative; min-width: 0; display: grid; }
+.brick-slot::before, .brick-slot::after, .brick-card::before, .brick-card::after { content: ''; position: absolute; pointer-events: none; }
+.brick-slot::before {
+  inset: calc(100% + 2px) -8px auto; height: 5px; color: var(--nier-border);
+  background: radial-gradient(circle at 3px 50%, currentColor 2px, transparent 2.5px),
+    radial-gradient(circle at calc(100% - 3px) 50%, currentColor 2px, transparent 2.5px),
+    linear-gradient(currentColor 1px, var(--nier-control) 1px 4px, var(--nier-line) 4px);
+}
+.brick-slot::after {
+  inset: 10px -5px; border-inline: 1px solid var(--nier-muted); opacity: 0; transform: scaleX(1.03);
+  background: linear-gradient(var(--nier-muted) 0 0) left top, linear-gradient(var(--nier-muted) 0 0) right bottom;
+  background-size: 6px 1px; background-repeat: no-repeat;
+}
+.brick-card {
+  --face: var(--nier-surface); --rim: var(--nier-line); --offset: 68px;
+  --cut: polygon(0 11px, 11px 0, 100% 0, 100% calc(100% - 11px), calc(100% - 11px) 100%, 0 100%);
+  position: relative; isolation: isolate; display: flex; flex-direction: column; align-items: stretch; min-width: 0;
+  padding: 13px 14px 9px; min-height: 130px; font: inherit; border: 0; background: none; text-align: left; color: var(--nier-ink);
+}
+.brick-card::before, .brick-card::after { inset: 0; z-index: -1; clip-path: var(--cut); background: var(--rim); }
+.brick-card::after { inset: 1px; background: var(--face); }
+.brick-stamp { position: absolute; left: 13px; top: 12px; width: 60px; height: 72px; display: grid; place-items: center; color: var(--nier-muted); }
+.brick-seal { position: absolute; width: 100%; height: 100%; color: var(--nier-line); }
+.brick-etch { opacity: 0; transform-origin: center; transform: scale(.85); }
+.brick-card .brick-insignia { display: block; position: relative; width: 32px; height: 32px; }
+.brick-card .brick-insignia > * { display: block; width: 100%; height: 100%; }
+.brick-caption, .brick-card > code, .brick-description { margin-left: var(--offset); }
+.brick-caption { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; }
 .brick-caption strong { min-width: 0; font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; }
-.brick-caption > span { flex: none; font-size: 11px; }
+.brick-caption > span { font-size: 12px; }
 .brick-card .brick-status { margin: 0; font-size: inherit; }
-.brick-card .brick-status::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 5px; vertical-align: 2px; background: currentColor; }
+.brick-card .brick-status::before { content: ''; display: inline-block; width: 5px; height: 5px; margin-right: 5px; vertical-align: 2px; background: currentColor; }
 .brick-status[data-state='passed'] { color: var(--nier-positive); }
 .brick-card .brick-status:is([data-state='invalid'], [data-state='failed'], [data-state='blocked']) { font-weight: 650; }
 .brick-card > code { font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
 .brick-description { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 5px; font-size: 13px; }
 .brick-card > code, .brick-description, .brick-capabilities small { color: var(--nier-muted); }
 .brick-capabilities {
-  margin-top: auto; padding-top: 15px; display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap;
+  margin-top: auto; padding-top: 16px; display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap;
   font-size: 12px; position: relative;
 }
-.brick-capabilities::before { content: ''; height: 1px; background: var(--nier-line); position: absolute; inset: 8px 0 auto; }
+.brick-capabilities::before { content: ''; height: 1px; background: var(--rim); position: absolute; inset: 8px 0 auto; }
 .brick-capabilities > span { display: inline-flex; align-items: center; gap: 4px; color: var(--suite-tone); font-weight: 600; }
 .brick-capabilities small { margin-left: auto; font-size: 12px; }
 .suites-panel .brick-card:focus-visible { outline-color: currentColor; outline-offset: -5px; }
-.brick-card:is(:focus-visible, :active), .brick-card:is(:focus-visible, :active) :is(code, .brick-description, .brick-status, .brick-capabilities > *) { color: var(--nier-raised); }
-.brick-card:focus-visible::after { transform: scaleX(1); }
-@media (hover: hover) {
-  .brick-card:hover :is(code, .brick-description, .brick-status, .brick-capabilities > *) { color: inherit; }
+.brick-card:is(:focus-visible, :active, :hover) {
+  --face: var(--nier-ink); --rim: var(--nier-border); color: var(--nier-raised);
+  & :is(code, .brick-description, .brick-status, .brick-capabilities > *, .brick-stamp) { color: inherit; }
+  & .brick-etch { opacity: 1; transform: none; color: var(--nier-raised); }
 }
+.brick-slot:has(.brick-card:is(:focus-visible, :active, :hover))::after { opacity: 1; transform: none; }
 
 .brick-workspace:has(> .suite-rail) { display: grid; grid-template-columns: clamp(220px, 22%, 290px) minmax(0, 1fr); align-items: start; gap: 22px; }
 .brick-workspace .suite-rail { max-height: max(260px, calc(var(--suite-height) - 62px)); }
@@ -121,6 +176,8 @@
 .brick-switcher .suite-row > span { min-width: 0; }
 .brick-switcher .suite-row small { flex: none; font-size: 11px; }
 .brick-switcher .suite-row code { font-size: 11px; white-space: normal; }
-@media (max-width: 760px) {
-  .brick-group .suite-plates { gap: 10px; }
+@media (forced-colors: active) {
+  .brick-card { border: 1px solid ButtonText; }
+  .brick-slot::before, .brick-slot::after, .brick-scenery, .brick-sign { display: none; }
+  .suites-panel .brick-card:focus-visible { outline-color: Highlight; }
 }

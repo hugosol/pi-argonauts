@@ -35,6 +35,7 @@ export type Brick = Resources<string, NativeConfig> & {
   brickType: 'builtin' | 'feature'
   condition?: string
   description?: string
+  icon?: string
   sources: BrickSource[]
   harnesses: Suite['harness'][]
   suites: string[]
@@ -77,6 +78,7 @@ function isBrick(value: unknown): value is Brick {
     && typeof value.name === 'string' && !!value.name.trim()
     && (value.brickType === 'builtin' || value.brickType === 'feature') && isCondition(value.condition)
     && (value.description === undefined || typeof value.description === 'string')
+    && (value.icon === undefined || typeof value.icon === 'string')
     && Array.isArray(value.sources) && value.sources.every(isBrickSource)
     && Array.isArray(value.harnesses) && value.harnesses.length > 0
     && value.harnesses.every(host => host === 'pi' || host === 'omp')

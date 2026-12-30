@@ -1,5 +1,6 @@
 {
   "name": "CodeLLDB",
+  "icon": "orb",
   "description": "调试 C、C++、Rust 和 Zig 程序。",
   "sources": [
     {

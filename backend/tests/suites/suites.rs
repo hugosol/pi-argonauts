@@ -57,7 +57,7 @@ async fn brick_catalog_includes_unused_and_damaged_entries_and_reports_actual_re
         {"role":"adaptation","url":"http://localhost:8080/fork?ref=main"},
         {"role":"upstream","url":"https://example.org/another"}
     ]);
-    write_brick(&root, "free", json!({"name":"Unused","harnesses":["pi"],"sources":sources,"description":"Not selected"}), Value::Null);
+    write_brick(&root, "free", json!({"name":"Unused","harnesses":["pi"],"sources":sources,"description":"Not selected","icon":"staff"}), Value::Null);
     write_brick(&root, "tool", json!({"name":"Tool","harnesses":["omp"]}), json!({"search":{"command":"shared"}}));
     write_brick(&root, "broken", json!({"name":"Broken","harnesses":["omp"],"bricks":["tool"]}), Value::Null);
     for id in ["user", "copy"] {
@@ -68,7 +68,7 @@ async fn brick_catalog_includes_unused_and_damaged_entries_and_reports_actual_re
     let server = TestServer::start(&config).await;
     let list = get(&server, "/api/bricks").await;
     assert_eq!(external_bricks(&list), json!([
-        {"id":"free","brickType":"feature","name":"Unused","harnesses":["pi"],"sources":sources,"description":"Not selected","skills":[],"extensions":[],"prompts":[],"lspServers":{},"dapAdapters":{},"mcpServers":{},"suites":[]},
+        {"id":"free","brickType":"feature","name":"Unused","harnesses":["pi"],"sources":sources,"description":"Not selected","icon":"staff","skills":[],"extensions":[],"prompts":[],"lspServers":{},"dapAdapters":{},"mcpServers":{},"suites":[]},
         {"id":"tool","brickType":"feature","name":"Tool","harnesses":["omp"],"sources":[],"skills":[],"extensions":[],"prompts":[],"lspServers":{},"dapAdapters":{},"mcpServers":{"search":{"command":"shared"}},"suites":["user"]}
     ]));
     assert_eq!(list["errors"][0]["id"], "broken");
@@ -211,11 +211,15 @@ async fn invalid_brick_sources_only_block_suites_that_reference_them() {
 async fn brick_resources_are_composed_but_not_copied_into_the_editable_suite() {
     let root = TempDir::new("shared brick");
     let config = config(&root);
-    write_brick(&root, "ok-use", json!({"name":"Desktop", "harnesses":["pi","omp"],"skills":["./desktop"]}),
+    write_brick(&root, "ok-use", json!({"name":"Desktop", "icon":"future-compass", "harnesses":["pi","omp"],"skills":["./desktop"]}),
         json!({"ok-use":{"command":"python","args":["-m","ok_use"]}}));
     let raw = json!({"name":"Tools", "harness":"omp", "bricks":["ok-use"]});
     write_suite(&config.suites.directory, "work", raw.clone());
     let server = TestServer::start(&config).await;
+    let catalog = get(&server, "/api/bricks").await;
+    let bricks = external_bricks(&catalog);
+    assert_eq!(bricks[0]["icon"], "future-compass", "{catalog}");
+    assert_eq!(bricks[0]["suites"], json!(["work"]));
     let editor = get(&server, "/api/suites/work").await;
     assert_eq!(editor["composition"], json!({
         "skills":[{"path":"./desktop","brickId":"ok-use","suiteId":"work"}],
@@ -281,6 +285,8 @@ async fn bricks_reject_host_specific_resources_duplicates_and_suite_only_options
     let root = TempDir::new("Brick validation");
     let config = config(&root);
     let cases = [
+        ("null-icon", json!(["pi"]), "icon", Value::Null),
+        ("multiple-icons", json!(["omp"]), "icon", json!(["staff", "orb"])),
         ("omp-prompts", json!(["omp"]), "prompts", json!(["p.md"])),
         ("dual-prompts", json!(["pi","omp"]), "prompts", json!(["p.md"])),
         ("pi-lsp", json!(["pi"]), "lsp.json", json!({"servers":{"x":{}}})),

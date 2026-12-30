@@ -536,6 +536,16 @@ System 引用产品内置的 Brick。受管会话使用随包的 `connect-argo`�
 
 在 `suite.json` 中加入 `"bricks": ["ok-use"]` 即可整体引用该组件。省略等同空数组。保留原有自有资源，按[组合顺序](../../docs/usage.md#用-brick-组合-suite)合并。
 
+#### Brick 图标
+
+在 Feature Brick 的 `brick.json` 顶层手动添加一个可选字符串，例如 [ok-use](../bricks/ok-use/brick.json) 的 `"icon": "winged-boots"`。保存后在 Brick 或 Suite 页面点 **重新加载定义**。图标只用于展示，不改变 Brick ID、检查结果或 Suite 组合。页面不提供图标编辑器，也不会按这个值加载图片、路径或网址。
+
+可选图标：`staff`（法杖）、`grimoire`（魔法书）、`winged-boots`（飞翼靴）、`orb`（水晶球）、`shield`（盾）、`sword`（剑）、`armor`（铠甲）、`scroll`（卷轴）、`eye`（眼睛）、`sword-shield`（剑盾）。
+
+省略 `icon` 时，只有一类资源的 Brick 按类型自动选图标：`skills` → `grimoire`、`extensions` → `armor`、`prompts` → `scroll`、MCP → `sword`、LSP → `eye`、DAP → `orb`。没有资源或包含多类资源时显示 `sword-shield`。显式填写当前版本不认识的字符串时也显示 `sword-shield`，原值保留，Brick 仍可使用。
+
+**与旧版共享时**：不支持 `icon` 的旧版会严格拒绝含该字段的定义。向旧版分享前请从副本中删除 `icon` 字段。
+
 ### Suite 包格式
 
 `pi-argonauts.toml` 的 `[suites]` 用 `directory` 指定 Suite 根目录。普通相对路径以服务 TOML 所在目录为基准。默认值如下：
@@ -691,7 +701,7 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 
 | 请求 | 内容 |
 | --- | --- |
-| `GET /api/bricks` | 返回 `{bricks,errors}`。每项包含组件定义、`brickType`（`builtin` 或 `feature`）、`id`、按声明顺序排列的 `sources`（未填写时为 `[]`）、`mcpServers`、`lspServers`、`dapAdapters` 和引用它的 Suite ID 数组 `suites`。错误项也列出引用它的 `suites`。 |
+| `GET /api/bricks` | 返回 `{bricks,errors}`。每项包含组件定义（`icon` 按原值返回，未声明时省略）、`brickType`（`builtin` 或 `feature`）、`id`、按声明顺序排列的 `sources`（未填写时为 `[]`）、`mcpServers`、`lspServers`、`dapAdapters` 和引用它的 Suite ID 数组 `suites`。错误项也列出引用它的 `suites`。 |
 | `GET /api/bricks/{id}/setup` | 只读，返回 `{files}`。`files` 只含该 Brick 已有的 `setup.toml` 和 `setup.md`，值为 UTF-8 原文字符串。空文件保留为 `""`，缺失的文件省略。Builtin Brick 返回 `{"files":{}}`。 |
 | `POST /api/bricks/{id}/check` | 不带查询参数或请求体。返回 `{warnings: string[]}`，只报告该 Brick 的声明和资源入口问题。不运行探测命令、不写文件。 |
 | `GET /api/config/environment` | 读取环境依赖和最近的检查结果。`bricks` 按 ID 排序，每个 Brick 一项 `{id,name,dependencies,issues,state}`，包括 Builtin Brick 和未被引用的 Brick。没有 Suite 检查结果。 |

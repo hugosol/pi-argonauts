@@ -1,5 +1,6 @@
 {
   "name": "Impeccable",
+  "icon": "eye",
   "description": "审查和改进前端界面设计。",
   "sources": [
     {

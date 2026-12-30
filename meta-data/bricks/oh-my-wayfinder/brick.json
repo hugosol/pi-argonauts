@@ -1,5 +1,6 @@
 {
   "name": "oh-my-wayfinder",
+  "icon": "sword-shield",
   "description": "使用完整的 Wayfinder 技能集探索代码、编写规格和契约、审查实现并解决合并冲突。",
   "sources": [
     {

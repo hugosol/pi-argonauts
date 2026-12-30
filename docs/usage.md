@@ -454,7 +454,7 @@ Pi Feature 的 **Codemode only** 开关位于能力区顶部。关闭时为 `on`
 
 可以搜索名称、ID、描述、来源地址、资源或引用方 Suite ID。点卡片查看完整声明、引用关系、依赖检查和已有的配置说明。详情按声明顺序展示「原始仓库」和「二次开发」链接。用侧栏（手机点顶栏的 Brick 名称）筛选和切换组件。点 **全部 Brick** 返回清单时保留搜索词，清除宿主筛选。
 
-Builtin Brick 随产品更新，Feature Brick 由用户[通过文件维护](../meta-data/docs/usage.md#brick-定义)。外部定义重号时保留原文件，引用仍指向内置定义。
+Builtin Brick 随产品更新，Feature Brick 由用户[通过文件维护](../meta-data/docs/usage.md#brick-定义)，可在 `brick.json` 中[指定图标](../meta-data/docs/usage.md#brick-图标)。外部定义重号时保留原文件，引用仍指向内置定义。
 
 编辑 Suite 时，在 **Brick 引用** 中添加、移除或调整顺序。保存后，各资源区域显示组合结果和来源。只能编辑 Suite 自有的条目。按 System、Common、Feature 排列，每层先加入 Brick，再加入自有资源。同一 Brick 只在最后一次引用的位置展开。技能、扩展和提示模板分别保留相同路径声明的第一次出现。启动时，解析后路径相同的扩展入口只传第一次。MCP、LSP、DAP 各自按 ID 组合，同名时后一项整体替换前一项，不逐字段合并。
 

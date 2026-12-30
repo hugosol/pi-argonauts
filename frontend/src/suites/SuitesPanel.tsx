@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { MobileHeader } from '../app/MobileHeader'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
+import { AppIcon } from '../app/AppIcon'
 import { useIsMobile } from '../app/viewport'
 import {
   harnessLabels, readDefinitionIssues, readSuite, reloadDefinitions, suiteRequest,
@@ -249,7 +250,18 @@ export function SuitesPanel({ active, onIssueCount }: {
     <div id="panel-brick" role="tabpanel" aria-labelledby="tab-brick" className="tabpanel" hidden={!bricks}>
       <section className="workbench suites-panel suite-catalog" aria-label="Brick 清单">
         {!mobile && <header className="work-actions">
-          <h1><NierTitleText>Brick</NierTitleText></h1>
+          <h1>
+            <span className="brick-sign" aria-hidden="true">
+              <svg viewBox="0 0 66 60" fill="currentColor">
+                <path d="M0 5 4 2 8 5 4 8ZM58 5 62 2 66 5 62 8Z" />
+                <path d="M4 5H62M16 5V16M50 5V16" stroke="currentColor" strokeWidth="1.6" />
+                <path d="M10 14H56V48L33 60 10 48Z" />
+                <path d="M13 17H53V46L33 56 13 46Z" stroke="var(--nier-control)" />
+              </svg>
+              <AppIcon name="brick" />
+            </span>
+            <NierTitleText>Brick</NierTitleText>
+          </h1>
           {reloadButton}
         </header>}
         {bricks && brickFeedback && <FeedbackMessage feedback={brickFeedback} />}

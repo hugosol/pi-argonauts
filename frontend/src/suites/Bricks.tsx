@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { harnessLabels, nativeResources, readBricks, type Brick, type BrickList, type SuiteList } from '../controllers/suiteController'
+import { flushSync } from 'react-dom'
+import { brickKinds, Equipment } from './Equipment'
+import { harnessLabels, readBricks, type Brick, type BrickList, type SuiteList } from '../controllers/suiteController'
 import { brickCheckLabels, requestEnvironment, type BrickCheck } from '../controllers/environmentController'
 import { useBrickLinks } from './BrickLinks'
 import { BrickDetail, BrickStatus } from './BrickDetail'
@@ -10,6 +12,8 @@ import { MobileHeader } from '../app/MobileHeader'
 import { NierButton } from '../app/NierButton'
 import type { EditProps } from './SuiteFields'
 import './bricks.css'
+import './brickHandheld.css'
+import './brickMotion.css'
 
 type Checks = Map<string, BrickCheck> | string
 
@@ -161,7 +165,23 @@ const types = ['feature', 'builtin'] as const
 const hosts = ['shared', 'omp', 'pi'] as const
 type Host = typeof hosts[number]
 const hostNames = { shared: '通用', ...harnessLabels }
-const kinds = ['skills', 'extensions', 'prompts', 'mcp', 'lsp', 'dap'] as const
+const capabilityGlyphs = {
+  skills: 'M2 5Q7 3 12 7Q17 3 22 5V20Q17 18 12 22Q7 18 2 20ZM12 7V22',
+  extensions: 'M4 5L9 2Q12 7 15 2L20 5 23 11 18 12V21H6V12L1 11ZM6 16H18M12 7V14',
+  mcp: 'M2 22L8 16M5 12L12 19M8 13L18 3 23 1 21 6 11 16M2 19L5 22',
+  prompts: 'M5 3H19Q22 3 22 8H18V18Q18 22 14 22H5Q2 22 2 17H6V5Q6 3 9 3M6 17H13Q13 21 15 21M10 8H15M10 12H14',
+  lsp: 'M1 12Q12 -2 23 12Q12 26 1 12ZM16 12A4 4 0 1 1 8 12A4 4 0 1 1 16 12ZM12 1V4M12 20V23',
+  dap: 'M12 1L21 7 20 15 12 23 4 15 3 7ZM3 7H21M8 7L12 22 16 7 12 1Z',
+}
+
+const seal = <svg className="brick-seal" viewBox="-30 -36 60 72" fill="none" stroke="currentColor">
+  <path d="M0-32 25-12V12L0 32-25 12V-12ZM0-36V-28M0 28V36M-29 0H-22M22 0H29" />
+  <path d="M0-35 2-32 0-29-2-32ZM0 35 2 32 0 29-2 32Z" fill="currentColor" />
+  <g className="brick-etch">
+    <circle r="21" strokeDasharray="1 3.4" />
+    <path d="M-28-8V-14L-17-23M28 8V14L17 23M-28 8V14L-17 23M28-8V-14L17-23" strokeWidth="1.5" />
+  </g>
+</svg>
 
 function hostOf(brick: Brick): Host {
   return brick.harnesses.length > 1 ? 'shared' : brick.harnesses[0]
@@ -183,11 +203,18 @@ function groupBricks(list: BrickList, needle: string) {
   return groups.filter(group => group.count)
 }
 
-function BrickCard({ brick, checks, onOpen }: { brick: Brick; checks: Checks; onOpen: () => void }) {
+function BrickCard({ brick, checks, mobile, onOpen }: {
+  brick: Brick; checks: Checks; mobile: boolean; onOpen: (brick: Brick, card: HTMLButtonElement) => void
+}) {
   const label = `${brick.name} · ${brick.id}`
-  return <button type="button" className="suite-plate brick-card" data-host={hostOf(brick)} data-brick-id={brick.id}
-    aria-label={label} title={label} onClick={onOpen}
+  const kinds = brickKinds(brick)
+  return <button type="button" className="brick-card" data-brick-id={brick.id}
+    aria-label={label} title={label} onClick={event => onOpen(brick, event.currentTarget)}
     aria-describedby={`brick-state-${brick.id} brick-capabilities-${brick.id}${brick.description ? ` brick-summary-${brick.id}` : ''}`}>
+    <span className="brick-stamp" aria-hidden="true">
+      {!mobile && seal}
+      <span className="brick-insignia"><Equipment brick={brick} mobile={mobile} kinds={kinds} /></span>
+    </span>
     <span className="brick-caption">
       <strong>{brick.name}</strong>
       <span id={`brick-state-${brick.id}`}><CheckStatus checks={checks} id={brick.id} /></span>
@@ -196,10 +223,8 @@ function BrickCard({ brick, checks, onOpen }: { brick: Brick; checks: Checks; on
     {brick.description && <span id={`brick-summary-${brick.id}`} className="brick-description">{brick.description}</span>}
     <span id={`brick-capabilities-${brick.id}`} className="brick-capabilities">
       {kinds.map(kind => {
-        const present = kind === 'mcp' || kind === 'lsp' || kind === 'dap'
-          ? Object.keys(brick[nativeResources[kind]]).length : brick[kind].length
-        if (!present) return null
-        const [name, , icon] = capabilities[kind]
+        const [name] = capabilities[kind]
+        const icon = capabilityGlyphs[kind]
         return <span key={kind} data-kind={kind}>
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true"><path d={icon} /></svg>
           {kind === 'prompts' ? 'Prompts' : name}
@@ -208,6 +233,14 @@ function BrickCard({ brick, checks, onOpen }: { brick: Brick; checks: Checks; on
       <small>引用 {brick.suites.length}</small>
     </span>
   </button>
+}
+
+function inspectTransition(mobile: boolean, change: () => void) {
+  if (mobile || !document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    change()
+  } else {
+    document.startViewTransition(() => flushSync(change))
+  }
 }
 
 function BrickNavigation({ groups, checks, search, id, scope, mobile, reload, onScope, onSelect, onBack }: {
@@ -260,7 +293,10 @@ function BrickNavigation({ groups, checks, search, id, scope, mobile, reload, on
         <h3>{brickTypes[type]} <small>{bricks.length}</small></h3>
         {bricks.map(brick => <button key={brick.id} type="button" className="work-option suite-row"
           aria-label={brick.name + ' · ' + brick.id} title={brick.id} aria-pressed={brick === selected}
-          ref={brick === selected ? active : undefined} onClick={() => { onSelect(brick.id); close?.() }}>
+          ref={brick === selected ? active : undefined} onClick={() => {
+            if (brick !== selected) inspectTransition(mobile, () => onSelect(brick.id))
+            close?.()
+          }}>
           <span>{brick.name}{brick.id !== brick.name && <code>{brick.id}</code>}</span>
           <small>{hostNames[hostOf(brick)]}</small>
         </button>)}
@@ -280,7 +316,7 @@ function BrickNavigation({ groups, checks, search, id, scope, mobile, reload, on
       {switcher()}
     </aside>}
     <div className="suite-workspace" tabIndex={-1} ref={detail}>
-      {selected ? <BrickDetail key={selected.id} brick={selected} result={checkFor(checks, selected.id)} showName={!mobile} /> :
+      {selected ? <BrickDetail key={selected.id} brick={selected} result={checkFor(checks, selected.id)} mobile={mobile} /> :
         <p role="status">没有匹配的 Brick。</p>}
     </div>
   </div>
@@ -297,27 +333,34 @@ export function BrickCatalog({ suites, active, mobile, reload }: {
   const catalog = useRef<HTMLDivElement>(null)
   const needle = query.trim().toLowerCase()
   const groups = useMemo(() => list ? groupBricks(list, needle) : [], [list, needle])
+  useLayoutEffect(() => {
+    const from = origin.current
+    if (id || !from.id || !catalog.current) return
+    const card = from.query === query && catalog.current.querySelector<HTMLButtonElement>(`[data-brick-id="${from.id}"]`)
+    const target = card || catalog.current.querySelector('input')
+    target?.focus({ preventScroll: true })
+    window.scrollTo(0, card ? from.scroll : 0)
+    from.id = ''
+  }, [id, query])
+
   if (!active) return null
   const header = mobile && <MobileHeader title="Brick" more={reload} />
   if (failed) return <>{header}<p role="alert" className="suites-alert">无法读取 Brick 清单。请重新打开清单。</p></>
   if (!list) return <>{header}<p role="status">正在读取 Brick…</p></>
   const search = <input className="suite-input" type="search" aria-label="搜索 Brick" placeholder={id ? '搜索 Brick…' : '搜索名称、ID、描述、来源或资源…'}
     value={query} onChange={event => setQuery(event.target.value)} />
-  function open(brick: Brick) {
+
+  function open(brick: Brick, card: HTMLButtonElement) {
     origin.current = { id: brick.id, scroll: window.scrollY, query }
-    setId(brick.id)
+    // Only the focused crest participates, even when several Bricks use the same preset.
+    if (!mobile) card.focus({ preventScroll: true })
+    inspectTransition(mobile, () => setId(brick.id))
   }
 
   function back() {
-    setId(undefined)
-    setScope('all')
-    requestAnimationFrame(() => {
-      if (!catalog.current) return
-      const from = origin.current
-      const card = from.query === query && catalog.current.querySelector<HTMLButtonElement>(`[data-brick-id="${from.id}"]`)
-      const target = card || catalog.current.querySelector('input')
-      target?.focus({ preventScroll: true })
-      window.scrollTo(0, card ? from.scroll : 0)
+    inspectTransition(mobile, () => {
+      setId(undefined)
+      setScope('all')
     })
   }
 
@@ -339,13 +382,16 @@ export function BrickCatalog({ suites, active, mobile, reload }: {
       </div>)}
     </section>}
     {!count && !errors.length && <p>{needle ? '没有匹配的 Brick。' : '尚未定义 Brick。'}</p>}
-    {groups.map(({ type, rows, count }) => <section className="brick-group" key={type} aria-label={brickTypes[type]}>
-      <h3>{brickTypes[type]} <small>{count}</small></h3>
+    {groups.map(({ type, rows, count }) => <section className="brick-group" data-stock={type} key={type} aria-label={brickTypes[type]}>
+      <h3>{brickTypes[type]} <small>{count}</small>
+        <span aria-hidden="true" className="brick-scenery">{mobile && <span className="brick-keeper" />}</span>
+      </h3>
       {hosts.map(host => rows[host].length > 0 && <section key={host}>
         <h4>{hostNames[host]} <small>{rows[host].length}</small></h4>
         <div className="suite-plates">
-          {rows[host].map(brick => <BrickCard key={brick.id} brick={brick} checks={checks}
-            onOpen={() => open(brick)} />)}
+          {rows[host].map(brick => <div className="brick-slot" key={brick.id}>
+            <BrickCard brick={brick} checks={checks} mobile={mobile} onOpen={open} />
+          </div>)}
         </div>
       </section>)}
     </section>)}

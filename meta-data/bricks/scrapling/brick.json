@@ -1,5 +1,6 @@
 {
   "name": "Scrapling",
+  "icon": "sword",
   "description": "抓取网页并提取结构化内容。",
   "sources": [
     {

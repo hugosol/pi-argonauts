@@ -1,5 +1,6 @@
 {
   "name": "PDF Book Translate",
+  "icon": "grimoire",
   "description": "翻译 PDF 书籍。",
   "sources": [
     {

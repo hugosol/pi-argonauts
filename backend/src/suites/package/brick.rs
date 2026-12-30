@@ -59,6 +59,8 @@ pub(in crate::suites) struct Brick {
     pub(in crate::suites) name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
+    #[serde(default, deserialize_with = "present_value", skip_serializing_if = "Option::is_none")]
+    icon: Option<std::borrow::Cow<'static, str>>,
     #[serde(default, deserialize_with = "crate::scheduler::object_array")]
     sources: Vec<BrickSource>,
     pub(in crate::suites) harnesses: Vec<Harness>,
@@ -66,7 +68,7 @@ pub(in crate::suites) struct Brick {
     pub(in crate::suites) skills: Vec<String>,
     #[serde(default)]
     pub(in crate::suites) extensions: Vec<String>,
-    #[serde(default, deserialize_with = "declared_prompts")]
+    #[serde(default, deserialize_with = "present_value")]
     pub(in crate::suites) prompts: Option<Vec<String>>,
     #[serde(skip_deserializing)]
     pub(in crate::suites) mcp_servers: Map<String, Value>,
@@ -76,9 +78,9 @@ pub(in crate::suites) struct Brick {
     pub(in crate::suites) dap_adapters: Map<String, Value>,
 }
 
-// A present field must be an array, even when empty. Only omission is host-neutral.
-fn declared_prompts<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
-    Vec::deserialize(d).map(Some)
+// Omission is allowed, but an explicit null is not a declaration.
+fn present_value<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 
 pub(super) fn read_bricks(access: &FileAccess, directory: &Path) -> Result<Bricks, SuiteError> {
@@ -102,7 +104,8 @@ pub(super) fn read_bricks(access: &FileAccess, directory: &Path) -> Result<Brick
 impl Brick {
     pub(super) fn builtin(entry: &fixed::Builtin) -> Self {
         Self {
-            name: entry.id.to_owned(), description: None, sources: Vec::new(), harnesses: vec![entry.harness],
+            name: entry.id.to_owned(), description: None, icon: Some(entry.icon.into()),
+            sources: Vec::new(), harnesses: vec![entry.harness],
             skills: Vec::new(), extensions: vec![entry.path.to_owned()], prompts: Some(Vec::new()),
             mcp_servers: Map::new(), lsp_servers: Map::new(), dap_adapters: Map::new(),
         }

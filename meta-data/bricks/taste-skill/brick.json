@@ -1,5 +1,6 @@
 {
   "name": "taste-skill",
+  "icon": "orb",
   "description": "为前端页面选择排版、布局与交互风格。",
   "sources": [
     {
