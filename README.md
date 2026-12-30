@@ -134,6 +134,8 @@ npm --prefix pi-durable run build
 npm --prefix extensions run build
 ```
 
+`start.ps1` rebuilds the web UI and the pinned Pi and OMP extensions before starting the service. If you build manually, rerun `npm --prefix extensions run build` after updating `piBabelCommit`. Already running terminals keep their loaded extensions. To use the new ones, finish the current turn, close the terminal and resume the saved session.
+
 ### Configure the source checkout
 
 From the repository root, run:
