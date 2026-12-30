@@ -1,5 +1,5 @@
 ﻿$ErrorActionPreference = 'Stop'
-$threshold = 1TB
+$threshold = 100GB
 
 function Get-ProjectFreeSpace {
     $free = (Get-PSDrive -Name (Get-Location).Drive.Name).Free
@@ -30,7 +30,7 @@ try {
     $free = Get-ProjectFreeSpace
     $clean = $free -lt $threshold
     if ($clean) {
-        Write-Host 'Less than 1 TiB free. Cleaning backend\target and backend\static.'
+        Write-Host ('Less than {0} GiB free. Cleaning backend\target and backend\static.' -f ($threshold / 1GB))
         # Never follow a redirected output directory or clean a shared Cargo target.
         $outputs = foreach ($path in 'backend', $target, $static) {
             if (-not (Test-Path -LiteralPath $path)) { continue }
@@ -67,7 +67,7 @@ try {
                     $free = Get-ProjectFreeSpace
                     if ($free -lt $threshold) {
                         $freeGiB = [Math]::Floor($free * 100 / 1GB) / 100
-                        Write-Warning ('Build complete. The project drive still has less than 1 TiB free ({0:N2} GiB available).' -f $freeGiB)
+                        Write-Warning ('Build complete. The project drive still has less than {0} GiB free ({1:N2} GiB available).' -f ($threshold / 1GB), $freeGiB)
                     }
                 }
             }
