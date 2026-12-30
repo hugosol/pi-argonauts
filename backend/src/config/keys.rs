@@ -17,7 +17,9 @@ const FIELDS: [(&str, &str); 6] = [
 const PATH_GROUPS: [&str; 2] = ["core.roots", "core.agent.harnesses"];
 const TOOLKIT: &str = "core.agent.toolkit";
 const DOCK_PARENT: &str = "docks.create_parent_directory";
+pub(super) const AUTH_MODE: &str = "core.agent.pi-durable.auth_mode";
 pub(crate) const AUTH_FILE: &str = "core.agent.pi-durable.auth_file";
+pub(super) const BORROWED_AUTH_FILE: &str = "core.agent.pi-durable.borrowed_auth_file";
 const RETIRED_WORKFLOW_MODULE: &str = "core.agent.pi-durable.native_workflow.module";
 const PORT: &str = "core.server.port";
 const PROXY: &str = "core.server.proxy";
@@ -103,7 +105,7 @@ const GROUPS: &[&str] = &[
 pub(super) fn service_input(key: &str) -> bool {
     if key == DOCK_PARENT { return false; }
     GROUPS.contains(&key)
-        || matches!(key, PORT | "core.roots.data" | "static_directory" | "local_file")
+        || matches!(key, PORT | AUTH_MODE | "core.roots.data" | "static_directory" | "local_file")
         || key.starts_with("core.agent_host.") || key.starts_with("core.viewer.")
         || matches!(key.split('.').next(), Some("shutdown" | "sessions" | "tasks" | "suites" | "toolchain" | "git" | "scheduler" | "docks"))
 }
@@ -277,11 +279,12 @@ fn validate(key: &str, value: &Value, base: &Path) -> Result<()> {
     let implementation = key.starts_with("core.agent_host.implementations");
     let command = implementation && key.contains(".config.") && key.rsplit('.').next().is_some_and(|field| super::HOST_COMMANDS.contains(&field));
     if command || (implementation && key.ends_with(".entry")) ||
-        key == AUTH_FILE
+        matches!(key, AUTH_FILE | BORROWED_AUTH_FILE)
     {
         paths::path_value(value.as_str().context("类型错误：需要路径字符串")?, base, command)?;
     }
     match key {
+        AUTH_MODE if !matches!(value.as_str(), Some("managed" | "borrowed")) => bail!("登录模式必须是 managed 或 borrowed"),
         _ if GROUPS.contains(&key) => bail!("配置必须是表"),
         PORT if !value.as_integer().is_some_and(|v| u16::try_from(v).is_ok()) =>
             bail!("监听端口必须是 0 到 65535 之间的整数"),
@@ -303,7 +306,11 @@ pub(super) fn snapshot<'a>(table: &mut Table, base_for: impl Fn(&str) -> &'a Pat
     let mut settings = BTreeMap::new();
     let mut diagnostics = Vec::new();
     for (key, input) in &inputs.0 {
-        if input.value.is_table() && !core_path(key) && !matches!(key.as_str(), PROXY | PORT) { continue; }
+        if input.value.is_table() && !core_path(key)
+            && !matches!(key.as_str(), PROXY | PORT | AUTH_MODE | AUTH_FILE | BORROWED_AUTH_FILE)
+        {
+            continue;
+        }
         let mut setting = inputs.resolve(key, &base_for);
         if key == DOCK_PARENT && setting.sensitive {
             let chain = setting.chain.as_deref().unwrap_or(key);
@@ -408,6 +415,15 @@ fn take_extra(table: &mut Table) -> Result<Table> {
     if let Some(value) = table.remove("environment") { extra.insert("environment".into(), value); }
     // Existing local files can still contain the old setup placeholder. Never resolve or republish it.
     take(table, RETIRED_WORKFLOW_MODULE)?;
+    if let Some(path) = take(table, BORROWED_AUTH_FILE)? {
+        put(&mut extra, BORROWED_AUTH_FILE, path);
+    }
+    // An unresolved borrowed path disables pi-durable, not Login or the service.
+    if super::model_login::field(table, AUTH_FILE).is_none()
+        && let Some(mode) = take(table, AUTH_MODE)?
+    {
+        put(&mut extra, AUTH_MODE, mode);
+    }
     for key in PATH_GROUPS.into_iter().chain([TOOLKIT]) {
         if let Some(value) = take(table, key)? {
             if PATH_GROUPS.contains(&key) {

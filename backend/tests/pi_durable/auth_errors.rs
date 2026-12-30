@@ -41,7 +41,6 @@ async fn expired_token_refresh_failure_does_not_attempt_a_model() {
     assert_eq!(timeout(WAIT, requests.recv()).await.unwrap().unwrap(), ("/v1/oauth/token".into(), true));
     let failed = snapshot(&mut events, &secrets, |data| data["inputFailure"]["requestId"] == "refresh-denied").await;
     assert_eq!(failed["inputFailure"]["code"], "auth-refresh-failed");
-    assert_eq!(failed["inputFailure"]["message"], "无法刷新所选 provider 的 Pi OAuth 凭据。请启动一次 Pi，使用所选 provider 刷新凭据后，再返回此对话重试。");
     assert!(failed["messages"].as_array().unwrap().iter().all(|message| message["role"] == "user"));
     assert_no_secret(&view(&server, id).await.to_string(), &secrets);
     assert_no_secret(&fixture.history_record(id).unwrap().to_string(), &secrets);
@@ -200,7 +199,6 @@ async fn provider_rejection_is_visible_without_echoing_credentials_or_switching_
     assert_eq!(timeout(WAIT, requests.recv()).await.unwrap().unwrap(), ("/v1/chat/completions".into(), true));
     let failed = snapshot(&mut events, &[BAD_KEY], |data| data["inputFailure"]["requestId"] == "refused").await;
     assert_eq!(failed["inputFailure"]["code"], "auth-invalid");
-    assert_eq!(failed["inputFailure"]["message"], "所选 provider 拒绝了 Pi 凭据。");
     assert_eq!(failed["status"], "ready"); // Only the input failed, not the original ready Agent.
     let messages = failed["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 1);
@@ -284,8 +282,7 @@ async fn blank_key_cannot_authorize_launch() {
     fixture.configure_model(&format!("http://{}/v1", provider.addr()));
     fs::write(fixture.path("auth.json"), r#"{"fixture":{"type":"api_key","key":""}}"#).unwrap();
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
-    let failed = expect_launch_failure(&fixture, &server, "auth-invalid").await;
-    assert_eq!(failed["failure"]["message"], "无法使用指定文件中所选 provider 的 Pi 凭据。");
+    expect_launch_failure(&fixture, &server, "auth-invalid").await;
     drop((server, provider));
     fixture.close().await;
 }

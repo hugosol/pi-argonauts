@@ -48,9 +48,10 @@ fn shipped_setup_needs_only_machine_inputs_and_respects_overrides_across_restart
     fs::write(&main, include_str!("../../../pi-argonauts.toml")).unwrap();
     fs::write(root.join("setup.toml"), include_str!("../../../setup.toml")).unwrap();
     let Startup::Normal(initial) = Config::load_for_startup(&main).unwrap() else { panic!("optional paths blocked startup") };
-    assert!(initial.pi_durable.is_none());
-    let reason = initial.feature_error("core.agent.pi-durable.auth_file").unwrap();
-    assert!(reason.contains("core.agent.harnesses.pi"), "{reason}");
+    let managed = initial.pi_durable.as_ref().unwrap();
+    assert_eq!(managed.auth_mode, pi_argonauts::config::AuthMode::Managed);
+    assert_eq!(managed.auth_file, root.join(".data/pi-durable/auth.json"));
+    assert!(initial.feature_error("core.agent.pi-durable.auth_file").is_none());
     assert!(initial.feature_error("core.agent.toolkit").is_some());
     assert!(!root.join(".data").exists());
     let mut settings: toml::Table = toml::from_str(&fs::read_to_string(&local).unwrap()).unwrap();
@@ -70,7 +71,7 @@ fn shipped_setup_needs_only_machine_inputs_and_respects_overrides_across_restart
     let filled = toml::to_string(&settings).unwrap();
     fs::write(&local, &filled).unwrap();
     let Startup::Normal(config) = Config::load_for_startup(&main).unwrap() else { panic!("optional paths blocked startup") };
-    assert_eq!(config.pi_durable.unwrap().auth_file, root.join("pi/auth.json"));
+    assert_eq!(config.pi_durable.unwrap().auth_file, root.join(".data/pi-durable/auth.json"));
     assert_eq!(config.tasks.storage_file, root.join("meta-data/tasks.json"));
     assert_eq!(config.data_directory, root.join(".data"));
     assert_eq!(fs::read_to_string(&local).unwrap(), filled);

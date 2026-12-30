@@ -189,7 +189,11 @@ async fn admit(State(access): State<Arc<Access>>, mut request: Request, next: Ne
     if principal.api && (path.starts_with("/api/security/") || access.remote.is_none()) {
         return denied();
     }
-    let expensive = path.starts_with("/api/docks/git-")
+    let model_login = path == "/api/model-login";
+    if model_login && (principal.api || (!entry.local && request.method() == Method::POST)) {
+        return denied();
+    }
+    let expensive = model_login || path.starts_with("/api/docks/git-")
         || matches!(
             path,
             "/api/docks/tree"
@@ -218,6 +222,9 @@ async fn admit(State(access): State<Arc<Access>>, mut request: Request, next: Ne
     } else {
         None
     };
+    if model_login && entry.local {
+        request.extensions_mut().insert(super::LocalBrowser(principal.revoked.clone()));
+    }
     request.extensions_mut().insert(LoginId(principal.id));
     // Bound time to response headers only: a live event stream has a separate lifetime.
     let Ok(response) = tokio::time::timeout(Duration::from_secs(timeout), next.run(request)).await

@@ -14,7 +14,7 @@
 ## 2. 首次启动并填写 `config.toml`
 
 1. 双击 `pi-argonauts.exe`。服务在 EXE 旁生成 `config.toml`。首次打开终端打印的 `Sign in` 链接，10 分钟内仅可使用一次。过期后在运行中的服务终端输入 `login` 并回车。之后直接打开 <http://127.0.0.1:18787/>，重启无需重新授权。不填写对话目录也能打开主界面。若只能访问 **Config**，查看「阻止正常启动」中的原因，检查本机文件格式和 Node.js 入口。页面打不开时，在安装目录的 PowerShell 运行 `.\pi-argonauts.exe` 查看端口或静态文件错误。
-2. 按 `setup.md` 填写要用的目录。终端对话需要对应的 `core.agent.harnesses.omp` 或 `core.agent.harnesses.pi`。替换原有的 `/*unset*/`，不要重复添加同名表或键。`auth_file` 默认由 Pi 目录派生。未启用的功能可保留占位符。
+2. 按 `setup.md` 填写要用的目录。终端对话需要对应的 `core.agent.harnesses.omp` 或 `core.agent.harnesses.pi`。替换原有的 `/*unset*/`，不要重复添加同名表或键。只用 Console 时，在本机 **Login** 登录模型服务，无需填写终端目录。未启用的功能可保留占位符。
 3. 保存，关闭服务再启动。**Config** 显示这次启动的配置诊断。展开底部的「配置浏览」，选择主配置或本机配置，可按完整键名的一部分查找原值。坏声明或冲突要修正对应的 `setup.toml`，填写本机值不能消除声明冲突。本机文件损坏时先从备份恢复，不要用安装包覆盖。
 
 **Config** 中的星号标记依赖声明中的「启动必需」。默认标记 Node.js 和 Pi，不标记 OMP。星号不会触发检测，也不决定能否启动。后端仍会单独运行 Node.js 并检查所需能力。
@@ -50,14 +50,9 @@
 
 ### 在 Console 中使用 pi-durable
 
-普通网页对话不需要 Herdr、外部 Pi 或 OMP 进程或 Pi-Babel。准备可用的 Pi `auth.json`。`config.toml` 已包含以下设置，确认 `core.agent.harnesses.pi` 指向存放认证文件的目录：
+普通网页对话不需要 Herdr、外部 Pi 或 OMP 进程或 Pi-Babel。展开主导航，在本机打开 **Login**。新安装默认自管，搜索模型服务商并保存 API Key，或选择 **登录 Codex** 完成浏览器授权。OpenAI API Key 不能代替 Codex 订阅。
 
-```toml
-[core.agent.pi-durable]
-auth_file = '${core.agent.harnesses.pi}/auth.json'
-```
-
-也可将 `auth_file` 改为已有认证文件的绝对路径。使用 OAuth 时，服务账户需要能更新认证文件。使用自定义模型时，将 Pi 的 `models.json` 放在同一目录。若配置 `[core.server]` 的 `proxy`，pi-durable 需要 HTTP 代理，不支持 SOCKS。
+从旧版升级时，默认借用原来的 `auth_file`，在 Pi 中管理凭据。若要独立登录，切换到自管模式并重启服务。切换不会复制已有凭据。自管文件位于 `.data/pi-durable/auth.json`，自定义模型使用同目录的 `models.json`。服务账户需要能更新凭据并在同一目录取得锁。若配置 `[core.server]` 的 `proxy`，pi-durable 需要 HTTP 代理，不支持 SOCKS。
 
 chief 和 Map 直接使用随包的 `lib/extensions/durable-workflow.mjs`。不用另行构建或指定模块路径。含 Pi 或 OMP 节点的流程仍需相应的终端配置。脚本型 Behavior 要能从 `PATH` 找到 `bun.exe`。
 

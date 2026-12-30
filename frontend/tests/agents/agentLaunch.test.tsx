@@ -324,15 +324,27 @@ it('console:auth_errors displays a failed startup in the launch alert, not as an
   // the existing launch form and its real HTTP consumer at their network seam.
   const user = userEvent.setup()
   const preset = { ...TASK, harness: 'pi-durable', defaultDock: 'test/alpha', model: 'pi-model', thinking: 'medium' }
-  mockFetch((url, method) => {
+  let configured = false
+  const { calls } = mockFetch((url, method) => {
+    if (url === '/api/model-login') {
+      if (method === 'POST') {
+        configured = true
+        return jsonResponse(200, { status: 'done' })
+      }
+      return jsonResponse(200, { mode: 'managed', pendingMode: null, local: true, canSwitch: true, authFile: 'owned/auth.json', problem: null,
+        providers: [
+          { id: 'other', name: 'Other', apiKey: true, credential: 'api_key', models: [] },
+          { id: 'fixture', name: 'Fixture', apiKey: true, credential: configured ? 'api_key' : null, models: ['physical'] },
+        ] })
+    }
     if (url === '/api/tasks') return jsonResponse(200, { tasks: [preset], options: {
       harnesses: ['pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['medium'] } }, skills: [], suites: [],
     } })
     if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
     if (url === '/api/agents/preview') return jsonResponse(200, { ...PREVIEW, harness: 'pi-durable', name: 'Agent · a7f3c2' })
     if (url === '/api/agents/console' && method === 'POST') return jsonResponse(502, {
-      agentId: 'owned-agent', runId: 'owned-run', status: 'failed',
-      failure: { code: 'auth-missing', message: '指定的 Pi 认证文件没有所选 provider 的凭据。' },
+      agentId: 'owned-agent', runId: 'owned-run', status: 'failed', model: 'fixture/physical',
+      failure: { code: 'auth-missing', message: '凭据文件中没有所选模型服务商的凭据。' },
     })
     return jsonResponse(404, {})
   })
@@ -343,8 +355,18 @@ it('console:auth_errors displays a failed startup in the launch alert, not as an
   const dialog = within(screen.getByTestId('agent-launch-dialog'))
   await vi.waitFor(() => expect(dialog.getByTestId('agent-name-preview')).toHaveTextContent('Agent · a7f3c2'))
   await user.click(dialog.getByTestId('agent-launch-submit'))
-  expect(await dialog.findByTestId('agent-request-error')).toHaveTextContent('指定的 Pi 认证文件没有所选 provider 的凭据。')
+  expect(await dialog.findByTestId('agent-request-error')).toHaveTextContent('凭据文件中没有所选模型服务商的凭据。')
   expect(screen.getByRole('tab', { name: 'task' })).toHaveAttribute('aria-selected', 'true')
+  expect(dialog.getByTestId('agent-request-error')).toHaveTextContent('服务商：fixture')
+  await user.click(dialog.getByRole('button', { name: '前往 Login' }))
+  expect(screen.queryByTestId('agent-launch-dialog')).toBeNull()
+  expect(screen.getByRole('heading', { name: 'Login' })).toBeVisible()
+  expect(await screen.findByRole('button', { name: 'Fixture（fixture）', pressed: true })).toBeVisible()
+  await user.type(screen.getByLabelText('API Key'), 'owned-key')
+  await user.click(screen.getByRole('button', { name: '保存 API Key' }))
+  expect(await screen.findByText('fixture 已配置。尚未测试连接。')).toBeVisible()
+  await clickMainTab(user, 'task')
+  expect(calls.filter(call => call.url === '/api/agents/console' && call.method === 'POST')).toHaveLength(1)
 })
 
 const RERUN_OPTIONS: TaskOptions = {

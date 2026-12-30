@@ -116,9 +116,17 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 
 ## pi-durable 的本机认证
 
-裸连 Agent 使用公共 Node.js 入口和 `[core.agent.pi-durable]` 的 `auth_file`，原生对话保存在 `core.roots.data` 下的 `pi-durable-native/`。Console 历史目录与普通 Agent 共用 `pi-argonauts.db`。默认认证文件路径引用 Pi 数据目录，不要求安装 Pi CLI。要指定 Node.js，在 `config.toml` 中按[上例](#本机-agenthost-选择)覆盖入口。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。发布版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。构建和测试以 `pi-argonauts.toml` 的 `toolchain.node.version` 为基准，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
+裸连 Agent 使用公共 Node.js 入口和 `[core.agent.pi-durable]` 的 `auth_file`，原生对话保存在 `core.roots.data` 下的 `pi-durable-native/`。Console 历史目录与普通 Agent 共用 `pi-argonauts.db`。模型服务登录不要求安装 Pi CLI。要指定 Node.js，在 `config.toml` 中按[上例](#本机-agenthost-选择)覆盖入口。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。发布版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。构建和测试以 `pi-argonauts.toml` 的 `toolchain.node.version` 为基准，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
 
-`auth_file` 指向现有 Pi `auth.json`，按 provider 保存带 `key` 的 `api_key` 或 OAuth (`access`、`refresh`、`expires`，毫秒时间戳) 记录；不要把密钥粘贴进服务 TOML。OAuth 刷新由 Pi 锁定并写回同一文件，因此配置 OAuth 时服务需能更新该文件，并在同一目录取得锁。各 Agent 共享这份凭据，不复制 token。若所选模型使用自定义 Pi `models.json`，从认证文件所在目录读取。
+在本机展开主导航，打开 **Login**。远程浏览器只能查看脱敏状态。**Security** 管理浏览器访问，不管理模型凭据。
+
+- 新安装默认自管（`auth_mode = "managed"`）。选择服务商，输入 API Key 原文或登录 Codex 订阅。不同服务商可以同时登录，同一服务商重新登录会替换原凭据。保存 API Key 不验证可用性，主动测试连接会向所选模型发起可能计费的请求。
+- 升级默认借用（`auth_mode = "borrowed"`），保留已有 `auth_file`。请在 Pi 中登录或退出。没有配置 Pi 目录时，可以切换为自管。
+- 切换模式需重启服务，不搬移凭据。切回借用时恢复原路径。自管路径固定为 `${core.roots.data}/pi-durable/auth.json`。自定义 `models.json` 与当前凭据文件放在同一目录。不要将密钥写入 TOML 或分享凭据文件。
+
+如果 Codex 已完成浏览器授权但 Login 仍在等待，请复制地址栏中以 `http://localhost:1455/auth/callback` 开头的完整网址，包含问号后的内容。即使浏览器显示无法访问，也可以复制。返回本次授权窗口粘贴提交，不要分享该网址。
+
+普通 Agent、chief 和 Map 管理者都可自动刷新订阅，服务需能更新该文件并在同一目录取得锁。登录、更换和移除凭据从下一次模型请求生效，不中断已发出的请求。遇到凭据错误可点 **前往 Login**，修复后自行重试。
 
 缺少所选 provider 的凭据时不会启动 Agent；已初始化的 Agent 也可能在某次请求中遇到 provider 拒绝凭据或 OAuth 刷新失败。已接收用户输入不表示模型已回答。失败不会切换到其他 provider、用模拟回答替代，或把凭据写进页面错误。受控检查验证了 OpenAI-compatible Completions、Radius OAuth 刷新及实际 token 轮换；这不确认真实账号或其模型可用。
 

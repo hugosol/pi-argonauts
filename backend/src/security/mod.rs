@@ -25,6 +25,9 @@ pub(crate) struct Entry {
     pub(crate) local: bool,
 }
 
+#[derive(Clone)]
+pub(crate) struct LocalBrowser(pub(crate) tokio::sync::watch::Receiver<bool>);
+
 struct Access {
     credentials: Credentials,
     remote: Option<Arc<Remote>>,

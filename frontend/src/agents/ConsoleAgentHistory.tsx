@@ -4,6 +4,7 @@ import { AgentLaunchDialog } from './AgentLaunchDialog'
 import { HistoryPagination, HistoryToolbar } from './HistoryToolbar'
 import { HistoryMemo } from './HistoryMemo'
 import { ConsoleContextMeter } from './ConsoleContextMeter'
+import { ModelLoginRecovery } from './ModelLoginRecovery'
 import { fetchConsoleHistory, fetchConsoleTranscript, resumeConsoleAgent, type ConsoleAgent, type ConsoleContextInfo,
   type ConsoleHistoryItem, type ConsoleHistoryPage, type ConsoleHistoryQuery } from '../controllers/agentController'
 import './console-history.css'
@@ -89,7 +90,7 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
   const [selection, setSelection] = useState<ConsoleHistoryQuery>({ page: 1, q: '' })
   const [result, setResult] = useState<HistoryState>()
   const [retro, setRetro] = useState<ConsoleHistoryItem>()
-  const [operations, setOperations] = useState<Record<string, { pending?: boolean; error?: string }>>({})
+  const [operations, setOperations] = useState<Record<string, { pending?: boolean; error?: string; code?: string }>>({})
   const keyword = query.trim()
   const waiting = composing || keyword !== selection.q
   const list = result?.kind === 'loaded' ? result : undefined
@@ -149,7 +150,7 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
     setOperations(current => ({ ...current, [item.agentId]: { pending: true } }))
     const result = await resumeConsoleAgent(item.agentId)
     const error = result.kind === 'rejected' ? result.message : result.kind === 'unreachable' ? '未确认 Resume；未自动重试。' : undefined
-    setOperations(current => ({ ...current, [item.agentId]: { error } }))
+    setOperations(current => ({ ...current, [item.agentId]: { error, code: result.kind === 'rejected' ? result.code : undefined } }))
     if (result.kind === 'ok') onResume(result.value)
   }
 
@@ -207,7 +208,7 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
                   </NierButton>}
                 </div>
                 {displaced ? <p className="console-history-displaced">此会话已不在当前页，仍可完成备注编辑。</p>
-                  : operation?.error && <p role="alert">{operation.error}</p>}
+                  : operation?.error && <p role="alert">{operation.error}{operation.code && <ModelLoginRecovery code={operation.code} model={item.model} />}</p>}
               </li>
             })}
           </ul>

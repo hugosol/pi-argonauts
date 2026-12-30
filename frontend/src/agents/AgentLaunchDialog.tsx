@@ -16,6 +16,7 @@ import {
   type RetroSelector,
 } from '../controllers/agentController'
 import { LaunchView } from '../sessions/useViewer'
+import { ModelLoginRecovery } from './ModelLoginRecovery'
 import { isAdmitted, LaunchStages } from './LaunchStages'
 import { behaviorTaskUse, listBehaviors } from '../controllers/behaviorController'
 import { fetchTasks, missingTaskReason, type Task, type TaskOptions, type TaskSelection } from '../controllers/taskController'
@@ -170,7 +171,7 @@ export function AgentLaunchDialog({
   const [previewRevision, setPreviewRevision] = useState(0)
   const [submittedHarness, setSubmittedHarness] = useState<TaskSelection['harness']>()
   const [launch, setLaunch] = useState<AgentLaunch | null>(null)
-  const [requestError, setRequestError] = useState<string | null>(null)
+  const [requestError, setRequestError] = useState<{ message: string; code?: string; model?: string } | null>(null)
   const [observationError, setObservationError] = useState<string | null>(null)
   const previewSequence = useRef(0)
   const dialog = useRef<HTMLDialogElement>(null)
@@ -473,7 +474,7 @@ export function AgentLaunchDialog({
         onConsoleLaunched(result.value)
         onClose()
       } else {
-        setRequestError(result.kind === 'rejected' ? result.message : '无法确认 Console Agent 已初始化；不会自动重试。')
+        setRequestError(result.kind === 'rejected' ? result : { message: '无法确认 Console Agent 已初始化；不会自动重试。' })
       }
       return
     }
@@ -497,11 +498,7 @@ export function AgentLaunchDialog({
       observe(result.value)
     } else if (dialog.current) {
       setSubmittedHarness(undefined)
-      setRequestError(
-        result.kind === 'rejected'
-          ? result.message
-          : '无法确认发起请求结果：请求没有得到可用响应。',
-      )
+      setRequestError(result.kind === 'rejected' ? result : { message: '无法确认发起请求结果：请求没有得到可用响应。' })
       // 仅刷新预览上下文，保留快捷标题。
       setPreview(null)
       setPreviewRevision((revision) => revision + 1)
@@ -698,7 +695,8 @@ export function AgentLaunchDialog({
             )}
             {requestError !== null && (
               <p className="dock-feedback" data-testid="agent-request-error" data-kind="error" role="alert">
-                {requestError}
+                {requestError.message}
+                {requestError.code && <ModelLoginRecovery code={requestError.code} model={requestError.model} onClose={onClose} />}
               </p>
             )}
             {observationError !== null && (

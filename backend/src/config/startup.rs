@@ -242,6 +242,7 @@ impl Config {
             manifests = setup::read(source.parent().unwrap(), suites.as_deref(), &mut report);
             match setup::apply(
                 &manifests,
+                &main,
                 local,
                 original.as_deref(),
                 &mut report,

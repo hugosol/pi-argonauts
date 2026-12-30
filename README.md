@@ -150,7 +150,7 @@ Open [Config](http://127.0.0.1:18787/). First launch creates `config.toml` from 
 
 | To use | Set up |
 | --- | --- |
-| Console in the browser | `auth_file` defaults to `${core.agent.harnesses.pi}/auth.json`. Check that it points to your existing [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证). A plain conversation doesn't require Herdr. |
+| Console in the browser | Open **Login** locally to add an API key or sign in with a Codex subscription. Upgrades keep the [existing credential file](./meta-data/docs/usage.md#pi-durable-的本机认证). A plain conversation needs neither Pi CLI nor Herdr. |
 | Pi or OMP in a terminal | Install and sign in to Pi or OMP. Point the matching entry in `core.agent.harnesses` at its data directory. The release includes `connect-argo`. Only external Pi-Babel tools need `core.agent.toolkit`. Choose a host below. |
 | Chief or Maps | Configure pi-durable. It uses the [bundled workflow module](./docs/usage.md#console-中的-chief-与-map-编排). Pi and OMP steps need their terminal host. Script Behaviors need Bun on `PATH`. |
 

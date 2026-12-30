@@ -68,7 +68,7 @@ export type AgentLaunch = {
  */
 export type AgentResult<T> =
   | { kind: 'ok'; value: T }
-  | { kind: 'rejected'; code: string; message: string }
+  | { kind: 'rejected'; code: string; message: string; model?: string }
   | { kind: 'unreachable' }
 
 function isString(value: unknown): value is string {
@@ -242,7 +242,8 @@ export async function launchConsoleAgent(input: {
     }
     if (!response.ok) {
       const error = body?.status === 'failed' ? body.failure : body
-      if (isErrorBody(error)) return { kind: 'rejected', code: error.code, message: error.message }
+      if (isErrorBody(error)) return { kind: 'rejected', code: error.code, message: error.message,
+        model: isString(body.model) ? body.model : input.model }
     }
   } catch { /* An absent or malformed response cannot confirm initialization. */ }
   return { kind: 'unreachable' }

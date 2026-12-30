@@ -20,7 +20,7 @@ pi = 'D:/Agents/pi/agent'
 
 受管接入和 Herdr TUI 状态扩展随产品交付，不需要单独安装 Pi-Babel 或指定状态脚本。Console 的 chief 和 Map 使用主配置目录下的 `lib/extensions/durable-workflow.mjs`，不加载 Pi 或 OMP 的 Suite。缺少该文件时请恢复对应版本的产品文件。
 
-`core.agent.pi-durable.auth_file` 默认从 Pi 目录派生为 `${core.agent.harnesses.pi}/auth.json`。只填写路径，不要把凭据内容放进 TOML。
+使用 Console 时，在本机打开 **Login**。新安装默认自管，在这里添加 API Key 或通过浏览器登录 Codex 订阅。凭据保存在 `${core.roots.data}/pi-durable/auth.json`。升级保留已有 `core.agent.pi-durable.auth_file`，默认借用原文件。切换模式后重启服务。不要把密钥或令牌写入 TOML。
 
 保存后重启，再看 **Config**。启动只补缺，不覆盖已填值。相对路径以填写它的配置文件所在目录为基准。要改端口、宿主或数据目录，在本机文件覆盖 `pi-argonauts.toml` 中对应的键。提示词使用的 `core.values.api_url` 随实际监听地址变化，无需填写。
 

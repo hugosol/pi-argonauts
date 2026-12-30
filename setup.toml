@@ -54,7 +54,8 @@ core.agent.harnesses.omp = "/*unset*/"
 core.agent.toolkit = "/*unset*/"
 
 [core.pi-durable.config]
-core.agent.pi-durable.auth_file = "${core.agent.harnesses.pi}/auth.json"
+core.agent.pi-durable.auth_mode = "managed"
+core.agent.pi-durable.auth_file = "${core.roots.data}/pi-durable/auth.json"
 
 [core.dock_parent.config]
 core.roots.dock_parent = "/*unset*/"

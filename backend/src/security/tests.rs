@@ -61,6 +61,7 @@ async fn fixture(temporary: bool) -> (Arc<Access>, Router) {
     let access = Access::new(credentials, remote, 18787, temporary);
     let app = Router::new()
         .route(CONFIG, get(|| async { "config" }))
+        .route("/api/model-login", get(|| async { "status" }).post(|_: Extension<LocalBrowser>| async { StatusCode::ACCEPTED }))
         .route(
             "/api/sessions/events",
             get(|| async {
@@ -168,6 +169,8 @@ async fn application_tokens_cannot_administer_security_and_revocation_ends_event
         200
     );
     for (method, path) in [
+        ("GET", "/api/model-login"),
+        ("POST", "/api/model-login"),
         ("GET", "/api/security/credentials"),
         ("POST", "/api/security/link"),
         ("POST", "/api/security/tokens"),
@@ -293,6 +296,10 @@ async fn remote_browser_cannot_administer_entry_or_register_agents() {
         .status(),
         403
     );
+    let login = "/api/model-login";
+    assert_eq!(send(&app, remote("GET", login), None).await.status(), 200);
+    assert_eq!(send(&app, remote("POST", login), None).await.status(), 403);
+    assert_eq!(send(&app, request("POST", login, HOST, &token), None).await.status(), 202);
     let off = json!({"mode":"off", "port":8443, "origin":null});
     assert_eq!(
         send(&app, request("PUT", path, HOST, &token), Some(off))

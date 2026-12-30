@@ -122,7 +122,7 @@ fn identity(path: PathBuf) -> PathBuf {
     PathBuf::from(OsString::from_wide(&folded))
 }
 // Resolve existing ancestors so aliases share coordination even before a leaf exists.
-fn resolved(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn resolved(path: &Path) -> io::Result<PathBuf> {
     let mut ancestor = path;
     let mut tail = Vec::new();
     loop {

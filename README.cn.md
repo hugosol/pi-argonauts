@@ -146,7 +146,7 @@ npm --prefix extensions run build
 
 | 你想做什么 | 需要准备什么 |
 | --- | --- |
-| 在 Console 里直接对话 | `auth_file` 默认是 `${core.agent.harnesses.pi}/auth.json`，请确认它指向已有的 [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证)。普通对话不依赖 Herdr。 |
+| 在 Console 里直接对话 | 新安装在本机 **Login** 添加 API Key 或登录 Codex 订阅。升级沿用[已有凭据文件](./meta-data/docs/usage.md#pi-durable-的本机认证)。普通对话不依赖 Pi CLI 或 Herdr。 |
 | 在终端里运行 Pi 或 OMP | 安装并登录要用的 Harness，在 `core.agent.harnesses` 下填好对应目录。`connect-argo` 随产品交付。只有使用外部 Pi-Babel 资源时才需配置 `core.agent.toolkit`。再按下方说明选择终端宿主。 |
 | 使用 chief 或 Map | 配好 pi-durable 即可使用[随包编排模块](./docs/usage.md#console-中的-chief-与-map-编排)。Pi 和 OMP 节点仍需要终端宿主。脚本 Behavior 需要 `PATH` 中有 Bun。 |
 

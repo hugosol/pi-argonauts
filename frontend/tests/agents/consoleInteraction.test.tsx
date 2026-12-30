@@ -1066,7 +1066,23 @@ it('console:interaction surfaces progress, background success and background fai
   expect(betaTab).toHaveTextContent('失败')
   await user.click(betaTab)
   expect(screen.getByRole('alert')).toHaveTextContent('Beta model declined')
+  expect(screen.queryByRole('button', { name: '前往 Login' })).toBeNull()
   expect(screen.queryByText('Wrong run text')).not.toBeInTheDocument()
+})
+
+it('console:auth_errors offers Login for the affected provider without resending the input', async () => {
+  const sends: string[] = []
+  const user = openApp(url => {
+    if (url.endsWith('/input')) sends.push(url)
+    return undefined
+  })
+  await launch(user, 'Alpha')
+  emitSnapshot(alpha, { working: false, inputFailure: { requestId: 'a-1', code: 'auth-refresh-failed', message: '无法刷新模型服务授权。' } })
+  expect(screen.getByRole('alert')).toHaveTextContent('服务商：fixture')
+  await user.click(screen.getByRole('button', { name: '前往 Login' }))
+  expect(screen.getByRole('heading', { name: 'Login' })).toBeVisible()
+  await clickMainTab(user, 'console')
+  expect(sends).toEqual([])
 })
 
 it('console:composer sends the selected conversation target while the root keeps its own input and body', async () => {

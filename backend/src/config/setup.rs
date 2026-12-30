@@ -108,7 +108,7 @@ fn compile(
     report: &mut Vec<Diagnostic>,
 ) -> Result<String> {
     let files = read(main_dir, suites, report);
-    apply(&files, local_path, original, report)
+    apply(&files, &Table::new(), local_path, original, report)
 }
 
 pub(crate) fn declaration_issues(files: &[Manifest], report: Option<&[Diagnostic]>) -> BTreeMap<String, Vec<String>> {
@@ -142,12 +142,36 @@ pub(super) fn describe(files: &[Manifest], local_path: &Path, report: &mut Vec<D
     plan(files, &local_path.to_string_lossy(), None, report);
 }
 
-pub(super) fn apply(files: &[Manifest], local_path: &Path, original: Option<&str>, report: &mut Vec<Diagnostic>) -> Result<String> {
+pub(super) fn apply(
+    files: &[Manifest], main: &Table, local_path: &Path, original: Option<&str>, report: &mut Vec<Diagnostic>,
+) -> Result<String> {
+    use super::{keys::{AUTH_FILE, AUTH_MODE}, model_login::{PI_FILE, field}};
+
     let raw = original.unwrap_or_default();
     let local = toml::from_str::<Table>(raw).map(Value::Table).map_err(|_| InvalidLocal);
     let file = local_path.to_string_lossy();
-    let changes = plan(files, &file, local.as_ref().ok(), report);
-    local?;
+    let mut changes = plan(files, &file, local.as_ref().ok(), report);
+    let local = local?;
+    // Decide before publishing any setup keys. Even an empty existing local file
+    // belongs to a deployment that has not granted credential management rights.
+    let mode = field(local.as_table().unwrap(), AUTH_MODE).filter(|v| !unset(v))
+        .or_else(|| field(main, AUTH_MODE));
+    let borrowed = mode.map_or(original.is_some() || field(main, AUTH_FILE).is_some(), |v| v.as_str() == Some("borrowed"));
+    let borrowed_mode = Value::String("borrowed".into());
+    let pi_file = Value::String(PI_FILE.into());
+    changes.retain_mut(|change| {
+        let key = change.key.as_str();
+        // Don't shadow a deployment setting with a machine-local default.
+        if matches!(key, AUTH_FILE | AUTH_MODE | "core.agent.harnesses.pi")
+            && !change.fill && field(main, key).is_some()
+        {
+            return false;
+        }
+        if borrowed && matches!(key, AUTH_FILE | AUTH_MODE) {
+            change.value = if key == AUTH_MODE { &borrowed_mode } else { &pi_file };
+        }
+        true
+    });
     if changes.is_empty() {
         return Ok(raw.to_owned());
     }
@@ -298,6 +322,31 @@ fn plan<'a>(
         }
     }
     changes
+}
+
+pub(super) fn save_login(
+    path: &Path, expected: &super::model_login::Settings, desired: &super::model_login::Settings,
+) -> Result<()> {
+    let original = match FileStore.read_to_string(path) {
+        Ok(raw) => Some(raw),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    let raw = original.as_deref().unwrap_or_default();
+    let local = super::keys::parse(raw)?;
+    anyhow::ensure!(&super::model_login::Settings::read(&local) == expected, "登录配置已更改，请重启后重试。");
+    let mut changes = Vec::new();
+    for (key, value) in desired.fields() {
+        let Some(value) = value else { continue; };
+        let current = super::model_login::field(&local, key);
+        if current == Some(value) { continue; }
+        anyhow::ensure!(current.is_none_or(|v| v.as_str().is_some()), "登录配置格式无效。");
+        changes.push(Change { path: key.split('.').collect(), key: key.into(), value, fill: current.is_some() });
+    }
+    if changes.is_empty() { return Ok(()); }
+    let result = edit::apply(raw, &changes)?;
+    publish(path, original.as_deref(), &result)?;
+    Ok(())
 }
 
 fn publish(path: &Path, original: Option<&str>, result: &str) -> io::Result<()> {

@@ -25,6 +25,8 @@ import { fetchActiveConsoleAgents, type ConsoleAgent } from '../controllers/agen
 import { SchedulerPanel } from '../scheduler/SchedulerPanel'
 import { TriggerPanel } from '../triggers/TriggerPanel'
 import { SecurityPanel } from '../security/SecurityPanel'
+import { LoginPanel } from '../login/LoginPanel'
+import { OpenModelLogin } from '../agents/ModelLoginRecovery'
 import type { BrowserLogin } from '../security/api'
 import { ConfigPanel } from '../config/ConfigPanel'
 import { createConfigSession } from '../config/DetailList'
@@ -39,18 +41,18 @@ import type { SchedulerNavigation } from '../scheduler/navigation'
 const TAB_GROUPS = [
   ['tasks', 'files', 'agent', 'viewer', 'suite', 'brick'],
   ['scheduler', 'console', 'behavior', 'trigger'],
-  ['service', 'config', 'security'],
+  ['service', 'config', 'security', 'login'],
 ] as const
 const TAB_ORDER = TAB_GROUPS.flat()
 type TabKey = (typeof TAB_ORDER)[number]
 const TAB_LABELS: Record<TabKey, string> = {
   tasks: 'task', files: 'dock', scheduler: 'scheduler', console: 'console', service: 'service',
-  agent: 'agent', viewer: 'viewer', suite: 'suite', brick: 'brick', behavior: 'behavior', trigger: 'trigger', config: 'config', security: 'security',
+  agent: 'agent', viewer: 'viewer', suite: 'suite', brick: 'brick', behavior: 'behavior', trigger: 'trigger', config: 'config', security: 'security', login: 'login',
 }
 const TAB_ICONS: Record<TabKey, AppIconName> = {
   tasks: 'task', files: 'dock', agent: 'agent', viewer: 'viewer', suite: 'suite', brick: 'brick',
   scheduler: 'map', console: 'console', behavior: 'behavior', trigger: 'trigger',
-  service: 'service', config: 'config', security: 'security',
+  service: 'service', config: 'config', security: 'security', login: 'login',
 }
 
 function groupForTab(tab: TabKey) {
@@ -79,6 +81,7 @@ export default function App({
   const [initialReader] = useState(selectedReaderLocation)
   const initialTab: TabKey = initialReader ? 'files' : historyAgentId !== null ? 'agent' : TAB_GROUPS[0][0]
   const [tab, setTab] = useState<TabKey>(initialTab)
+  const [loginProvider, setLoginProvider] = useState<string>()
   const [configSession] = useState(createConfigSession)
   const [issues, setIssues] = useState({ suite: 0, brick: 0 })
   const [consoleLaunchOpen, setConsoleLaunchOpen] = useState(false)
@@ -171,6 +174,7 @@ export default function App({
 
   function selectTab(next: TabKey, guarded = true) {
     if (next !== tab && guarded && schedulerTab && schedulerNavigationGuard.current?.() === false) return false
+    if (next !== 'login') setLoginProvider(undefined)
     setTab(next)
     return true
   }
@@ -191,6 +195,12 @@ export default function App({
     })
     return () => { current = false }
   }, [consoleActive])
+
+  function openModelLogin(provider?: string) {
+    if (!selectTab('login')) return false
+    setLoginProvider(provider)
+    return true
+  }
 
   function openConsoleAgent(agent: ConsoleAgent) {
     if (retiredConsoleRuns.current.has(agent.runId)) return
@@ -270,8 +280,6 @@ export default function App({
         break
       case 'ArrowRight':
       case 'ArrowLeft':
-        // A final unpaired cell has no horizontal neighbour.
-        if (!mobile && index % 2 === 0 && index === visibleTabs.length - 1) return
         nextIndex = mobile
           ? (index + (event.key === 'ArrowRight' ? 1 : -1) + visibleTabs.length) % visibleTabs.length
           : index % 2 === 0 ? index + 1 : index - 1
@@ -342,6 +350,7 @@ export default function App({
 
         </nav>
         <LaunchView value={view}>
+        <OpenModelLogin value={openModelLogin}>
         <main inert={drawerOpen} className={tab === 'console' && consoleView === 'conversation' ? 'panel panel--console layout-content' : (tab === 'files' || tab === 'tasks' || tab === 'service' || tab === 'config' || (tab === 'console' && consoleView === 'history')) ? 'panel panel--wide layout-content' : 'panel layout-content'}>
 
       <div id="panel-console" role="tabpanel" aria-labelledby="tab-console" className="tabpanel" hidden={tab !== 'console'}>
@@ -441,6 +450,10 @@ export default function App({
         {tab === 'security' && login && page(true, <SecurityPanel login={login} />)}
       </div>
 
+      <div id="panel-login" role="tabpanel" aria-labelledby="tab-login" className="tabpanel" hidden={tab !== 'login'}>
+        {tab === 'login' && page(true, <LoginPanel initialProvider={loginProvider} />)}
+      </div>
+
       <div id="panel-config" role="tabpanel" aria-labelledby="tab-config" className="tabpanel" tabIndex={0} hidden={tab !== 'config'}>
         {tab === 'config' && page(true, <ConfigPanel session={configSession} />)}
       </div>
@@ -458,6 +471,7 @@ export default function App({
         onTakeoverChange={setShutdownTakeover}
       />
         </main>
+        </OpenModelLogin>
         </LaunchView>
       </div>
     </div>

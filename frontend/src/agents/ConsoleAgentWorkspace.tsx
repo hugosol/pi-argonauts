@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ConsoleContextMeter } from './ConsoleContextMeter'
+import { ModelLoginRecovery } from './ModelLoginRecovery'
 import { ConversationBody } from './ConversationBody'
 import { NierButton } from '../app/NierButton'
 import { MobileHeader } from '../app/MobileHeader'
@@ -764,9 +765,9 @@ export function ConsoleAgentWorkspace({ agents, selectedId, active = true, onSel
         <div className="console-conversation-alerts">
         {releaseError && <p role="alert">{releaseError}</p>}
         {abortError && <p role="alert">{abortError}</p>}
-        {agent.initialInputFailure && <p role="alert">{agent.initialInputFailure.message}</p>}
-        {failure && <p role="alert">{failure.message}{failure.exitUnconfirmed && ' 尚未确认进程树退出，仍保留占用。'}</p>}
-        {snapshot?.inputFailure && <p role="alert">{snapshot.inputFailure.message}</p>}
+        {agent.initialInputFailure && <p role="alert">{agent.initialInputFailure.message}<ModelLoginRecovery code={agent.initialInputFailure.code} model={agent.model} /></p>}
+        {failure && <p role="alert">{failure.message}{failure.exitUnconfirmed && ' 尚未确认进程树退出，仍保留占用。'}<ModelLoginRecovery code={failure.code} model={agent.model} /></p>}
+        {snapshot?.inputFailure && <p role="alert">{snapshot.inputFailure.message}<ModelLoginRecovery code={snapshot.inputFailure.code} model={snapshot.contextInfo?.model ?? agent.model} /></p>}
         {focusError && !page && <p role="alert">{focusError}</p>}
         {historyError && <p role="alert">{historyError}</p>}
         <NativeConfirmationQueue agent={agent} confirmations={snapshot?.confirmations?.filter(item => item.replaySafe === true)} active={canConfirm} />

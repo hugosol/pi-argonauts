@@ -40,6 +40,7 @@ mod map;
 pub(crate) use map::{SchedulerMap, check_map_runtime, map_receipt, start_map, supported_thinking};
 pub(crate) mod native;
 mod external_task;
+mod login;
 
 const ABORT_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -51,6 +52,7 @@ pub(crate) struct Runtime {
     config: Option<PiDurableConfig>,
     cli: PathBuf,
     auth_error: Option<String>,
+    login: login::Login,
     proxy: Result<Option<String>, FailureCode>,
     agents: Mutex<HashMap<String, Arc<Agent>>>,
     host: std::sync::OnceLock<std::sync::Weak<AppState>>,
@@ -68,6 +70,7 @@ impl Runtime {
             None => Ok(config.proxy.clone()),
         };
         Self { db, config: config.pi_durable.clone(), cli, proxy, agents: Mutex::default(),
+            login: login::Login::new(config),
             auth_error: config.feature_error(crate::config::keys::AUTH_FILE).map(str::to_owned),
             host: std::sync::OnceLock::new(),
             native_launches: config.pi_durable.as_ref().map(native::Launches::new) }
@@ -488,8 +491,8 @@ impl InputFailureCode {
         match self {
             Self::InputUnanswered => "本次输入未得到回答。",
             Self::InputAborted => "本次输入已因中止取消。",
-            Self::AuthInvalid => "所选 provider 拒绝了 Pi 凭据。",
-            Self::AuthRefreshFailed => "无法刷新所选 provider 的 Pi OAuth 凭据。请启动一次 Pi，使用所选 provider 刷新凭据后，再返回此对话重试。",
+            Self::AuthInvalid => "所选模型服务商的凭据无效或已移除。",
+            Self::AuthRefreshFailed => "无法刷新模型服务授权，请在 Login 检查凭据。",
             Self::ModelFailed => "所选模型未能完成本次请求。",
         }
     }
@@ -525,9 +528,9 @@ impl FailureCode {
             Self::CliNotFound => "找不到 pi-durable 宿主。请恢复发布包中的 lib/pi-durable.mjs，或在项目根目录运行 npm --prefix pi-durable run build 生成 pi-durable/dist/cli.mjs。",
             Self::RuntimeDependency => "无法加载 pi-durable 宿主的固定版本依赖。",
             Self::ProxyConfiguration => "无法配置 pi-durable 代理；core.server.proxy 必须使用 HTTP 代理，且 Node 必须支持 http.setGlobalProxyFromEnv。",
-            Self::AuthFile => "找不到或无法读取配置的 Pi 认证文件。",
-            Self::AuthMissing => "指定的 Pi 认证文件没有所选 provider 的凭据。",
-            Self::AuthInvalid => "无法使用指定文件中所选 provider 的 Pi 凭据。",
+            Self::AuthFile => "找不到或无法读取模型凭据文件。",
+            Self::AuthMissing => "凭据文件中没有所选模型服务商的凭据。",
+            Self::AuthInvalid => "无法使用所选模型服务商的凭据。",
             Self::ModelConfiguration => "找不到所选模型，或模型配置无效。",
             Self::StorageInitialization => "无法初始化 pi-durable 对话存储。",
             Self::StorageMissing => "找不到原 pi-durable 数据库。",
@@ -554,6 +557,7 @@ struct Init<'a> {
     run_id: &'a str,
     cwd: &'a str,
     auth_file: &'a Path,
+    managed: bool,
     proxy: Option<&'a str>,
     database: &'a Path,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -657,6 +661,7 @@ struct Metadata<S, L, O> {
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
+        .merge(login::routes())
         .route("/api/agents/console", get(active_agents).post(launch))
         .route("/api/agents/console/history", get(history::list))
         .route("/api/agents/console/history/memo", axum::routing::put(history::put_memo))
@@ -845,6 +850,9 @@ impl LaunchConfigError {
 fn launch_config(runtime: &Runtime, purpose: Option<Purpose>) -> Result<&PiDurableConfig, LaunchConfigError> {
     let config = runtime.config.as_ref().ok_or_else(|| LaunchConfigError::NotConfigured(
         runtime.auth_error.clone().unwrap_or_else(|| format!("请配置 {}。", crate::config::keys::AUTH_FILE)),
+    ))?;
+    runtime.login.config.check_path().map_err(|_| LaunchConfigError::NotConfigured(
+        "模型凭据文件路径不安全，请检查 Login 和本机配置。".into(),
     ))?;
     if purpose.is_some() && !config.native_workflow.module.is_file() {
         return Err(LaunchConfigError::WorkflowNotConfigured(format!(
@@ -1465,6 +1473,7 @@ impl Agent {
         tokio::task::spawn_blocking(move || io::copy(&mut stderr, &mut io::sink()));
         let init = Init {
             agent_id: &self.id, run_id: &self.run_id, cwd: &self.cwd, auth_file: &config.auth_file,
+            managed: config.auth_mode == crate::config::AuthMode::Managed,
             proxy, database: &storage.join(DATABASE), conversation_id: self.resume_conversation,
             history_conversation_id: None,
             manager_conversation_id: if self.purpose == Some(Purpose::Manager) { self.status.borrow().conversation_id } else { None },

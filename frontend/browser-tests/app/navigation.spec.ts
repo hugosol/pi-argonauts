@@ -9,7 +9,7 @@ import { expectNoHorizontalOverflow, jsonPost, swipe, switchToTaskList } from '.
 const menuLabel = /^(展开|收起)导航$/
 const workTabs = ['task', 'dock', 'agent', 'viewer', 'suite', 'brick']
 const workflowTabs = ['scheduler', 'console', 'behavior', 'trigger']
-const systemTabs = ['service', 'config', 'security']
+const systemTabs = ['service', 'config', 'security', 'login']
 const allTabs = [...workTabs, ...workflowTabs, ...systemTabs]
 
 test('keyboard navigation keeps focus and selection together across Service and the other tabs', async ({ page, context }) => {
@@ -57,11 +57,15 @@ test('keyboard navigation keeps focus and selection together across Service and 
   await expect(page.getByRole('button', { name: '新增服务', exact: true })).toBeEnabled()
   expect(page.url()).toBe(originalURL)
   expect(context.pages()).toHaveLength(1)
-  await move('End', 'security')
+  await move('End', 'login')
+  await expect(page.getByRole('heading', { name: 'Login', exact: true })).toBeVisible()
+  await move('ArrowLeft', 'security')
   await expect(page.getByRole('heading', { name: 'Security', exact: true })).toBeVisible()
   await move('ArrowDown', 'task')
   await move('ArrowRight', 'dock')
+  await move('ArrowUp', 'login')
   await move('ArrowUp', 'config')
+  await move('ArrowDown', 'login')
   await move('ArrowDown', 'dock')
   await move('Home', 'task')
   await page.getByTestId('tab-service').press('Enter')
@@ -103,7 +107,7 @@ test('mobile navigation preserves a Trigger draft across Escape, backdrop, Back,
   await toggle.click()
   await expect(selected).toBeFocused()
   await page.keyboard.press('ArrowLeft')
-  await expect(selected).toHaveText('security')
+  await expect(selected).toHaveText('login')
   await page.keyboard.press('ArrowDown')
   await expect(selected).toHaveText('task')
   await trigger.click()
@@ -439,6 +443,7 @@ test('P1: desktop ignores a compact link and reload returns to Task with all tab
   expect(disclosure.y + disclosure.height).toBeLessThanOrEqual(cells[6].y)
   await expect(navigation.getByRole('tab', { name: 'config', exact: true })).toBeInViewport({ ratio: 1 })
   await expect(navigation.getByRole('tab', { name: 'security', exact: true })).toBeInViewport({ ratio: 1 })
+  await expect(navigation.getByRole('tab', { name: 'login', exact: true })).toBeInViewport({ ratio: 1 })
   await navigation.getByRole('tab', { name: 'scheduler', exact: true }).click()
   await expect(page.getByTestId('panel-scheduler')).toBeVisible()
   await expect(page).toHaveURL(shared.href)

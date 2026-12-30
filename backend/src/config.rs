@@ -6,6 +6,9 @@
 
 pub(crate) mod keys;
 mod migration;
+mod model_login;
+pub use model_login::AuthMode;
+pub(crate) use model_login::ModelLoginConfig;
 pub(crate) mod setup;
 mod startup;
 mod view;
@@ -157,6 +160,8 @@ pub struct HostImplementation {
 pub struct PiDurableConfig {
     #[serde(skip)]
     pub node: PathBuf,
+    #[serde(default)]
+    pub auth_mode: AuthMode,
     pub auth_file: PathBuf,
     #[serde(skip)]
     pub data_directory: PathBuf,
@@ -176,6 +181,7 @@ pub struct ConfigSource {
     pub(crate) host_entry_error: Option<String>,
     files: Arc<[ConfigFile]>,
     local_keys: BTreeSet<String>,
+    login: model_login::Source,
     extra: Arc<toml::Table>,
     pub(crate) diagnostics: Vec<Diagnostic>,
 }
@@ -843,6 +849,10 @@ impl Config {
             Some(migration::Source { path, original: local_raw, table: local })
         } else { None };
         let changes = migration::prepare(&mut main, local.as_mut())?;
+        let login = model_login::Source {
+            main: model_login::Settings::read(&main.table),
+            local: local.as_ref().map(|s| model_login::Settings::read(&s.table)).unwrap_or_default(),
+        };
         let mut merged = main.table;
         let mut files = vec![ConfigFile::from_source(source, &merged)];
         let mut sources = vec![(main.path, raw)];
@@ -945,7 +955,7 @@ impl Config {
         }
         config.local_file = local_file;
         config.base_directory = base.to_path_buf();
-        config.source = ConfigSource { host_entry_error, files: files.into(), local_keys, extra: Arc::new(extra), diagnostics };
+        config.source = ConfigSource { host_entry_error, files: files.into(), local_keys, login, extra: Arc::new(extra), diagnostics };
         Ok(config)
     }
 
