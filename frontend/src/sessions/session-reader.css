@@ -291,6 +291,19 @@
   .session-reader-navigation { padding-block: 0; }
   .session-reader-reply p { font-size: 12px; }
 }
+/* Safari shrinks the visual viewport, not dvh, while the keyboard is open.
+   Use the measured app height so tapping Send doesn't restore the bars on blur. */
+.app-layout[data-conversation]:has(.session-reader) { container: viewer-viewport / size; }
+@container viewer-viewport (min-width: 480px) and (max-height: 420px) and (height < 85dvh) {
+  .app-layout[data-conversation] :is(.layout-header, .layout-nav),
+  .session-reader-toolbar, .session-reader-actions, .session-reader-navigation { display: none; }
+  .app-layout[data-conversation] .layout-shell { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+  .session-reader-error { max-height: 20cqh; overflow-y: auto; box-sizing: border-box; padding-block: 2px; }
+  .session-reader-reply { max-height: max(56px, 50cqh); }
+  .session-reader-composer { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .session-reader-reply .session-reader-composer .nier-button { min-height: 44px; }
+  .session-reader-reply .session-reader-composer textarea { grid-column: auto; max-height: 40cqh; }
+}
 @container session-reader (max-height: 500px) {
   .session-reader-navigation { padding-block: 0; }
   .session-reader-navigation button { min-height: 34px; }

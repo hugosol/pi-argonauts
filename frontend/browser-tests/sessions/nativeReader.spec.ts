@@ -171,6 +171,58 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     expect(inputs()).toEqual([])
   })
 
+  if (touch) test('landscape keyboard keeps the transcript, reply and send button visible', async ({page}, info) => {
+    const pi = await join('pi', entry('a', null, '背景说明。\n\n'.repeat(20) + 'Q1：是否继续？'))
+    await report(pi, 'awaiting-input', 1)
+    await page.setViewportSize({width: 844, height: 390})
+    await open(page, true)
+    const body = viewer(page).getByRole('region', {name: '对话正文'})
+    const reply = viewer(page).getByRole('textbox', {name: '回复'})
+    const send = button(viewer(page), '发送')
+    // As on iOS, the layout viewport stays put when the keyboard pans the visual viewport.
+    const keyboard = (open: boolean) => page.evaluate(open => {
+      const viewport = window.visualViewport!
+      if (open) {
+        Object.defineProperties(viewport, { height: {value: 160, configurable: true}, offsetTop: {value: 48, configurable: true} })
+      } else {
+        Reflect.deleteProperty(viewport, 'height')
+        Reflect.deleteProperty(viewport, 'offsetTop')
+      }
+      viewport.dispatchEvent(new Event('resize'))
+    }, open)
+    const draft = '保留草稿\n'.repeat(12)
+    await expect(body).toContainText('是否继续？')
+    await expectBottom(body)
+    await reply.tap()
+    await keyboard(true)
+    await reply.fill(draft)
+    await expect(send).toBeEnabled()
+    await expect(reply).toBeFocused()
+    const fits = (element: Locator, minimum: number) => expect.poll(() => element.evaluate((el, min) => {
+      const {top, bottom, height} = el.getBoundingClientRect()
+      const viewport = window.visualViewport!
+      return height >= min && top >= viewport.offsetTop && bottom <= viewport.offsetTop + viewport.height
+    }, minimum)).toBe(true)
+    await fits(body, 60)
+    await fits(reply, 44)
+    await fits(send, 44)
+    await expectBottom(body)
+    await page.screenshot({path: info.outputPath('landscape-keyboard.png')})
+    await keyboard(false)
+    await expect(button(page, '切换会话')).toBeInViewport({ratio: 1})
+    await expect(reply).toHaveValue(draft)
+    await button(body, 'Q1 批注').tap()
+    await keyboard(true)
+    const editor = body.getByRole('textbox', {name: 'Q1 批注内容'})
+    await expect(editor).toBeFocused()
+    await fits(editor, 40)
+    await expect(editor).toBeInViewport({ratio: 1})
+    await keyboard(false)
+    await page.setViewportSize({width: 390, height: 844})
+    await expect(reply).toHaveValue(draft)
+    await expect(send).toBeInViewport({ratio: 1})
+  })
+
   test('reply grows and shrinks, then collects offline annotations in answer order and takes focus', async ({page}) => {
     const pi = await join('pi', entry('q', null, '请检查发布计划', 'user') +
       entry('a', 'q', '❓ **Q1 - 安装**：先验证安装流程。\n\n' + '安装说明。\n\n'.repeat(32) + '### Q2 - 验证') +

@@ -63,7 +63,12 @@ export const Transcript = memo(function Transcript({
     const region = viewport.current!
     const list = content.current!
     const rows = list.children
+    let followedTop: number | undefined
     function remember() {
+      // A queued scroll from following the bottom can arrive after the keyboard
+      // or a growing draft shrinks the region, before ResizeObserver runs again.
+      if (region.scrollTop === followedTop) return
+      followedTop = undefined
       if (!rows.length || region.scrollHeight - region.clientHeight - region.scrollTop <= 4) {
         bookmark.anchor = undefined
         return
@@ -87,6 +92,7 @@ export const Transcript = memo(function Transcript({
       const anchor = bookmark.anchor
       if (!anchor) {
         region.scrollTop = region.scrollHeight
+        followedTop = region.scrollTop
         return
       }
       const row = rows[messages.findIndex(message => message.id === anchor.id)]
