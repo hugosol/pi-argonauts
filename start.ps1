@@ -46,6 +46,8 @@ try {
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     npm --prefix frontend run build
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    npm --prefix extensions run build
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
     $run = 'run', '--release', '--manifest-path', 'backend/Cargo.toml', '--bin', 'pi-argonauts'
     if (-not $clean) {
