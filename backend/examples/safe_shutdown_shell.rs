@@ -89,8 +89,8 @@ async fn main() -> anyhow::Result<()> {
         config.sessions.offline_retention_seconds.get()
     );
     println!(
-        "[pi-argonauts] Dock 登记文件：{}",
-        config.docks.registry_file.display()
+        "[pi-argonauts] 运行数据目录：{}",
+        config.data_directory.display()
     );
     println!(
         "[pi-argonauts] 到期结果：{}",

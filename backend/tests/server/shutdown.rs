@@ -402,14 +402,9 @@ async fn the_first_frame_carries_sessions_and_shutdown_state_and_session_deltas_
     let server = ShutdownServer::start(10, RecordingPowerOff::succeeding()).await;
     let mut observer = server.observe().await;
 
-    // 首帧：会话在前、关机状态在后，两者都在同一帧里。
-    assert_eq!(
-        observer.first.json().as_object().map(|object| object.len()),
-        Some(2),
-        "首帧只带会话与关机状态：{:?}",
-        observer.first.raw
-    );
-    assert_wire_order(&observer.first.raw, &["sessions", "shutdown"]);
+    // 三份状态共用一份首帧，viewer 不自动加入任何登记。
+    assert_eq!(observer.first.json()["viewer"]["entries"], json!([]));
+    assert_wire_order(&observer.first.raw, &["sessions", "shutdown", "viewer"]);
     assert!(observer.first_sessions().is_empty(), "还没有任何会话");
 
     // 关机状态的字段与顺序：监听集合、安排标识、阶段、截止时间、服务端时间。

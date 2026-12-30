@@ -39,7 +39,7 @@ fn reject_module(dir: &TempDir, settings: &str, reason: &str) {
     let output = child.wait_with_output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success() && !stdout.contains("监听："));
+    assert!(!output.status.success() && !stdout.contains("Listening on "));
     assert!(!stdout.contains("PRIVATE-CANARY") && !stderr.contains("PRIVATE-CANARY"));
     assert!(stderr.contains(reason), "expected {reason}: {stderr}");
     assert!(!dir.path().join("fallback").exists());
@@ -52,8 +52,8 @@ async fn node_configuration_only(dir: &TempDir, settings: &str, options: &str, r
     let mut child = command(dir, &config(dir, settings)).env("NODE_OPTIONS", options).spawn().unwrap();
     let guard = KillOnDrop(&mut child);
     let stdout = wait_for_listener(guard.0);
-    let (prefix, address) = stdout.rsplit_once("监听：http://").unwrap();
-    assert!(prefix.contains("仅配置模式") && !prefix.contains("主界面已启动"), "{stdout}");
+    let (prefix, address) = stdout.rsplit_once("Listening on http://").unwrap();
+    assert!(prefix.contains("Configuration-only mode") && !prefix.contains("Server started"), "{stdout}");
     let addr: std::net::SocketAddr = address.trim_end_matches('/').parse().unwrap();
     assert!(addr.ip().is_loopback());
     let page = common::get_over_tcp(addr, "/").await;
@@ -136,7 +136,7 @@ async fn p54_old_node_warns_before_reporting_unavailable_typescript() {
         "--no-experimental-strip-types --import=data:text/javascript,Object.defineProperty(process.versions,%22node%22,%7Bvalue:%2230.0.0%22%7D)",
         "TypeScript",
     ).await;
-    let warning = stderr.find("30.0.0 低于 30.0.1").expect("warn about the configured minimum");
+    let warning = stderr.find("30.0.0, below the minimum 30.0.1").expect("warn about the configured minimum");
     assert!(warning < stderr.find("environment.core.node: TypeScript").unwrap(), "{stderr}");
 }
 

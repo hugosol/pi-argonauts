@@ -14,7 +14,6 @@ fn config(root: &TempDir, herdr: &HerdrFixture) -> pi_argonauts::Config {
     let mut config = common::config(root.path());
     config.agent_host = crate::common::tui(herdr.executable());
     config.tasks.storage_file = root.path().join("tasks.json");
-    config.docks.registry_file = root.path().join("docks.json");
     config
 }
 async fn start(config: &pi_argonauts::Config) -> TestServer {

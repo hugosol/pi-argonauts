@@ -13,6 +13,7 @@
  */
 
 import { NO_SHUTDOWN, type ShutdownView } from '../server/shutdown/shutdownView'
+import type { ViewerSnapshot } from './viewerState'
 
 /** keepAlive：会话是否仍在线；由服务端按心跳过期判定，与 会话是否在工作是两回事。 */
 export type KeepAlive = 'online' | 'offline'
@@ -38,6 +39,7 @@ export type SessionView = {
   online: boolean
   /** 当前接入支持投递；与已收到某条输入无关。 */
   deliverable?: boolean
+  canClose?: boolean
   initialInputWarning?: string
   hostControlWarning?: string
   /** 此接入观察到的原生轮次，不由页面推算。 */
@@ -65,6 +67,7 @@ export type ConnectionStatus = 'live' | 'interrupted'
  * 携带完整状态。因此这里没有第二条连接或第二套读取约定。
  */
 export type SessionFeedSnapshot = {
+  viewer?: ViewerSnapshot
   sessions: SessionView[]
   /** 登记成员或名称变化、断线或漏帧后恢复完整快照时刷新历史。 */
   historyRevision: number

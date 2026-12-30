@@ -8,7 +8,7 @@ import { ZoomDialog } from './ZoomDialog'
 import './graphic-block.css'
 
 const names = { svg: 'SVG', mermaid: 'Mermaid', html: 'HTML' }
-type Props = { language: keyof typeof names; content: string }
+type Props = { language: keyof typeof names; content: string; unclosed?: boolean }
 
 function saveGraphic(graphic: string, filename: string) {
   const link = document.createElement('a')
@@ -35,7 +35,7 @@ export function GraphicBlock(props: Props) {
   return <Graphic key={`${props.language}:${props.content}`} {...props} />
 }
 
-function Graphic({ language, content }: Props) {
+function Graphic({ language, content, unclosed }: Props) {
   const name = names[language]
   const id = useId()
   const [preview, setPreview] = useState<Preview | null | undefined>(() =>
@@ -67,8 +67,8 @@ function Graphic({ language, content }: Props) {
   }
 
   if (preview === null) return <>
-    <p className="graphic-error" role="status">无法渲染 {name}{language === 'mermaid' ? ' 图' : ''}，已显示源码。</p>
-    <ReaderCode language={language} content={content} />
+    <p className="graphic-error" role="status">{unclosed && '代码块未闭合，'}无法渲染 {name}{language === 'mermaid' ? ' 图' : ''}，已显示源码。</p>
+    <ReaderCode language={language} content={content} expandedByDefault />
   </>
   if (source) return <ReaderCode language={language} content={content} action={
     <NierButton ref={toggle} variant="quiet" className="graphic-toggle" onClick={switchView}

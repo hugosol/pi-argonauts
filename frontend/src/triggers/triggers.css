@@ -131,12 +131,12 @@
   .trigger-open { padding-inline: 16px 76px; min-height: 74px; }
   .trigger-switch { margin-right: 4px; }
 }
+[data-viewport='mobile'] .trigger-catalog { margin-top: 0; }
 @media (max-width: 600px) {
-  .trigger-identity, .trigger-save-actions p { flex-basis: 100%; }
+  .trigger-identity:has(code), .trigger-save-actions p { flex-basis: 100%; }
+  .trigger-identity:not(:has(code)) { flex-basis: auto; }
   .trigger-save-actions > button { flex: 1; }
 }
 @media (max-width: 359px) {
-  .trigger-toolbar svg { display: none; }
   .trigger-detail-heading { gap: 8px; }
-  .trigger-detail-heading .nier-button { padding-inline: 8px; }
 }

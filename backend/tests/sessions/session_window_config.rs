@@ -547,7 +547,7 @@ impl Panel {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             let text = self.log_text();
-            if let Some((_, address)) = text.split_once("监听：http://")
+            if let Some((_, address)) = text.split_once("Listening on http://")
                 && let Some((host_port, _)) = address.split_once('/')
             {
                 let addr: SocketAddr = host_port.parse().expect("监听地址");
@@ -675,7 +675,7 @@ async fn a_running_process_keeps_the_windows_it_started_with() {
     assert!(
         original
             .log_text()
-            .contains("会话窗口：在线 7 秒、离线保留 13 秒"),
+            .contains("Sessions: online timeout 7 s, offline retention 13 s"),
         "原实例必须报告它启动时读到的窗口：\n{}",
         original.log_text()
     );
@@ -693,7 +693,7 @@ async fn a_running_process_keeps_the_windows_it_started_with() {
     assert!(
         restarted
             .log_text()
-            .contains("会话窗口：在线 10 秒、离线保留 30 秒"),
+            .contains("Sessions: online timeout 10 s, offline retention 30 s"),
         "新进程必须报告改写后的窗口：\n{}",
         restarted.log_text()
     );

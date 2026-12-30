@@ -11,18 +11,13 @@ async fn main() -> anyhow::Result<()> {
     let config_path = config_path_from_args()?;
     let config = match pi_argonauts::Config::load_for_startup(&config_path)? {
         pi_argonauts::config::Startup::Normal(config) => config,
-        pi_argonauts::config::Startup::ConfigOnly(page) => {
-            let listener = tokio::net::TcpListener::bind(page.listen_addr).await
-                .with_context(|| format!("绑定监听地址失败：{}", page.listen_addr))?;
-            println!("[pi-argonauts] 仅配置模式，修正配置后重启。监听：http://{}/", listener.local_addr()?);
-            return serve(listener, page.into_router()).await;
-        }
+        pi_argonauts::config::Startup::ConfigOnly(page) => return serve_config(page).await,
     };
 
     let static_dir = &config.static_directory;
     if !static_dir.join("index.html").is_file() {
         eprintln!(
-            "[pi-argonauts] 警告：未找到打包页面 {}，请先在 frontend 目录执行 npm run build。",
+            "[pi-argonauts] Warning: {} not found. Run npm --prefix frontend run build first.",
             static_dir.join("index.html").display()
         );
     }
@@ -53,40 +48,40 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("绑定监听地址失败：{}", config.listen_addr))?;
     let local_addr = listener.local_addr().context("读取监听地址失败")?;
 
-    println!("[pi-argonauts] 主界面已启动");
-    println!("[pi-argonauts] 配置文件：{}", config_path.display());
-    println!("[pi-argonauts] 打包页面：{}", static_dir.display());
-    println!("[pi-argonauts] AgentHost：{}", config.agent_host.active);
+    println!("[pi-argonauts] Server started");
+    println!("[pi-argonauts] Configuration: {}", config_path.display());
+    println!("[pi-argonauts] Static files: {}", static_dir.display());
+    println!("[pi-argonauts] AgentHost: {}", config.agent_host.active);
     println!(
-        "[pi-argonauts] 会话窗口：在线 {} 秒、离线保留 {} 秒",
+        "[pi-argonauts] Sessions: online timeout {} s, offline retention {} s",
         config.sessions.online_timeout_seconds.get(),
         config.sessions.offline_retention_seconds.get()
     );
     println!(
-        "[pi-argonauts] Dock 登记文件：{}",
-        config.docks.registry_file.display()
+        "[pi-argonauts] Runtime data: {}",
+        config.data_directory.display()
     );
     println!(
-        "[pi-argonauts] Task 存储文件：{}",
+        "[pi-argonauts] Task storage: {}",
         config.tasks.storage_file.display()
     );
     println!(
-        "[pi-argonauts] Task 选项元数据：{}",
+        "[pi-argonauts] Task options: {}",
         config.tasks.metadata_file.display()
     );
     println!(
-        "[pi-argonauts] 单文件预览上限：{} 字节，HTML 文件浏览上限：{} 字节",
+        "[pi-argonauts] Preview limits: {} bytes per file, {} bytes for HTML",
         config.docks.preview_limit_bytes.get(),
         config.docks.html_preview_limit_bytes.get()
     );
     println!(
-        "[pi-argonauts] Git 命令执行上限：{} 秒/条",
+        "[pi-argonauts] Git timeout: {} s per command",
         config.git.command_timeout_seconds.get()
     );
-    println!("[pi-argonauts] 监听：http://{local_addr}/");
+    println!("[pi-argonauts] Listening on http://{local_addr}/");
     if !local_addr.ip().is_loopback() {
         println!(
-            "[pi-argonauts] 局域网设备请访问 http://<本机局域网 IPv4>:{}（ipconfig 查看地址）",
+            "[pi-argonauts] LAN access: http://<LAN-IPv4>:{}/ (run ipconfig to find the address)",
             local_addr.port()
         );
     }
@@ -103,14 +98,15 @@ async fn main() -> anyhow::Result<()> {
     let result = serve(listener, app).await;
     if let Some(mdns) = mdns {
         mdns.shutdown();
-        println!("[pi-argonauts] mDNS 发布已关闭");
+        println!("[pi-argonauts] mDNS stopped");
     }
     result
 }
 
 async fn serve_config(page: pi_argonauts::config::ConfigOnly) -> anyhow::Result<()> {
-    let listener = tokio::net::TcpListener::bind(page.listen_addr).await?;
-    println!("[pi-argonauts] 仅配置模式，修正配置后重启。监听：http://{}/", listener.local_addr()?);
+    let listener = tokio::net::TcpListener::bind(page.listen_addr).await
+        .with_context(|| format!("绑定监听地址失败：{}", page.listen_addr))?;
+    println!("[pi-argonauts] Configuration-only mode. Fix the configuration and restart. Listening on http://{}/", listener.local_addr()?);
     serve(listener, page.into_router()).await
 }
 

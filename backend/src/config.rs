@@ -25,7 +25,6 @@ use serde::{Deserialize, Serialize};
 use serde::de::{self, Deserializer};
 
 use crate::sessions::{DEFAULT_OFFLINE_RETENTION_SECONDS, DEFAULT_ONLINE_SECONDS, SessionPolicy};
-use crate::docks::DEFAULT_REGISTRY_FILE;
 
 /// pi-argonauts 主界面运行配置。
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -436,16 +435,10 @@ impl TryFrom<u32> for CommandTimeoutSeconds {
     }
 }
 
-/// Dock 登记设置（`[docks]` 段）。
-///
-/// 登记列表由后端以文件持久保存，电脑与手机读取同一份列表；普通相对路径以配置文件目录为基准。
-/// 登记文件不存在表示还没有任何登记，不是错误。
+/// Dock 目录创建、预览与刷新设置（`[docks]` 段）。
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DocksConfig {
-    /// 运行数据根目录下的 docks.json。
-    #[serde(skip)]
-    pub registry_file: PathBuf,
     /// 新 Dock 的创建父目录；缺省未配置，只禁用“新增”而不猜测写入位置。
     #[serde(default)]
     pub create_parent_directory: Option<PathBuf>,
@@ -463,7 +456,6 @@ pub struct DocksConfig {
 impl Default for DocksConfig {
     fn default() -> Self {
         Self {
-            registry_file: PathBuf::from(DEFAULT_REGISTRY_FILE),
             create_parent_directory: None,
             preview_limit_bytes: preview_limit_bytes_by_default(),
             html_preview_limit_bytes: html_preview_limit_bytes_by_default(),
@@ -883,7 +875,6 @@ impl Config {
         let roots = &config.roots;
         let base_for = |key: &str| roots.base(key, base);
         config.data_directory = roots.resolve(Path::new("${core.roots.data}"), base)?;
-        config.docks.registry_file = config.data_directory.join("docks.json");
         config.scheduler.run_directory = config.data_directory.join("workflow-runs");
         config.suites.generated_directory = config.data_directory.join("suites");
         for (name, path) in [
@@ -1202,16 +1193,6 @@ core.server.listen_addr = "0.0.0.0:8787"
         assert!(
             Config::from_toml(&raw).is_err(),
             "顶层未知字段必须仍然解析失败（deny_unknown_fields 保持）"
-        );
-    }
-
-    #[test]
-    fn config_without_docks_section_defaults_to_centralized_registry() {
-        let config = Config::from_toml(LEGACY_CONFIG).expect("旧配置必须仍可解析");
-        assert_eq!(
-            config.docks.registry_file,
-            PathBuf::from(".data/docks.json"),
-            "缺省 [docks] 段时登记文件取工作目录下的 .data/docks.json"
         );
     }
 

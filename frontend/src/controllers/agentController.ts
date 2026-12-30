@@ -867,19 +867,10 @@ export function fetchSessionConversation({ harness, sessionId }: SessionIdentity
   return request(`${conversationUrl}?${query}`, { signal, cache: 'no-store' }, isSessionConversation)
 }
 
-export async function replyToSession({ harness, sessionId }: SessionIdentity, text: string): Promise<ResendStatus> {
-  try {
-    const response = await fetch(conversationUrl, {
-      ...jsonInit('POST', { harness, sessionId, text }), signal: AbortSignal.timeout(30000),
-    })
-    const body: unknown = await response.json()
-    if (typeof body !== 'object' || body === null || !('status' in body)) return 'unknown'
-    if (body.status === 'rejected' || body.status === 'unavailable') return body.status
-    return response.ok && body.status === 'submitted' ? 'submitted' : 'unknown'
-  } catch {
-    // A lost receipt does not tell us whether the Harness accepted the input.
-    return 'unknown'
-  }
+export function fetchAnnotatedBranch(id: string, signal: AbortSignal) {
+  return request('/api/sessions/viewer', { ...jsonInit('POST', { action: 'branch', id }), signal },
+    (body): body is { messageIds: string[] } => typeof body === 'object' && body !== null &&
+      'messageIds' in body && Array.isArray(body.messageIds) && body.messageIds.every(isString))
 }
 
 export type RetroSelector =

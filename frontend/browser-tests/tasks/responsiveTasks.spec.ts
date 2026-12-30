@@ -49,6 +49,12 @@ for (const profile of [
       await page.goto(server.baseURL)
       await clickMainTab(page, 'task')
       actions.push('click task tab')
+      if (profile.name === 'mobile-viewport') {
+        await expect(page.getByRole('heading', { name: 'Task', exact: true })).toBeVisible()
+        await expect(page.getByTestId('task-create-open')).toBeHidden()
+        await page.getByRole('button', { name: '更多操作', exact: true }).click()
+        actions.push('click 更多操作')
+      }
       await action('task-create-open')
       await page.getByTestId('task-name').fill(draft.name)
       await page.getByTestId('task-model').selectOption('gpt-6.1-sol')

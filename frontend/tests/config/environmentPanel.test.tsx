@@ -17,7 +17,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('asks once per run for all third-party argv, including an empty argv but not file checks', async () => {
+it.each([false, true])('asks once per run for all third-party argv, including an empty argv but not file checks (mobile: %s)', async mobile => {
   const user = userEvent.setup()
   const dependencies = [inspect,
     { ...inspect, key: 'features.info', entry: 'info', checkParams: [], sources: ['builtin'] },
@@ -31,8 +31,10 @@ it('asks once per run for all third-party argv, including an empty argv but not 
     submissions.push(JSON.parse(String(init.body)))
     return Response.json({ ...first, dependencies, checkedAt: 1234, confirmation: 'next-run' })
   })
-  render(<EnvironmentPanel />)
-  const start = await screen.findByRole('button', { name: '检查依赖' })
+  render(<EnvironmentPanel mobile={mobile} />)
+  const controls = within(screen.getByRole(mobile ? 'banner' : 'region', mobile ? {} : { name: '环境依赖' }))
+  const start = await controls.findByRole('button', { name: '检查依赖' })
+  expect(screen.getAllByRole('button', { name: '检查依赖' })).toHaveLength(1)
   await user.click(start)
   const dialog = within(screen.getByRole('dialog', { name: '确认第三方探测命令' }))
   expect(dialog.getByText(inspect.entry)).toBeVisible()
@@ -49,7 +51,7 @@ it('asks once per run for all third-party argv, including an empty argv but not 
   await user.click(environment.getByRole('button', { name: '仅看异常' }))
   expect(environment.queryByRole('group', { name: inspect.key })).not.toBeInTheDocument()
   for (const confirmation of ['this-run', 'next-run']) {
-    await user.click(environment.getByRole('button', { name: '检查依赖' }))
+    await user.click(controls.getByRole('button', { name: '检查依赖' }))
     const confirm = within(screen.getByRole('dialog'))
     expect(confirm.getByText(inspect.entry)).toBeVisible()
     expect(confirm.getByText('info')).toBeVisible()
@@ -262,12 +264,12 @@ it('does not expose a check action or output when a remote page opens Config', a
   expect(screen.queryByText(inspect.entry)).not.toBeInTheDocument()
 })
 
-it('removes the local report and controls when the server forbids access', async () => {
+it.each([false, true])('removes the local report and controls when the server forbids access (mobile: %s)', async mobile => {
   vi.stubGlobal('fetch', async (url: string) => url === '/api/config/environment'
     ? Response.json({ ...first, confirmation: null, dependencies: [{ ...inspect, thirdParty: false }] })
     : Response.json({ message: 'private error' }, { status: 403 }))
   const user = userEvent.setup()
-  render(<EnvironmentPanel />)
+  render(<EnvironmentPanel mobile={mobile} />)
   await user.click(await screen.findByRole('button', { name: '检查依赖' }))
   expect(await screen.findByText('仅可在服务所在机器上查看和检查环境依赖。')).toBeVisible()
   expect(screen.queryByRole('button')).not.toBeInTheDocument()

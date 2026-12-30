@@ -18,7 +18,7 @@
 //! （[`unregister_on_name_change`]），一旦 mdns-sd 因冲突把我们改名就立即注销该记录并告警。
 //!
 //! 诊断输出用固定的类别词（`published` / `disabled` / `conflict` / `no-address` / `error`）加稳定的
-//! `key=value` 字段，行首为 `[pi-argonauts] mDNS 状态：`，因此发布结果可以被自动化断言。
+//! `key=value` 字段，行首为 `[pi-argonauts] mDNS status: `，因此发布结果可以被自动化断言。
 //!
 //! 生命周期：TCP 监听绑定成功后再开始发布（端口取实际监听端口）；进程正常退出时 best-effort 关闭
 //! responder。关机路径不特殊注销记录——下次启动重新发布的记录会刷新客户端缓存。
@@ -54,7 +54,7 @@ pub const ACCESS_PATH: &str = "/";
 const MAIN_ROUTE_PROBE: &str = "8.8.8.8:80";
 
 /// 诊断输出的固定前缀与类别词；自动化据此断言发布结果类别。
-const DIAGNOSTIC_PREFIX: &str = "[pi-argonauts] mDNS 状态：";
+const DIAGNOSTIC_PREFIX: &str = "[pi-argonauts] mDNS status: ";
 
 /// 注册前冲突预探测的等待上限（毫秒）：超过它仍无应答就按名字空闲处理。
 const PREPROBE_TIMEOUT_MS: u64 = 1_500;
@@ -88,7 +88,7 @@ impl Publisher {
 /// IP 入口。
 pub fn publish(config: &MdnsConfig, port: u16) -> Option<Publisher> {
     if !config.enabled {
-        println!("{DIAGNOSTIC_PREFIX}disabled（[mdns] enabled = false，未发布任何 mDNS 记录）");
+        println!("{DIAGNOSTIC_PREFIX}disabled ([mdns] enabled = false)");
         return None;
     }
 
@@ -96,12 +96,12 @@ pub fn publish(config: &MdnsConfig, port: u16) -> Option<Publisher> {
         // 没有可发布的 IPv4：跳过发布并告警。回环与链路本地地址在这条路径上被拒绝，不会被发布。
         match config.address {
             Some(rejected) => eprintln!(
-                "{DIAGNOSTIC_PREFIX}no-address（[mdns] address = {rejected} 不是可发布的局域网 IPv4：\
-                 只发布 IPv4，且回环与 169.254.0.0/16 永不被发布；已跳过 mDNS 发布，IP 入口照常可用）"
+                "{DIAGNOSTIC_PREFIX}no-address ([mdns] address = {rejected} is not a usable LAN IPv4 address. \
+                 Loopback and link-local addresses are excluded. Direct IP access is still available.)"
             ),
             None => eprintln!(
-                "{DIAGNOSTIC_PREFIX}no-address（没有可发布的 IPv4：只发布 IPv4，且回环与 \
-                 169.254.0.0/16 永不被发布；已跳过 mDNS 发布，IP 入口照常可用）"
+                "{DIAGNOSTIC_PREFIX}no-address (No LAN IPv4 address available. Loopback and link-local addresses \
+                 are excluded. Direct IP access is still available.)"
             ),
         }
         return None;
@@ -112,8 +112,8 @@ pub fn publish(config: &MdnsConfig, port: u16) -> Option<Publisher> {
     // 而配置看起来是生效的——这正是本路径要如实报出的发布失败。只告警，不阻止 HTTP 服务启动。
     if !address_is_local(address) {
         eprintln!(
-            "{DIAGNOSTIC_PREFIX}error（mDNS 发布失败：[mdns] address = {address} 不是本机网卡上的\
-             地址，发布者无法放出该地址的记录；已跳过 mDNS 发布，HTTP 服务照常启动，IP 入口可用）"
+            "{DIAGNOSTIC_PREFIX}error ([mdns] address = {address} is not assigned to a local interface. \
+             Skipping publication. Direct IP access is still available.)"
         );
         return None;
     }
@@ -123,7 +123,7 @@ pub fn publish(config: &MdnsConfig, port: u16) -> Option<Publisher> {
         Ok(service) => service,
         Err(error) => {
             eprintln!(
-                "{DIAGNOSTIC_PREFIX}error（mDNS 发布失败：{error}；HTTP 服务照常启动，IP 入口可用）"
+                "{DIAGNOSTIC_PREFIX}error (Publication failed: {error}. Direct IP access is still available.)"
             );
             return None;
         }
@@ -132,7 +132,7 @@ pub fn publish(config: &MdnsConfig, port: u16) -> Option<Publisher> {
         Ok(daemon) => daemon,
         Err(error) => {
             eprintln!(
-                "{DIAGNOSTIC_PREFIX}error（mDNS 发布失败：{error}；HTTP 服务照常启动，IP 入口可用）"
+                "{DIAGNOSTIC_PREFIX}error (Publication failed: {error}. Direct IP access is still available.)"
             );
             return None;
         }
@@ -143,9 +143,8 @@ pub fn publish(config: &MdnsConfig, port: u16) -> Option<Publisher> {
             // 名字已被占用：不注册、不改名，只告警。HTTP 服务与 IP 入口不受影响。
             Ok(true) => {
                 eprintln!(
-                    "{DIAGNOSTIC_PREFIX}conflict phase=preprobe host={HOSTNAME}（该名字已有应答：\
-                     局域网里已有别的设备占用它，因此不注册、不改名，也未发布任何 mDNS 记录；\
-                     HTTP 服务照常启动，IP 入口可用）"
+                    "{DIAGNOSTIC_PREFIX}conflict phase=preprobe host={HOSTNAME} (Name already in use. \
+                     Skipping publication without renaming. Direct IP access is still available.)"
                 );
                 let _ = daemon.shutdown();
                 return None;
@@ -153,8 +152,8 @@ pub fn publish(config: &MdnsConfig, port: u16) -> Option<Publisher> {
             Ok(false) => {}
             // 预探测本身跑不起来时仍然发布：占用风险交给注册后的改名兜底，可用性优先。
             Err(error) => eprintln!(
-                "{DIAGNOSTIC_PREFIX}error（mDNS 冲突预探测无法执行：{error}；\
-                 仍按“名字空闲”继续发布，注册后的改名兜底仍然有效）"
+                "{DIAGNOSTIC_PREFIX}error (Conflict probe failed: {error}. \
+                 Continuing with registration and monitoring for name changes.)"
             ),
         }
     }
@@ -164,8 +163,8 @@ pub fn publish(config: &MdnsConfig, port: u16) -> Option<Publisher> {
             // 预探测只能证明“探测那一刻没有应答”；占用者晚应答时靠改名兜底注销，绝不改名发布。
             if let Err(error) = unregister_on_name_change(&daemon) {
                 eprintln!(
-                    "{DIAGNOSTIC_PREFIX}error（mDNS 改名兜底监视无法启动：{error}；\
-                     记录已发布，但出现冲突改名时不会自动注销）"
+                    "{DIAGNOSTIC_PREFIX}error (Cannot monitor name changes: {error}. \
+                     The published record will not be withdrawn automatically on conflict.)"
                 );
             }
             println!(
@@ -177,7 +176,7 @@ pub fn publish(config: &MdnsConfig, port: u16) -> Option<Publisher> {
         // 注册/绑定失败只告警，不阻止 HTTP 服务启动。
         Err(error) => {
             eprintln!(
-                "{DIAGNOSTIC_PREFIX}error（mDNS 发布失败：{error}；HTTP 服务照常启动，IP 入口可用）"
+                "{DIAGNOSTIC_PREFIX}error (Publication failed: {error}. Direct IP access is still available.)"
             );
             None
         }
@@ -230,9 +229,8 @@ fn unregister_on_name_change(daemon: &ServiceDaemon) -> mdns_sd::Result<()> {
             // 注销一次即可：记录从线上撤走后不会再有新的改名事件。
             let _ = watcher.unregister(SERVICE_FULLNAME);
             eprintln!(
-                "{DIAGNOSTIC_PREFIX}conflict phase=renamed original={original} renamed={renamed}\
-                 （注册后才发现名字被占用：mdns-sd 已改名，pi-argonauts 主界面立即注销该记录、不改名发布；\
-                 HTTP 服务照常运行，IP 入口可用）",
+                "{DIAGNOSTIC_PREFIX}conflict phase=renamed original={original} renamed={renamed} \
+                 (Withdrawing the renamed record. Direct IP access is still available.)",
                 original = change.original,
                 renamed = change.new_name,
             );

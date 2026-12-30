@@ -36,12 +36,11 @@ pub(crate) async fn apply(state: &AppState, id: String, action: Action) -> Resul
                 return Err(Error::Blocked("有 Agent 正在使用该工作树，请先结束相关 Agent。".into()));
             }
         }
-        let registry = state.docks.clone();
-        let updated = tokio::task::spawn_blocking(move || {
-            let command = state.sync_state.command(state.git_timeout);
-            let dock = &docks[index];
-            match action {
-                Action::Create { branch } => {
+        let updated = match action {
+            Action::Create { branch } => {
+                let (id, path, source) = tokio::task::spawn_blocking(move || {
+                    let command = state.sync_state.command(state.git_timeout);
+                    let dock = &docks[index];
                     let parent = state.create_parent_directory.map_err(|reason| Error::Create(super::CreationError::NotConfigured(reason)))?;
                     let prefix = dock.id.trim_end_matches(['/', '\\']);
                     let id = format!("{prefix}-{}", branch.replace('/', "-"));
@@ -56,32 +55,47 @@ pub(crate) async fn apply(state: &AppState, id: String, action: Action) -> Resul
                     git::add_worktree(&dock.path, std::path::Path::new(&path), &branch, command, &state.git_scheduler)
                         .map_err(Error::Git)?;
                     state.sync_state.invalidate(&git::WorktreeKey::registered(&path));
-                    registry.insert(id, &path, super::Placement::AfterSource(docks.swap_remove(index))).map_err(|error| Error::Registration { path, error })
-                }
-                Action::SetSource { source_dock_id } => {
-                    let source = source_dock_id.as_deref().map(|id| {
-                        docks.iter().find(|entry| entry.id == id).ok_or(Error::Registry(DockError::NotRegistered))
-                    }).transpose()?;
-                    if !git::validate_worktree_source(&dock.path, source.map(|entry| entry.path.as_str()), command).map_err(Error::Git)? {
+                    Ok((id, path, docks.swap_remove(index)))
+                }).await.map_err(|_| Error::TaskFailed)??;
+                state.docks.insert(id, &path, super::Placement::AfterSource(source)).await
+                    .map_err(|error| Error::Registration { path, error })?
+            }
+            Action::SetSource { source_dock_id } => {
+                let source = source_dock_id.as_deref().map(|id| {
+                    docks.iter().position(|entry| entry.id == id).ok_or(Error::Registry(DockError::NotRegistered))
+                }).transpose()?;
+                let docks = tokio::task::spawn_blocking(move || {
+                    let command = state.sync_state.command(state.git_timeout);
+                    let source_path = source.map(|i| docks[i].path.as_str());
+                    if !git::validate_worktree_source(&docks[index].path, source_path, command).map_err(Error::Git)? {
                         return Err(Error::Blocked("只能为关联工作树设置来源，来源须为同一仓库的另一个工作树根目录。".into()));
                     }
-                    registry.change(|entries| {
-                        if let Some(source) = source {
-                            super::checked_source_index(entries, &dock.id, source)?;
-                        }
-                        let index = super::binding_index(entries, dock)?;
+                    Ok(docks)
+                }).await.map_err(|_| Error::TaskFailed)??;
+                state.docks.change(move |db, entries| {
+                    let dock = &docks[index];
+                    if let Some(i) = source {
+                        super::checked_source_index(entries, &dock.id, &docks[i])?;
+                    }
+                    let index = super::binding_index(entries, dock)?;
+                    if entries[index].source_dock_id != source_dock_id {
+                        super::store::set_source(db, &dock.id, source_dock_id.as_deref())?;
                         entries[index].source_dock_id = source_dock_id;
-                        Ok(())
-                    }).map_err(Error::Registry)
-                }
-                Action::Delete { .. } => {
-                    let dock = docks.swap_remove(index);
+                    }
+                    Ok(())
+                }).await.map_err(Error::Registry)?
+            }
+            Action::Delete { .. } => {
+                let dock = docks.swap_remove(index);
+                let dock = tokio::task::spawn_blocking(move || {
+                    let command = state.sync_state.command(state.git_timeout);
                     git::remove_worktree(&dock.path, command, &state.git_scheduler).map_err(Error::Git)?;
                     state.sync_state.invalidate(&git::WorktreeKey::registered(&dock.path));
-                    registry.remove(&dock.id).map_err(|error| Error::Unregistration { path: dock.path, error })
-                }
+                    Ok::<_, Error>(dock)
+                }).await.map_err(|_| Error::TaskFailed)??;
+                state.docks.remove(dock.id).await.map_err(|error| Error::Unregistration { path: dock.path, error })?
             }
-        }).await.map_err(|_| Error::TaskFailed)??;
+        };
         drop(guard);
         state.dock_watch.reconcile(&updated).await;
         Ok(updated)

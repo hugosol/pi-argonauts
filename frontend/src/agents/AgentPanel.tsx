@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { useBooleanPreference } from '../app/useBooleanPreference'
 import { NierButton } from '../app/NierButton'
+import { MobileHeader } from '../app/MobileHeader'
+import { ViewTabs } from '../app/ViewTabs'
+import { useIsMobile } from '../app/viewport'
 import { NierTitleText } from '../app/NierTitleText'
 import { SessionsPanel } from '../sessions/SessionsPanel'
 import { ViewButton, type ViewActions } from '../sessions/useViewer'
@@ -194,19 +197,30 @@ export function selectedHistoryAgentId(): string | null {
 export function AgentPanel({ feed, historyAgentId, onCloseHistoryLink, ...view }: ViewActions & { feed: SessionFeed; historyAgentId?: string; onCloseHistoryLink?: () => void }) {
   const [showHistory, setShowHistory] = useBooleanPreference('agent.history')
   const history = showHistory || historyAgentId !== undefined
+  const mobile = useIsMobile()
   function toggle() {
     setShowHistory(!history)
     if (historyAgentId !== undefined) onCloseHistoryLink?.()
   }
   return <div className={`agent-views${history ? ' agent-views--history' : ''}`} data-testid="agent-views">
-    <header className="nier-toolbar">
+    {mobile ? <>
+      <MobileHeader title="Agent" />
+      <ViewTabs label="Agent 视图">
+        <button type="button" role="tab" id="agent-current" aria-selected={!history} tabIndex={history ? -1 : 0}
+          aria-controls="agent-view" onClick={() => { if (history) toggle() }}>当前会话</button>
+        <button type="button" role="tab" id="agent-history" aria-selected={history} tabIndex={history ? 0 : -1}
+          aria-controls="agent-view" onClick={() => { if (!history) toggle() }}>Agent 历史</button>
+      </ViewTabs>
+    </> : <header className="nier-toolbar">
       <h1><NierTitleText>Agent</NierTitleText></h1>
       <h2>{history ? 'Agent 历史' : '当前会话'}</h2>
       <NierButton aria-label={history ? '查看当前会话' : '查看 Agent 历史'} onClick={toggle}>
         {history ? '当前' : '历史'}
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d={history ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'} /></svg>
       </NierButton>
-    </header>
-    {history ? <HistoryPanel key={historyAgentId ?? ''} feed={feed} agentId={historyAgentId} view={view} /> : <SessionsPanel feed={feed} view={view} />}
+    </header>}
+    <div id="agent-view" role={mobile ? 'tabpanel' : undefined} aria-labelledby={mobile ? history ? 'agent-history' : 'agent-current' : undefined}>
+      {history ? <HistoryPanel key={historyAgentId ?? ''} feed={feed} agentId={historyAgentId} view={view} /> : <SessionsPanel feed={feed} view={view} />}
+    </div>
   </div>
 }

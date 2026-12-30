@@ -7,6 +7,7 @@ import { clickMainTab } from '../support/navigation'
 import { emptyTaskCatalog } from '../support/taskCatalog'
 import { createSseSessionFeed } from '../../src/sessions/sseSessionFeed'
 import { FakeSessionEventSource } from '../support/fakeSessionEventSource'
+import { fakeViewer } from '../support/fakeViewer'
 
 const agentId = 'agent-kept-across-forks'
 const cwd = 'C:/private/project'
@@ -27,9 +28,11 @@ const page = {
 }
 
 function mockHistoryFetch(reply: (url: string, init?: RequestInit) => Promise<Response>) {
+  const viewer = fakeViewer()
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
-    return emptyTaskCatalog(url, init) ?? reply(url, init)
+    return emptyTaskCatalog(url, init) ?? viewer.fetch(url, init) ?? reply(url, init)
   })
+  return viewer
 }
 
 async function openHistory() {
@@ -62,7 +65,7 @@ it('refreshes the selected history page on names, membership and reconnect witho
   }
   const responses = [history('Independent Pi record'), stale.promise, history('fork-native'), Response.error(), history('Reconnected name'),
     Response.json({ ...page, page: 2, totalPages: 2, sessions: [{ ...page.sessions[0], lastConnectedAt: now + 60_000 }] })]
-  mockHistoryFetch(async url => {
+  const viewer = mockHistoryFetch(async url => {
     if (url === '/api/agents/resume') return Response.json({ outcome: 'restored', sessionId: 'original-native', message: '已恢复会话。' })
     if (url === '/api/agents/history?page=1') return Response.json(page)
     if (url === '/api/agents/history?page=1&q=ORIGINAL+VERSION') return Response.json({ ...page, total: 51, totalPages: 2 })
@@ -100,14 +103,14 @@ it('refreshes the selected history page on names, membership and reconnect witho
   act(() => source.fail())
   act(() => source.open())
   expect(reads).toHaveLength(4)
-  act(() => source.emit('snapshot', { sessions: [], shutdown }))
+  act(() => source.emit('snapshot', { sessions: [], shutdown, viewer: viewer.snapshot }))
   expect(await screen.findByRole('cell', { name: 'Reconnected name' })).toBeVisible()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   expect(screen.getByRole('searchbox')).toHaveValue('ORIGINAL VERSION')
   expect(screen.getByLabelText('Reconnected name的备注')).toHaveValue('保留草稿')
   expect(screen.getByText('已恢复会话。')).toBeVisible()
   // A lagged stream can miss both admission and retirement, leaving the same live list.
-  await act(async () => source.emit('snapshot', { sessions: [], shutdown }))
+  await act(async () => source.emit('snapshot', { sessions: [], shutdown, viewer: viewer.snapshot }))
   const row = screen.getByRole('cell', { name: 'Independent Pi record' }).closest('tr')!
   expect(row.querySelector('time')).toHaveAttribute('datetime', '2023-11-14T22:14:20.000Z')
   expect(within(row).getByRole('textbox')).toHaveValue('保留草稿')
@@ -411,7 +414,7 @@ it('shows normal Agent metadata without assigning it to branch actions', async (
   expect(await branches[0].findByRole('alert')).toHaveTextContent(/^无法获取恢复结果，请先检查 Herdr，避免重复启动。$/)
   expect(resumeRequests).toEqual([{ agentId, sessionId: 'right', harness: 'pi' }, { agentId, sessionId: 'left', harness: 'omp' }])
   expect(table).toBeVisible()
-  expect(branches[1].getByRole('button', { name: 'view' })).toHaveAttribute('aria-pressed', 'true')
+  expect(await branches[1].findByRole('button', { name: 'view', pressed: true })).toBeVisible()
   expect(branches[0].getByRole('button', { name: 'view' })).toHaveAttribute('aria-pressed', 'false')
 })
 
@@ -540,18 +543,18 @@ it('Resume adds the restored session once without leaving history or replacing t
   const user = await openHistory()
   const [, omp, pi] = (await screen.findAllByRole('listitem')).map(item => within(item))
   await user.click(pi.getByRole('button', { name: 'view' }))
-  await user.type(screen.getByRole('textbox', { name: '回复' }), 'Pi 草稿')
+  await user.type(await screen.findByRole('textbox', { name: '回复' }), 'Pi 草稿')
   await clickMainTab(user, 'agent')
   for (let i = 0; i < 2; i++) {
     await user.click(omp.getByRole('button', { name: 'Resume' }))
     expect(await omp.findByRole('status')).toHaveTextContent('已恢复会话。')
-    expect(omp.getByRole('button', { name: 'view' })).toHaveAttribute('aria-pressed', 'true')
+    expect(await omp.findByRole('button', { name: 'view', pressed: true })).toBeVisible()
     expect(screen.getByTestId('panel-agent')).toBeVisible()
   }
   await clickMainTab(user, 'viewer')
   expect(screen.getByRole('textbox', { name: '回复' })).toHaveValue('Pi 草稿')
   const list = within(screen.getByRole('navigation', { name: '会话列表' }))
-  expect(list.getAllByRole('button', { name: /^移出 / })).toHaveLength(2)
+  expect(list.getAllByRole('button', { name: /(?:PI|OMP) ·/ })).toHaveLength(2)
   expect(list.getByRole('button', { name: /PI ·/ })).toHaveAttribute('aria-current', 'page')
   expect(list.getByRole('button', { name: /OMP ·/ })).toHaveTextContent('Edited version')
 })

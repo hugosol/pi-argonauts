@@ -6,6 +6,7 @@ import { clickMainTab } from '../support/navigation'
 import type { ScriptOutputObservation } from '../../src/controllers/agentController'
 import { pickLaunchOption, showLaunchOptions } from '../support/agentLaunch'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
+import { fakeViewer } from '../support/fakeViewer'
 
 const base = '/api/agents/console'
 const alpha = { agentId: 'alpha', runId: 'run-alpha', conversationId: 1, name: 'Alpha', model: 'fixture/alpha-model', thinking: 'high', status: 'ready', messages: [] }
@@ -260,7 +261,10 @@ const retroOptions = { harnesses: ['omp'], models: ['default', 'fixture/model'],
 it('console:history_retro opens a manual launch for the chosen conversation without reading or resuming it', async () => {
   const requests: string[] = []
   const launches: unknown[] = []
+  const shared = fakeViewer()
   const user = openApp((url, init) => {
+    const response = shared.fetch(url, init)
+    if (response) return response
     if (url === firstPage) return historyPage([
       { ...alpha, purpose: 'chief', dockId: 'dock' },
       { ...beta, purpose: 'manager', dockId: 'source', conversationId: 37 },
@@ -307,7 +311,7 @@ it('console:history_retro opens a manual launch for the chosen conversation with
   await user.click(submit)
   const viewer = await screen.findByRole('tabpanel', { name: 'viewer' })
   expect(screen.queryByTestId('agent-launch-dialog')).toBeNull()
-  expect(within(viewer).getByRole('heading', { name: 'Retro · a7f3c2' })).toBeVisible()
+  expect(await within(viewer).findByRole('heading', { name: 'Retro · a7f3c2' })).toBeVisible()
   const reader = viewer.querySelector('.session-reader')
   expect(reader).toHaveAttribute('data-harness', 'omp')
   expect(reader).toHaveAttribute('data-session-id', 'retro-native')
@@ -2159,8 +2163,12 @@ async function openMobileAlpha(focusResponse?: Promise<Response>) {
         messages: [{ entryId: id, role: 'assistant', text: `正文 ${id}` }] })
     }
   })
+  await user.click(screen.getByRole('button', { name: '更多操作' }))
   await submitLaunch(user)
   await screen.findByRole('button', { name: '切换会话' })
+  expect(screen.getByRole('heading', { name: alpha.name })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'chief' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: '释放会话' })).not.toBeInTheDocument()
   function setMobile(matches: boolean) {
     media.matches = matches
     act(() => { media.dispatchEvent(new Event('change')) })
@@ -2189,7 +2197,7 @@ it('console:mobile keeps the chief selected and reports a rejected Manager switc
   expect(await drawer().findByRole('alert')).toHaveTextContent(message)
   expect(drawer().getByRole('button', { name: 'conversation', current: true })).toBeEnabled()
   expect(drawer().getByRole('button', { name: 'Map manager 委派流程' })).toBeEnabled()
-  await user.click(drawer().getByRole('button', { name: '关闭' }))
+  await user.click(drawer().getByRole('button', { name: '关闭编排详情' }))
   expect(screen.getByText('Chief reply')).toBeVisible()
   expect(screen.getByRole('textbox', { name: '消息' })).toHaveValue('chief draft')
 })
@@ -2223,6 +2231,7 @@ it('console:mobile locates a failed Manager, revisits it without refocusing and 
   expect(focusCalls).toEqual([])
   await user.click(drawer().getByRole('button', { name: 'Map manager 委派流程' }))
   expect(screen.queryByRole('dialog', { name: '编排详情' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '更多操作' }))
   await user.click(screen.getByRole('button', { name: '执行详情' }))
   expect(drawer().getByRole('region', { name: '执行详情' })).toBeVisible()
   expect(focusCalls).toEqual([2])
@@ -2243,7 +2252,7 @@ it('console:mobile reveals an unavailable failure in a collapsed branch without 
   await user.click(screen.getByRole('button', { name: '会话树' }))
   await user.click(drawer().getByRole('button', { name: 'conversation 的分支' }))
   expect(drawer().queryByRole('button', { name: 'Map manager 未关联' })).not.toBeInTheDocument()
-  await user.click(drawer().getByRole('button', { name: '关闭' }))
+  await user.click(drawer().getByRole('button', { name: '关闭编排详情' }))
   await user.click(screen.getByRole('button', { name: '1 失败' }))
   expect(drawer().getByLabelText('节点 review 的详情')).toBeVisible()
   await user.click(drawer().getByRole('button', { name: '返回会话树' }))
@@ -2262,6 +2271,7 @@ it('console:mobile opens a lone root Manager directly without offering a tree', 
   emitSnapshot(alpha, { working: false, workflow: { calls: [root] } })
   expect(screen.queryByRole('dialog', { name: '编排详情' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '会话树' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '更多操作' }))
   await user.click(screen.getByRole('button', { name: '执行详情', expanded: false }))
   expect(drawer().getByRole('heading', { name: '根流程 · 执行中' })).toBeVisible()
   expect(drawer().queryByRole('button', { name: '返回会话树' })).not.toBeInTheDocument()
@@ -2277,9 +2287,9 @@ it('console:mobile remembers only the drawer height independently of the desktop
   await user.click(screen.getByRole('button', { name: '会话树', expanded: true }))
   setMobile(true)
   await user.click(screen.getByRole('button', { name: '会话树', expanded: false }))
-  drawer().getByRole('button', { name: '切换至半屏' }).focus()
+  drawer().getByRole('button', { name: '展开至全屏' }).focus()
   await user.keyboard('{Enter}')
-  expect(drawer().getByRole('button', { name: '展开至全屏' })).toBeVisible()
+  expect(drawer().getByRole('button', { name: '切换至半屏' })).toBeVisible()
   setMobile(false)
   expect(screen.queryByRole('dialog', { name: '编排详情' })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '会话树', expanded: false }))
@@ -2287,7 +2297,7 @@ it('console:mobile remembers only the drawer height independently of the desktop
   setMobile(true)
   expect(screen.queryByRole('dialog', { name: '编排详情' })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '会话树', expanded: false }))
-  expect(drawer().getByRole('button', { name: '展开至全屏' })).toBeVisible()
+  expect(drawer().getByRole('button', { name: '切换至半屏' })).toBeVisible()
   expect(focusCalls).toEqual([])
 })
 

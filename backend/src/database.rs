@@ -6,7 +6,20 @@ use rusqlite::{Connection, OpenFlags};
 use crate::files::FileStore;
 
 const SCHEMA: &str = include_str!("../database/schema.sql");
-const VERSION: i64 = 10;
+const VERSION: i64 = 11;
+
+fn validate_existing_tables(db: &Connection) -> rusqlite::Result<()> {
+    db.prepare("SELECT agents.agent_id, sessions.session_id, sessions.last_connected_at FROM agents, sessions LIMIT 0")?;
+    db.prepare("SELECT agent_id, conversation_id, name, dock_id, first_recorded_at, memo FROM inner_agents LIMIT 0")?;
+    db.prepare("SELECT key, value FROM settings LIMIT 0")?;
+    db.prepare("SELECT harness, files FROM common_suites LIMIT 0")?;
+    db.prepare(
+        "SELECT id, name, description, working_directory, start_command, stop_command, \
+         url_mode, urls, url_command, url_pattern, use_proxy FROM services LIMIT 0",
+    )?;
+    db.prepare("SELECT id, path, source_dock_id, group_name, position FROM docks LIMIT 0")?;
+    Ok(())
+}
 
 /// Open before binding the listener. Only a new database gets initialized;
 /// opening a damaged or incompatible database must never recreate its tables.
@@ -40,14 +53,7 @@ pub fn open(directory: &Path) -> Result<Connection> {
             }
             let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
             ensure!(version == VERSION, "不支持的数据库结构版本 {version}，需要版本 {VERSION}");
-            db.prepare("SELECT agents.agent_id, sessions.session_id, sessions.last_connected_at FROM agents, sessions LIMIT 0")?;
-            db.prepare("SELECT agent_id, conversation_id, name, dock_id, first_recorded_at, memo FROM inner_agents LIMIT 0")?;
-            db.prepare("SELECT key, value FROM settings LIMIT 0")?;
-            db.prepare("SELECT harness, files FROM common_suites LIMIT 0")?;
-            db.prepare(
-                "SELECT id, name, description, working_directory, start_command, stop_command, \
-                 url_mode, urls, url_command, url_pattern, use_proxy FROM services LIMIT 0",
-            )?;
+            validate_existing_tables(&db)?;
             Ok(db)
         })?
         .with_context(|| format!("打开运行数据库失败：{}", path.display()))

@@ -15,17 +15,11 @@ use std::process::Command;
 use common::{HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
 
-/// 与交付配置同形，但把登记文件放到隔离临时目录，并显式给出预览上限。
-fn config_with_registry_and_limit(registry: &Path, preview_limit: u64) -> pi_argonauts::Config {
-    let mut config = common::config(registry.parent().unwrap());
-    config.docks.registry_file = registry.to_path_buf();
+fn config_with_limit(directory: &Path, preview_limit: u64) -> pi_argonauts::Config {
+    let mut config = common::config(directory);
     config.docks.preview_limit_bytes =
         pi_argonauts::config::PreviewLimitBytes::new(preview_limit).expect("测试上限必须合法");
     config
-}
-
-fn config_with_registry(registry: &Path) -> pi_argonauts::Config {
-    config_with_registry_and_limit(registry, 1024 * 1024)
 }
 
 /// 把值编码进查询串（Windows 路径包含空格、反斜杠与盘符）。
@@ -207,8 +201,7 @@ async fn whole_tree_uses_git_native_ignores_but_keeps_tracked_and_empty_director
     );
     git(&root, &["commit", "-qm", "fixture"]);
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let response = get_over_tcp(server.addr(), &tree_url(&root)).await;
@@ -270,8 +263,7 @@ async fn broken_git_metadata_fails_the_whole_tree_instead_of_showing_ignored_con
     fs::write(root.join(".git"), "gitdir: C:\\missing\\metadata\n").unwrap();
     fs::write(root.join("visible.txt"), "visible").unwrap();
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let response = get_over_tcp(server.addr(), &tree_url(&root)).await;
@@ -290,7 +282,7 @@ async fn open_root_authorizes_the_peer_and_only_launches_the_registered_director
     let dir = TempDir::new("dock open root");
     let root = dir.path().join("docs & notes, 示例");
     fs::create_dir(&root).unwrap();
-    let config = config_with_registry(&dir.path().join("docks.json"));
+    let config = common::config(dir.path());
     let (calls, launches) = mpsc::channel();
     let app = pi_argonauts::app(&config).layer(Extension(ExplorerLauncher(Arc::new(move |folder| {
         calls.send(folder).map_err(|_| std::io::Error::other("launcher unavailable"))
@@ -344,8 +336,7 @@ async fn open_root_authorizes_the_peer_and_only_launches_the_registered_director
 
     // Existing registries may use slash-separated paths even though the registration API normalizes them.
     let slash_path = registered.replace('\\', "/");
-    let registry = json!({"docks": [{"id": id, "path": slash_path}]});
-    fs::write(&config.docks.registry_file, registry.to_string()).unwrap();
+    common::seed_docks(&config.data_directory, json!([{"id": id, "path": slash_path}]));
     let reopened = post_json_over_tcp(addr, ENDPOINT, &payload).await;
     assert_eq!(reopened.status, 204, "{}", reopened.body);
     assert_eq!(launches.try_recv().unwrap(), registered);
@@ -366,8 +357,7 @@ async fn plain_directory_tree_keeps_gitignore_like_files_unfiltered() {
     fs::write(root.join("ignored.txt"), "plain file").unwrap();
     fs::write(root.join("visible.txt"), "visible").unwrap();
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let response = get_over_tcp(server.addr(), &tree_url(&root)).await;
@@ -404,8 +394,7 @@ async fn lists_real_contents_including_hidden_ignored_and_git_metadata() {
     fs::write(root.join("src").join("main.ts"), "console.log(1)\n").unwrap();
     fs::write(root.join("src").join("nested").join("deep.txt"), "deep").unwrap();
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let root_listing = get_over_tcp(server.addr(), &entries_url(&root, "")).await;
@@ -503,8 +492,7 @@ async fn rejects_traversal_absolute_paths_and_unregistered_docks() {
     fs::create_dir_all(&outside).expect("创建根外目录");
     fs::write(outside.join("secret.txt"), "top-secret").unwrap();
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let outside_absolute = outside.join("secret.txt").to_string_lossy().into_owned();
@@ -680,8 +668,7 @@ async fn rejects_real_junctions_and_symlinks_without_reading_outside_content() {
         eprintln!("已创建真实文件符号链接：{}", file_link.display());
     }
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let listing = get_over_tcp(server.addr(), &entries_url(&root, "")).await;
@@ -757,8 +744,7 @@ async fn external_deletion_and_root_replacement_are_explicit_errors() {
     fs::write(root.join("sub").join("file.txt"), "content").unwrap();
     fs::write(outside.join("secret.txt"), "top-secret").unwrap();
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
     assert_eq!(
         get_over_tcp(server.addr(), &entries_url(&root, ""))
@@ -800,8 +786,7 @@ async fn external_deletion_and_root_replacement_are_explicit_errors() {
     let replaced_root = dir.path().join("replaced-root");
     fs::create_dir_all(&replaced_root).expect("创建待替换根");
     fs::write(replaced_root.join("inside.txt"), "inside").unwrap();
-    let replaced_registry = dir.path().join("replaced/docks.json");
-    let replaced_server = TestServer::start(&config_with_registry(&replaced_registry)).await;
+    let replaced_server = TestServer::start(&common::config(&dir.path().join("replaced"))).await;
     register(&replaced_server, &replaced_root).await;
 
     fs::rename(&replaced_root, dir.path().join("moved-root")).expect("移走原根");
@@ -856,8 +841,7 @@ async fn reading_does_not_change_files_or_git_index_semantics() {
     // Git 自己的只读查询可能刷新索引缓存，因此快照在这之后取，只观察本服务的读取。
     let before_snapshot = snapshot(&root);
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     for url in [
@@ -909,7 +893,7 @@ async fn html_preview_limit_only_applies_to_html_and_htm_files() {
     let dir = TempDir::new("dock html limits");
     let root = dir.path().join("root");
     fs::create_dir(&root).unwrap();
-    let mut config = config_with_registry_and_limit(&dir.path().join("docks.json"), 4);
+    let mut config = config_with_limit(dir.path(), 4);
     config.docks.html_preview_limit_bytes = pi_argonauts::config::PreviewLimitBytes::new(8).unwrap();
     for path in ["exact.HtMl", "exact.HTM", "page.html.txt"] {
         fs::write(root.join(path), "<p>x</p>").unwrap();
@@ -949,8 +933,7 @@ async fn text_is_detected_from_content_and_preview_limit_applies_exactly() {
     bom.extend_from_slice(b"bom text");
     fs::write(root.join("bom.txt"), bom).unwrap();
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry_and_limit(&registry, 64)).await;
+    let server = TestServer::start(&config_with_limit(dir.path(), 64)).await;
     register(&server, &root).await;
 
     let exact = get_over_tcp(server.addr(), &file_url(&root, "plain")).await;
@@ -1015,8 +998,7 @@ async fn oversized_file_content_is_not_opened() {
         .open(&path)
         .expect("以独占共享模式打开超限文件");
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry_and_limit(&registry, 64)).await;
+    let server = TestServer::start(&config_with_limit(dir.path(), 64)).await;
     register(&server, &root).await;
 
     let response = get_over_tcp(server.addr(), &file_url(&root, "locked.txt")).await;
@@ -1042,8 +1024,7 @@ async fn default_preview_limit_is_one_mebibyte_at_the_exact_boundary() {
     fs::write(root.join("exact.txt"), "a".repeat(limit)).unwrap();
     fs::write(root.join("over.txt"), "a".repeat(limit + 1)).unwrap();
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let exact = get_over_tcp(server.addr(), &file_url(&root, "exact.txt")).await;

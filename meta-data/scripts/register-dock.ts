@@ -61,14 +61,21 @@ async function http(serviceUrl: string, method: "GET" | "POST", body?: unknown):
     return { status: response.status, document };
   } finally { clearTimeout(timer); }
 }
-function docks(document: unknown): { id: string; path: string }[] {
+function validName(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.trim() === value;
+}
+function docks(document: unknown): Binding[] {
   if (!object(document) || !Array.isArray(document.docks)) reject("invalid-dock-response", "Dock 响应缺少 docks 数组。");
   const seen = new Set<string>();
   for (const item of document.docks) {
-    if (!exact(item, ["id", "path"]) || typeof item.id !== "string" || !item.id || typeof item.path !== "string" || !isAbsolute(item.path) || seen.has(item.id)) reject("invalid-dock-response", "Dock 响应包含无效或重复登记项。");
+    if (!object(item) || Object.keys(item).some(key => key !== "id" && key !== "path" && key !== "sourceDockId" && key !== "group") ||
+        !validName(item.id) || typeof item.path !== "string" || !isAbsolute(item.path) || seen.has(item.id) ||
+        ("sourceDockId" in item && !validName(item.sourceDockId)) || ("group" in item && !validName(item.group))) {
+      reject("invalid-dock-response", "Dock 响应包含无效或重复登记项。");
+    }
     seen.add(item.id);
   }
-  return document.docks as { id: string; path: string }[];
+  return document.docks;
 }
 
 export default async function registerDock(context: Context) {

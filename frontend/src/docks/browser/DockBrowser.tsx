@@ -16,7 +16,10 @@ import type { ReaderLocation } from '../reader/readerLocation'
 import { FileExplorer, type FileNavigation } from './FileExplorer'
 import { Icon } from './ExplorerControls'
 import { ChangeWorkspace } from './ChangeWorkspace'
+import { MobileHeader } from '../../app/MobileHeader'
 import { NierButton } from '../../app/NierButton'
+import { ViewTabs } from '../../app/ViewTabs'
+import { useIsMobile } from '../../app/viewport'
 import { dockDisplayName } from '../dockDisplay'
 import './dockBrowser.css'
 import { GitAheadIndicator } from '../git/GitAheadIndicator'
@@ -90,8 +93,10 @@ export function DockBrowser({
   initialReader,
   active,
   watch,
+  onLaunch,
   onBack,
 }: {
+  onLaunch: () => void
   dock: string
   dockId: string
   initialReader?: ReaderLocation
@@ -133,7 +138,10 @@ export function DockBrowser({
     { tone: 'success' | 'error' | 'unconfirmed'; text: string } | null
   >(null)
 
+  const mobile = useIsMobile()
   const narrow = useNarrowLayout()
+  const [operationsAt, setOperationsAt] = useState<number | null>(null)
+  const operationsOpen = mobile && isDefault && operationsAt === review.reveal
   const watchGeneration = watch?.generation ?? 0
   const watchProblem = describeWatchProblem(
     watch?.connection ?? 'live',
@@ -521,33 +529,43 @@ export function DockBrowser({
     </footer>
   }
 
+  const title = dockDisplayName(dockId)
+  const actions = <>
+    {tree?.kind === 'ok' && tree.value.canOpenRoot === true && (
+      <button type="button" aria-label="打开本地目录" title="打开本地目录" onClick={showRoot} disabled={opening}>
+        <Icon name="folder" /><span>打开本地目录</span>
+      </button>
+    )}
+    <button type="button" data-testid="browser-refresh" title="刷新" aria-label="刷新" onClick={() => void refresh()} disabled={refreshing}>
+      <Icon name="refresh" /><span>{refreshing ? '刷新中……' : '刷新'}</span>
+    </button>
+  </>
   return (
     <section className="inspector browser" data-testid="dock-browser" data-view={view}>
+      {mobile && <MobileHeader title={title} more={actions}
+        back={view === 'changes' && operationsOpen
+          ? { label: '返回审查', onClick: () => setOperationsAt(null) }
+          : { label: '返回 Dock 列表', onClick: onBack }}
+        primary={view === 'browse'
+          ? <NierButton variant="quiet" data-testid="dock-launch-agent" onClick={onLaunch}>发起 Agent</NierButton>
+          : isDefault && !operationsOpen && <NierButton variant="quiet" onClick={() => setOperationsAt(review.reveal)}>提交与同步</NierButton>} />}
       <header className="explorer-heading">
-          <button type="button" data-testid="back-to-docks" title="返回 Dock 列表" aria-label="返回 Dock 列表" onClick={onBack}>
-            <Icon name="back" />
-          </button>
-          <div className="explorer-heading__title">
-            <h1 title={dockId}>{dockDisplayName(dockId)}</h1>
-            <code title={dock} data-testid="browser-dock">{dock}</code>
-          </div>
-          {gitStatus?.repository && (
-            <span className="browser-branch" data-testid="browser-branch">
-              <Icon name="branch" /><span>分支：{gitStatus.branch ?? (gitStatus.detached ? 'HEAD（已分离）' : '未知')}</span>
-              <GitAheadIndicator sync={gitStatus.sync} />
-            </span>
-          )}
-          <div className="explorer-heading__actions">
-            {tree?.kind === 'ok' && tree.value.canOpenRoot === true && (
-              <button type="button" aria-label="打开本地目录" title="打开本地目录" onClick={showRoot} disabled={opening}>
-                <Icon name="folder" /><span>打开本地目录</span>
-              </button>
-            )}
-            <button type="button" data-testid="browser-refresh" title="刷新" aria-label="刷新" onClick={() => void refresh()} disabled={refreshing}>
-              <Icon name="refresh" /><span>{refreshing ? '刷新中……' : '刷新'}</span>
-            </button>
-          </div>
-        </header>
+        {!mobile && <button type="button" data-testid="back-to-docks" title="返回 Dock 列表" aria-label="返回 Dock 列表" onClick={onBack}>
+          <Icon name="back" />
+        </button>}
+        <div className="explorer-heading__title">
+          {!mobile && <h1 title={dockId}>{title}</h1>}
+          <code title={dock} data-testid="browser-dock">{dock}</code>
+        </div>
+        {gitStatus?.repository && (
+          <span className="browser-branch" data-testid="browser-branch">
+            <Icon name="branch" /><span>分支：{gitStatus.branch ?? (gitStatus.detached ? 'HEAD（已分离）' : '未知')}</span>
+            <GitAheadIndicator sync={gitStatus.sync} />
+            {mobile && view === 'changes' && isDefault && !operationsOpen && <span>→ {upstream?.short ?? '未配置 upstream'}</span>}
+          </span>
+        )}
+        {!mobile && <div className="explorer-heading__actions">{actions}</div>}
+      </header>
       {openError && <p role="alert" className="browser-error">{openError}</p>}
 
       {(view === 'browse' || isDefault) && remoteChecking && (
@@ -594,7 +612,7 @@ export function DockBrowser({
 
       {/* Git Dock 才有的内部子 tab；普通目录只保留浏览，不出现空的变更入口。 */}
       {gitStatus?.repository && (
-        <div className="browser-views" role="tablist" aria-label="Dock 视图">
+        <ViewTabs className="browser-views" label="Dock 视图">
           <button
             type="button"
             role="tab"
@@ -618,7 +636,7 @@ export function DockBrowser({
           >
             变更{changes ? `（${changes.length}）` : ''}
           </button>
-        </div>
+        </ViewTabs>
       )}
 
       {/* 浏览与变更两个内部视图都保持挂载，只切换可见性：切走再切回时选择、展开与滚动位置
@@ -637,7 +655,8 @@ export function DockBrowser({
       </div>
 
       {gitStatus?.repository && <ChangeWorkspace
-        visible={view === 'changes'} narrow={narrow} dock={dock} status={gitStatus} review={review}
+        visible={view === 'changes'} narrow={narrow} mobile={mobile} operationsOpen={operationsOpen}
+        dock={dock} status={gitStatus} review={review}
         tree={tree?.kind === 'ok' ? tree.value : null} busy={commitRunning || syncRunning || confirmation !== null}
         onCompare={changeComparison} commit={commitPanel()} sync={syncPanel()}
         onOpen={path => {

@@ -1,0 +1,77 @@
+[data-viewport='mobile'] .session-reader-conversation {
+  & .session-reader-messages { scrollbar-gutter: auto; }
+  & .session-reader-list { padding: 6px 4px; }
+  /* Leave room to read the last line under the floating turn shortcut. */
+  & .session-reader-list[data-turn] { padding-bottom: 52px; }
+  & .session-reader-list .console-message {
+    --row-paper: var(--reader-paper);
+    box-sizing: border-box;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0 10px 10px;
+    background: var(--row-paper);
+  }
+  & .session-reader-list .console-message[data-role='user'] {
+    --row-paper: color-mix(in srgb, var(--reader-paper) 93%, var(--reader-teal));
+    border-radius: 7px;
+  }
+  & .session-reader-list [data-role='user'] .reader-body {
+    width: auto;
+    margin: 0;
+    padding: 0;
+    background: none;
+    border-radius: 0;
+  }
+  & .session-reader-list .console-message > header {
+    position: relative;
+    flex-direction: row;
+    min-height: 36px;
+    gap: 8px;
+    margin: 0;
+  }
+  & .reader-message-options { margin-inline: auto -8px; }
+  & .reader-message-options > .nier-button {
+    width: 44px;
+    min-height: 44px;
+    padding: 0;
+    color: var(--reader-muted);
+  }
+  & .reader-message-options > .nier-button[aria-expanded='true'] { color: var(--reader-teal); }
+  /* Open in place, rather than extending the message or clipping at either scroll edge. */
+  & .reader-message-options .reader-actions {
+    position: absolute;
+    inset: 0 36px 0 0;
+    margin: 0;
+    background: var(--row-paper);
+    justify-content: flex-end;
+  }
+  & .reader-message-options .reader-actions .nier-button { min-height: 44px; padding-inline: 7px; white-space: nowrap; }
+  & .reader-jump-slot { position: relative; height: 0; flex: none; }
+  &:has(.session-reader-reply:focus-within, .session-reader-reply.is-fullscreen) {
+    & .reader-jump-slot { display: none; }
+  }
+  & .reader-jumps {
+    position: absolute;
+    inset-inline-end: var(--reader-pad);
+    bottom: 6px;
+    display: flex;
+    gap: 6px;
+    pointer-events: none;
+  }
+  & .reader-jumps .nier-button {
+    pointer-events: auto;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 10px;
+    border: 1px solid var(--reader-line);
+    border-radius: 22px;
+    background: var(--reader-paper);
+    box-shadow: 0 2px 6px rgb(53 52 47 / 12%);
+    color: var(--reader-teal);
+    font-size: 13px;
+    gap: 4px;
+  }
+  & .reader-jumps .nier-button:has([role='status']) { background: var(--reader-teal); color: white; }
+}
+[data-viewport='mobile'] .app-layout[data-conversation-keyboard] .reader-jump-slot { display: none; }

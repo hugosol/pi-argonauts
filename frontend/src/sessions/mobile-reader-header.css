@@ -1,0 +1,52 @@
+.mobile-reader-state {
+  display: grid;
+  flex: none;
+  min-width: 92px;
+  margin-inline: 6px 2px;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.mobile-reader-state .reader-context { grid-area: 1 / 1; }
+.mobile-reader-state .context-meter {
+  height: 44px;
+  padding: 0 0 19px;
+  gap: 5px;
+  font-size: 11px;
+}
+.mobile-reader-state .reader-context .context-meter-track { flex-basis: 32px; height: 5px; }
+.mobile-reader-state .context-meter-usage { display: none; }
+.mobile-reader-state .context-meter-status { order: -1; }
+.mobile-reader-state [aria-live] {
+  grid-area: 1 / 1;
+  align-self: end;
+  justify-self: end;
+  display: flex;
+  gap: 6px;
+  padding-bottom: 2px;
+  pointer-events: none;
+}
+.mobile-reader-state [role='alert'] { color: var(--nier-negative); }
+.mobile-reader-status { display: inline-flex; align-items: center; gap: 5px; color: var(--nier-muted); }
+.mobile-reader-status::before { content: ''; width: 7px; height: 7px; background: currentColor; border-radius: 50%; }
+.mobile-reader-status[data-online='true']::before { background: var(--nier-positive); }
+.mobile-reader-status:is([data-state='working'], [data-state='awaiting-input'])::before { background: currentColor; }
+.mobile-reader-sheet .session-reader-item > .nier-button[data-harness] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding-right: 52px;
+}
+.mobile-reader-sheet .session-reader-item strong { grid-column: 1 / -1; max-width: 100%; }
+.mobile-reader-sheet .session-reader-item > .nier-button:last-child { min-width: 44px; top: 50%; translate: 0 -50%; }
+.mobile-reader-details {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 16px;
+  margin: 0;
+  padding-block: 12px;
+  overflow-wrap: anywhere;
+}
+.mobile-reader-details dt { color: var(--nier-muted); }
+.mobile-reader-details dd { margin: 0; }
+.mobile-reader-details code { font: 14px var(--nier-code-font); }

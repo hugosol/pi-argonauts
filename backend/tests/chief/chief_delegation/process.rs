@@ -65,7 +65,7 @@ impl TestServer {
             let mut log = fs::File::create(stdout).unwrap();
             for line in BufReader::new(pipe).lines().map_while(Result::ok) {
                 writeln!(log, "{line}").unwrap();
-                if let Some(addr) = line.strip_prefix("[pi-argonauts] 监听：http://") {
+                if let Some(addr) = line.strip_prefix("[pi-argonauts] Listening on http://") {
                     let _ = tx.send(addr.trim_end_matches('/').parse().unwrap());
                 }
             }

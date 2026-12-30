@@ -154,10 +154,10 @@ impl Panel {
 
     /// 从启动输出里的监听行取得实际监听端口（配置用的是 0 端口，端口由系统分配）。
     fn wait_for_listen_port(&mut self) -> u16 {
-        let text = self.wait_for_log("[pi-argonauts] 监听：http://", Duration::from_secs(30));
+        let text = self.wait_for_log("[pi-argonauts] Listening on http://", Duration::from_secs(30));
         let line = text
             .lines()
-            .find(|line| line.contains("[pi-argonauts] 监听：http://"))
+            .find(|line| line.contains("[pi-argonauts] Listening on http://"))
             .expect("监听行已在上面确认存在");
         let after_scheme = line.split("//").nth(1).expect("监听行含协议前缀");
         let host_port = after_scheme.split('/').next().expect("监听行含路径");
@@ -322,13 +322,13 @@ fn conflicting_hostname_is_neither_published_nor_renamed_and_panel_still_serves(
     let occupier = Occupier::start(address);
     let panel = Panel::start(address, false);
 
-    let log = panel.wait_for_log("mDNS 状态：conflict", Duration::from_secs(20));
+    let log = panel.wait_for_log("mDNS status: conflict", Duration::from_secs(20));
     assert!(
         log.contains("conflict phase=preprobe"),
         "占用必须在注册前的预探测里被发现：\n{log}"
     );
     assert!(
-        !log.contains("mDNS 状态：published"),
+        !log.contains("mDNS status: published"),
         "名字被占用时不得发布任何记录：\n{log}"
     );
     for other in ["disabled", "no-address", "状态：error"] {
@@ -372,13 +372,13 @@ fn registration_forced_past_the_preprobe_is_unregistered_once_mdns_renames_it() 
     let occupier = Occupier::start(address);
     let panel = Panel::start(address, true);
 
-    let log = panel.wait_for_log("mDNS 状态：conflict", Duration::from_secs(20));
+    let log = panel.wait_for_log("mDNS status: conflict", Duration::from_secs(20));
     assert!(
         log.contains("conflict phase=renamed"),
         "预探测未命中的冲突必须由改名兜底告警：\n{log}"
     );
     assert!(
-        log.contains("mDNS 状态：published"),
+        log.contains("mDNS status: published"),
         "绕过预探测时应先注册成功，再由改名兜底注销：\n{log}"
     );
 

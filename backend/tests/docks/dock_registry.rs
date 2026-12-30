@@ -1,7 +1,6 @@
 //! Dock 登记列表的公开 HTTP interface（S2）。
 //!
-//! 这些用例只经真实 HTTP 请求观察行为：登记、路径校验与列出。登记列表由后端以文件持久保存，
-//! 因此期望值来自独立创建的真实目录与直接读取的登记文件，不调用实现的计算路径生成。
+//! 通过真实 HTTP 请求登记、校验路径与列出，再用独立创建的目录和数据库里的登记项核对结果。
 
 #[path = "../common/mod.rs"]
 mod common;
@@ -12,13 +11,6 @@ use std::process::{Child, Command, Stdio};
 
 use common::{HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
-
-/// 把 Dock 登记文件放到隔离的临时目录里；除此之外与交付配置同一形状。
-fn config_with_registry(registry: &Path) -> pi_argonauts::Config {
-    let mut config = common::config(registry.parent().unwrap());
-    config.docks.registry_file = registry.to_path_buf();
-    config
-}
 
 /// 响应里的登记路径（按出现顺序）。
 fn docks_of(response: &HttpResponse) -> Vec<PathBuf> {
@@ -65,13 +57,12 @@ async fn registers_an_existing_directory_and_rejects_ineligible_paths() {
     let dock = dir.path().join("project");
     fs::create_dir_all(&dock).expect("创建待登记目录");
     fs::write(dock.join("note.txt"), "hello").expect("写入目录内容");
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let config = common::config(dir.path());
+    let server = TestServer::start(&config).await;
 
     let old_request = json!({"id": "old", "path": dock}).to_string();
     assert_eq!(post_json_over_tcp(server.addr(), "/api/zones", &old_request).await.status, 404);
 
-    // 首次启动没有任何登记：登记文件尚不存在不是读取错误。
     assert_eq!(
         docks_of(&get_over_tcp(server.addr(), "/api/docks").await),
         Vec::<PathBuf>::new()
@@ -87,17 +78,13 @@ async fn registers_an_existing_directory_and_rejects_ineligible_paths() {
     assert_eq!(response.status, 200, "登记应成功：{}", response.body);
     assert_same_directories(&docks_of(&response), &[dock.clone()]);
 
-    // 登记成功意味着持久化已经完成：直接读取登记文件，而不是相信响应。
-    let persisted: Value =
-        serde_json::from_str(&fs::read_to_string(&registry).expect("登记文件必须存在"))
-            .expect("登记文件必须是 JSON");
-    let persisted_paths: Vec<PathBuf> = persisted["docks"]
-        .as_array()
-        .expect("登记文件必须有 docks")
-        .iter()
-        .map(|entry| PathBuf::from(entry["path"].as_str().expect("登记项必须有 path")))
-        .collect();
-    assert_same_directories(&persisted_paths, &[dock.clone()]);
+    let persisted = common::dock_snapshot(&config.data_directory);
+    assert_eq!(persisted.as_array().unwrap().len(), 1);
+    assert_eq!(persisted[0]["id"], json!(dock));
+    assert_same_directories(
+        &[PathBuf::from(persisted[0]["path"].as_str().unwrap())],
+        std::slice::from_ref(&dock),
+    );
 
     // 第二个独立调用者（另一条 TCP 连接）读取同一份列表。
     assert_same_directories(
@@ -190,14 +177,14 @@ async fn register_and_rebind_report_the_owner_of_an_occupied_directory_even_thro
     #[cfg(unix)]
     std::os::unix::fs::symlink(&project, &alias).unwrap();
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let config = common::config(dir.path());
+    let server = TestServer::start(&config).await;
     for (id, path) in [("team/project", &project), ("other", &other)] {
         let input = json!({"id":id, "path":path}).to_string();
         let response = post_json_over_tcp(server.addr(), "/api/docks", &input).await;
         assert_eq!(response.status, 200, "{}", response.body);
     }
-    let before = fs::read(&registry).unwrap();
+    let before = common::dock_snapshot(&config.data_directory);
     for (method, id, path, code) in [
         ("POST", "team/project", &project, "already-registered"),
         ("POST", "second-id", &project, "directory-already-registered"),
@@ -210,7 +197,7 @@ async fn register_and_rebind_report_the_owner_of_an_occupied_directory_even_thro
         assert_rejected(&response, 409, code);
         let error: Value = serde_json::from_str(&response.body).unwrap();
         assert_eq!(error["existingId"], "team/project");
-        assert_eq!(fs::read(&registry).unwrap(), before);
+        assert_eq!(common::dock_snapshot(&config.data_directory), before);
     }
     assert_same_directories(&docks_of(&get_over_tcp(server.addr(), "/api/docks").await), &[project, other]);
 }
@@ -233,11 +220,10 @@ async fn assert_group_change(server: &TestServer, method: &str, route: &str, inp
 #[tokio::test]
 async fn groups_append_in_user_order_and_only_changed_members_move() {
     let dir = TempDir::new("dock manual groups");
-    let registry = dir.path().join("docks.json");
     for id in ["a", "b", "c", "loose"] { fs::create_dir(dir.path().join(id)).unwrap(); }
-    let old = json!({"docks":[{"id":"loose", "path":dir.path().join("loose")}]});
-    fs::write(&registry, old.to_string()).unwrap();
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let config = common::config(dir.path());
+    common::seed_docks(&config.data_directory, json!([{"id":"loose", "path":dir.path().join("loose")} ]));
+    let server = TestServer::start(&config).await;
     let loose = ("loose", None);
     let a = ("a", Some("release"));
     let b = ("b", Some("Release"));
@@ -257,16 +243,20 @@ async fn groups_append_in_user_order_and_only_changed_members_move() {
     assert_group_change(&server, "DELETE", "/api/docks", json!({"id":"b"}), &[new, loose, ("a", None)]).await;
     assert_group_change(&server, "POST", "/api/docks", json!({"id":"b", "path":dir.path().join("b")}),
         &[new, loose, ("a", None), ("b", None)]).await;
-    let stored: Value = serde_json::from_slice(&fs::read(&registry).unwrap()).unwrap();
-    assert_eq!(stored["docks"][0]["group"], "new group");
-    assert!(stored["docks"].as_array().unwrap()[1..].iter().all(|entry| entry.get("group").is_none()));
+    let stored = common::dock_snapshot(&config.data_directory);
+    assert_eq!(stored[0]["group"], "new group");
+    assert!(stored.as_array().unwrap()[1..].iter().all(|entry| entry.get("group").is_none()));
+    drop(server);
+    let restarted = TestServer::start(&config).await;
+    let list = get_over_tcp(restarted.addr(), "/api/docks").await;
+    assert_eq!(serde_json::from_str::<Value>(&list.body).unwrap()["docks"], stored);
 }
 
 #[tokio::test]
 async fn order_moves_one_member_and_rejects_split_groups_without_partial_writes() {
     let dir = TempDir::new("dock atomic group moves");
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let config = common::config(dir.path());
+    let server = TestServer::start(&config).await;
     let a = ("a", Some("A"));
     let b = ("b", Some("A"));
     let c = ("c", Some("C"));
@@ -277,7 +267,7 @@ async fn order_moves_one_member_and_rejects_split_groups_without_partial_writes(
         let response = post_json_over_tcp(server.addr(), "/api/docks", &json!({"id":id, "path":path, "group":group}).to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
     }
-    let before = fs::read(&registry).unwrap();
+    let before = common::dock_snapshot(&config.data_directory);
     let order = "/api/docks/order";
     let group = "/api/docks/group";
     let ids = ["a", "b", "c", "d"];
@@ -300,11 +290,11 @@ async fn order_moves_one_member_and_rejects_split_groups_without_partial_writes(
     ] {
         let response = common::request_json_over_tcp(server.addr(), "PUT", route, Some(&input.to_string())).await;
         assert_rejected(&response, status, code);
-        assert_eq!(fs::read(&registry).unwrap(), before, "{input}");
+        assert_eq!(common::dock_snapshot(&config.data_directory), before, "{input}");
     }
     let rejected = json!({"id":"extra", "path":dir.path(), "group":" "});
     assert_rejected(&post_json_over_tcp(server.addr(), "/api/docks", &rejected.to_string()).await, 400, "group-invalid");
-    assert_eq!(fs::read(&registry).unwrap(), before);
+    assert_eq!(common::dock_snapshot(&config.data_directory), before);
 
     assert_group_change(&server, "PUT", order, json!({"ids":["c","b","a","d"]}), &[c, b, a, d]).await;
     let movement = json!({"ids":["a","c","b","d"], "move":{"id":"a", "group":"C"}});
@@ -314,10 +304,54 @@ async fn order_moves_one_member_and_rejects_split_groups_without_partial_writes(
 }
 
 #[tokio::test]
+async fn reorder_rolls_back_after_multiple_writes_and_skips_unchanged_docks() {
+    let dir = TempDir::new("dock transactional reorder");
+    let config = common::config(dir.path());
+    let before = json!([
+        {"id":"a", "path":dir.path().join("a"), "group":"A"},
+        {"id":"b", "path":dir.path().join("b"), "group":"B", "sourceDockId":"a"},
+        {"id":"fixed", "path":dir.path().join("fixed")},
+    ]);
+    common::seed_docks(&config.data_directory, before.clone());
+    let server = TestServer::start(&config).await;
+    let db = common::runtime_connection(&config.data_directory);
+    // 两项都已移动后才失败。RAISE(FAIL) 本身不会回滚已写入的行。
+    db.execute_batch(
+        "CREATE TRIGGER fail_reorder AFTER UPDATE OF position ON docks
+         WHEN (SELECT position FROM docks WHERE id = 'a') = 1
+          AND (SELECT position FROM docks WHERE id = 'b') = 0
+         BEGIN SELECT RAISE(FAIL, 'interrupted reorder'); END;
+         CREATE TRIGGER protect_update BEFORE UPDATE ON docks WHEN OLD.id = 'fixed'
+         BEGIN SELECT RAISE(ABORT, 'updated unchanged dock'); END;
+         CREATE TRIGGER protect_delete BEFORE DELETE ON docks WHEN OLD.id = 'fixed'
+         BEGIN SELECT RAISE(ABORT, 'deleted unchanged dock'); END;
+         CREATE TRIGGER protect_insert BEFORE INSERT ON docks WHEN NEW.id = 'fixed'
+         BEGIN SELECT RAISE(ABORT, 'replaced unchanged dock'); END;",
+    ).unwrap();
+    let order = json!({"ids":["b","a","fixed"], "move":{"id":"a", "group":"B"}});
+    let response = common::request_json_over_tcp(
+        server.addr(), "PUT", "/api/docks/order", Some(&order.to_string()),
+    ).await;
+    assert_rejected(&response, 500, "registry-write-failed");
+    assert_eq!(common::dock_snapshot(&config.data_directory), before);
+    let listed = get_over_tcp(server.addr(), "/api/docks").await;
+    assert_eq!(serde_json::from_str::<Value>(&listed.body).unwrap()["docks"], before);
+
+    db.execute_batch("DROP TRIGGER fail_reorder").unwrap();
+    assert_group_change(&server, "PUT", "/api/docks/order", order, &[
+        ("b", Some("B")), ("a", Some("B")), ("fixed", None),
+    ]).await;
+    let stored = common::dock_snapshot(&config.data_directory);
+    assert_eq!(stored[0], before[1]);
+    assert_eq!(stored[1], json!({"id":"a", "path":dir.path().join("a"), "group":"B"}));
+    assert_eq!(stored[2], before[2]);
+}
+
+#[tokio::test]
 async fn ordering_requires_a_complete_permutation_of_the_current_dock_ids() {
     let dir = TempDir::new("dock invalid order");
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let config = common::config(dir.path());
+    let server = TestServer::start(&config).await;
     for id in ["alpha", "beta"] {
         let path = dir.path().join(id);
         fs::create_dir(&path).unwrap();
@@ -325,7 +359,7 @@ async fn ordering_requires_a_complete_permutation_of_the_current_dock_ids() {
         let response = post_json_over_tcp(server.addr(), "/api/docks", &input).await;
         assert_eq!(response.status, 200, "{}", response.body);
     }
-    let before = fs::read(&registry).unwrap();
+    let before = common::dock_snapshot(&config.data_directory);
     for request in [
         json!({}),
         json!({"ids":"beta,alpha"}),
@@ -342,7 +376,7 @@ async fn ordering_requires_a_complete_permutation_of_the_current_dock_ids() {
         assert!(!(200..300).contains(&response.status), "{request}: {}", response.body);
         let error: Value = serde_json::from_str(&response.body).unwrap();
         assert!(error["code"].is_string() && error["message"].is_string(), "{error}");
-        assert_eq!(fs::read(&registry).unwrap(), before, "{request}");
+        assert_eq!(common::dock_snapshot(&config.data_directory), before, "{request}");
     }
     assert_same_directories(
         &docks_of(&get_over_tcp(server.addr(), "/api/docks").await),
@@ -380,8 +414,8 @@ async fn registers_a_real_git_worktree_root_without_initializing_or_aggregating_
         .expect("运行 git init");
     assert!(initialized.success(), "嵌套 git init 必须成功");
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let config = common::config(dir.path());
+    let server = TestServer::start(&config).await;
 
     let response = post_json_over_tcp(
         server.addr(),
@@ -437,8 +471,8 @@ async fn unregistering_keeps_every_directory_and_file_intact() {
     let before_note = fs::read(dock.join("note.txt")).expect("取消登记前读取文件");
     let before_inner = fs::read(nested.join("inner.txt")).expect("取消登记前读取嵌套文件");
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let config = common::config(dir.path());
+    let server = TestServer::start(&config).await;
 
     let response = post_json_over_tcp(
         server.addr(),
@@ -648,116 +682,55 @@ async fn two_callers_share_the_registry_and_it_survives_a_real_process_restart()
     );
 }
 
-/// 改一个文件的只读属性；用来构造「读取仍成功、写入失败」的真实存储条件。
-fn set_readonly(path: &Path, readonly: bool) {
-    let mut permissions = fs::metadata(path).expect("读取文件权限").permissions();
-    permissions.set_readonly(readonly);
-    fs::set_permissions(path, permissions).expect("设置文件权限");
+async fn assert_registry_error_across_restart(dir: &TempDir, code: &str, assert_intact: impl Fn()) {
+    let dock = dir.path().join("candidate");
+    fs::create_dir(&dock).unwrap();
+    let config_path = write_process_config(dir);
+    let panel = Panel::start(&config_path);
+    let list = get_over_tcp(panel.addr(), "/api/docks").await;
+    assert_rejected(&list, 500, code);
+    let body: Value = serde_json::from_str(&list.body).unwrap();
+    assert!(body.get("docks").is_none(), "读取失败不得伪装成空列表：{body}");
+
+    let input = json!({"id": "candidate", "path": dock}).to_string();
+    let response = post_json_over_tcp(panel.addr(), "/api/docks", &input).await;
+    assert_rejected(&response, 500, code);
+    assert_intact();
+    drop(panel);
+
+    let restarted = Panel::start(&config_path);
+    assert_rejected(&get_over_tcp(restarted.addr(), "/api/docks").await, 500, code);
+    assert_intact();
 }
 
-/// 损坏的登记文件是明确错误：不伪装成空列表，也不被登记或重启静默覆盖。
 #[tokio::test]
 async fn corrupt_registry_is_reported_and_never_overwritten() {
     let dir = TempDir::new("dock corrupt registry");
-    let dock = dir.path().join("candidate");
-    fs::create_dir_all(&dock).expect("创建待登记目录");
-    let registry = dir.path().join("docks.json");
-    let corrupt = b"{ this is not a dock registry";
-    fs::write(&registry, corrupt).expect("写入损坏内容");
-    let before = fs::read(&registry).expect("读取损坏内容");
-
-    let config_path = write_process_config(&dir);
-    let panel = Panel::start(&config_path);
-
-    let list = get_over_tcp(panel.addr(), "/api/docks").await;
-    assert_rejected(&list, 500, "registry-corrupt");
-    let list_body: Value = serde_json::from_str(&list.body).expect("错误响应必须是 JSON");
-    assert!(
-        list_body.get("docks").is_none(),
-        "读取失败不得伪装成空列表：{list_body}"
-    );
-
-    let response = post_json_over_tcp(
-        panel.addr(),
-        "/api/docks",
-        &json!({ "id": dock, "path": dock }).to_string(),
-    )
-    .await;
-    assert_rejected(&response, 500, "registry-corrupt");
-    assert_eq!(
-        fs::read(&registry).expect("登记文件仍应存在"),
-        before,
-        "登记失败不得覆盖损坏的原文件"
-    );
-    drop(panel);
-
-    // 真实进程重启后仍然是同一个明确错误，原文件逐字节不变。
-    let restarted = Panel::start(&config_path);
-    assert_rejected(
-        &get_over_tcp(restarted.addr(), "/api/docks").await,
-        500,
-        "registry-corrupt",
-    );
-    assert_eq!(
-        fs::read(&registry).expect("登记文件仍应存在"),
-        before,
-        "重启不得修复或覆盖损坏的原文件"
-    );
+    let corrupt = json!([{"id":"broken", "path":dir.path(), "group":""}]);
+    common::seed_docks(dir.path(), corrupt.clone());
+    assert_registry_error_across_restart(&dir, "registry-corrupt", || {
+        assert_eq!(common::dock_snapshot(dir.path()), corrupt);
+    }).await;
 }
 
-/// 读取失败（登记路径是目录）是明确错误：不伪装成空列表，也不覆盖原有内容。
 #[tokio::test]
 async fn unreadable_registry_is_reported_and_never_overwritten() {
     let dir = TempDir::new("dock unreadable registry");
-    let dock = dir.path().join("candidate");
-    fs::create_dir_all(&dock).expect("创建待登记目录");
-
-    // 用一个同名的真实目录占住登记文件位置：读取它必然失败。
-    let registry = dir.path().join("docks.json");
-    fs::create_dir(&registry).expect("创建占位目录");
-    let sentinel = registry.join("sentinel.txt");
-    fs::write(&sentinel, "sentinel content").expect("写占位内容");
-
-    let config_path = write_process_config(&dir);
-    let panel = Panel::start(&config_path);
-
-    let list = get_over_tcp(panel.addr(), "/api/docks").await;
-    assert_rejected(&list, 500, "registry-unreadable");
-    let list_body: Value = serde_json::from_str(&list.body).expect("错误响应必须是 JSON");
-    assert!(
-        list_body.get("docks").is_none(),
-        "读取失败不得伪装成空列表：{list_body}"
-    );
-
-    let response = post_json_over_tcp(
-        panel.addr(),
-        "/api/docks",
-        &json!({ "id": dock, "path": dock }).to_string(),
-    )
-    .await;
-    assert_rejected(&response, 500, "registry-unreadable");
-    assert!(registry.is_dir(), "登记失败不得用文件替换原目录");
-    assert_eq!(
-        fs::read_to_string(&sentinel).expect("占位内容仍可读取"),
-        "sentinel content",
-        "登记失败不得改动原内容"
-    );
-    drop(panel);
-
-    let restarted = Panel::start(&config_path);
-    assert_rejected(
-        &get_over_tcp(restarted.addr(), "/api/docks").await,
-        500,
-        "registry-unreadable",
-    );
-    assert_eq!(
-        fs::read_to_string(&sentinel).expect("占位内容仍可读取"),
-        "sentinel content",
-        "重启不得改动原内容"
-    );
+    common::seed_docks(dir.path(), json!([{"id":"sentinel", "path":dir.path()}]));
+    let db = common::runtime_connection(dir.path());
+    // 查询能通过启动时的结构检查，读取第一条登记时才触发 SQLite 整数溢出。
+    db.execute_batch(
+        "ALTER TABLE docks RENAME TO saved_docks;
+         CREATE VIEW docks AS
+         SELECT id, path, source_dock_id, group_name, abs(-9223372036854775808) AS position
+         FROM saved_docks;",
+    ).unwrap();
+    assert_registry_error_across_restart(&dir, "registry-unreadable", || {
+        let path: String = db.query_row("SELECT path FROM saved_docks WHERE id = 'sentinel'", [], |row| row.get(0)).unwrap();
+        assert_eq!(Path::new(&path), dir.path());
+    }).await;
 }
 
-/// 写入失败是明确错误：不报告成功，也不改动已持久化的原列表。
 #[tokio::test]
 async fn write_failure_is_reported_and_keeps_the_previous_registry() {
     let dir = TempDir::new("dock write failure");
@@ -766,10 +739,8 @@ async fn write_failure_is_reported_and_keeps_the_previous_registry() {
     fs::create_dir_all(&first).expect("创建第一个目录");
     fs::create_dir_all(&second).expect("创建第二个目录");
 
-    let registry = dir.path().join("docks.json");
     let config_path = write_process_config(&dir);
     let panel = Panel::start(&config_path);
-
     let response = post_json_over_tcp(
         panel.addr(),
         "/api/docks",
@@ -777,10 +748,11 @@ async fn write_failure_is_reported_and_keeps_the_previous_registry() {
     )
     .await;
     assert_eq!(response.status, 200, "第一次登记应成功：{}", response.body);
-    let before = fs::read(&registry).expect("登记文件必须存在");
-
-    // 让登记文件只读：读取仍然成功，但原子替换必然失败。
-    set_readonly(&registry, true);
+    let before = common::dock_snapshot(dir.path());
+    common::runtime_connection(dir.path()).execute_batch(
+        "CREATE TRIGGER block_registration BEFORE INSERT ON docks
+         BEGIN SELECT RAISE(ABORT, 'blocked registration'); END;",
+    ).unwrap();
     let response = post_json_over_tcp(
         panel.addr(),
         "/api/docks",
@@ -788,11 +760,8 @@ async fn write_failure_is_reported_and_keeps_the_previous_registry() {
     )
     .await;
     assert_rejected(&response, 500, "registry-write-failed");
-    let after = fs::read(&registry).expect("登记文件仍应存在");
+    assert_eq!(common::dock_snapshot(dir.path()), before);
     let listed = docks_of(&get_over_tcp(panel.addr(), "/api/docks").await);
-    set_readonly(&registry, false);
-
-    assert_eq!(before, after, "写入失败不得改动原登记文件");
     assert_same_directories(&listed, &[first.clone()]);
     drop(panel);
 

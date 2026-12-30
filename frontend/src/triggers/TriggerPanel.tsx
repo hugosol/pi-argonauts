@@ -1,4 +1,6 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { MobileHeader } from '../app/MobileHeader'
+import { useIsMobile } from '../app/viewport'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
 import { deleteTrigger, loadTriggerDocument, reloadTriggers, saveTrigger, TriggerRejection, type TriggerDocument } from '../controllers/triggerController'
@@ -27,6 +29,7 @@ function ready({ revision, items }: TriggerDocument): LoadState {
 }
 
 export function TriggerPanel({ active }: { active: boolean }) {
+  const mobile = useIsMobile()
   const suiteRevision = useSuiteRefresh(active)
   const [state, setState] = useState<LoadState>({ kind: 'loading' })
   const [metadata, setMetadata] = useState<TriggerMetadata | null>(null)
@@ -35,7 +38,7 @@ export function TriggerPanel({ active }: { active: boolean }) {
   const [busy, setBusy] = useState<DocumentAction | null>(null)
   const [feedback, setFeedback] = useState<{ kind: 'error' | 'success'; text: string; index?: number } | null>(null)
   const documentRequest = useRef(0)
-  const heading = useRef<HTMLHeadingElement>(null)
+  const list = useRef<HTMLDivElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const previousButtonId = useRef<string | null>(null)
   const id = useId()
@@ -66,10 +69,11 @@ export function TriggerPanel({ active }: { active: boolean }) {
     return () => { abort.abort(); setMetadata(null) }
   }, [active, selected, editing, needBehaviors, suiteRevision])
 
+  const detailId = `${id}-detail`
   useLayoutEffect(() => {
-    if (selection || editing) heading.current?.focus()
-    else if (previousButtonId.current) document.getElementById(previousButtonId.current)?.focus()
-  }, [selection, editing])
+    if (selection || editing) document.getElementById(detailId)?.focus()
+    else if (previousButtonId.current) (document.getElementById(previousButtonId.current) ?? list.current)?.focus()
+  }, [selection, editing, detailId])
 
   useEffect(() => {
     if (!draft?.dirty) return
@@ -162,8 +166,17 @@ export function TriggerPanel({ active }: { active: boolean }) {
     } finally { setBusy(null) }
   }
 
-  const back = <NierButton className="trigger-back" variant="quiet" disabled={!!busy} onClick={() => leave(true)}>← 返回 Trigger 列表</NierButton>
-  const notice = feedback && (feedback.index === undefined || feedback.index === selected?.index) &&
+  function detailHeader(title: string, more?: ReactNode) {
+    const back = { label: '返回 Trigger 列表', disabled: !!busy, onClick: () => leave(true) }
+    return mobile ? <MobileHeader title={title} back={back} more={more} />
+      : <NierButton className="trigger-back" variant="quiet" disabled={back.disabled} onClick={back.onClick}>← {back.label}</NierButton>
+  }
+  function detailLabel(title: string) {
+    return mobile ? { id: detailId, tabIndex: -1, 'aria-label': title } : { 'aria-labelledby': detailId }
+  }
+  const notice = mobile && (busy === 'reload' || busy === 'delete')
+    ? <p className="trigger-notice" role="status">{busy === 'reload' ? '正在加载规则……' : '正在删除……'}</p>
+    : feedback && (feedback.index === undefined || feedback.index === selected?.index) &&
     (feedback.kind === 'error' ? <p className="dock-error" role="alert">{feedback.text}</p> : <p className="trigger-notice" data-success role="status">{feedback.text}</p>)
   const catalogError = metadata && metadata.errors.length > 0 && <div className="trigger-metadata-error" role="alert">
     <p>部分目标名称不可用。Trigger 配置仍可查看。</p>
@@ -174,8 +187,9 @@ export function TriggerPanel({ active }: { active: boolean }) {
     const behavior = draft.action.type === 'call_behavior' ? draft.action : null
     const snapshot = behavior?.snapshot
     const missing = snapshot && (!snapshot.dock_id || snapshot.type === 'map' && !snapshot.manager_task_id)
-    return <div className="triggers nier-form">{back}
-      <form className="nier-sheet trigger-detail" ref={form} aria-labelledby={`${id}-detail`} onSubmit={event => {
+    const title = draft.source ? '编辑 Trigger' : '新增 Trigger'
+    return <div className="triggers nier-form">{detailHeader(title)}
+      <form className="nier-sheet trigger-detail" ref={form} {...detailLabel(title)} onSubmit={event => {
         event.preventDefault()
         if (missing) {
           const manager = form.current?.querySelector<HTMLDetailsElement>('.trigger-run-fields details.trigger-disclosure')
@@ -188,7 +202,7 @@ export function TriggerPanel({ active }: { active: boolean }) {
         void updateDocument('save')
       }}>
         <div className="trigger-detail-heading">
-          <h2 id={`${id}-detail`} tabIndex={-1} ref={heading}>{draft.source ? '编辑 Trigger' : '新增 Trigger'}</h2>
+          {!mobile && <h2 id={detailId} tabIndex={-1}>{title}</h2>}
           {draft.dirty && <span className="trigger-draft-status">未保存</span>}
           <RuleId id={draft.id} showText />
         </div>
@@ -219,11 +233,18 @@ export function TriggerPanel({ active }: { active: boolean }) {
 
   if (selected) {
     const enabled = selected.status === 'enabled'
-    return <div className="triggers nier-form">{back}
-      <section className="nier-sheet trigger-detail" aria-labelledby={`${id}-detail`}>
-        <div className="trigger-detail-heading">
+    const actions = <>
+      {!selected.invalid && <NierButton variant={mobile ? 'quiet' : 'primary'} disabled={!!busy} onClick={() => begin(selected)}>编辑规则</NierButton>}
+      <NierButton variant="danger" disabled={!!busy} onClick={() => {
+        const target = selected.name ? `${selected.name}（${selected.id ?? `配置项 ${selected.index + 1}`}）` : selected.title
+        if (window.confirm(`确认删除规则 ${target}？此操作无法撤销。`)) void updateDocument('delete')
+      }}>{busy === 'delete' ? '正在删除……' : '删除规则'}</NierButton>
+    </>
+    return <div className="triggers nier-form">{detailHeader(selected.title, actions)}
+      <section className="nier-sheet trigger-detail" {...detailLabel(selected.title)}>
+        {(!mobile || selected.id || !selected.invalid) && <div className="trigger-detail-heading">
           <div className="trigger-identity">
-            <h2 id={`${id}-detail`} tabIndex={-1} ref={heading}>{selected.title}</h2>
+            {!mobile && <h2 id={detailId} tabIndex={-1}>{selected.title}</h2>}
             {selected.id && <RuleId id={selected.id} showText={!!selected.name} />}
           </div>
           {!selected.invalid && <div className="trigger-toggle" data-enabled={enabled}>
@@ -231,36 +252,29 @@ export function TriggerPanel({ active }: { active: boolean }) {
             <button type="button" role="switch" className="trigger-switch" aria-label={enabled ? '停用规则' : '启用规则'} aria-checked={enabled}
               aria-busy={typeof busy === 'object' && !!busy} disabled={!!busy} onClick={() => void updateDocument({ toggle: selected })} />
           </div>}
-          <div className="trigger-actions">
-            {!selected.invalid && <NierButton variant="primary" disabled={!!busy} onClick={() => begin(selected)}>编辑规则</NierButton>}
-            <NierButton variant="danger" disabled={!!busy} onClick={() => {
-              const target = selected.name ? `${selected.name}（${selected.id ?? `配置项 ${selected.index + 1}`}）` : selected.title
-              if (window.confirm(`确认删除规则 ${target}？此操作无法撤销。`)) void updateDocument('delete')
-            }}>{busy === 'delete' ? '正在删除……' : '删除规则'}</NierButton>
-          </div>
-        </div>
+          {!mobile && <div className="trigger-actions">{actions}</div>}
+        </div>}
         {notice}{catalogError}
         <TriggerDetails trigger={selected} metadata={metadata} />
       </section>
     </div>
   }
 
-  return <div className="triggers nier-form">
-    <header className="nier-toolbar trigger-toolbar">
+  const create = <NierButton id={`${id}-create`} variant={mobile ? 'quiet' : 'primary'} disabled={state.kind !== 'ready' || !!busy} onClick={() => begin(null)}>
+    {!mobile && <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></svg>}新增 Trigger
+  </NierButton>
+  const reload = <NierButton variant="quiet" title="修改配置文件后，请重新加载规则。" disabled={!!busy} onClick={() => void updateDocument('reload')}>
+    {!mobile && <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" /></svg>}
+    {busy === 'reload' ? '正在加载规则……' : '重新加载规则'}
+  </NierButton>
+  return <div className="triggers nier-form" ref={list} tabIndex={mobile ? -1 : undefined}>
+    {mobile ? <MobileHeader title="Trigger" more={<>{create}{reload}</>} /> : <header className="nier-toolbar trigger-toolbar">
       <div className="trigger-title">
         <h1><NierTitleText>Trigger</NierTitleText></h1>
         {state.kind === 'ready' && <span>{state.triggers.length}</span>}
       </div>
-      <div className="nier-toolbar-actions">
-        <NierButton variant="quiet" title="修改配置文件后，请重新加载规则。" disabled={!!busy} onClick={() => void updateDocument('reload')}>
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" /></svg>
-          {busy === 'reload' ? '正在加载规则……' : '重新加载规则'}
-        </NierButton>
-        <NierButton id={`${id}-create`} variant="primary" disabled={state.kind !== 'ready' || !!busy} onClick={() => begin(null)}>
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></svg>新增 Trigger
-        </NierButton>
-      </div>
-    </header>
+      <div className="nier-toolbar-actions">{reload}{create}</div>
+    </header>}
     {notice}
     {state.kind === 'loading' && <p className="trigger-notice" role="status">正在读取 Trigger 配置……</p>}
     {state.kind === 'error' && <p className="dock-error" role="alert">{state.message}</p>}

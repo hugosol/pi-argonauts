@@ -110,7 +110,6 @@ fn config_load_resolves_each_source_and_keeps_a_root_snapshot() {
     assert_eq!(loaded.data_directory, fixture.0.join("deployment/state"));
     assert_eq!(loaded.suites.directory, fixture.0.join("deployment/meta-data/suites"));
     assert_eq!(loaded.suites.generated_directory, fixture.0.join("deployment/state/suites"));
-    assert_eq!(loaded.docks.registry_file, fixture.0.join("deployment/state/docks.json"));
     assert_eq!(loaded.scheduler.run_directory, fixture.0.join("deployment/state/workflow-runs"));
     assert_eq!(loaded.local_file.as_deref(), Some(roots_path.as_path()));
     assert_eq!(Path::new(loaded.agent_host.implementations["tui"].config["executable"].as_str().unwrap()), Path::new("herdr"));
@@ -162,7 +161,6 @@ label = '${core.values.retained}'
     assert_eq!(loaded.docks.create_parent_directory, Some(fixture.0.join("deployment/project/tools/projects")));
     assert_eq!(loaded.static_directory, fixture.0.join("deployment/backend/static"));
     assert_eq!(loaded.data_directory, fixture.0.join("machine/local-state"));
-    assert_eq!(loaded.docks.registry_file, fixture.0.join("machine/local-state/docks.json"));
     let (_, state) = pi_argonauts::app_with_state(
         &loaded,
         std::sync::Arc::new(pi_argonauts::SystemPowerOff),
@@ -289,7 +287,6 @@ fn runtime_root_survives_document_reload_without_individual_path_settings() {
     let document = toml::to_string(&loaded.to_document().unwrap()).unwrap();
     let reloaded = Config::load(&fixture.write("other/main.toml", &document)).unwrap();
     assert_eq!(reloaded.data_directory, data);
-    assert_eq!(reloaded.docks.registry_file, data.join("docks.json"));
     assert_eq!(reloaded.scheduler.run_directory, data.join("workflow-runs"));
     assert_eq!(reloaded.suites.generated_directory, data.join("suites"));
     let durable = reloaded.pi_durable.unwrap();

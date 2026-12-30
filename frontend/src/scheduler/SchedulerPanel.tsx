@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { EntityGroups, GroupButton } from '../app/entityGroups'
 import { EntityLinkLabel } from '../app/EntityLinkLabel'
+import { MobileHeader } from '../app/MobileHeader'
+import { MobileSheet } from '../app/MobileSheet'
 import { NierButton } from '../app/NierButton'
+import { ViewTabs } from '../app/ViewTabs'
+import { useIsMobile } from '../app/viewport'
 import { WorkbenchHeading } from '../app/Workbench'
 import { useSchedulerEditor } from './useSchedulerEditor'
 import { MapCheck } from './maps/MapCheck'
@@ -49,6 +53,7 @@ function DeleteMenu({ target, disabled, onDelete }: { target: 'Map' | 'node'; di
 }
 
 export function SchedulerPanel({ active, view, onViewChange, navigationGuard, onTask, onDocks, navigationRequest, onNavigateTask, onConsoleLaunched }: { onConsoleLaunched: (agent: ConsoleAgent) => void; navigationRequest?: SchedulerNavigation | null; onNavigateTask?: (id: string) => void; active: boolean; view: 'behavior' | 'map'; onViewChange: (view: 'behavior' | 'map') => void; navigationGuard?: RefObject<(() => boolean) | null>; onTask: (id?: string) => void; onDocks: () => void }) {
+  const mobile = useIsMobile()
   const behaviorView = view === 'behavior'
   const editorState = useSchedulerEditor({ active, view, onViewChange })
   const { listing, behaviors, file, preview, selectedId, behaviorId, draft, editingBusy, editError, returnProblem, deleteMapTarget, deletingMap, deleteMapError,
@@ -107,6 +112,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
     return () => { cancelled = true }
   }, [active, behaviorView])
   const [directoryOpen, setDirectoryOpen] = useState(false)
+  useEffect(() => { if (mobile) setDirectoryOpen(false) }, [mobile, active, behaviorView])
   const inspector = useRef<HTMLElement>(null)
   const editorHeading = useRef<HTMLHeadingElement>(null)
   const [filter, setFilter] = useState('')
@@ -122,7 +128,12 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
   const nodeButtons = useRef(new Map<string, HTMLButtonElement>())
   const previousDeleteTarget = useRef<string | null>(null)
   useEffect(() => {
-    if (navigationGuard) navigationGuard.current = abandonDraft
+    if (navigationGuard) navigationGuard.current = () => {
+      if (mobile && !behaviorView && !canLeaveMap()) return false
+      if (!abandonDraft()) return false
+      if (mobile) setRulesOpen(false)
+      return true
+    }
     return () => { if (navigationGuard) navigationGuard.current = null }
   })
   useEffect(() => {
@@ -132,53 +143,59 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
       cancelMapDeletion.current?.focus()
     } else if (previousDeleteTarget.current !== null && file === null) {
       setLaunch(null)
-      directoryHeading.current?.focus()
+      if (mobile) schedulerRoot.current?.querySelector<HTMLElement>('.scheduler-directory')?.focus()
+      else directoryHeading.current?.focus()
     }
     previousDeleteTarget.current = deleteMapTarget
     return () => element?.close()
-  }, [deleteMapTarget, file])
+  }, [deleteMapTarget, file, mobile])
 
   const behaviorDetailOpen = behaviorId !== null || draft !== null
   const editingBehavior = draft?.kind === 'Behavior'
   useEffect(() => {
     if (!active || !behaviorView || !behaviorDetailOpen || !behaviorDrawer.current) return
     behaviorDrawer.current.scrollTop = 0
-    if (schedulerRoot.current?.contains(document.activeElement) || document.activeElement === document.body) {
+    if ((mobile && editingBehavior) || schedulerRoot.current?.contains(document.activeElement) || document.activeElement === document.body) {
       behaviorDrawer.current.focus({ preventScroll: true })
       const button = behaviorListPosition.current.button
       if (!button?.getClientRects().length) behaviorDrawer.current.scrollIntoView?.({ block: 'start' })
       else if (!editingBehavior) button.scrollIntoView({ block: 'nearest' })
       else behaviorDrawer.current.scrollIntoView({ block: 'nearest' })
     }
-  }, [active, behaviorView, behaviorDetailOpen, behaviorId, editingBehavior])
+  }, [active, behaviorView, behaviorDetailOpen, behaviorId, editingBehavior, mobile])
 
   const editingNode = draft?.kind === 'node' && !draft.quick
   useEffect(() => {
     if (!active || behaviorView) return
     if (editingNode) editorHeading.current?.focus()
-    else if (selectedId !== null && !flowView && window.matchMedia('(max-width: 1100px)').matches) inspector.current?.focus()
+    else if (selectedId !== null && !flowView && document.activeElement?.id !== 'scheduler-tab-nodes' && window.matchMedia('(max-width: 1100px)').matches) inspector.current?.focus()
   }, [editingNode, selectedId, active, behaviorView, flowView])
 
   const behavior = behaviors.kind === 'ready' ? behaviors.behaviors.find((item) => item.id === behaviorId) : undefined
   const behaviorProblem = behaviors.kind === 'ready' ? behaviors.problems?.find((item) => item.behavior_id === behaviorId) : undefined
   const map = preview?.kind === 'ready' ? preview.map : null
+  const nodeOpen = !flowView && (selectedId !== null || draft?.kind === 'node')
   const busy = listing.kind === 'loading' || behaviors.kind === 'loading' || preview?.kind === 'loading'
-  const mapGroups = listing.kind === 'ready' ? [...new Set(Object.values(listing.groups ?? {}))].sort() : []
-  const visibleFiles = listing.kind === 'ready'
+  const showDirectory = !behaviorView && (!mobile || !file || directoryOpen)
+  const mapGroups = showDirectory && listing.kind === 'ready' ? [...new Set(Object.values(listing.groups ?? {}))].sort() : []
+  const visibleFiles = showDirectory && listing.kind === 'ready'
     ? listing.files.filter((name) => (mapGroup === 'all' || (mapGroup === 'ungrouped' ? listing.groups?.[name] == null : listing.groups?.[name] === mapGroup.slice(6)))
       && `${listing.titles?.[name] ?? ''} ${name} ${listing.groups?.[name] ?? '未分组'}`.toLocaleLowerCase().includes(filter.toLocaleLowerCase())) : []
   useEffect(() => {
     if (!active || !focusDestination.current || busy) return
-    const target = schedulerRoot.current?.querySelector<HTMLElement>(behaviorView ? '[aria-label="Behavior 预览"] h3' : '[aria-label="Map 预览"] h3')
+    const destination = behaviorView ? '[aria-label="Behavior 预览"]' : '[aria-label="Map 预览"]'
+    const target = schedulerRoot.current?.querySelector<HTMLElement>(mobile ? destination : destination + ' h3')
     if (target) { target.tabIndex = -1; target.focus(); focusDestination.current = false }
-  }, [active, behaviorView, behaviorId, file, busy])
+  }, [active, behaviorView, behaviorId, file, busy, mobile])
 
   function returnToBehaviorList() {
     if (!abandonDraft()) return
     openBehavior(null)
     requestAnimationFrame(() => {
       const { button } = behaviorListPosition.current
-      const destination = button?.isConnected ? button : behaviorHeading.current
+      const destination = button?.isConnected ? button : mobile
+        ? schedulerRoot.current?.querySelector<HTMLElement>('.scheduler-behavior-directory')
+        : behaviorHeading.current
       destination?.focus({ preventScroll: true })
       window.scrollTo({ top: behaviorListPosition.current.top })
     })
@@ -193,12 +210,18 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
     }
   }
 
+  function canLeaveMap() {
+    if (mapTitle.current?.busy || mapRules.current?.busy) return false
+    return !(mapTitle.current?.dirty || mapRules.current?.dirty) || window.confirm('放弃尚未保存的 Map 修改？')
+  }
+
   function selectMapTab(next: MapTab['kind'], focusNode?: string) {
     if (next === mapTab.kind || preview?.kind !== 'ready') return
     if (next === 'flow') {
-      if (mapTitle.current?.busy || mapRules.current?.busy) return
-      if ((mapTitle.current?.dirty || mapRules.current?.dirty) && !window.confirm('放弃尚未保存的 Map 修改？')) return
-      if (!abandonDraft()) return
+      if (!canLeaveMap() || !abandonDraft()) {
+        if (document.activeElement?.id === 'scheduler-tab-flow') document.getElementById('scheduler-tab-nodes')?.focus()
+        return
+      }
       setRulesOpen(false)
       setMapTab({ kind: 'flow', focusNode, generation: preview.generation })
     } else {
@@ -208,10 +231,18 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
   }
 
   function selectFile(name: string) {
-    if (editorState.selectFile(name)) { setLaunch(null); setRulesOpen(false); setDirectoryOpen(false) }
+    if (mobile) {
+      setDirectoryOpen(false)
+      if (file === name || !canLeaveMap()) return
+    }
+    if (editorState.selectFile(name)) {
+      focusDestination.current = mobile
+      setLaunch(null); setRulesOpen(false); setDirectoryOpen(false)
+    }
   }
 
   function followDefinition(target: SchedulerNavigation) {
+    if (mobile && !behaviorView && !canLeaveMap()) return
     if (!discardForNavigation()) return
     const parameters = target.kind === 'map' ? target.parameters : undefined
     setLaunch(previous => parameters ? { key: (previous?.key ?? 0) + 1, parameters } : null)
@@ -277,31 +308,86 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
     <div className="scheduler-actions work-actions">
       <NierButton type="submit" variant="primary" disabled={editingBusy}>保存 {draft.kind}</NierButton>
       <NierButton disabled={editingBusy} onClick={abandonDraft}>{draft.kind === 'Behavior' ? '取消编辑' : '放弃编辑'}</NierButton>
-      {draft.kind === 'node' && <NierButton disabled={editingBusy} onClick={closeNode}>返回 Map</NierButton>}
+      {!mobile && draft.kind === 'node' && <NierButton disabled={editingBusy} onClick={closeNode}>返回 Map</NierButton>}
     </div>
   </form>
 
-  const refreshButton = <NierButton variant="quiet" disabled={busy || editingBusy} onClick={refreshAll}>刷新全部</NierButton>
+  const refreshButton = <NierButton variant="quiet" disabled={busy || editingBusy} onClick={() => {
+    if (mobile && !behaviorView) {
+      if (!canLeaveMap()) return
+      setRulesOpen(false)
+    }
+    refreshAll()
+  }}>刷新全部</NierButton>
 
+  const deleteBehavior = behavior && !behaviorProblem && !draft && <NierButton variant="danger" className="work-delete" disabled={editingBusy} onClick={() => void removeBehavior()}>删除 Behavior</NierButton>
   const behaviorActions = behaviorView && <>
     {!draft && <NierButton variant={behaviorDetailOpen ? 'secondary' : 'primary'} disabled={editingBusy} onClick={() => void beginEdit(null)}>新增 Behavior</NierButton>}
     {refreshButton}
+    {mobile && deleteBehavior}
   </>
 
+  const launchMap = map && !draft && <NierButton variant="primary" className="scheduler-execution-button" aria-haspopup="dialog" disabled={editingBusy || rulesOpen} onClick={() => setLaunch({ key: 0 })}>发起 Map</NierButton>
+  const addNode = !draft && <NierButton aria-label="新增 node" variant="quiet" disabled={editingBusy || rulesOpen} onClick={() => void beginEdit(null, 'node')}>＋ 新增节点</NierButton>
+  const editRules = map && <NierButton variant="quiet" aria-label="编辑 Map 公开规则" disabled={editingBusy || rulesOpen} onClick={() => {
+    setRulesOpen(true)
+    if (mobile) requestAnimationFrame(() => {
+      const heading = schedulerRoot.current?.querySelector<HTMLElement>('[aria-label="Map 公开规则"] h3')
+      if (heading) { heading.tabIndex = -1; heading.focus() }
+    })
+  }}>编辑规则</NierButton>
+  const cannotDeleteMap = editingBusy || deletingMap || rulesOpen
   const mapActions = file && <div className="work-actions scheduler-map-actions" role="group" aria-label="Map 操作">
     {map && !flowView && <GroupButton name={map.title} group={map.group} names={listing.kind === 'ready' ? Object.values(listing.groups ?? {}) : []} disabled={editingBusy} onSave={group => changeGroup('maps', file, group)} />}
     {!draft && <>
       {!editingBusy && !rulesOpen && <MapCheck key={file} file={file} />}
-      {!flowView && <>
-        {map && <NierButton variant="quiet" aria-label="编辑 Map 公开规则" disabled={editingBusy || rulesOpen} onClick={() => setRulesOpen(true)}>编辑规则</NierButton>}
-        <DeleteMenu target="Map" disabled={editingBusy || deletingMap || rulesOpen} onDelete={requestMapDeletion} />
+      {!mobile && !flowView && <>
+        {editRules}
+        <DeleteMenu target="Map" disabled={cannotDeleteMap} onDelete={requestMapDeletion} />
       </>}
-      {map && <NierButton variant="primary" className="scheduler-execution-button" aria-haspopup="dialog" disabled={editingBusy || rulesOpen} onClick={() => setLaunch({ key: 0 })}>发起 Map</NierButton>}
+      {!mobile && launchMap}
     </>}
   </div>
 
-  return <section ref={schedulerRoot} className={`workbench scheduler${!behaviorView ? ' scheduler-workspace' : ''}`} aria-label={behaviorView ? 'Behavior 目录' : 'Map 目录'} data-node-open={!flowView && (selectedId !== null || draft?.kind === 'node') ? 'true' : undefined} data-directory-open={directoryOpen || file === null ? 'true' : undefined}>
-    {!behaviorView && <WorkbenchHeading title="Scheduler" description="Map 定义与节点编排。">
+  const mapDirectory = showDirectory && <aside id="scheduler-map-directory" className="scheduler-directory" aria-label="Map 文件目录" tabIndex={mobile ? -1 : undefined}>
+    {!mobile && <div className="scheduler-section-heading scheduler-directory-heading work-actions"><h3 ref={directoryHeading} tabIndex={-1}>Map 目录</h3>{listing.kind === 'ready' && <span>{listing.files.length} 个文件</span>}{refreshButton}</div>}
+    <div className="work-filters">
+      <label>筛选 Map<input type="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="名称、文件名或组名" /></label>
+      <label>分组<select value={mapGroup} onChange={event => setMapGroup(event.target.value)}>
+        <option value="all">全部分组</option>
+        <option value="ungrouped">未分组</option>
+        {mapGroups.map(name => <option key={name} value={'group:' + name}>{name}</option>)}
+        {mapGroup.startsWith('group:') && !mapGroups.includes(mapGroup.slice(6)) && <option value={mapGroup}>{mapGroup.slice(6)}（已无 Map）</option>}
+      </select></label>
+    </div>
+    {listing.kind === 'loading' && <p>正在读取 Map 目录……</p>}
+    {listing.kind === 'error' && <p role="alert" data-testid="scheduler-error">{listing.message}</p>}
+    {listing.kind === 'ready' && (listing.files.length === 0
+      ? <p data-testid="scheduler-empty">此目录没有 Map JSON 文件。</p>
+      : <>
+        <div className="scheduler-map-list-meta"><p className="scheduler-filter-count" role="status">显示 {visibleFiles.length} / {listing.files.length} 个 Map</p>{(filter || mapGroup !== 'all') && <button type="button" onClick={() => { setFilter(''); setMapGroup('all') }}>清除筛选</button>}</div>
+        {visibleFiles.length === 0 && <p>没有匹配的 Map 文件。清除筛选可查看全部。</p>}
+        <div data-testid="scheduler-map-list"><EntityGroups items={visibleFiles} groupOf={name => listing.groups?.[name]} listClass="work-options scheduler-map-list">{(name) => <li key={name}>
+          <button type="button" className="work-option" data-map-file={name} aria-pressed={file === name} onClick={() => selectFile(name)}>{listing.titles?.[name]?.trim() ? listing.titles[name] : name}</button>
+        </li>}</EntityGroups></div>
+      </>)}
+  </aside>
+
+  return <section ref={schedulerRoot} className={`workbench scheduler${!behaviorView ? ' scheduler-workspace' : ''}`} aria-label={behaviorView ? 'Behavior 目录' : 'Map 目录'} data-node-open={nodeOpen ? 'true' : undefined} data-directory-open={directoryOpen || file === null ? 'true' : undefined}>
+    {mobile && (behaviorView ? <MobileHeader title={editingBehavior && draft.create ? 'Behavior' : behavior?.name || behaviorId || 'Behavior'}
+      back={behaviorDetailOpen ? { label: '← 返回 Behavior 列表', disabled: editingBusy, onClick: returnToBehaviorList } : undefined}
+      more={behaviorActions} /> : <MobileHeader title={map?.title || file || 'Scheduler'}
+      back={nodeOpen ? { label: editingNode ? '返回 Map' : '关闭节点详情', disabled: editingBusy, onClick: closeNode } : undefined}
+      switcher={file ? { label: 'Map 目录', expanded: directoryOpen, onClick: () => setDirectoryOpen(true) } : undefined}
+      primary={launchMap} more={<>
+        {refreshButton}
+        {file && !nodeOpen && !flowView && !draft && <>
+          {map && addNode}
+          {editRules}
+          <NierButton variant="danger" disabled={cannotDeleteMap} onClick={requestMapDeletion}>删除 Map</NierButton>
+        </>}
+      </>} />)}
+    {!mobile && !behaviorView && <WorkbenchHeading title="Scheduler" description="Map 定义与节点编排。">
       <NierButton className="scheduler-directory-toggle" aria-expanded={directoryOpen || file === null} aria-controls="scheduler-map-directory" onClick={() => setDirectoryOpen(value => !value)}>Map 目录</NierButton>
     </WorkbenchHeading>}
     {(listing.kind === 'loading' || behaviors.kind === 'loading') && <p role="status">正在读取工作定义……</p>}
@@ -320,7 +406,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
     {behaviorView ? <div className="scheduler-behavior-page" data-detail-open={behaviorDetailOpen}>
       {!behaviorDetailOpen && editError && <p role="alert">{editError}</p>}
       <div className="scheduler-behavior-layout">
-        <BehaviorDirectory directory={behaviorDirectory} headingRef={behaviorHeading} actions={behaviorActions} selected={behaviorId} disabled={editingBusy}
+        <BehaviorDirectory directory={behaviorDirectory} headingRef={behaviorHeading} actions={!mobile && behaviorActions} selected={behaviorId} disabled={editingBusy}
           behaviors={behaviors.kind === 'ready' ? behaviors.behaviors : undefined}
           showEmpty={behaviors.kind === 'ready' && !behaviors.behaviors.length && !behaviors.problems?.length}
           onSelect={(id, button) => {
@@ -331,10 +417,9 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
           onKeyDown={event => {
             if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing && !editingBusy && event.target instanceof Element && !event.target.closest('dialog')) returnToBehaviorList()
           }}>
-          <div className="behavior-drawer-bar">
+          {!mobile && <div className="behavior-drawer-bar">
             <NierButton className="scheduler-behavior-back" variant="quiet" aria-label="← 返回 Behavior 列表" title="返回 Behavior 列表" disabled={editingBusy} onClick={returnToBehaviorList}>×</NierButton>
-            <div className="work-actions">{behaviorActions}</div>
-          </div>
+          </div>}
           {editError && <p role="alert">{editError}</p>}
           {draft ? editor : <section aria-label="Behavior 预览" className="scheduler-details">
             {behaviors.kind === 'ready' && (behaviorProblem
@@ -343,36 +428,16 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
                 onToggleVisibility={toggleBehaviorVisibility} onRename={name => renameBehavior(behavior, name)}
                 groupControl={<GroupButton name={behavior.name} group={behavior.group} names={behaviors.behaviors.map(item => item.group)} disabled={editingBusy} onSave={group => changeGroup('behaviors', behavior.id, group)} />}
                 actions={<>
-                  <NierButton variant="danger" className="work-delete" disabled={editingBusy} onClick={() => void removeBehavior()}>删除 Behavior</NierButton>
+                  {!mobile && deleteBehavior}
                   <NierButton variant="primary" disabled={editingBusy} onClick={() => void beginEdit(behavior.id)}>编辑 Behavior</NierButton>
                 </>} /> : <p role="alert">缺失共享 Behavior：{behaviorId}</p>)}
           </section>}
         </aside>}
       </div>
     </div> : <div className="scheduler-layout">
-      <aside id="scheduler-map-directory" className="scheduler-directory" aria-label="Map 文件目录">
-        <div className="scheduler-section-heading scheduler-directory-heading work-actions"><h3 ref={directoryHeading} tabIndex={-1}>Map 目录</h3>{listing.kind === 'ready' && <span>{listing.files.length} 个文件</span>}{refreshButton}</div>
-        <div className="work-filters">
-          <label>筛选 Map<input type="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="名称、文件名或组名" /></label>
-          <label>分组<select value={mapGroup} onChange={event => setMapGroup(event.target.value)}>
-            <option value="all">全部分组</option>
-            <option value="ungrouped">未分组</option>
-            {mapGroups.map(name => <option key={name} value={'group:' + name}>{name}</option>)}
-            {mapGroup.startsWith('group:') && !mapGroups.includes(mapGroup.slice(6)) && <option value={mapGroup}>{mapGroup.slice(6)}（已无 Map）</option>}
-          </select></label>
-        </div>
-        {listing.kind === 'loading' && <p>正在读取 Map 目录……</p>}
-        {listing.kind === 'error' && <p role="alert" data-testid="scheduler-error">{listing.message}</p>}
-        {listing.kind === 'ready' && (listing.files.length === 0
-          ? <p data-testid="scheduler-empty">此目录没有 Map JSON 文件。</p>
-          : <>
-            <div className="scheduler-map-list-meta"><p className="scheduler-filter-count" role="status">显示 {visibleFiles.length} / {listing.files.length} 个 Map</p>{(filter || mapGroup !== 'all') && <button type="button" onClick={() => { setFilter(''); setMapGroup('all') }}>清除筛选</button>}</div>
-            {visibleFiles.length === 0 && <p>没有匹配的 Map 文件。清除筛选可查看全部。</p>}
-            <div data-testid="scheduler-map-list"><EntityGroups items={visibleFiles} groupOf={name => listing.groups?.[name]} listClass="work-options scheduler-map-list">{(name) => <li key={name}>
-              <button type="button" className="work-option" data-map-file={name} aria-pressed={file === name} onClick={() => selectFile(name)}>{listing.titles?.[name]?.trim() ? listing.titles[name] : name}</button>
-            </li>}</EntityGroups></div>
-          </>)}
-      </aside>
+      {mobile && file ? active && directoryOpen && <MobileSheet title="Map 目录" storageKey="scheduler-map-directory-fullscreen" onClose={() => setDirectoryOpen(false)}>
+        {mapDirectory}
+      </MobileSheet> : mapDirectory}
       <div className="scheduler-main">
         {editError && <p role="alert">{editError}</p>}
         {editingNode && !map && editor}
@@ -382,9 +447,9 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
           onNode={id => { setLaunch(null); selectMapTab('nodes'); selectNode(id); void beginEdit(id, 'node') }}
           onBehavior={id => { setLaunch(null); openBehavior(id); if (behaviors.kind === 'ready' && behaviors.behaviors.some(behavior => behavior.id === id)) void beginEdit(id, 'Behavior') }}
           onTask={onTask} onDocks={onDocks} />}
-        {file === null && <div className="scheduler-placeholder"><h3>选择一个 Map</h3><p>从目录中选择文件，阅读节点定义与前置依赖。</p></div>}
+        {!mobile && file === null && <div className="scheduler-placeholder"><h3>选择一个 Map</h3><p>从目录中选择文件，阅读节点定义与前置依赖。</p></div>}
         {preview?.kind === 'loading' && <p role="status" className="scheduler-placeholder">正在读取 Map……</p>}
-        {preview?.kind === 'error' && <div className="scheduler-placeholder"><h3 className="scheduler-text">{file}</h3><p role="alert">{preview.message}</p><p>可选择其他 Map；修复文件后点击刷新全部。</p></div>}
+        {preview?.kind === 'error' && <div className="scheduler-placeholder">{!mobile && <h3 className="scheduler-text">{file}</h3>}<p role="alert">{preview.message}</p><p>可选择其他 Map；修复文件后点击刷新全部。</p></div>}
         {map && <section key={`preview:${file}`} aria-label="Map 预览" className="scheduler-map-workbench">
           <header className="scheduler-map-heading">
             <div className="scheduler-map-identity"><EditableTitle key={file} value={map.title} label="Map 显示名称" heading="h3" className="scheduler-text" active={active && !behaviorView && !draft} disabled={flowView || editingBusy || draft !== null} draftState={mapTitle} onSave={renameMap} />
@@ -394,25 +459,18 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
             {map.description && <p className="scheduler-text scheduler-map-description">{map.description}</p>}
           </header>
           {rulesOpen && file && !draft && <MapRulesEditor key={file} file={file} draftState={mapRules} onClose={() => setRulesOpen(false)} onSaved={() => { setRulesOpen(false); refreshAll() }} />}
-          <div className="scheduler-map-tabs" role="tablist" aria-label="Map 视图"
-            onMouseDown={event => {
-              // Keep the title input focused until the discard decision, before its blur cancels editing.
-              if (mapTitle.current?.dirty) event.preventDefault()
-            }}
-            onKeyDown={event => {
-              if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-              event.preventDefault()
-              selectMapTab(event.key === 'Home' ? 'nodes' : event.key === 'End' ? 'flow' : flowView ? 'nodes' : 'flow')
-            }}>
+          <ViewTabs label="Map 视图" className="scheduler-map-tabs">
             {(['nodes', 'flow'] as const).map(tab => <button key={tab} type="button" role="tab" id={`scheduler-tab-${tab}`}
               aria-selected={mapTab.kind === tab} aria-controls={`scheduler-panel-${tab}`} tabIndex={mapTab.kind === tab ? 0 : -1}
+              // Keep the title input focused until the discard decision, before its blur cancels editing.
+              onMouseDown={event => { if (mapTitle.current?.dirty) event.preventDefault() }}
               onClick={() => selectMapTab(tab)}>{tab === 'nodes' ? '节点视图' : '文件流转'}</button>)}
-          </div>
+          </ViewTabs>
           <div role="tabpanel" id="scheduler-panel-nodes" aria-labelledby="scheduler-tab-nodes" hidden={flowView} className="scheduler-reading">
             <MapGraph map={map} selectedId={selectedId} onSelect={selectNode} behaviorProblems={behaviorProblems} />
             <div className="scheduler-outline">
               <div className="scheduler-section-heading"><h4>节点列表 · {Object.keys(map.nodes).length}</h4>
-                {!draft && <NierButton aria-label="新增 node" variant="quiet" disabled={editingBusy || rulesOpen} onClick={() => void beginEdit(null, 'node')}>＋ 新增节点</NierButton>}</div>
+                {!mobile && addNode}</div>
               <section aria-label="节点列表">
               {Object.keys(map.nodes).length === 0 && <p>此 Map 没有 node。</p>}
               <ul className="work-options scheduler-node-list">{orderedMapNodeIds(map).map(id => {
@@ -432,12 +490,12 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
                 <MapNodeDetails key={`${file}:${selectedId}`} map={map} nodeId={selectedId} onSelect={selectRelatedNode} catalog={behaviors.kind === 'ready' ? behaviors : undefined}
                   quick={{ settings: draft?.settings ?? undefined, busy: editingBusy || rulesOpen, onToggle: togglePolicy, onSave: submitDefinition, onCancel: cancelPolicy }}
                   onFlow={() => selectMapTab('flow', selectedId)}
-                  actions={<div className="work-actions scheduler-node-actions">
+                  actions={(!mobile || !draft) && <div className="work-actions scheduler-node-actions">
                     {!draft && <>
                       <NierButton variant="quiet" aria-label="修改 node" disabled={editingBusy || rulesOpen} onClick={() => void beginEdit(selectedId, 'node')}>编辑</NierButton>
                       <DeleteMenu target="node" disabled={editingBusy || rulesOpen} onDelete={removeSelectedNode} />
                     </>}
-                    <NierButton variant="quiet" disabled={editingBusy} aria-label="关闭节点详情" title="返回 Map" onClick={closeNode}>×</NierButton>
+                    {!mobile && <NierButton variant="quiet" disabled={editingBusy} aria-label="关闭节点详情" title="返回 Map" onClick={closeNode}>×</NierButton>}
                   </div>} />
                 : <div className="scheduler-placeholder">选择节点，查看输入消息和固定指示</div>}
             </aside>

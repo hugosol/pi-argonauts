@@ -1,0 +1,30 @@
+[data-viewport='mobile'] .view-tabs {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+[data-viewport='mobile'] .view-tabs > button[role='tab'] {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 6px 12px;
+  margin: 0;
+  white-space: nowrap;
+  font-size: 14px;
+  line-height: 1.35;
+  font-weight: 500;
+  color: var(--nier-muted);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+}
+[data-viewport='mobile'] .view-tabs > button[role='tab'][aria-selected='true'] {
+  font-weight: 600;
+  color: var(--nier-ink);
+  border-bottom-color: currentColor;
+}
+[data-viewport='mobile'] .view-tabs > button[role='tab']:focus-visible { outline: 2px solid var(--nier-info); outline-offset: -3px; }

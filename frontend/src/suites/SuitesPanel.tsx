@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { MobileHeader } from '../app/MobileHeader'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
+import { useIsMobile } from '../app/viewport'
 import {
   harnessLabels, readDefinitionIssues, readSuite, reloadDefinitions, suiteRequest,
-  SuiteRequestError, type BrickList, type Suite, type SuiteList,
+  SuiteRequestError, type Suite, type SuiteList,
 } from '../controllers/suiteController'
 import { BrickCatalog, BrickReferences } from './Bricks'
 import { BrickLinks } from './BrickLinks'
@@ -29,13 +31,12 @@ function FeedbackMessage({ feedback }: { feedback: Feedback }) {
 
 type DefinitionView = 'suite' | 'brick'
 
-export function SuitesPanel({ active, onIssueCount, onSwitch }: {
+export function SuitesPanel({ active, onIssueCount }: {
   active: DefinitionView | null
   onIssueCount?: (counts: Record<DefinitionView, number>) => void
-  onSwitch?: (view: DefinitionView) => void
 }) {
+  const mobile = useIsMobile()
   const [data, setData] = useState<SuiteList | null>(null)
-  const [brickIssues, setBrickIssues] = useState<BrickList['errors'] | null>([])
   const [selected, setSelected] = useState<Suite | null>(null)
   const [snapshot, setSnapshot] = useState<Editor | null>(null)
   const [draft, setDraft] = useState<Editor | null>(null)
@@ -53,16 +54,14 @@ export function SuitesPanel({ active, onIssueCount, onSwitch }: {
   const workspace = !!(selected || draft)
 
   useEffect(() => {
-    if (!data && !onIssueCount) return
+    if (!onIssueCount) return
     let current = true
     readDefinitionIssues().then(issues => {
       if (!current) return
-      if (data) setBrickIssues(issues.bricks)
-      onIssueCount?.({ suite: issues.suites.length, brick: issues.bricks.length })
+      onIssueCount({ suite: issues.suites.length, brick: issues.bricks.length })
     }, () => {
       if (!current || !data) return
-      setBrickIssues(null)
-      onIssueCount?.({ suite: data.errors.length, brick: 0 })
+      onIssueCount({ suite: data.errors.length, brick: 0 })
     })
     return () => { current = false }
   }, [data, onIssueCount])
@@ -239,51 +238,47 @@ export function SuitesPanel({ active, onIssueCount, onSwitch }: {
   const reloadButton = <NierButton variant="quiet" disabled={busy} onClick={reload}
     title="从磁盘读取 Suite 和 Brick 资源定义。修改 setup.toml 或 config.toml 后需重启服务。">重新加载定义</NierButton>
   const bricks = active === 'brick'
-  const switchButton = onSwitch && <NierButton disabled={busy} aria-label={bricks ? '查看 Suite 列表' : '查看 Brick 清单'}
-    onClick={() => onSwitch(bricks ? 'suite' : 'brick')}>
-    {bricks ? 'Suite' : 'Brick'}
-    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d={bricks ? 'M10 4l-4 4 4 4' : 'M6 4l4 4-4 4'} /></svg>
-  </NierButton>
   const fields = editor?.fields
+  const workspaceTitle = identity ? '创建 Suite' : draft && !fields ? `修复 ${draft.id}`
+    : fields?.name.trim() || selected?.name || editor?.id
   const type = editor?.source?.suiteType ?? 'feature'
   const combined = type === 'feature' ? editor?.source?.effectiveComposition : undefined
   const fixed = !!combined && showFixed
   const composition = fixed ? combined : editor?.source?.composition
   return <>
-    <div id="panel-brick" role="tabpanel" aria-labelledby={onSwitch ? 'tab-suite' : 'tab-brick'} className="tabpanel" hidden={!bricks}>
+    <div id="panel-brick" role="tabpanel" aria-labelledby="tab-brick" className="tabpanel" hidden={!bricks}>
       <section className="workbench suites-panel suite-catalog" aria-label="Brick 清单">
-        <header className="work-actions">
-          <h1><NierTitleText>{onSwitch ? 'Suite' : 'Brick'}</NierTitleText></h1>
-          {onSwitch && <h2 className="brick-title">Brick 清单</h2>}
+        {!mobile && <header className="work-actions">
+          <h1><NierTitleText>Brick</NierTitleText></h1>
           {reloadButton}
-          {bricks && switchButton}
-        </header>
+        </header>}
         {bricks && brickFeedback && <FeedbackMessage feedback={brickFeedback} />}
-        <BrickCatalog suites={data} active={bricks} />
+        <BrickCatalog suites={data} active={bricks} mobile={mobile} reload={reloadButton} />
       </section>
     </div>
     <div id="panel-suite" role="tabpanel" aria-labelledby="tab-suite" className="tabpanel" hidden={active !== 'suite'}>
     <section className="workbench suites-panel" aria-label="Suite 管理" ref={panel}>
     {!data ? <>
       {feedbackNode || <p role="status">正在读取 Suite…</p>}
-      {feedbackNode && reloadButton}
+      {feedbackNode && (mobile ? <MobileHeader title="Suite" more={reloadButton} /> : reloadButton)}
     </> : <>
-      <SuiteNavigation data={data} brickIssues={onSwitch ? brickIssues : undefined} reload={reloadButton} switchButton={!bricks && switchButton} notice={feedbackNode} current={selected?.id} workspace={workspace} busy={busy}
+      <SuiteNavigation data={data} reload={reloadButton} notice={feedbackNode} current={selected?.id} workspaceTitle={workspaceTitle}
+        active={active === 'suite'} mobile={mobile} busy={busy}
         onCreate={create} onSelect={open} onRepair={repair} onBack={() => cancel(true)} />
       {workspace && <div className="suite-workspace" tabIndex={-1} ref={detail}>
         {!editor || (!draft && !fields) ? feedbackNode || <p role="status">正在读取 Suite…</p> :
           <form aria-label={draft ? 'Suite 编辑' : 'Suite 概览'} onSubmit={save}>
             <fieldset disabled={busy}>
               <header className="suite-heading work-actions">
-                <div className="suite-title">
-                  {identity ? <h2>创建 Suite</h2> : !fields ? <h2>修复 {editor.id}</h2> : <>
+                {(!mobile || (!identity && fields)) && <div className="suite-title">
+                  {identity || !fields ? <h2>{workspaceTitle}</h2> : <>
                     <div>{draft && type === 'feature' ? <input aria-label="Suite 名称" className="suite-input" value={fields.name} required pattern=".*\S.*"
-                      onChange={event => setDraft({ ...draft, fields: { ...fields, name: event.target.value } })} /> : <h2>{fields.name}</h2>}
+                      onChange={event => setDraft({ ...draft, fields: { ...fields, name: event.target.value } })} /> : !mobile && <h2>{fields.name}</h2>}
                       <span>{harnessLabels[fields.harness]}</span>
                     </div>
                     <code>{editor.id}</code>
                   </>}
-                </div>
+                </div>}
                 {draft ? <>
                   {dirty && !identity && <span className="suite-dirty">未保存</span>}
                   <NierButton onClick={() => cancel(false)}>取消编辑</NierButton>

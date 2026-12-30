@@ -15,13 +15,6 @@ use std::process::Command;
 use common::{HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
 
-/// 与交付配置同形，但把 Dock 登记文件放到隔离临时目录。
-fn config_with_registry(registry: &Path) -> pi_argonauts::Config {
-    let mut config = common::config(registry.parent().unwrap());
-    config.docks.registry_file = registry.to_path_buf();
-    config
-}
-
 /// 把值编码进查询串（Windows 路径包含空格、反斜杠与盘符）。
 fn encode(value: &str) -> String {
     let mut encoded = String::new();
@@ -146,8 +139,7 @@ async fn filesystem_renames_follow_git_and_never_change_the_index() {
     git(&root, &["add", "--all"]);
     git(&root, &["commit", "--quiet", "-m", "initial"]);
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     // 真实文件系统改名，尚未暂存：Git 当前结果是删除加未跟踪新增，而不是重命名。
@@ -235,8 +227,7 @@ async fn staged_and_unstaged_changes_count_once_and_conflicts_are_distinct() {
         "真实 merge 必须产生冲突才能验证警告"
     );
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let response = get_over_tcp(server.addr(), &status_url(&root)).await;
@@ -311,7 +302,7 @@ async fn overview_reads_only_the_requested_batch_in_registry_order() {
     }
     git(repo, &["config", "core.fsmonitor", ".git/record-status"]);
     let marker = dir.path().join("last-status");
-    let server = TestServer::start(&config_with_registry(&dir.path().join("docks.json"))).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     for path in &paths {
         fs::create_dir_all(path).unwrap();
         register(&server, path).await;
@@ -420,8 +411,7 @@ async fn dock_badges_count_change_items_not_directories_or_diff_lines() {
     fs::create_dir_all(&plain).unwrap();
     fs::create_dir_all(&missing).unwrap();
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     for dock in [&root, &clean, &plain, &missing] {
         register(&server, dock).await;
     }
@@ -519,8 +509,7 @@ async fn branch_refreshes_after_external_switches_without_marking_divergence_as_
     git(&root, &["add", "--all"]);
     git(&root, &["commit", "--quiet", "-m", "local ahead"]);
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let response = get_over_tcp(server.addr(), &status_url(&root)).await;
@@ -569,8 +558,7 @@ async fn ordinary_missing_and_unregistered_docks_are_not_clean_git_docks() {
     fs::write(nested.join("inside.txt"), "inside\n").unwrap();
     fs::create_dir_all(&missing).expect("创建待删除目录");
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &plain).await;
     register(&server, &repository).await;
     register(&server, &nested).await;
@@ -631,8 +619,7 @@ async fn broken_git_metadata_is_an_explicit_error_not_a_clean_repository() {
     git(&root, &["add", "--all"]);
     git(&root, &["commit", "--quiet", "-m", "initial"]);
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     // `.git` 仍然存在，但 HEAD 已损坏：Git 无法给出工作树事实。
@@ -713,8 +700,7 @@ async fn pending_set_follows_git_tracking_and_ignore_rules() {
         "later.log 必须是已跟踪文件"
     );
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let response = get_over_tcp(server.addr(), &status_url(&root)).await;
@@ -833,7 +819,7 @@ async fn history_lists_local_branches_but_searches_ids_across_them() {
     let dir = TempDir::new("dock git local history");
     let root = dir.path().join("repository");
     init_repository(&root);
-    let server = TestServer::start(&config_with_registry(&dir.path().join("docks.json"))).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
     assert_eq!(
         history_page(&server, &root, "").await,
@@ -879,7 +865,7 @@ async fn history_rejects_nonlocal_revisions_and_noncommit_objects() {
     git(&root, &["switch", "--detach"]);
     git(&root, &["commit", "--allow-empty", "-m", "remote only"]);
     git(&root, &["update-ref", "refs/remotes/origin/other", "HEAD"]);
-    let server = TestServer::start(&config_with_registry(&dir.path().join("docks.json"))).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
     let page = history_page(&server, &root, "").await;
     assert_eq!(page["branches"], json!(["main"]));
@@ -934,7 +920,7 @@ async fn history_paginates_literal_message_matches_without_skipping_the_extra_ro
     }
     drop(input);
     assert!(import.wait().unwrap().success());
-    let server = TestServer::start(&config_with_registry(&dir.path().join("docks.json"))).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
     let search = format!("&query={}", encode("[x].*"));
     let first = history_page(&server, &root, &search).await;

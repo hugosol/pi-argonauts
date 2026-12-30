@@ -13,9 +13,8 @@ use std::process::Command;
 use common::{HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
 
-fn config_with_creation(registry: &Path, parent: Option<&Path>) -> pi_argonauts::Config {
-    let mut config = common::config(registry.parent().unwrap());
-    config.docks.registry_file = registry.to_path_buf();
+fn config_with_creation(directory: &Path, parent: Option<&Path>) -> pi_argonauts::Config {
+    let mut config = common::config(directory);
     config.docks.create_parent_directory = parent.map(Path::to_path_buf);
     config
 }
@@ -52,8 +51,8 @@ async fn listing_reports_creation_availability_and_explicit_parent() {
     let dir = TempDir::new("dock create availability");
     let parent = dir.path().join("bot-playground");
     fs::create_dir_all(&parent).expect("创建配置的父目录");
-    let registry = dir.path().join("configured.json");
-    let server = TestServer::start(&config_with_creation(&registry, Some(&parent))).await;
+    let config = config_with_creation(dir.path(), Some(&parent));
+    let server = TestServer::start(&config).await;
 
     let response = get_over_tcp(server.addr(), "/api/docks").await;
     assert_eq!(response.status, 200, "列表读取应成功：{}", response.body);
@@ -66,8 +65,8 @@ async fn listing_reports_creation_availability_and_explicit_parent() {
     );
 
     let unconfigured = TempDir::new("dock create unconfigured");
-    let registry = unconfigured.path().join("unconfigured.json");
-    let server = TestServer::start(&config_with_creation(&registry, None)).await;
+    let config = config_with_creation(unconfigured.path(), None);
+    let server = TestServer::start(&config).await;
     let response = get_over_tcp(server.addr(), "/api/docks").await;
     assert_eq!(response.status, 200, "列表读取应成功：{}", response.body);
     let body: Value = serde_json::from_str(&response.body).expect("列表响应必须是 JSON");
@@ -85,7 +84,7 @@ async fn unresolved_dock_parent_disables_creation_until_reconfigured() {
     let parent = root.join("private-parent");
     fs::create_dir(&parent).unwrap();
     let load = |value: &str| {
-        let mut config = config_with_creation(&root.join("docks.json"), None);
+        let mut config = config_with_creation(root, None);
         config.agent_host = common::tui(Path::new(env!("CARGO_BIN_EXE_herdr-fixture")));
         config.docks.create_parent_directory = Some("${core.roots.dock_parent}/private-parent".into());
         common::load_local_config(config, root, &format!("core.roots.dock_parent = '{value}'"))
@@ -121,8 +120,8 @@ async fn creation_refuses_missing_configuration_invalid_names_existing_target_an
     let unconfigured = TempDir::new("dock create no config");
     let parent = unconfigured.path().join("parent");
     fs::create_dir_all(&parent).expect("创建父目录");
-    let registry = unconfigured.path().join("docks.json");
-    let server = TestServer::start(&config_with_creation(&registry, None)).await;
+    let config = config_with_creation(unconfigured.path(), None);
+    let server = TestServer::start(&config).await;
     assert_rejected(
         &post_json_over_tcp(
             server.addr(),
@@ -142,15 +141,15 @@ async fn creation_refuses_missing_configuration_invalid_names_existing_target_an
     let dir = TempDir::new("dock create boundaries");
     let parent = dir.path().join("bot-playground");
     fs::create_dir_all(&parent).expect("创建配置的父目录");
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_creation(&registry, Some(&parent))).await;
+    let config = config_with_creation(dir.path(), Some(&parent));
+    let server = TestServer::start(&config).await;
 
     for group in ["", " whitespace", "trailing\t"] {
         let input = json!({"id":"bad-group", "name":"unused", "group":group});
         let response = post_json_over_tcp(server.addr(), "/api/docks/create", &input.to_string()).await;
         assert_rejected(&response, 400, "group-invalid");
         assert!(!parent.join("unused").exists());
-        assert!(!registry.exists());
+        assert_eq!(common::dock_snapshot(&config.data_directory), json!([]));
     }
     for name in ["", "a/b", "a\\b", "..", "CON", "trailing."] {
         let response = post_json_over_tcp(
@@ -218,8 +217,8 @@ async fn creation_refuses_missing_configuration_invalid_names_existing_target_an
 
     let missing = TempDir::new("dock create missing parent");
     let missing_parent = missing.path().join("does-not-exist");
-    let registry = missing.path().join("docks.json");
-    let server = TestServer::start(&config_with_creation(&registry, Some(&missing_parent))).await;
+    let config = config_with_creation(missing.path(), Some(&missing_parent));
+    let server = TestServer::start(&config).await;
     assert_rejected(
         &post_json_over_tcp(
             server.addr(),
@@ -238,10 +237,12 @@ async fn registration_failure_keeps_created_directory_and_git_initialization() {
     let dir = TempDir::new("dock create registration failure");
     let parent = dir.path().join("bot-playground");
     fs::create_dir_all(&parent).expect("创建配置的父目录");
-    let registry = dir.path().join("docks.json");
-    fs::write(&registry, r#"{"docks":[]}"#).expect("提供可读登记供 ID 预检");
-    let server = TestServer::start(&config_with_creation(&registry, Some(&parent))).await;
-    let _blocked = common::FileWriteBlock::new(&registry);
+    let config = config_with_creation(dir.path(), Some(&parent));
+    let server = TestServer::start(&config).await;
+    common::runtime_connection(&config.data_directory).execute_batch(
+        "CREATE TRIGGER block_registration BEFORE INSERT ON docks
+         BEGIN SELECT RAISE(ABORT, 'blocked dock creation'); END;",
+    ).unwrap();
 
     let response = post_json_over_tcp(
         server.addr(),
@@ -258,6 +259,7 @@ async fn registration_failure_keeps_created_directory_and_git_initialization() {
         message.contains(&created.to_string_lossy().to_string()),
         "失败说明必须给出完整保留路径：{message}"
     );
+    assert_eq!(common::dock_snapshot(&config.data_directory), json!([]));
     assert!(created.is_dir(), "登记失败不能撤销已经创建的目录");
     assert!(
         created.join(".git").is_dir(),
@@ -268,8 +270,8 @@ async fn registration_failure_keeps_created_directory_and_git_initialization() {
 #[tokio::test]
 async fn created_dock_joins_the_end_of_its_group_before_ungrouped_docks() {
     let dir = TempDir::new("dock grouped creation");
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_creation(&registry, Some(dir.path()))).await;
+    let config = config_with_creation(dir.path(), Some(dir.path()));
+    let server = TestServer::start(&config).await;
     for (id, group) in [("first", Some("Team")), ("other", Some("Other")), ("last", None)] {
         let path = dir.path().join(id);
         fs::create_dir(&path).unwrap();
@@ -287,8 +289,7 @@ async fn created_dock_joins_the_end_of_its_group_before_ungrouped_docks() {
     }
     let body: Value = serde_json::from_str(&response.body).unwrap();
     assert_eq!(body["docks"][1]["group"], "Team");
-    let persisted: Value = serde_json::from_slice(&fs::read(&registry).unwrap()).unwrap();
-    assert_eq!(persisted["docks"], body["docks"]);
+    assert_eq!(common::dock_snapshot(&config.data_directory), body["docks"]);
 }
 
 #[tokio::test]
@@ -296,8 +297,8 @@ async fn creates_dock_directory_initializes_git_and_registers_it() {
     let dir = TempDir::new("dock create success");
     let parent = dir.path().join("bot-playground");
     fs::create_dir_all(&parent).expect("创建配置的父目录");
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_creation(&registry, Some(&parent))).await;
+    let config = config_with_creation(dir.path(), Some(&parent));
+    let server = TestServer::start(&config).await;
 
     let response = post_json_over_tcp(
         server.addr(),
@@ -318,11 +319,8 @@ async fn creates_dock_directory_initializes_git_and_registers_it() {
         "成功响应必须包含新登记目录"
     );
 
-    let persisted: Value =
-        serde_json::from_str(&fs::read_to_string(&registry).expect("登记文件必须存在"))
-            .expect("登记文件必须是 JSON");
     assert_eq!(
-        persisted["docks"][0]["path"],
+        common::dock_snapshot(&config.data_directory)[0]["path"],
         json!(created.to_string_lossy()),
         "登记必须在返回成功前持久化"
     );

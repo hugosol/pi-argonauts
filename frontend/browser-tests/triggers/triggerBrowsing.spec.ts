@@ -1,8 +1,21 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { startServer } from '../support/support'
 import { clickMainTab, expectDraftAfterDoubleEscape } from '../support/ui'
+
+async function openActions(page: Page) {
+  await page.getByRole('button', { name: '更多操作', exact: true }).click()
+  const actions = page.getByRole('dialog', { name: '更多操作' })
+  await expect(actions).toBeVisible()
+  return actions
+}
+
+async function chooseAction(page: Page, name: string) {
+  const actions = await openActions(page)
+  await actions.getByRole('button', { name, exact: true }).click()
+  await expect(actions).toBeHidden()
+}
 
 test('browses configured Trigger definitions without changing files or executing a rule', async ({ page }, testInfo) => {
   const server = await startServer({ separateCwd: true, herdr: {} })
@@ -112,7 +125,9 @@ test('browses configured Trigger definitions without changing files or executing
 
     await page.setViewportSize({ width: 320, height: 720 })
     await expect(page.getByRole('button', { name: '展开导航' })).toHaveAttribute('aria-expanded', 'false')
-    await expect(page.getByRole('tab', { name: 'trigger', exact: true })).toBeInViewport()
+    await expect(page.getByRole('tab', { name: 'trigger', exact: true })).toBeHidden()
+    await expect(page.getByRole('heading', { name: 'Trigger', exact: true })).toBeInViewport()
+    await expect(page.getByRole('button', { name: '重新加载规则' })).toBeHidden()
     await expect(row).toBeVisible()
     await checkLayout(1)
     await page.screenshot({ path: testInfo.outputPath('trigger-mobile-list.png'), fullPage: true, animations: 'disabled' })
@@ -121,7 +136,12 @@ test('browses configured Trigger definitions without changing files or executing
     await expect(invalid.getByRole('alert')).toHaveText('配置无效')
     await expect(invalid).not.toContainText(/发送消息|原始定义|invalid-condition-fields|diagnose only|"at"/)
     await expect(invalid.getByRole('switch')).toHaveCount(0)
-    await expect(invalid.getByRole('button', { name: '编辑规则' })).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: 'invalid-reminder', exact: true })).toBeInViewport()
+    await expect(page.getByRole('button', { name: '编辑规则' })).toHaveCount(0)
+    const actions = await openActions(page)
+    await expect(actions.getByRole('button', { name: '编辑规则' })).toHaveCount(0)
+    await expect(actions.getByRole('button', { name: '删除规则' })).toBeEnabled()
+    await actions.getByRole('button', { name: '关闭更多操作' }).click()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
     await page.screenshot({ path: testInfo.outputPath('trigger-mobile-invalid-detail.png'), fullPage: true, animations: 'disabled' })
 
@@ -168,6 +188,11 @@ test('creates Trigger rules from an empty list using the inline editor without d
     const name = panel.getByRole('textbox', { name: '规则名称' })
     await name.fill('  审核提醒  ')
     await page.setViewportSize({ width: 390, height: 844 })
+    const mobileBack = page.getByRole('button', { name: '返回 Trigger 列表', exact: true })
+    await expect(page.getByRole('heading', { name: '新增 Trigger', exact: true })).toBeInViewport()
+    page.once('dialog', dialog => dialog.dismiss())
+    await mobileBack.click()
+    await expect(name).toHaveValue('  审核提醒  ')
     await panel.getByRole('button', { name: 'Map', exact: true }).click()
     await panel.getByLabel('Behavior', { exact: true }).selectOption({ label: 'Review Behavior' })
     await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -208,17 +233,17 @@ test('creates Trigger rules from an empty list using the inline editor without d
     expect(original).toEqual({ id, name: '审核提醒', enabled: false, condition: { type: 'once', at: '2099-12-01T09:00:00Z' },
       action: { type: 'send_message', input: '  New message\nkeep whitespace  ' } })
     await expect(panel.getByRole('region', { name: '审核提醒', exact: true })).toContainText(id)
-    await panel.getByRole('button', { name: '编辑规则', exact: true }).click()
+    await chooseAction(page, '编辑规则')
     await expect(name).toHaveValue('审核提醒')
     await name.fill('周一审核提醒')
     await panel.getByLabel('消息正文').fill('Edited after creation')
     await panel.getByRole('button', { name: '保存规则' }).click()
     await expect(panel.getByText('规则已保存并生效。')).toBeVisible()
-    await expect(panel.getByRole('heading', { name: '周一审核提醒' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '周一审核提醒' })).toBeInViewport()
     const edited = { ...original, name: '周一审核提醒', action: { ...original.action, input: 'Edited after creation' } }
     expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))).toEqual([edited])
-    await panel.getByRole('button', { name: /返回 Trigger 列表/ }).click()
-    await create.click()
+    await mobileBack.click()
+    await chooseAction(page, '新增 Trigger')
     const secondId = await panel.getByText(/^trigger-[0-9-]+$/).innerText()
     expect(secondId).not.toBe(id)
     await panel.getByRole('button', { name: '定时触发', exact: true }).click()
@@ -234,7 +259,7 @@ test('creates Trigger rules from an empty list using the inline editor without d
       action: { type: 'send_message', input: 'second rule' },
     }
     expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))).toEqual([edited, second])
-    await panel.getByRole('button', { name: /返回 Trigger 列表/ }).click()
+    await mobileBack.click()
     const renamed = panel.getByRole('button', { name: '周一审核提醒', exact: true })
     const toggle = panel.getByRole('switch', { name: '周一审核提醒', exact: true })
     await expect(toggle).not.toBeChecked()
@@ -250,8 +275,8 @@ test('creates Trigger rules from an empty list using the inline editor without d
     expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))).toEqual([edited, second])
     await panel.getByRole('switch', { name: '启用规则' }).click()
     await expect(panel.getByRole('switch', { name: '停用规则' })).toBeChecked()
-    const remove = panel.getByRole('button', { name: '删除规则' })
-    await expect(remove).toBeVisible()
+    const remove = page.getByRole('button', { name: '删除规则' })
+    await expect(remove).toBeHidden()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
     await page.screenshot({ path: testInfo.outputPath('named-rule-320.png'), fullPage: true, animations: 'disabled' })
     let confirmation = ''
@@ -259,9 +284,10 @@ test('creates Trigger rules from an empty list using the inline editor without d
       confirmation = dialog.message()
       return dialog.dismiss()
     })
-    await remove.click()
+    await chooseAction(page, '删除规则')
     expect(confirmation).toContain(edited.name)
     expect(confirmation).toContain(id)
+    await openActions(page)
     await expect(remove).toBeEnabled()
     expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))).toEqual([enabled, second])
     page.once('dialog', dialog => dialog.accept())
@@ -272,7 +298,7 @@ test('creates Trigger rules from an empty list using the inline editor without d
     expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))).toEqual([second])
     await remaining.click()
     page.once('dialog', dialog => dialog.accept())
-    await remove.click()
+    await chooseAction(page, '删除规则')
     await expect(panel.getByText('没有配置 Trigger。')).toBeVisible()
     expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))).toEqual([])
     expect(server.herdrCalls()).toEqual([])
@@ -442,7 +468,8 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     const body = '  修改正文\n\n保留空行与空格  '
     for (const width of [1440, 768, 390]) {
       await page.setViewportSize({ width, height: 900 })
-      await button('编辑规则').click()
+      if (width > 900) await button('编辑规则').click()
+      else await chooseAction(page, '编辑规则')
       await text.fill(body)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
       await page.screenshot({ path: testInfo.outputPath('trigger-message-edit-' + width + '.png'), fullPage: true, animations: 'disabled' })
@@ -452,7 +479,7 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
       expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))).toEqual([saved[0], { ...rules[1], action: { type: 'send_message', input: body } }])
     }
 
-    await button('编辑规则').click()
+    await chooseAction(page, '编辑规则')
     await text.fill('must not overwrite the Behavior')
     page.once('dialog', dialog => dialog.accept())
     await button('调用 Behavior').click()
@@ -464,7 +491,7 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     await expect(panel.getByText('规则已保存并生效。')).toBeVisible()
     await expect(message.getByText('new Behavior input')).toBeVisible()
     expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))[1]).toEqual({ ...rules[1], action: call('first', 'first default', 'new Behavior input') })
-    await button('编辑规则').click()
+    await chooseAction(page, '编辑规则')
     page.once('dialog', dialog => dialog.accept())
     await chief.click()
     await expect(text).toHaveValue('')
@@ -477,7 +504,7 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     } })
 
     // A concurrent disk edit must neither be overwritten nor silently rebase this form.
-    await button('编辑规则').click()
+    await chooseAction(page, '编辑规则')
     await text.fill('draft survives a revision conflict')
     fs.writeFileSync(triggerFile, JSON.stringify(externalRules))
     await button('保存规则').click()

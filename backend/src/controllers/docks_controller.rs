@@ -81,12 +81,12 @@ impl super::extractors::CommandAction for WorktreeSource {
 }
 
 pub(crate) async fn set_dock_group(State(state): State<AppState>, input: CommandJson<JsonObject<GroupChange>, GroupChange>) -> Response {
-    dock_list_response(&state, state.docks.set_group(input.value.0))
+    dock_list_response(&state, state.docks.set_group(input.value.0).await)
 }
 
 pub(crate) async fn reorder_docks(State(state): State<AppState>, input: CommandJson<JsonObject<DockOrder>, DockOrder>) -> Response {
     let JsonObject(DockOrder { ids, movement }) = input.value;
-    dock_list_response(&state, state.docks.reorder(ids, movement.map(|change| change.0)))
+    dock_list_response(&state, state.docks.reorder(ids, movement.map(|change| change.0)).await)
 }
 
 pub(crate) async fn create_worktree(State(state): State<AppState>, input: CommandJson<NewWorktree, NewWorktree>) -> Response {

@@ -7,6 +7,8 @@ import { modelCompatibility } from './TaskModelControls'
 import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompatibility } from './TaskSelectionControls'
 import { AgentLaunchDialog } from '../agents/AgentLaunchDialog'
 import type { ConsoleAgent } from '../controllers/agentController'
+import { MobileHeader } from '../app/MobileHeader'
+import { useIsMobile } from '../app/viewport'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
 import { VisibilityFilter } from '../app/Workbench'
@@ -136,6 +138,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   detailRequest?: { id: string }
   onNavigate?: (target: SchedulerNavigation) => void
 }) {
+  const mobile = useIsMobile()
   const [data, setData] = useState<TaskList | null>(null)
   const [loading, setLoading] = useState(false)
   const [listFailure, setListFailure] = useState<string | null>(null)
@@ -454,10 +457,26 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
       data?.options.suites?.find(suite => suite.id === task.suite)?.name ?? '']
       .some(value => value.toLocaleLowerCase().includes(normalizedQuery))))
 
+  const cutoverLabel = cutover?.enabled
+    ? `Cutover · ${data?.options.labels?.models?.[cutover.model] ?? cutover.model} · ${cutover.thinking}${cutoverError ? '（异常）' : ''}`
+    : 'Cutover'
+  const cutoverButton = <NierButton className="task-cutover" data-testid="task-cutover-open" aria-haspopup="dialog"
+    variant={cutoverError ? 'danger' : cutover?.enabled ? 'primary' : 'secondary'}
+    disabled={!data || busy || loading} onClick={() => { setFeedback(null); setCutoverOpen(true) }}>
+    {cutoverLabel}
+  </NierButton>
+  const createButton = <NierButton data-testid="task-create-open" disabled={data === null} onClick={openCreate}>
+    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" strokeWidth="1.5">
+      <path d="M1 7h12M7 1v12" />
+    </svg>
+    新增 Task
+  </NierButton>
+
   return (
-    <section className="tasks workbench" data-testid="tasks" aria-labelledby="tasks-title">
+    <section className="tasks workbench" data-testid="tasks" aria-label={mobile ? 'Task' : undefined} aria-labelledby={mobile ? undefined : 'tasks-title'}>
+      {mobile && <MobileHeader title="Task" more={<>{createButton}{cutoverButton}</>} />}
       <header className="task-toolbar">
-        <h1 id="tasks-title"><NierTitleText>Task</NierTitleText></h1>
+        {!mobile && <h1 id="tasks-title"><NierTitleText>Task</NierTitleText></h1>}
         {data !== null && <div className="task-filters">
           <label className="task-search">
             <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -476,12 +495,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
             clearOtherFilters={() => { setQuery(''); setHarnessFilter('all') }} />
         </div>}
         <div className="work-actions">
-          <NierButton className="task-cutover" data-testid="task-cutover-open" aria-haspopup="dialog"
-            variant={cutoverError ? 'danger' : cutover?.enabled ? 'primary' : 'secondary'}
-            disabled={!data || busy || loading} onClick={() => { setFeedback(null); setCutoverOpen(true) }}>
-            Cutover{cutover?.enabled && ` · ${data?.options.labels?.models?.[cutover.model] ?? cutover.model} · ${cutover.thinking}`}
-            {cutoverError && '（异常）'}
-          </NierButton>
+          {!mobile && cutoverButton}
           <div className="task-views" role="group" aria-label="Task 视图">
             <NierButton title="卡片视图" aria-label="切换到卡片视图" aria-pressed={cards} onClick={() => {
               setDetailId(null)
@@ -497,13 +511,9 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
               </svg>
             </NierButton>
           </div>
-          <NierButton data-testid="task-create-open" disabled={data === null} onClick={openCreate}>
-            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" strokeWidth="1.5">
-              <path d="M1 7h12M7 1v12" />
-            </svg>
-            新增 Task
-          </NierButton>
+          {!mobile && createButton}
         </div>
+        {mobile && cutover?.enabled && <p className="task-cutover-status" role="status">{cutoverLabel}</p>}
       </header>
 
       {cutoverError && <p className="dock-feedback" data-kind="error" role="alert">Cutover 异常：{cutoverError}</p>}

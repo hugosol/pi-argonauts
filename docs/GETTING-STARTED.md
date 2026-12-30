@@ -151,7 +151,7 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 
 1. 结束旧编排并处理待审批委派。停止服务和其他写入进程。备份安装目录及另行配置的定义目录和运行数据目录。按[自定义终端宿主](#自定义终端宿主)将对内置宿主的修改另存到独立文件。旧版工作流的会话和执行状态请用备份的旧版本查阅，新版不恢复这些状态。
 2. 如果原来的 Suite 包含 `setup.toml` 或 `setup.md`，或要换用新版随附 Brick，先按下文[离线迁移依赖声明](#离线迁移依赖声明)。再将升级包解压到安装目录，覆盖同名产品文件。升级包不含 `config.toml`、`meta-data/` 和 `.data/`。保留本机设置，不要用备份覆盖新版 `pi-argonauts.toml` 或根目录的 `setup.toml`。
-3. 核对 `core.roots.data` 和 `tasks.metadata_file` 指向原来的数据库目录和 Task 选项目录文件。服务只打开结构版本 10 的 `pi-argonauts.db`。已有库不自动升级。**找不到原库时不要启动**，否则服务会新建空库。
+3. 核对 `core.roots.data` 和 `tasks.metadata_file` 指向原来的数据库目录和 Task 选项目录文件。服务只打开结构版本 11 的 `pi-argonauts.db`。**找不到原库时不要启动**，否则可能新建空库。
 4. 检查 `meta-data/triggers.json` 的启用状态和[发起快照](../meta-data/docs/usage.md#后端启动-trigger)。服务启动时会执行启用的启动规则。
 5. 启动 `pi-argonauts.exe`，核对 **Config**、Task、Dock 和 Agent 历史。在 **Suite** 中显示固定 Suite，核对两份 Common 中的引用和扩展。按 Brick 核对声明来源、原有赋值和新增的待填项。填好后重启，再在本机检查依赖。重启需要使用新版扩展的 Pi 和 OMP 进程。需要回退时先停服，另存升级后新增的数据，再从备份恢复程序、配置、定义和运行数据。
 

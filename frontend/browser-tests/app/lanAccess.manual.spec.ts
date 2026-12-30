@@ -90,9 +90,9 @@ test('局域网地址可管理共享 Task 并从 Dock 发起 Agent，不额外�
 
   await page.goto(lanURL)
   expect(new URL(page.url()).origin).toBe(new URL(lanURL).origin)
-  const brand = page.locator('.layout-brand > span[aria-hidden="true"]')
-  await expect(brand).toBeVisible()
-  await expect(brand).toHaveText('Pi-Argonauts')
+  await expect(page).toHaveTitle('Pi-Argonauts')
+  await expect(page.getByRole('button', { name: '展开导航' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Task', level: 1 })).toBeVisible()
   expect(await page.locator('input[type="password"]').count(), '页面不应要求登录或密码').toBe(0)
   await expectNoHorizontalOverflow(page)
 
@@ -106,6 +106,7 @@ test('局域网地址可管理共享 Task 并从 Dock 发起 Agent，不额外�
   // Task 新增：经局域网浏览器完成，独立客户端经同一地址读到相同字面值。
   await clickMainTab(page, 'task', true)
   await expect(page.getByTestId('task-empty')).toBeVisible()
+  await page.getByRole('button', { name: '更多操作', exact: true }).tap()
   await activate(page.getByTestId('task-create-open'), true)
   const dialog = page.getByTestId('task-dialog')
   await expect(dialog).toBeVisible()
@@ -143,6 +144,7 @@ test('局域网地址可管理共享 Task 并从 Dock 发起 Agent，不额外�
 
   // 再保存一个不带 Skill / 固定 prompt 的创建用 Task：本次只验证局域网创建可达，
   // 初始化正文合成属于 04 的业务测试，不在本票重复认领。
+  await page.getByRole('button', { name: '更多操作', exact: true }).tap()
   await activate(page.getByTestId('task-create-open'), true)
   await expect(page.getByTestId('task-dialog')).toBeVisible()
   await page.getByTestId('task-name').fill('局域网创建')
@@ -175,7 +177,7 @@ test('局域网地址可管理共享 Task 并从 Dock 发起 Agent，不额外�
     timeout: 10_000,
   })
   const reader = await expectLaunchViewer(page, { harness: 'omp', receiver: server }, 10_000)
-  await expect(reader.getByRole('heading', { level: 1 })).toHaveText(previewName)
+  await expect(page.getByRole('heading', { level: 1, name: previewName, exact: true })).toBeVisible()
   await expect(reader).toBeInViewport()
   await expectNoHorizontalOverflow(page)
 

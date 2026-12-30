@@ -89,7 +89,7 @@ for (const [harness, width] of [['pi', 1280], ['omp', 390]] as const) {
     const definitions = (await server.getTasks()).tasks
     await page.goto(server.baseURL)
     await clickMainTab(page, 'agent')
-    await page.getByRole('button', { name: '查看 Agent 历史' }).click()
+    await (width === 390 ? page.getByRole('tab', { name: 'Agent 历史' }) : page.getByRole('button', { name: '查看 Agent 历史' })).click()
     const records = page.getByRole('list', { name: '原生会话记录' })
     await expect(records.getByRole('listitem')).toHaveCount(2)
     for (const summary of await records.getByText('会话详情', { exact: true }).all()) await summary.click()

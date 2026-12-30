@@ -2,13 +2,15 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 're
 import { ConsoleContextMeter } from './ConsoleContextMeter'
 import { ConversationBody } from './ConversationBody'
 import { NierButton } from '../app/NierButton'
+import { MobileHeader } from '../app/MobileHeader'
+import { MobileSheet } from '../app/MobileSheet'
 import { useIsMobile } from '../app/viewport'
 import './console-agent.css'
 import { NativeConfirmationQueue } from './NativeConfirmationQueue'
 import { listMaps } from '../controllers/schedulerController'
 import { ConsoleRail, useConsoleRails } from './ConsoleRail'
 import { directTasks, type FailureLocation, managerBranches, SessionTree } from './SessionTree'
-import { MapDetails } from './MapDetails'
+import { MapDetails, type MapReadings } from './MapDetails'
 import { ScriptOutput, ScriptPreviews } from './ScriptOutput'
 import { fetchConsoleTranscript, focusConsoleConversation, observeConsoleAgents, operateConsoleAgent, sendConsoleInput, type ConsoleAgent, type ConsoleSnapshot, type ConsoleTranscript } from '../controllers/agentController'
 
@@ -52,8 +54,9 @@ function toolRow(tool: ToolSummary) {
   </li>
 }
 
-function ToolToggle({ visible, onChange }: { visible: boolean; onChange: (visible: boolean) => void }) {
+function ToolToggle({ visible, mobile, onChange }: { visible: boolean; mobile: boolean; onChange: (visible: boolean) => void }) {
   const label = visible ? '隐藏工具详情' : '显示工具详情'
+  if (mobile) return <button type="button" aria-expanded={visible} onClick={() => onChange(!visible)}>{label}</button>
   return <button type="button" className="console-tool-toggle" aria-label={label} aria-expanded={visible}
     title={label} onClick={() => onChange(!visible)}>
     <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
@@ -384,73 +387,11 @@ function ConsoleIcon({ name }: { name: keyof typeof icons }) {
 type DrawerPage = 'tree' | 'details'
 const drawerHeightKey = 'console.drawer-height'
 
-function MobileDrawer({ id, page, tree, showTree, details, error, onPage, tall, resize }: {
-  id: string; page?: DrawerPage; tree: ReactNode; showTree: boolean; details: ReactNode; error?: string
-  onPage: (page?: DrawerPage) => void; tall: boolean; resize: (tall: boolean) => void
-}) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  const swipe = useRef<{ y: number; height: number } | null>(null)
-  function cancelSwipe() {
-    swipe.current = null
-    dialog.current?.style.removeProperty('--drag-height')
-  }
-  const open = page !== undefined
-  useLayoutEffect(() => {
-    if (!open) return
-    const element = dialog.current!
-    element.showModal()
-    return () => {
-      cancelSwipe()
-      element.close()
-    }
-  }, [open])
-  useLayoutEffect(() => {
-    if (page === 'tree') {
-      const selected = dialog.current?.querySelector<HTMLButtonElement>('.console-tree-edge[aria-current="true"]')
-      selected?.focus({ preventScroll: true })
-      selected?.scrollIntoView?.({ block: 'nearest' })
-    } else if (page) dialog.current?.focus({ preventScroll: true })
-  }, [page])
 
-  return <dialog id={id} ref={dialog} className="console-drawer" aria-label={showTree || page === 'details' ? '编排详情' : '切换会话'} data-tall={tall}
-    onCancel={event => { event.preventDefault(); onPage() }}>
-    <div className="console-drawer-actions">
-      {page === 'details' && showTree && <button type="button" onClick={() => onPage('tree')}>
-        <span aria-hidden="true">‹ </span>返回会话树
-      </button>}
-      <button type="button" className="console-drawer-grip" aria-label={tall ? '切换至半屏' : '展开至全屏'}
-        onPointerDown={event => {
-          if (!event.isPrimary || event.button !== 0) return
-          event.currentTarget.setPointerCapture(event.pointerId)
-          swipe.current = { y: event.clientY, height: dialog.current!.clientHeight }
-        }}
-        onPointerMove={event => {
-          const start = swipe.current
-          if (event.isPrimary && start) dialog.current!.style.setProperty('--drag-height', (start.height + start.y - event.clientY) + 'px')
-        }}
-        onPointerCancel={cancelSwipe}
-        onPointerUp={event => {
-          if (!event.isPrimary || swipe.current === null) return
-          const distance = event.clientY - swipe.current.y
-          dialog.current!.style.removeProperty('--drag-height')
-          if (Math.abs(distance) < 40) return
-          swipe.current = null
-          if (distance > 0) onPage()
-          else resize(true)
-        }}
-        onClick={event => {
-          if (!event.detail || swipe.current !== null) resize(!tall)
-          swipe.current = null
-        }}><span aria-hidden="true">{tall ? '半屏' : '全屏'}</span></button>
-      <button type="button" className="console-drawer-close" onClick={() => onPage()}>关闭</button>
-    </div>
-    {error && <p role="alert">{error}</p>}
-    <div hidden={page !== 'tree'}>{tree}</div>
-    <div hidden={page !== 'details'}>{details}</div>
-  </dialog>
-}
 
 type ViewState = {
+  // Closing the sheet unmounts its controls, not this run's reading position and disclosures.
+  sheet?: { readings: MapReadings; collapsed: Set<string | undefined> }
   inspectedCallId?: string
   location?: FailureLocation
   tasks?: Map<string, string>
@@ -481,10 +422,12 @@ function tabFeedback(snapshot: ConsoleSnapshot | undefined, launch: ConsoleAgent
   return null
 }
 
-export function ConsoleAgentWorkspace({ agents, selectedId, active = true, onSelect, onReleased }: {
+export function ConsoleAgentWorkspace({ agents, selectedId, active = true, onSelect, onReleased, mobileChief, onLaunch }: {
   agents: ConsoleAgent[]
   selectedId: string | null
   active?: boolean
+  mobileChief?: ReactNode
+  onLaunch?: () => void
   onSelect: (id: string) => void
   onReleased: (agentId: string, runId: string) => void
 }) {
@@ -510,13 +453,7 @@ export function ConsoleAgentWorkspace({ agents, selectedId, active = true, onSel
   const mobile = useIsMobile()
 
   const [drawer, setDrawer] = useState<{ runId: string; page: DrawerPage }>()
-  const [tall, setTall] = useState(() => {
-    try { return localStorage.getItem(drawerHeightKey) !== 'half' } catch { return true }
-  })
-  function resizeDrawer(next: boolean) {
-    setTall(next)
-    try { localStorage.setItem(drawerHeightKey, next ? 'tall' : 'half') } catch { /* Keep the in-page preference. */ }
-  }
+
   useLayoutEffect(() => { setDrawer(undefined) }, [mobile, selectedId, active])
 
 
@@ -659,15 +596,19 @@ export function ConsoleAgentWorkspace({ agents, selectedId, active = true, onSel
     })
     return () => { observing = false; stop() }
   }, [agents, onReleased])
-  if (agents.length === 0) return <div className="nier-sheet nier-empty console-workspace-empty">
-    <h2>从一条消息开始</h2>
-    <p>尚无打开的 Console Agent。</p>
-    <p>发起 Agent 开始对话，或从历史中恢复已有对话。</p>
-  </div>
+  const launch = mobile && onLaunch && <button type="button" onClick={onLaunch}>发起 Agent</button>
+  if (agents.length === 0) return <>
+    {mobile && active && <MobileHeader title="Console" primary={mobileChief} more={launch} />}
+    <div className="nier-sheet nier-empty console-workspace-empty">
+      <h2>从一条消息开始</h2>
+      <p>尚无打开的 Console Agent。</p>
+      <p>发起 Agent 开始对话，或从历史中恢复已有对话。</p>
+    </div>
+  </>
   const listClosed = preferences.listClosed === true
   function agentList(tree?: ReactNode) {
     return <aside className="console-agent-list" aria-label="打开的会话">
-      <h2>会话 <span>{agents.length}</span></h2>
+      {!mobile && <h2>会话 <span>{agents.length}</span></h2>}
       <div className="console-agent-tabs" role="tablist" aria-label="Console Agents" aria-orientation="vertical"
         onKeyDown={event => {
           if (!(event.target instanceof Element && event.target.matches('[role="tab"]'))) return
@@ -719,6 +660,9 @@ export function ConsoleAgentWorkspace({ agents, selectedId, active = true, onSel
       const page = drawer?.runId === agent.runId ? drawer.page : undefined
       const detailsOpen = Boolean(detailCall) && (mobile ? page === 'details' : !preferences.detailsClosed)
       function showPage(next?: DrawerPage) {
+        if (next && !view.sheet) setViews(current => ({ ...current, [agent.runId]: {
+          ...current[agent.runId], sheet: { readings: new Map(), collapsed: new Set<string | undefined>() },
+        } }))
         setDrawer(next ? { runId: agent.runId, page: next } : undefined)
       }
       function inspect(callId: string, location?: FailureLocation) {
@@ -768,18 +712,30 @@ export function ConsoleAgentWorkspace({ agents, selectedId, active = true, onSel
         inspect(call.callId, { callId: call.callId, nodeId: node.nodeId, attemptId: node.attemptId, ancestors })
       }
       const tree = navigation && showTree && <SessionTree agent={agent} failures={navigation.failures} branches={navigation.top}
-        root={root} tasks={tasks} phases={snapshot?.phases} focusedConversationId={focusedConversationId}
+        collapsed={mobile ? view.sheet?.collapsed : undefined} root={root} tasks={tasks} phases={snapshot?.phases} focusedConversationId={focusedConversationId}
         inspectedCallId={detailCall?.callId} onInspect={inspect} {...focus} />
       const details = navigation && <MapDetails call={detailCall} branches={navigation.branches} {...focus}
+        savedReadings={mobile ? view.sheet?.readings : undefined}
         detached={detailCall !== selectedCall} onInspect={inspect} />
       const listLabel = showTree ? '会话树' : '切换会话'
+      const tools = !!transcript?.tools?.length && <ToolToggle mobile={mobile} visible={toolsVisible} onChange={setShowTools} />
+      const inspectDetails = detailCall && <button type="button" aria-label="执行详情" title="执行详情" aria-expanded={detailsOpen}
+        aria-controls={panelId} aria-haspopup={mobile ? 'dialog' : undefined}
+        onClick={() => mobile ? showPage('details') : save({ detailsClosed: detailsOpen })}>
+        {mobile ? '执行详情' : <ConsoleIcon name="details" />}
+      </button>
+      const release = <button type="button" className="console-release" disabled={releasing} aria-label="释放会话" title="释放会话"
+        onClick={() => void operate(agent, 'release')}>{mobile ? '释放会话' : <ConsoleIcon name="release" />}</button>
+      const header = mobile && isSelected && <MobileHeader title={conversationTitle} primary={mobileChief}
+        switcher={{ label: listLabel, expanded: page === 'tree', onClick: () => showPage('tree') }}
+        more={<>{launch}{inspectDetails}{tools}{release}</>} />
       const conversation = <section key={agent.runId} className="console-conversation" role="tabpanel" id={'console-agent-' + agent.agentId}
         aria-label={agent.name} hidden={selectedId !== agent.agentId}>
         <ScriptPreviews agentId={agent.agentId} tools={toolsVisible ? transcript?.tools : undefined} active={isSelected} nodesVisible={detailsOpen}>
         <div className="console-reader">
         <header className="console-conversation-header">
           <div className="console-conversation-heading">
-            <h2 title={conversationTitle}>{conversationTitle}</h2>
+            {!mobile && <h2 title={conversationTitle}>{conversationTitle}</h2>}
             <p data-kind={feedback?.kind}>{feedback?.text ?? (snapshot ? '等待输入' : '正在连接…')}</p>
             <div className="console-model-context">
               <p className="console-model-settings">
@@ -790,23 +746,19 @@ export function ConsoleAgentWorkspace({ agents, selectedId, active = true, onSel
             </div>
           </div>
           <div className="console-agent-actions">
-            <button type="button" aria-label={listLabel} title={listLabel} aria-controls={mobile ? panelId : 'console-agent-list'}
-              aria-expanded={mobile ? page === 'tree' : !listClosed} aria-haspopup={mobile ? 'dialog' : undefined}
-              onClick={() => mobile ? showPage('tree') : save({ listClosed: !listClosed })}>
-              <ConsoleIcon name="agents" />
-            </button>
-            {!!transcript?.tools?.length && <ToolToggle visible={toolsVisible} onChange={setShowTools} />}
-            {detailCall && <button type="button" aria-label="执行详情" title="执行详情" aria-expanded={detailsOpen}
-              aria-controls={panelId} aria-haspopup={mobile ? 'dialog' : undefined}
-              onClick={() => mobile ? showPage('details') : save({ detailsClosed: detailsOpen })}>
-              <ConsoleIcon name="details" />
-            </button>}
+            {!mobile && <>
+              <button type="button" aria-label={listLabel} title={listLabel} aria-controls="console-agent-list"
+                aria-expanded={!listClosed} onClick={() => save({ listClosed: !listClosed })}>
+                <ConsoleIcon name="agents" />
+              </button>
+              {tools}
+              {inspectDetails}
+            </>}
             {firstFailure && <button type="button" className="console-failure-count" disabled={focusPending}
               title="定位首个失败节点" onClick={locateFailure}>{navigation.failures} 失败</button>}
             <button type="button" className="console-abort" disabled={unavailable} aria-label="中止" title="中止"
               onClick={() => void operate(agent, 'abort')}><ConsoleIcon name="abort" /></button>
-            <button type="button" className="console-release" disabled={releasing} aria-label="释放会话" title="释放会话"
-              onClick={() => void operate(agent, 'release')}><ConsoleIcon name="release" /></button>
+            {!mobile && release}
           </div>
         </header>
         <div className="console-conversation-alerts">
@@ -823,17 +775,28 @@ export function ConsoleAgentWorkspace({ agents, selectedId, active = true, onSel
         <Composer mobile={mobile} agent={agent} conversationId={focusedConversationId} unavailable={unavailable}
           focusPending={focusPending} />
         </div>
-        {mobile ? <MobileDrawer id={panelId} page={page} tree={selectedId === agent.agentId && agentList(tree)}
-          showTree={showTree} details={details} error={focusError} onPage={showPage} tall={tall} resize={resizeDrawer} />
+        {mobile ? page && isSelected && <MobileSheet id={panelId} className="console-drawer" storageKey={drawerHeightKey}
+          title={showTree || page === 'details' ? '编排详情' : '切换会话'} onClose={() => showPage()}
+          initialFocus={page === 'details' ? '.mobile-sheet-bar button:last-child' : showTree && !focus.disabled
+            ? '.console-tree-edge[aria-current="true"]' : '.console-agent-tabs [aria-selected="true"]'}
+          toolbar={page === 'tree' ? <h2>会话 <span>{agents.length}</span></h2> : showTree ?
+            <NierButton variant="quiet" className="console-drawer-back" onClick={() => showPage('tree')}>返回会话树</NierButton> : undefined}>
+          {focusError && <p role="alert">{focusError}</p>}
+          {page === 'tree' ? agentList(tree) : details}
+        </MobileSheet>
           : navigation && <ConsoleRail side="right" id={panelId} closed={!detailsOpen} width={preferences.right}
             onResize={right => save({ right })}>{details}</ConsoleRail>}
         </ScriptPreviews>
       </section>
-      return { agent, conversation, tree }
+      return { agent, conversation, tree, header }
     })
-  return <div className="console-workspace">
-    {!mobile && <ConsoleRail side="left" id="console-agent-list" closed={listClosed} width={preferences.left}
-      onResize={left => save({ left })}>{agentList(panels.find(panel => panel.agent === selected)?.tree)}</ConsoleRail>}
-    {panels.map(panel => panel.conversation)}
-  </div>
+  const selectedPanel = panels.find(panel => panel.agent === selected)
+  return <>
+    {selectedPanel?.header}
+    <div className="console-workspace">
+      {!mobile && <ConsoleRail side="left" id="console-agent-list" closed={listClosed} width={preferences.left}
+        onResize={left => save({ left })}>{agentList(selectedPanel?.tree)}</ConsoleRail>}
+      {panels.map(panel => panel.conversation)}
+    </div>
+  </>
 }

@@ -48,6 +48,10 @@ impl<S: ObserveStatus> AgentInstance<S> {
         self.target.as_ref().is_some_and(|target| target.supports_focus())
     }
 
+    pub(crate) fn supports_close(&self) -> bool {
+        self.target.as_ref().is_some_and(|target| target.supports_close())
+    }
+
     pub(crate) async fn verify(&self, owner: OwnerEvidence<'_>) -> Result<NativeSession, LaunchVerificationError> {
         self.target.as_ref().ok_or(HostError::Unsupported("核验未确认的目标"))?.verify(owner).await
     }

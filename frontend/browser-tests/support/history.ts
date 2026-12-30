@@ -40,6 +40,15 @@ export function createHistory(directory: string, records: HistoryFixture[]) {
   })
 }
 
+export function seedDocks(server: E2EServer, docks: { id: string; path: string; sourceDockId?: string; group?: string }[]) {
+  usingDatabase(server.dataDirectory, db => {
+    const insert = db.prepare('INSERT INTO docks (id, path, source_dock_id, group_name, position) VALUES (?, ?, ?, ?, ?)')
+    db.exec('BEGIN IMMEDIATE; DELETE FROM docks')
+    docks.forEach((dock, index) => insert.run(dock.id, dock.path, dock.sourceDockId ?? null, dock.group ?? null, index))
+    db.exec('COMMIT')
+  })
+}
+
 export function seedHistory(server: E2EServer, records: HistoryFixture[]) {
   usingDatabase(server.dataDirectory, db => insertHistory(db, records))
 }

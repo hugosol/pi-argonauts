@@ -80,7 +80,13 @@ async fn full_report_retains_ready_but_only_the_owners_compact_report_releases_i
     assert_eq!(launch_view(&f.server, &f.id).await["progress"]["admitted"], false);
     receiver.assert_empty();
 
+    let mut feed = SseConnection::open(addr, EVENTS, &[]).await;
+    let before = feed.next_event("snapshot").await.json();
+    assert!(before["sessions"].as_array().unwrap().iter().all(|row| row.get("canClose").is_none()));
     compact(&f, &owner, json!({"value":"idle", "roundSequence":0, "timestamp":2, "ready":false})).await;
+    let admitted = feed.next_event("upsert").await.json();
+    assert_eq!(admitted["session"]["sessionId"], SESSION);
+    assert_eq!(admitted["session"]["canClose"], true);
     assert_eq!(receiver.next().await.accept(&owner)["input"], INPUT);
     assert_eq!(f.stage("succeeded").await["agentId"], owner.agent_id);
     deny_replay(&f, &report).await;

@@ -205,7 +205,7 @@ impl Settings {
                 if let Ok(actual) = serde_json::from_str::<semver::Version>(&line)
                     && actual.cmp_precedence(minimum).is_lt()
                 {
-                    eprintln!("[pi-argonauts] 警告：core.node 的 Node.js 版本 {actual} 低于 {minimum}，仍将尝试加载 AgentHost。");
+                    eprintln!("[pi-argonauts] Warning: core.node uses Node.js {actual}, below the minimum {minimum}. Trying to load AgentHost anyway.");
                 }
                 input.write_all(&settings.init)?;
                 input.write_all(b"\n")?;
@@ -320,6 +320,7 @@ impl Target {
 impl AgentTarget for Target {
     fn ended(&self) -> bool { self.proof.process.is_some() && self.proof.live_pid().is_none() }
     fn supports_focus(&self) -> bool { self.proof.data.as_ref().is_some_and(|controls| controls.focus) }
+    fn supports_close(&self) -> bool { self.proof.data.as_ref().is_some_and(|controls| controls.close) }
     fn revoke_pending(&self) { self.revoked.store(true, Ordering::Release); }
     fn for_next_admission(self: Arc<Self>) -> Option<Arc<dyn AgentTarget>> {
         Some(Arc::new(Self { proof: self.proof.clone(), revoked: AtomicBool::new(false) }))

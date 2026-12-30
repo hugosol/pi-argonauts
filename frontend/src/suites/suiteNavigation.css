@@ -83,7 +83,9 @@
 .suite-rail .nier-button { padding-inline: 7px; }
 .suite-rail .suite-back { padding-left: 0; }
 .suite-back span { font-size: 20px; }
-.suite-rail .suite-mobile-switch { display: none; }
+.suite-switch-sheet .suite-switcher { height: 100%; }
+.suite-switch-sheet .suite-switch-list { flex: 1; }
+.suite-switch-sheet .suite-active-filter { margin-top: 6px; }
 .suite-switcher { display: flex; flex-direction: column; min-height: 0; }
 .suite-active-filter { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding-left: 8px; background: var(--nier-surface); }
 .suite-active-filter span { font-size: 12px; color: var(--nier-muted); }
@@ -103,10 +105,6 @@
   .suite-plate .suite-slots button:hover { background: var(--nier-raised); color: var(--suite-tone); }
 }
 @media (max-width: 760px) {
-  .suite-rail { position: static; padding: 0; border: 0; margin-bottom: 12px; }
-  .suite-rail > .suite-switcher { display: none; }
-  .suite-rail .suite-mobile-switch { display: inline-flex; }
-  .suite-catalog > header { gap: 4px; }
   .suite-catalog .nier-button { padding-inline: 8px; }
   .suite-search .suite-input { max-width: none; }
   .suite-search .suites-filters { flex: 1; }

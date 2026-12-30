@@ -91,6 +91,16 @@
 .reader-outline[open] summary::after { transform: rotate(225deg); margin-top: 2px; }
 .reader-outline button { display: block; width: 100%; background: none; border: none; text-align: left; color: inherit; font: inherit; cursor: pointer; padding-block: 4px; }
 .reader-outline button:hover { color: var(--reader-teal); text-decoration: underline; }
+[data-viewport='mobile'] .session-reader-list {
+  & .reader-body > * + * { margin-top: 10px; }
+  & .reader-body .console-markdown > p:not(:last-child) { margin-bottom: 10px; }
+  & .reader-body .console-markdown > :is(h1,h2,h3,h4,h5,h6):not(:first-child) { margin-top: 1em; }
+  & .reader-body .console-markdown > .console-block:not(:last-child) { margin-bottom: 10px; }
+  & .reader-body hr { margin-block: 16px; }
+  & .reader-question-title, & .reader-outline { margin-bottom: 6px; }
+  & .reader-question-title .nier-button, & .console-block-bar .nier-button { min-height: 44px; }
+  & [data-role='assistant'] .reader-source { padding: 8px 10px; }
+}
 @media (hover: hover) and (pointer: fine) and (min-width: 901px) {
   .session-reader-list article:not(:hover,:focus-within) .reader-actions { opacity: .85; }
   .reader-body .console-block:is([data-kind='ol'],[data-kind='ul'],[data-kind='blockquote']) > .console-block-bar {

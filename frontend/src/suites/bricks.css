@@ -72,8 +72,6 @@
 .suite-paths .suite-origin { flex: none; max-width: 46%; }
 .suite-paths .suite-origin + code { margin-right: auto; }
 
-.suite-catalog:has(.brick-title) h1 { margin-right: 8px; }
-.suite-catalog .brick-title { margin-right: auto; font-size: 19px; }
 .brick-search { gap: 8px 16px; }
 .brick-search > span, .brick-group small, .brick-switcher small { font-size: 13px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .brick-search > span, .brick-group :is(h3, h4) small, .brick-switcher h3 small { color: var(--nier-muted); }
@@ -113,7 +111,7 @@
   .brick-card:hover :is(code, .brick-description, .brick-status, .brick-capabilities > *) { color: inherit; }
 }
 
-.brick-workspace { display: grid; grid-template-columns: clamp(220px, 22%, 290px) minmax(0, 1fr); align-items: start; gap: 22px; }
+.brick-workspace:has(> .suite-rail) { display: grid; grid-template-columns: clamp(220px, 22%, 290px) minmax(0, 1fr); align-items: start; gap: 22px; }
 .brick-workspace .suite-rail { max-height: max(260px, calc(var(--suite-height) - 62px)); }
 .brick-switcher .suite-input { width: 100%; margin: 6px 0; }
 .brick-switcher .suite-switch-list { position: relative; padding-block: 8px 12px; }
@@ -124,8 +122,5 @@
 .brick-switcher .suite-row small { flex: none; font-size: 11px; }
 .brick-switcher .suite-row code { font-size: 11px; white-space: normal; }
 @media (max-width: 760px) {
-  .brick-workspace { display: block; }
-  .brick-workspace .suite-rail { margin-bottom: 8px; }
-  .brick-workspace .suite-dialog-content { display: flex; flex-direction: column; }
   .brick-group .suite-plates { gap: 10px; }
 }

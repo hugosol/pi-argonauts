@@ -1,38 +1,28 @@
-//! Dock 登记列表：由后端以文件持久保存，电脑与手机共享同一份列表。
+//! Dock 登记列表：由后端在共享数据库中持久保存，电脑与手机共享同一份列表。
 //!
 //! 登记列表是**服务器**状态，不是浏览器的收藏夹：读取、登记与取消登记都经后端完成，取消登记只移除
 //! 登记项，不删除目录或文件。登记项将稳定的用户 ID 绑定到服务器上的绝对目录路径；它可以是普通目录，也可以是一个
 //! Git 工作树的根目录。新建操作按目录、Git 初始化、登记顺序保留部分效果；不扫描、聚合嵌套仓库。
 //!
-//! 持久化语义（P50）：
-//! - 只有登记文件成功写入后才返回成功；写入先写同目录的临时文件并 `sync_all`，再原子替换登记文件。
-//! - 登记文件不存在表示「还没有任何登记」，不是读取错误。
-//! - 读取失败、权限不足或内容损坏都是**明确错误**，不会伪装成空列表；这时登记与取消登记都会失败，
-//!   绝不覆盖原文件。
-//! - 所有实例通过 FileStore 协调同一路径的读取与写入，两个调用者不会看到半写状态。
 
 pub mod browse;
 pub mod create;
 pub mod git;
-pub mod watch;
 mod occupancy;
+mod store;
+pub mod watch;
 pub(crate) mod worktree;
 
 use std::collections::{HashMap, HashSet};
 
 use std::fs;
 use std::io;
-use crate::files::{FileAccess, FileStore};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-/// 登记文件在配置缺省时的相对路径（由配置加载按服务配置文件所在目录解析）。
-pub const DEFAULT_REGISTRY_FILE: &str = ".data/docks.json";
-
 /// 本机 Dock 绑定。来源只按 ID 引用，取消来源登记不删除这条引用。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RegisteredDock {
     pub id: String,
     pub path: String,
@@ -65,13 +55,6 @@ impl GroupChange {
     }
 }
 
-/// 登记文件的完整内容。
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RegistryDocument {
-    docks: Vec<RegisteredDock>,
-}
-
 /// 一次 Dock 登记请求的明确失败类别。
 #[derive(Debug)]
 pub enum DockError {
@@ -93,11 +76,11 @@ pub enum DockError {
     SourceCycle,
     /// 要取消的目录不在登记列表中。
     NotRegistered,
-    /// 登记文件存在但无法读取。
+    /// 无法读取登记列表。
     Unreadable(io::Error),
-    /// 登记文件内容不是可理解的登记列表。
+    /// 登记列表内容不合法。
     Corrupt(String),
-    /// 登记文件无法写入；原文件保持不变。
+    /// 无法保存登记列表，原登记列表保持不变。
     WriteFailed(io::Error),
 }
 
@@ -123,7 +106,7 @@ impl DockError {
         }
     }
 
-    /// 面向使用者的说明；存储类错误明确说明原登记文件未被修改。
+    /// 面向使用者的说明；存储类错误明确说明原登记列表未被修改。
     pub fn message(&self) -> String {
         match self {
             Self::IdRequired => "请填写稳定的 Dock ID（建议 namespace/name）；ID 不能重复。".to_string(),
@@ -139,56 +122,39 @@ impl DockError {
             Self::SourceCycle => "来源 Dock 不能直接或间接指向自身。".to_string(),
             Self::NotRegistered => "该 Dock ID 未在本机登记绑定。".to_string(),
             Self::Unreadable(error) => {
-                format!("读取 Dock 登记列表失败：{error}。原登记文件未被修改。")
+                format!("读取 Dock 登记列表失败：{error}。原登记列表未被修改。")
             }
             Self::Corrupt(reason) => {
-                format!("Dock 登记文件内容已损坏：{reason}。未覆盖原文件。")
+                format!("Dock 登记列表内容已损坏：{reason}。原登记列表未被修改。")
             }
             Self::WriteFailed(error) => {
-                format!("保存 Dock 登记列表失败：{error}。原登记文件未被修改。")
+                format!("保存 Dock 登记列表失败：{error}。原登记列表未被修改。")
             }
         }
     }
 }
 
-/// 持久保存在一个 JSON 文件里的 Dock 登记列表。
 pub struct Docks {
-    registry_file: PathBuf,
-    files: FileStore,
-    // 绑定在 Git 操作期间不能被改绑或取消；FileStore 的协调范围只覆盖文件操作。
+    db: tokio_rusqlite::Connection,
+    // Git 操作期间不能改绑或取消登记，但不占用数据库连接。
     bindings: tokio::sync::Mutex<()>,
 }
 
 impl Docks {
-    pub fn new(registry_file: PathBuf) -> Self {
-        Self {
-            registry_file,
-            files: FileStore::default(),
-            bindings: tokio::sync::Mutex::new(()),
-        }
-    }
-
-    /// 登记文件位置（启动日志与测试观察用）。
-    pub fn registry_file(&self) -> &Path {
-        &self.registry_file
-    }
-
-    /// 读取当前登记列表；文件尚不存在时是空列表（首次启动）。
-    pub async fn list(&self) -> Result<Vec<RegisteredDock>, DockError> {
-        self.files.with(std::slice::from_ref(&self.registry_file), |access| self.read(access))
-            .map_err(DockError::Unreadable)?
+    pub fn new(db: tokio_rusqlite::Connection) -> Self {
+        Self { db, bindings: tokio::sync::Mutex::new(()) }
     }
 
     /// 登记一个真实存在的服务器目录；成功返回登记后的完整列表。
     pub async fn register(&self, id: &str, input: &str, group: Option<String>) -> Result<Vec<RegisteredDock>, DockError> {
         check_group(group.as_deref())?;
         let _guard = self.bindings.lock().await;
-        self.insert(checked_id(id)?, input, Placement::Group(group))
+        self.insert(checked_id(id)?, input, Placement::Group(group)).await
     }
 
-    fn insert(&self, id: String, input: &str, placement: Placement) -> Result<Vec<RegisteredDock>, DockError> {
+    async fn insert(&self, id: String, input: &str, placement: Placement) -> Result<Vec<RegisteredDock>, DockError> {
         let path = canonical_candidate(input)?;
-        self.change(|docks| {
+        self.change(move |db, docks| {
             check_available(docks, &id, &path)?;
             let (index, source_dock_id, group) = match placement {
                 Placement::AfterSource(source) => {
@@ -197,33 +163,47 @@ impl Docks {
                 }
                 Placement::Group(group) => (group_end(docks, group.as_deref()), None, group),
             };
-            docks.insert(index, RegisteredDock { id, path, source_dock_id, group });
+            let dock = RegisteredDock { id, path, source_dock_id, group };
+            if index < docks.len() { store::make_room(db, index)?; }
+            store::insert(db, &dock, index)?;
+            docks.insert(index, dock);
             Ok(())
-        })
+        }).await
     }
 
-    pub(crate) fn set_group(&self, change: GroupChange) -> Result<Vec<RegisteredDock>, DockError> {
-        self.change(|docks| {
-            if let Some(index) = change.apply(docks)? {
-                let dock = docks.remove(index);
-                docks.insert(group_end(docks, dock.group.as_deref()), dock);
+    pub(crate) async fn set_group(&self, change: GroupChange) -> Result<Vec<RegisteredDock>, DockError> {
+        self.change(move |db, docks| {
+            if let Some(from) = change.apply(docks)? {
+                let dock = docks.remove(from);
+                let to = group_end(docks, dock.group.as_deref());
+                docks.insert(to, dock);
+                for position in from.min(to)..=from.max(to) {
+                    store::place(db, &docks[position], position)?;
+                }
             }
             Ok(())
-        })
+        }).await
     }
 
-    pub(crate) fn reorder(&self, ids: Vec<String>, movement: Option<GroupChange>) -> Result<Vec<RegisteredDock>, DockError> {
-        self.change(|docks| {
+    pub(crate) async fn reorder(&self, ids: Vec<String>, movement: Option<GroupChange>) -> Result<Vec<RegisteredDock>, DockError> {
+        self.change(move |db, docks| {
             if ids.len() != docks.len() { return Err(DockError::InvalidOrder); }
-            let positions: HashMap<_, _> = ids.into_iter().enumerate().map(|(i, id)| (id, i)).collect();
-            if positions.len() != docks.len() || docks.iter().any(|dock| !positions.contains_key(&dock.id)) {
-                return Err(DockError::InvalidOrder);
+            let mut positions: HashMap<_, _> = ids.into_iter().enumerate().map(|(to, id)| (id, (to, 0))).collect();
+            for (from, dock) in docks.iter().enumerate() {
+                let (_, original) = positions.get_mut(&dock.id).ok_or(DockError::InvalidOrder)?;
+                *original = from;
             }
-            if let Some(change) = movement { change.apply(docks)?; }
-            docks.sort_unstable_by_key(|dock| positions[&dock.id]);
+            let regrouped = movement.map(|change| change.apply(docks)).transpose()?.flatten();
+            docks.sort_unstable_by_key(|dock| positions[&dock.id].0);
             if !valid_group_order(docks) { return Err(DockError::InvalidOrder); }
+            for dock in docks.iter() {
+                let (to, from) = positions[&dock.id];
+                if from != to || regrouped == Some(from) {
+                    store::place(db, dock, to)?;
+                }
+            }
             Ok(())
-        })
+        }).await
     }
 
     /// Rebind an existing immutable ID without creating a directory.
@@ -231,12 +211,15 @@ impl Docks {
         let id = checked_id(id)?;
         let _guard = self.bindings.lock().await;
         let candidate = canonical_candidate(input)?;
-        self.change(|docks| {
+        self.change(move |db, docks| {
             let index = docks.iter().position(|entry| entry.id == id).ok_or(DockError::NotRegistered)?;
             check_directory(docks, &id, &candidate)?;
-            docks[index].path = candidate;
+            if docks[index].path != candidate {
+                store::rebind(db, &id, &candidate)?;
+                docks[index].path = candidate;
+            }
             Ok(())
-        })
+        }).await
     }
 
     pub async fn resolve(&self, id: &str) -> Result<String, DockError> {
@@ -247,54 +230,17 @@ impl Docks {
     /// 取消一个登记；不检查目录是否仍然存在，也不删除任何目录或文件。
     pub async fn unregister(&self, input: &str) -> Result<Vec<RegisteredDock>, DockError> {
         let _guard = self.bindings.lock().await;
-        self.remove(input)
+        let id = input.trim();
+        if id.is_empty() { return Err(DockError::Required); }
+        self.remove(id.to_owned()).await
     }
 
-    fn remove(&self, input: &str) -> Result<Vec<RegisteredDock>, DockError> {
-        let trimmed = input.trim();
-        if trimmed.is_empty() {
-            return Err(DockError::Required);
-        }
-
-        self.change(|docks| {
-            let before = docks.len();
-            docks.retain(|entry| entry.id != trimmed);
-            if docks.len() == before {
-                return Err(DockError::NotRegistered);
-            }
-            Ok(())
-        })
-    }
-
-    /// 读取并校验登记文件；文件不存在是空列表，其余失败都是明确错误。
-    fn read(&self, access: &FileAccess) -> Result<Vec<RegisteredDock>, DockError> {
-        match access.read_to_string(&self.registry_file) {
-            Ok(raw) => {
-                let document: RegistryDocument = serde_json::from_str(&raw)
-                    .map_err(|error| DockError::Corrupt(format!("{error}；旧登记格式不受支持，请显式提供路径和 Dock ID，禁止推测 ID")))?;
-                validate(&document.docks)?;
-                Ok(document.docks)
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(error) => Err(DockError::Unreadable(error)),
-        }
-    }
-
-    /// Read, validate, mutate and publish under one shared resource scope.
-    fn change(&self, change: impl FnOnce(&mut Vec<RegisteredDock>) -> Result<(), DockError>) -> Result<Vec<RegisteredDock>, DockError> {
-        self.files.with(std::slice::from_ref(&self.registry_file), |access| {
-            access.update_json(
-                &self.registry_file,
-                |access| self.read(access).map(|docks| RegistryDocument { docks }),
-                |document| {
-                    change(&mut document.docks)
-                },
-                |document| serde_json::to_vec_pretty(document).map_err(|error| {
-                    DockError::WriteFailed(io::Error::new(io::ErrorKind::InvalidData, error))
-                }),
-                DockError::WriteFailed,
-            ).map(|(document, ())| document.docks)
-        }).map_err(DockError::Unreadable)?
+    async fn remove(&self, id: String) -> Result<Vec<RegisteredDock>, DockError> {
+        self.change(move |db, docks| {
+            let index = docks.iter().position(|dock| dock.id == id).ok_or(DockError::NotRegistered)?;
+            docks.remove(index);
+            store::remove(db, &id, index, docks.len())
+        }).await
     }
 }
 
@@ -554,7 +500,7 @@ pub(crate) async fn create_dock(state: &crate::AppState, id: String, name: Strin
     let created = tokio::task::spawn_blocking(move || create::create_and_init(&parent, &name, sync_state.command(timeout))).await
         .map_err(|_| CreationError::TaskFailed)?.map_err(CreationError::Create)?;
     let path = display_path(&created);
-    let docks = state.docks.insert(id, &path, Placement::Group(group)).map_err(|error| CreationError::Registration { path, error })?;
+    let docks = state.docks.insert(id, &path, Placement::Group(group)).await.map_err(|error| CreationError::Registration { path, error })?;
     drop(_guard);
     state.dock_watch.reconcile(&docks).await;
     Ok(docks)

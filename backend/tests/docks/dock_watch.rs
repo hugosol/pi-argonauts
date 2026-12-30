@@ -15,10 +15,8 @@ use common::sse::{SseConnection, SseFrame};
 use common::{HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
 
-/// 与交付配置同形，但把登记文件放进隔离目录，并把自动刷新窗口压到 1 秒。
-fn config_with_watch(registry: &Path) -> pi_argonauts::Config {
-    let mut config = common::config(registry.parent().unwrap());
-    config.docks.registry_file = registry.to_path_buf();
+fn config_with_watch(directory: &Path) -> pi_argonauts::Config {
+    let mut config = common::config(directory);
     config.docks.refresh_interval_seconds =
         pi_argonauts::config::RefreshIntervalSeconds::new(1).expect("测试窗口必须合法");
     config
@@ -205,7 +203,7 @@ async fn default_config_reports_ten_second_interval_at_runtime() {
 async fn external_plain_directory_create_modify_delete_refreshes_browsing() {
     let dock = TempDir::new("watch plain");
     let registry = TempDir::new("watch plain registry");
-    let server = TestServer::start(&config_with_watch(&registry.path().join("docks.json"))).await;
+    let server = TestServer::start(&config_with_watch(registry.path())).await;
     register(&server, dock.path()).await;
 
     let mut connection = SseConnection::open(server.addr(), "/api/docks/watch", &[]).await;
@@ -244,7 +242,7 @@ async fn external_git_branch_and_worktree_writes_refresh_branch_and_pending_stat
     let dock = TempDir::new("watch git");
     init_repository(dock.path());
     let registry = TempDir::new("watch git registry");
-    let server = TestServer::start(&config_with_watch(&registry.path().join("docks.json"))).await;
+    let server = TestServer::start(&config_with_watch(registry.path())).await;
     register(&server, dock.path()).await;
 
     let mut connection = SseConnection::open(server.addr(), "/api/docks/watch", &[]).await;
@@ -300,7 +298,7 @@ async fn linked_worktree_external_git_metadata_updates_branch() {
     );
 
     let registry = TempDir::new("watch linked registry");
-    let server = TestServer::start(&config_with_watch(&registry.path().join("docks.json"))).await;
+    let server = TestServer::start(&config_with_watch(registry.path())).await;
     register(&server, &linked).await;
 
     let mut connection = SseConnection::open(server.addr(), "/api/docks/watch", &[]).await;
@@ -348,7 +346,7 @@ async fn manual_read_inside_refresh_window_returns_current_facts_immediately() {
 async fn two_observers_share_one_throttled_refresh_sequence() {
     let dock = TempDir::new("watch observers");
     let registry = TempDir::new("watch observers registry");
-    let server = TestServer::start(&config_with_watch(&registry.path().join("docks.json"))).await;
+    let server = TestServer::start(&config_with_watch(registry.path())).await;
     register(&server, dock.path()).await;
 
     let mut first = SseConnection::open(server.addr(), "/api/docks/watch", &[]).await;
@@ -408,7 +406,7 @@ async fn two_observers_share_one_throttled_refresh_sequence() {
 async fn listener_failure_is_reported_and_manual_queries_still_read_current_facts() {
     let dock = TempDir::new("watch failure");
     let registry = TempDir::new("watch failure registry");
-    let server = TestServer::start(&config_with_watch(&registry.path().join("docks.json"))).await;
+    let server = TestServer::start(&config_with_watch(registry.path())).await;
     register(&server, dock.path()).await;
 
     let mut connection = SseConnection::open(server.addr(), "/api/docks/watch", &[]).await;

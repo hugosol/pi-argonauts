@@ -7,7 +7,7 @@
 .config-panel .inspector-heading h1 { font-size: 24px; letter-spacing: .04em; text-shadow: none; }
 .config-panel .nier-title-letter { animation: none; }
 .config-panel .inspector-meta { flex: none; margin-left: auto; font-size: 13px; }
-.config-panel .inspector-meta strong { color: var(--nier-negative); }
+.config-panel .inspector-meta strong, .config-panel__snapshot strong { color: var(--nier-negative); }
 .config-panel__snapshot { margin: -8px 0 0; color: var(--nier-muted); font-size: 13px; }
 .config-panel .inspector-sheet { border: var(--config-rule); border-top: 2px solid var(--nier-border); }
 .config-panel .inspector-bar, .config-panel :is(.environment-group, .config-browser) > summary {
@@ -191,9 +191,9 @@
 @media (max-width: 720px), (any-pointer: coarse) {
   .config-branch > summary { min-height: 44px; }
 }
+[data-viewport='mobile'] .config-panel__snapshot { margin-top: 0; }
 @media (max-width: 720px) {
   .config-panel { --config-pad: 12px; --config-gap: 12px; }
-  .config-panel .inspector-meta { order: 0; }
   .config-panel .inspector-bar { gap: 4px; }
   .config-panel .inspector-bar .nier-button { font-size: 13px; padding-inline: 6px; }
   .config-branch > .config-sources { padding-left: 6px; margin-left: 3px; }
@@ -207,8 +207,6 @@
   .config-panel__value dd { flex: 1 0 auto; max-width: 100%; }
 }
 @media (max-width: 395px) {
-  .config-environment .inspector-bar h2 { flex-basis: 100%; }
-  .config-environment .inspector-bar { justify-content: space-between; }
   .config-panel .config-detail > summary { padding-left: 6px; column-gap: 6px; }
   .config-panel .config-badge { font-size: 12px; padding-inline: 4px; }
 }

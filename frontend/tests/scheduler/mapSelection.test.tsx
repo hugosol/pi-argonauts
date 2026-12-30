@@ -62,7 +62,7 @@ it('recovers an unfinished Behavior catalog when selecting a Map cancels initial
 })
 
 it('offers only Pi and OMP worker Tasks as node Behaviors and flags a chief binding entered by ID', async () => {
-  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
   const targets = [
     { id: 'worker', taskType: 'normal', harness: 'omp' },
     { id: 'reviewer', taskType: 'normal', harness: 'pi' },
@@ -107,7 +107,7 @@ it('offers only Pi and OMP worker Tasks as node Behaviors and flags a chief bind
 })
 
 it('keeps invalid nodes accessible and shows fresh server diagnostics only on request', async () => {
-  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
   const node = { title: 'Review', behavior_id: 'reviewer', dock: '', input_message: 'Review this', inputs: { source: 'design' } }
   const definition = { ...map('Design'), variables: [{ id: 'design' }, { id: 'design' }], nodes: {
     review: { ...node, blocked_by: ['other', 'missing'] },

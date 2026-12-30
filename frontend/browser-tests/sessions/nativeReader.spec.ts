@@ -6,7 +6,7 @@ import path from 'node:path'
 import { withPreviewSample } from '../agents/previewSample'
 import { launchReceiver } from '../support/launchReceiver'
 import { postAsAgent, registerAgent, retireAgent, startLoopbackHttpServer, startServer, type AgentConnection, type E2EServer, type LoopbackServer } from '../support/support'
-import { activate, clickMainTab } from '../support/ui'
+import { activate, clickMainTab, swipe } from '../support/ui'
 
 let host: E2EServer
 let receiver: LoopbackServer | undefined
@@ -14,7 +14,7 @@ const peers: (AgentConnection & {sessionId: string})[] = []
 const route = '/api/sessions/conversation'
 const button = (scope: Page | Locator, name: string) => scope.getByRole('button', { name, exact: true })
 const card = (page: Page, harness: string) => page.locator(`[data-testid=session-card][data-harness=${harness}]`)
-const side = (page: Page, harness: string) => page.locator(`.session-reader-sidebar button[data-harness=${harness}]`)
+const side = (page: Page, harness: string) => page.getByRole('navigation', {name:'会话列表'}).locator(`button[data-harness=${harness}]`)
 const entry = (id: string, parentId: string | null, text: string, role = 'assistant') => JSON.stringify({
   type: 'message', id, parentId, timestamp: '2026-12-17T09:30:00Z', message: {role, content: [{type: 'text', text}]},
 }) + '\n'
@@ -109,6 +109,54 @@ test('offline Agent history selects individual forks and ungrouped records witho
 for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', () => {
   test.use(touch ? { hasTouch: true, isMobile: true, viewport: {width: 390, height: 844} } : {})
 
+  async function refresh(page: Page) {
+    if (touch) await button(page, '更多操作').tap()
+    await activate(button(touch ? page.getByRole('dialog', { name: '更多操作' }) : viewer(page), '刷新'), touch)
+  }
+
+  test('native context stays beside navigation or above status through updates and disconnects', async ({page}, info) => {
+    const pi = await join('pi', entry('a', null, '请核对本次修改。'))
+    const usage = async (timestamp: number, tokens: number | null, value = 'awaiting-input') => {
+      const result = await postAsAgent(host, '/api/sessions/events', pi, { kind: 'report', data: {
+        timestamp, value, ready: true, roundSequence: 1,
+        contextUsage: tokens === null ? null : {tokens, contextWindow: 200_000},
+      } })
+      expect(result.status).toBe(200)
+    }
+    await usage(1, 82_431, 'working')
+    await open(page, touch)
+    const row = page.locator(touch ? '.mobile-header' : '.session-reader-navigation')
+    const meter = row.getByRole('button', {name: /^上下文/})
+    await expect(meter).toHaveAccessibleName('上下文 82.4K / 200K 41.2%')
+    const position = (await meter.boundingBox())!
+    if (touch) {
+      expect((await row.boundingBox())!.height).toBe(48)
+      const percent = (await meter.getByText('41.2%').boundingBox())!
+      expect(percent.y + percent.height).toBeLessThanOrEqual((await row.getByText('工作中').boundingBox())!.y)
+    } else {
+      await expect(meter.locator('.context-meter-fill')).toBeVisible()
+      await expect(meter).toHaveText(/^82\.4K \/ 200K\s*41\.2%$/, { useInnerText: true })
+      const loader = (await row.getByRole('status', {name: '会话工作中'}).boundingBox())!
+      expect(position.x).toBeGreaterThan(loader.x + loader.width)
+      expect(position.x + position.width).toBeLessThanOrEqual((await button(row, '回到上次用户回复').boundingBox())!.x)
+    }
+    await row.screenshot({ path: info.outputPath('context.png') })
+    await activate(meter, touch)
+    await expect(page.getByRole('tooltip')).toContainText('82,431 / 200,000')
+    await usage(2, null)
+    await expect(meter).toHaveAccessibleName('上下文 --')
+    await expect(page.getByRole('tooltip')).not.toContainText('82,431')
+    await usage(3, 0)
+    await expect(meter).toHaveAccessibleName('上下文 0 / 200K 0.0%')
+    if (!touch) expect((await meter.boundingBox())!.x).toBe(position.x)
+    await retireAgent(host, pi)
+    await expect(meter).toHaveAccessibleName(/上次上报$/)
+    await expect(row).toContainText('离线')
+    await page.reload()
+    await clickMainTab(page, 'viewer', touch)
+    await expect(meter).toHaveAccessibleName(/0\.0%.*上次上报/)
+  })
+
   test('rich answers keep their source, chapter destinations, selections and annotations', async ({page}, info) => {
     const text = [
       '## 使用 Map 缓存用户信息',
@@ -119,7 +167,7 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
       '| 操作 | 复杂度 |\n| --- | ---: |\n| 查找 | O(1) |',
       '平均查询时间为 $O(1)$。', '$$\nP = \\frac{a}{b}\n$$',
       '::::tabs\n:::tab 读取\n优先读取缓存。\n:::\n:::tab 写入\n写入时失效。\n:::\n::::',
-      '### 确认回收时间', '❓ **Q1** - **缓存策略**：需要设置过期时间吗？', '➡️ 建议采用 5 分钟的过期时间。',
+      '### 确认回收时间', '❓ **Q1** **缓存策略**的过期时间', '➡️ 建议采用 5 分钟的过期时间。',
     ].join('\n\n')
     await join('pi', entry('q', null, '如何在 **TypeScript** 中实现用户查询缓存？\n请给出示例。', 'user') + entry('a', 'q', text))
     await open(page, touch)
@@ -141,12 +189,17 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     await expect(answer.getByText('写入时失效。')).toBeVisible()
     await activate(button(answer, 'Q1 批注'), touch)
     await page.getByRole('textbox', {name:'Q1 批注内容'}).fill('十分钟')
-    await activate(button(answer, '完成'), touch)
-    await activate(button(answer, '原文'), touch)
+    await activate(button(touch ? viewer(page) : answer, '完成'), touch)
+    const messageAction = async (name: string) => {
+      if (touch) await button(answer, '消息操作').tap()
+      await activate(button(answer, name), touch)
+    }
+    await messageAction('原文')
     expect(await answer.locator('pre').textContent()).toBe(text)
     await expect(body.getByRole('article', {name:'用户'}).locator('p strong')).toHaveText('TypeScript')
-    await activate(button(answer, '渲染'), touch)
+    await messageAction('渲染')
     await expect(answer.getByText('十分钟')).toBeVisible()
+    if (touch) await body.evaluate(el => { el.scrollTop = 0 })
     await activate(button(page, '回到底部'), touch)
     await expectBottom(body)
     await page.screenshot({ path: info.outputPath('rich-questions.png') })
@@ -166,9 +219,177 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
       await expect(draft).toHaveValue('已有草稿\n> 命中缓存\n\n')
     }
     const before = await draft.inputValue()
-    await activate(button(answer, '引用'), touch)
+    await messageAction('引用')
     await expect(draft).toHaveValue(before + (before.endsWith('\n') ? '' : '\n') + text.replace(/^/gm, '> ') + '\n\n')
     expect(inputs()).toEqual([])
+  })
+
+  if (touch) test('portrait keyboard, fullscreen editing and Back preserve the reading anchor and draft', async ({page}, info) => {
+    const pi = await join('pi', Array.from({ length: 45 }, (_, i) => entry('m'+i, i ? 'm'+(i-1) : null,
+      '第 ' + i + ' 条回复。\n\n' + '请核对这条记录，确认后继续。'.repeat(5))).join(''))
+    await report(pi, 'awaiting-input', 1)
+    await open(page, true)
+    const reader = viewer(page)
+    const body = reader.getByRole('region', { name: '对话正文' })
+    const draft = reader.getByRole('textbox', { name: '回复' })
+    const menu = button(page, '切换会话')
+    await expect(body.locator('article')).toHaveCount(40)
+    await expectBottom(body)
+    expect((await body.boundingBox())!.height).toBeGreaterThan(844 * .87)
+    await body.evaluate(el => { el.scrollTop = 0 })
+    await expect(body.locator('article')).toHaveCount(45)
+    const anchor = body.locator('[data-message-id=m5]')
+    await expect(anchor).toBeInViewport()
+    const offset = async () => (await anchor.boundingBox())!.y - (await body.boundingBox())!.y
+    const initial = await offset()
+    const keyboard = (height: number) => page.evaluate(height => {
+      const viewport = window.visualViewport!
+      if (height) Object.defineProperties(viewport, {height: {value:height, configurable:true}, offsetTop:{value:36, configurable:true}})
+      else {
+        Reflect.deleteProperty(viewport, 'height')
+        Reflect.deleteProperty(viewport, 'offsetTop')
+      }
+      viewport.dispatchEvent(new Event('resize'))
+    }, height)
+    await draft.tap()
+    await keyboard(402)
+    await expect(menu).toBeHidden()
+    await draft.fill('逐条核对。\n'.repeat(7))
+    for (const height of [402, 345, 380]) {
+      await keyboard(height)
+      for (const control of [draft, button(reader, '发送')]) {
+        await expect.poll(() => control.evaluate(el => {
+          const box = el.getBoundingClientRect()
+          const viewport = window.visualViewport!
+          const gap = viewport.offsetTop + viewport.height - box.bottom
+          return box.top >= viewport.offsetTop && gap >= 0 && gap < 16
+        })).toBe(true)
+      }
+      await expect.poll(async () => Math.abs(await offset() - initial)).toBeLessThan(3)
+      await expect(draft).toBeFocused()
+    }
+    await page.screenshot({path: info.outputPath('portrait-keyboard.png')})
+    await button(reader, '全屏编辑').tap()
+    await expect(body).toBeHidden()
+    await expect(draft).toBeFocused()
+    await draft.fill('保留输入和光标')
+    await draft.press('ArrowLeft')
+    const caret = await draft.evaluate(el => (el as HTMLTextAreaElement).selectionStart)
+    await button(reader, '收起').tap()
+    await expect(body).toBeVisible()
+    await expect(draft).toHaveJSProperty('selectionStart', caret)
+    await expect.poll(async () => Math.abs(await offset() - initial)).toBeLessThan(3)
+    await keyboard(0)
+    await expect(menu).toBeVisible()
+    await button(reader, '全屏编辑').tap()
+    await expect(body).toBeHidden()
+    await page.goBack()
+    await expect(body).toBeVisible()
+    await expect(draft).toHaveValue('保留输入和光标')
+    await menu.tap()
+    const sheet = page.getByRole('dialog', {name:'会话列表'})
+    await expect(sheet).toBeVisible()
+    const half = (await sheet.boundingBox())!.height
+    await button(sheet, '展开至全屏').tap()
+    await expect.poll(async () => (await sheet.boundingBox())!.height).toBeGreaterThan(half * 1.8)
+    await page.goBack()
+    await expect(sheet).toBeHidden()
+    await menu.tap()
+    await expect(button(sheet, '切换至半屏')).toBeVisible()
+    await swipe(button(sheet, '切换至半屏'), { y: 100 })
+    await expect.poll(async () => (await sheet.boundingBox())!.height).toBeCloseTo(half, 0)
+    await swipe(button(sheet, '展开至全屏'), { y: 100 })
+    await expect(sheet).toBeHidden()
+    await expect(menu).toBeFocused()
+    fs.appendFileSync(file('pi-shared'), entry('new', 'm44', '新增回复'))
+    await report(pi, 'working', 2)
+    await expect(button(reader, '有新消息，回到底部')).toBeVisible()
+    await expect.poll(async () => Math.abs(await offset() - initial)).toBeLessThan(3)
+    await report(pi, 'awaiting-input', 2)
+    await draft.tap()
+    await button(reader, '发送').tap()
+    await expect(draft).toHaveValue('')
+    await expect(draft).not.toBeFocused()
+    await expectBottom(body)
+  })
+
+  if (touch) test('mobile session switching restores expanded code, outline and notes without focusing the keyboard', async ({page}) => {
+    const text = ['## 操作说明', '### 示例', '```txt\n' + '例子\n'.repeat(35) + '```', '### 核对', 'Q1：是否保留？'].join('\n\n')
+    await join('pi', entry('a', null, text))
+    await join('omp', entry('a', null, '第二个会话'))
+    await open(page, true)
+    const reader = viewer(page)
+    const outline = reader.locator('details').filter({has: page.locator('summary', {hasText:'目录'})})
+    await outline.locator('summary').tap()
+    await button(reader, '展开代码').tap()
+    await button(reader, 'Q1 批注').tap()
+    await button(reader, '全屏编辑').tap()
+    await reader.getByRole('textbox', {name:'Q1 批注内容'}).fill('保留折叠状态')
+    await button(reader, '完成').tap()
+    await expect(button(reader, '汇总批注 (1)')).toBeVisible()
+    await viewSession(page, 'omp', true)
+    await button(page, '切换会话').tap()
+    await side(page, 'pi').tap()
+    await expect(outline).toHaveJSProperty('open', true)
+    await expect(button(reader, '折叠代码')).toHaveAttribute('aria-expanded', 'true')
+    await expect(reader.getByText('保留折叠状态')).toBeVisible()
+    await expect(reader.getByRole('textbox', {name:'回复'})).not.toBeFocused()
+    await expect(button(reader, '汇总批注 (1)')).toBeVisible()
+    expect(inputs()).toEqual([])
+  })
+
+  if (touch) test('landscape keyboard keeps the transcript, reply and send button visible', async ({page}, info) => {
+    const pi = await join('pi', entry('a', null, '背景说明。\n\n'.repeat(20) + 'Q1：是否继续？'))
+    await report(pi, 'awaiting-input', 1)
+    await page.setViewportSize({width: 844, height: 390})
+    await open(page, true)
+    const body = viewer(page).getByRole('region', {name: '对话正文'})
+    const reply = viewer(page).getByRole('textbox', {name: '回复'})
+    const send = button(viewer(page), '发送')
+    // As on iOS, the layout viewport stays put when the keyboard pans the visual viewport.
+    const keyboard = (open: boolean) => page.evaluate(open => {
+      const viewport = window.visualViewport!
+      if (open) {
+        Object.defineProperties(viewport, { height: {value: 160, configurable: true}, offsetTop: {value: 48, configurable: true} })
+      } else {
+        Reflect.deleteProperty(viewport, 'height')
+        Reflect.deleteProperty(viewport, 'offsetTop')
+      }
+      viewport.dispatchEvent(new Event('resize'))
+    }, open)
+    const draft = '保留草稿\n'.repeat(12)
+    await expect(body).toContainText('是否继续？')
+    await expectBottom(body)
+    await reply.tap()
+    await keyboard(true)
+    await reply.fill(draft)
+    await expect(send).toBeEnabled()
+    await expect(reply).toBeFocused()
+    const fits = (element: Locator, minimum: number) => expect.poll(() => element.evaluate((el, min) => {
+      const {top, bottom, height} = el.getBoundingClientRect()
+      const viewport = window.visualViewport!
+      return height >= min && top >= viewport.offsetTop && bottom <= viewport.offsetTop + viewport.height
+    }, minimum)).toBe(true)
+    await fits(body, 60)
+    await fits(reply, 44)
+    await fits(send, 44)
+    await expectBottom(body)
+    await page.screenshot({path: info.outputPath('landscape-keyboard.png')})
+    await keyboard(false)
+    await expect(button(page, '切换会话')).toBeInViewport({ratio: 1})
+    await expect(reply).toHaveValue(draft)
+    await button(body, 'Q1 批注').tap()
+    await keyboard(true)
+    const editor = viewer(page).getByRole('textbox', {name: 'Q1 批注内容'})
+    await expect(editor).toBeFocused()
+    await fits(editor, 40)
+    await expect(editor).toBeInViewport({ratio: 1})
+    await keyboard(false)
+    await page.setViewportSize({width: 390, height: 844})
+    await expect(editor).toHaveValue('是')
+    await button(page, '退出').tap()
+    await expect(reply).toHaveValue(draft)
+    await expect(send).toBeInViewport({ratio: 1})
   })
 
   test('reply grows and shrinks, then collects offline annotations in answer order and takes focus', async ({page}) => {
@@ -181,18 +402,29 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     const second = body.locator('[data-message-id=b]')
     await expect(second).toContainText('再核对回滚步骤。')
     await retireAgent(host, pi)
-    await expect(viewer(page)).toContainText('会话已离线，仍可编辑草稿。')
+    if (touch) {
+      await expect(page.locator('.mobile-header').getByText('离线', {exact: true})).toBeVisible()
+      await expect(viewer(page).getByRole('textbox', {name: '回复'})).toBeHidden()
+      await button(page, '更多操作').tap()
+      await button(page, '编辑草稿').tap()
+    } else await expect(viewer(page)).toContainText('会话已离线，仍可编辑草稿。')
     const draft = page.getByRole('textbox', {name: '回复'})
     const height = async () => (await draft.boundingBox())!.height
     const initial = await height()
     await draft.fill('第一行\n第二行')
-    await expect.poll(height).toBe(initial)
+    if (touch) await expect.poll(height).toBeGreaterThan(initial)
+    else await expect.poll(height).toBe(initial)
     await draft.press('Enter')
     await expect.poll(height).toBeGreaterThan(initial)
     await draft.fill('长篇意见\n'.repeat(60))
     const viewport = page.viewportSize()!
     const expectCapped = async () => {
-      await expect.poll(async () => Math.abs(await height() - page.viewportSize()!.height * 0.4)).toBeLessThan(2)
+      if (touch) {
+        await expect.poll(() => draft.evaluate(el => {
+          const css = getComputedStyle(el)
+          return (el.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom)) / parseFloat(css.lineHeight)
+        })).toBeCloseTo(4, 1)
+      } else await expect.poll(async () => Math.abs(await height() - page.viewportSize()!.height * 0.4)).toBeLessThan(2)
       await expect(draft).toBeInViewport({ratio: 1})
       await expect(button(page, '发送')).toBeInViewport()
     }
@@ -213,9 +445,10 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     await draft.fill('已有草稿')
     await expect.poll(height).toBe(initial)
     await expect(button(page, '发送')).toBeDisabled()
-    await expect(button(page, '汇总批注 (0)')).toBeDisabled()
+    if (touch) await expect(button(page, '汇总批注 (0)')).toHaveCount(0)
+    else await expect(button(page, '汇总批注 (0)')).toBeDisabled()
     await expect(body.getByRole('article', {name: '用户'}).getByRole('button', {name: /批注/})).toHaveCount(0)
-    const editor = body.getByRole('textbox', {name: /批注内容$/})
+    const editor = viewer(page).getByRole('textbox', {name: /批注内容$/})
     await activate(button(second, 'Q3 批注'), touch)
     await expect(editor).toBeFocused()
     await expect(editor).toHaveValue('是')
@@ -232,13 +465,13 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     await editor.press('Enter')
     await page.keyboard.insertText('安装后验证')
     await expect(editor).toHaveValue('安装前检查\n安装后验证')
-    if (touch) await activate(button(first, '下一题'), touch)
+    if (touch) await button(viewer(page), '下一题').tap()
     else await editor.press('Tab')
     await expect(editor).toHaveAccessibleName('Q2 批注内容')
     await expect(editor).toBeInViewport({ratio: 1})
     await expect(editor).toBeFocused()
     expect(await body.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
-    if (touch) await activate(button(first, '完成'), touch)
+    if (touch) await button(viewer(page), '完成').tap()
     else await editor.press('Tab')
     const collect = button(page, '汇总批注 (3)')
     await expect(collect).toBeFocused()
@@ -247,7 +480,8 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     await expect(draft).toBeFocused()
     await expect(draft).toHaveValue('已有草稿\nQ1 安装前检查\n安装后验证\nQ2 是\nQ3 补充回滚条件\n')
     await expect.poll(height).toBeGreaterThan(initial)
-    await expect(button(page, '汇总批注 (0)')).toBeDisabled()
+    if (touch) await expect(button(page, '汇总批注 (0)')).toHaveCount(0)
+    else await expect(button(page, '汇总批注 (0)')).toBeDisabled()
     await expect(body.getByRole('button', { name: /^Q\d+ 批注$/ })).toHaveCount(3)
     await expect(body).not.toContainText('补充回滚条件')
     await expect(button(page, '发送')).toBeDisabled()
@@ -260,7 +494,7 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     await join('pi', entry('a', null, text) + entry('b', 'a', '后续消息。\n\n'.repeat(20)))
     await open(page, touch)
     const body = viewer(page).getByRole('region', {name: '对话正文'})
-    const editor = body.getByRole('textbox', {name: /批注内容$/})
+    const editor = viewer(page).getByRole('textbox', {name: /批注内容$/})
     const position = () => body.evaluate(el => el.scrollTop)
     const gap = async () => {
       const field = (await editor.boundingBox())!
@@ -270,6 +504,30 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     const first = button(body, 'Q1 批注')
     await first.scrollIntoViewIfNeeded()
     await body.evaluate((el, y) => { el.scrollTop += y - el.getBoundingClientRect().top - 16 }, (await first.boundingBox())!.y)
+    if (touch) {
+      await first.tap()
+      await expect(editor).toBeFocused()
+      await button(page, '下一题').tap()
+      await expect(editor).toHaveAccessibleName('Q2 批注内容')
+      await button(page, '下一题').tap()
+      await expect(editor).toHaveAccessibleName('Q3 批注内容')
+      await expect(editor).toBeFocused()
+      await expect(button(body, 'Q3 已批注')).toBeInViewport({ratio:1})
+      await expect(body.getByText('建议先做灰度发布。')).not.toBeInViewport()
+      await body.evaluate(el => { el.scrollTop += 180 })
+      const scrolled = await position()
+      await page.keyboard.insertText('第一行\n第二行\n第三行')
+      await expect.poll(position).toBe(scrolled)
+      await button(page, '上一题').tap()
+      await expect(editor).toHaveAccessibleName('Q2 批注内容')
+      await button(page, '下一题').tap()
+      await expect(editor).toHaveValue('第一行\n第二行\n第三行')
+      await button(page, '下一题').tap()
+      await button(page, '完成').tap()
+      await expect(button(page, '汇总批注 (4)')).toBeFocused()
+      await expect(viewer(page).getByRole('textbox', { name: '回复' })).toHaveValue('')
+      return
+    }
     const initial = await position()
     const now = new Date()
     await page.clock.install({ time: now })
@@ -344,14 +602,14 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     const pending = scroll.locator('[data-message-id=next]')
     const short = scroll.locator('[data-message-id=short]')
     fs.appendFileSync(file('pi-shared'), entry('next', 'a40', '请给一句总结', 'user'))
-    await activate(button(page, '刷新'), touch)
+    await refresh(page)
     await expect(pending).toBeAttached()
     await expect(pending).not.toBeInViewport()
     await activate(jump, touch)
     await expectBottom(scroll)
     await expect(pending).toBeInViewport()
     fs.appendFileSync(file('pi-shared'), entry('short', 'next', '检查完成。'))
-    await activate(button(page, '刷新'), touch)
+    await refresh(page)
     await expect(short).toBeInViewport()
     await expectBottom(scroll)
     await scroll.press('Home')
@@ -362,7 +620,7 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     await expect(pending).toBeInViewport()
     await expect(short).toBeInViewport()
     fs.appendFileSync(file('pi-shared'), entry('more', 'short', '补充说明。'))
-    await activate(button(page, '刷新'), touch)
+    await refresh(page)
     await expect(scroll.locator('[data-message-id=more]')).toBeInViewport()
     await expectBottom(scroll)
   })
@@ -403,10 +661,10 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     else await page.keyboard.press('Escape')
     await expect(viewer).toBeHidden()
     fs.writeFileSync(picture, svg(240))
-    await activate(button(page, '刷新'), touch)
+    await refresh(page)
     await expect(inline).toHaveJSProperty('naturalWidth', 240)
     fs.unlinkSync(picture)
-    await activate(button(page, '刷新'), touch)
+    await refresh(page)
     await expect(page.getByText(/图片加载失败/)).toBeVisible()
     fs.writeFileSync(picture, svg(280))
     await activate(button(page, '重新加载'), touch)
@@ -423,8 +681,8 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     const start = await open(page, touch)
     const scroll = page.locator('.session-reader-messages')
     const draft = page.getByRole('textbox', {name: '回复'})
-    const heading = viewer(page).locator('.session-reader-heading')
-    await expect(heading).toContainText('已接入')
+    const heading = touch ? page.locator('.mobile-header') : viewer(page).locator('.session-reader-heading')
+    if (!touch) await expect(heading).toContainText('已接入')
     await expect(heading).toContainText('等待用户输入')
     await expect(scroll.locator('article')).toHaveCount(40)
     await expect(scroll.locator('article').first()).toContainText('第 46 条')
@@ -458,17 +716,19 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
       expect(page.url()).toBe(start)
     }
     await viewSession(page, 'omp', touch)
-    await expect(heading).toContainText('已接入')
+    if (!touch) await expect(heading).toContainText('已接入')
     await expect(heading).toContainText('工作中')
     await expect(scroll).toContainText('另一条原生回答')
     await expect(draft).toHaveValue('')
-    await expect(button(page, '回到上次用户回复')).toBeDisabled()
-    const working = viewer(page).getByRole('status', {name: '会话工作中'})
+    const working = touch ? heading.getByText('工作中', {exact:true}) : viewer(page).getByRole('status', {name: '会话工作中'})
     await expect(working).toBeInViewport()
-    const dots = (await working.boundingBox())!
-    const input = (await draft.boundingBox())!
-    expect(dots.y + dots.height).toBeLessThanOrEqual(input.y)
-    expect(Math.abs(dots.x - input.x)).toBeLessThan(30)
+    if (!touch) {
+      await expect(button(page, '回到上次用户回复')).toBeDisabled()
+      const dots = (await working.boundingBox())!
+      const input = (await draft.boundingBox())!
+      expect(dots.y + dots.height).toBeLessThanOrEqual(input.y)
+      expect(Math.abs(dots.x - input.x)).toBeLessThan(30)
+    }
     await draft.fill('另一条草稿')
     await expect(button(page, '发送')).toBeDisabled()
     await draft.press('Control+Enter')
@@ -487,7 +747,7 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     expect(inputs()).toMatchObject([{harness: 'pi', sessionId: 'shared', input: original}])
     await expect(scroll).not.toContainText('第一行')
     fs.appendFileSync(file('pi-shared'), entry('echo', 'summary', original, 'user'))
-    await activate(button(page, '刷新'), touch)
+    await refresh(page)
     await expect(scroll.locator('[data-message-id=echo]')).toBeInViewport()
     await switchTo('omp')
     await expect(draft).toHaveValue('另一条草稿')
@@ -499,17 +759,21 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     await expect(draft).toHaveValue('另一条草稿')
     await page.reload()
     await clickMainTab(page, 'viewer', touch)
-    await expect(viewer(page)).toContainText('从 Agent')
-    await expect(draft).toHaveCount(0)
-    await clickMainTab(page, 'agent', touch)
-    await expect(liveView(page, 'pi')).toHaveAttribute('aria-pressed', 'false')
-    await expect(liveView(page, 'omp')).toHaveAttribute('aria-pressed', 'false')
-    await activate(liveView(page, 'omp'), touch)
     await expect(scroll).toContainText('另一条原生回答')
-    await expect(draft).toHaveValue('')
+    await expect(draft).toHaveValue('另一条草稿')
+    await clickMainTab(page, 'agent', touch)
+    await expect(liveView(page, 'pi')).toHaveAttribute('aria-pressed', 'true')
+    await expect(liveView(page, 'omp')).toHaveAttribute('aria-pressed', 'true')
+    await activate(liveView(page, 'omp'), touch)
     if (touch) await button(page, '切换会话').tap()
-    await activate(viewer(page).getByRole('button', { name: /^移出 / }), touch)
-    await expect(viewer(page)).toContainText('从 Agent')
+    await activate(viewer(page).getByRole('button', { name: /^移出 omp/ }), touch)
+    const removal = page.getByRole('dialog', { name: '确认解除 view？' })
+    await expect(removal).toContainText('omp · shared')
+    await expect(button(removal, '解除并关闭 Agent 会话')).toBeDisabled()
+    await expect(removal).toContainText('不支持关闭')
+    await activate(button(removal, '仅解除'), touch)
+    await expect(scroll).toContainText('发布检查')
+    await expect(draft).toHaveValue('')
     await clickMainTab(page, 'agent', touch)
     await expect(liveView(page, 'omp')).toHaveAttribute('aria-pressed', 'false')
   })
@@ -628,7 +892,7 @@ test('returning to a hidden tab reads saved text without a session event', async
   } finally { await owned.close() }
 })
 
-test('same-state SSE recovery reloads the selection without reviving the old admission', async ({page}) => {
+test('server restart clears viewer state and offline edits without deleting native history', async ({page}) => {
   await join('pi', entry('q', null, '重启前', 'user'))
   await open(page)
   const scroll = page.locator('.session-reader-messages')
@@ -638,20 +902,173 @@ test('same-state SSE recovery reloads the selection without reviving the old adm
   await expect(viewer(page).getByText('状态连接已中断，仍可编辑草稿。')).toBeVisible()
   const draft = page.getByRole('textbox', {name: '回复'})
   await draft.fill('断线草稿')
+  await expect(viewer(page)).toContainText('未同步')
   await expect(button(page, '发送')).toBeDisabled()
   fs.appendFileSync(file('pi-shared'), entry('offline', 'q', '观察中断期间保存'))
   await host.restart()
+  await expect(viewer(page)).toContainText('viewer 暂无会话')
+  await clickMainTab(page, 'agent')
+  await button(page, '查看 Agent 历史').click()
+  await button(page, 'view').click()
   await expect(scroll).toContainText('观察中断期间保存')
   await expect(page.locator('.session-reader-heading')).toContainText('未接入')
   await expect(draft).toBeEditable()
-  await expect(draft).toHaveValue('断线草稿')
+  await expect(draft).toHaveValue('')
   await expect(button(page, '发送')).toBeDisabled()
-  await host.stop()
-  await expect(page.locator('.session-reader-heading')).toContainText('状态未知')
-  await expect(viewer(page).getByText('状态连接已中断，仍可编辑草稿。')).toBeVisible()
-  fs.appendFileSync(file('pi-shared'), entry('again', 'offline', '未重新登记仍可读'))
-  await host.restart()
-  await expect(scroll).toContainText('未重新登记仍可读')
+})
+
+test('two devices share answers, collect across pages and discard late saves on removal', async ({page, browser}, info) => {
+  const long = Array.from({length: 45}, (_, i) => entry('m' + i, i ? 'm' + (i - 1) : 'first', '旧消息 ' + i)).join('')
+  const pi = await join('pi', entry('first', null, 'Q1：早期问题') + long + entry('last', 'm44', 'Q9：末尾问题\n\n建议先看说明。\n\n---\n\nQ3：需要验证吗？'))
+  await join('omp', entry('only', null, '另一会话'))
+  await open(page)
+  const other = await browser.newPage()
+  const reply = (p: Page) => viewer(p).getByRole('textbox', {name: '回复'})
+  async function answer(p: Page, number: number, text: string) {
+    await button(p, 'Q' + number + ' 批注').click()
+    const field = viewer(p).getByRole('textbox', { name: /批注内容$/ })
+    await field.fill(text)
+    await field.press('Escape')
+  }
+  try {
+    await other.goto(host.baseURL)
+    await clickMainTab(other, 'viewer')
+    await expect(viewer(other)).toContainText('末尾问题')
+    await button(page, '加载更早消息').click()
+    await answer(page, 1, '跨页答案')
+    await answer(page, 3, '第三题')
+    await expect(viewer(other).getByText('第三题', {exact:true})).toBeVisible()
+    await answer(other, 9, '第九题')
+    await expect(button(other, '汇总批注 (3)')).toBeVisible()
+    await expect(viewer(other)).not.toContainText('早期问题')
+    await expect(viewer(page).getByText('第九题', {exact:true})).toBeVisible()
+    await other.reload()
+    await clickMainTab(other, 'viewer')
+    const last = viewer(other).locator('[data-message-id=last]')
+    await expect(last.locator('.reader-question-answer')).toHaveText(['Q9 第九题', 'Q3 第三题'])
+    await expect(last.locator('.reader-question-answer + hr')).toHaveCount(1)
+    await reply(page).fill('共享草稿')
+    await expect(reply(other)).toHaveValue('共享草稿')
+    await viewSession(page, 'omp')
+    await expect(side(other, 'omp')).toBeVisible()
+    await expect(side(other, 'pi')).toHaveAttribute('aria-current', 'page')
+    await retireAgent(host, pi)
+    await expect(viewer(other).locator('.session-reader-heading')).toContainText('未接入')
+    await expect(button(other, '汇总批注 (3)')).toBeVisible()
+    await button(other, '回到底部').click()
+    await expectBottom(viewer(other).locator('.session-reader-messages'))
+    await other.screenshot({path:info.outputPath('shared-viewer.png')})
+    await button(other, '汇总批注 (3)').click()
+    const combined = '共享草稿\nQ1 跨页答案\nQ9 第九题\nQ3 第三题\n'
+    await expect(reply(other)).toHaveValue(combined)
+    await side(page, 'pi').click()
+    await expect(reply(page)).toHaveValue(combined)
+    await expect(button(page, '汇总批注 (0)')).toBeDisabled()
+    const held = Promise.withResolvers<void>()
+    const delayed = Promise.withResolvers<void>()
+    await other.route('**/api/sessions/viewer', async route => {
+      if (route.request().postDataJSON().action === 'draft') {
+        held.resolve()
+        await delayed.promise
+      }
+      await route.continue()
+    })
+    await reply(other).fill('迟到的编辑')
+    await held.promise
+    await viewer(page).getByRole('button', {name: /^移出 pi/}).click()
+    const removal = page.getByRole('dialog', { name: '确认解除 view？' })
+    await expect(removal).toContainText('清空该会话的批注及回复草稿')
+    await button(removal, '仅解除').click()
+    await expect(viewer(other)).toContainText('另一会话')
+    await clickMainTab(page, 'agent')
+    await button(page, '查看 Agent 历史').click()
+    await page.getByRole('listitem').filter({hasText:'pi · shared'}).getByRole('button', {name:'view', exact:true}).click()
+    await expect(reply(page)).toHaveValue('')
+    await side(other, 'pi').click()
+    const stale = other.waitForResponse(r => r.url().endsWith('/api/sessions/viewer') && r.request().postDataJSON().action === 'draft')
+    delayed.resolve()
+    expect((await stale).status()).toBe(409)
+    await expect(reply(other)).toHaveValue('')
+    await expect(reply(page)).toHaveValue('')
+  } finally { await other.close() }
+})
+
+test('two devices replay disconnected edits, prompt on conflicting drafts and warn before leaving', async ({page, browser}) => {
+  await join('pi', entry('question', null, 'Q1：保留修改吗？'))
+  await open(page)
+  const device = await browser.newContext()
+  const peer = await device.newPage()
+  const streams = new Set<() => void>()
+  let resume: PromiseWithResolvers<void> | undefined
+  const relay = await startLoopbackHttpServer(async (request, response) => {
+    const controller = new AbortController()
+    const disconnect = () => response.destroy()
+    response.once('close', () => { controller.abort(); streams.delete(disconnect) })
+    try {
+      if (resume && request.url === '/api/sessions/viewer') {
+        response.destroy()
+        return
+      }
+      if (request.url === '/api/sessions/events') {
+        await resume?.promise
+        if (controller.signal.aborted) return
+        streams.add(disconnect)
+      }
+      const buffers: Buffer[] = []
+      for await (const part of request) buffers.push(part)
+      const upstream = await fetch(host.baseURL + request.url, {
+        method: request.method, signal: controller.signal,
+        headers: { 'content-type': request.headers['content-type'] ?? 'application/octet-stream' },
+        body: buffers.length ? Buffer.concat(buffers) : undefined,
+      })
+      response.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/octet-stream' })
+      if (upstream.body) for await (const data of upstream.body) response.write(data)
+      response.end()
+    } catch (error) {
+      if (!controller.signal.aborted) response.destroy(error instanceof Error ? error : undefined)
+    }
+  })
+  const draft = viewer(page).getByRole('textbox', {name:'回复'})
+  const local = viewer(peer).getByRole('textbox', {name:'回复'})
+  const loseConnection = async () => {
+    resume = Promise.withResolvers<void>()
+    for (const disconnect of streams) disconnect()
+    await expect(viewer(peer)).toContainText('状态未知')
+    return () => {
+      resume?.resolve()
+      resume = undefined
+    }
+  }
+  try {
+    await peer.goto(relay.baseURL)
+    await clickMainTab(peer, 'viewer')
+    await expect(viewer(peer)).toContainText('保留修改吗')
+    const reconnect = await loseConnection()
+    await local.click()
+    await local.fill('断线期间填写')
+    await expect(viewer(peer)).toContainText('未同步')
+    const [warning] = await Promise.all([peer.waitForEvent('dialog'), peer.close({runBeforeUnload:true})])
+    expect(warning.type()).toBe('beforeunload')
+    await warning.dismiss()
+    reconnect()
+    await expect(draft).toHaveValue('断线期间填写')
+    const reconcile = await loseConnection()
+    await local.fill('使用本机')
+    const saved = page.waitForResponse(r => r.url().endsWith('/api/sessions/viewer') && r.request().postDataJSON().action === 'draft')
+    await draft.fill('其他设备已修改')
+    expect((await saved).ok()).toBe(true)
+    const choice = peer.waitForEvent('dialog')
+    reconcile()
+    const conflict = await choice
+    expect(conflict.type()).toBe('confirm')
+    await conflict.dismiss()
+    await expect(local).toHaveValue('其他设备已修改')
+    await expect(viewer(peer)).not.toContainText('未同步')
+  } finally {
+    resume?.resolve()
+    await device.close()
+    await relay.close()
+  }
 })
 
 test('a delayed submission cannot change another draft, erase newer text, or duplicate a saved reply', async ({page, context}) => {
@@ -661,18 +1078,25 @@ test('a delayed submission cannot change another draft, erase newer text, or dup
   await join('omp', entry('o', null, '另一会话'))
   await open(page)
   const draft = page.getByRole('textbox', {name: '回复'})
+  const peer = await context.newPage()
+  await peer.goto(host.baseURL)
+  await clickMainTab(peer, 'viewer')
   await draft.fill('等回执')
+  await expect(button(peer, '发送')).toBeEnabled()
   await button(page, '发送').click()
   await expect.poll(() => inputs().map(call => call.input)).toEqual(['等回执'])
+  await expect(button(peer, '发送')).toBeDisabled()
+  await expect(viewer(peer)).toContainText('正在提交')
+  await peer.close()
   await draft.fill('已经修改')
   fs.appendFileSync(file('pi-shared'), entry('u', 'q', '等回执', 'user'))
   await button(page, '刷新').click()
   await expect(page.locator('article[data-message-id=u]')).toContainText('等回执')
   await viewSession(page, 'omp')
   await draft.fill('乙的消息')
-  const complete = page.waitForResponse(r => new URL(r.url()).pathname === route && r.request().method() === 'POST')
+  const complete = page.waitForResponse(r => new URL(r.url()).pathname === '/api/sessions/viewer' && r.request().postDataJSON().action === 'send')
   fs.writeFileSync(gate, '')
-  expect(await (await complete).json()).toEqual({status: 'submitted'})
+  expect((await complete).ok()).toBe(true)
   await expect(draft).toHaveValue('乙的消息')
   await side(page, 'pi').click()
   await expect(draft).toHaveValue('已经修改')
@@ -680,7 +1104,7 @@ test('a delayed submission cannot change another draft, erase newer text, or dup
   const independent = await context.newPage()
   try {
     await open(independent)
-    await expect(independent.getByRole('textbox', {name: '回复'})).toHaveValue('')
+    await expect(independent.getByRole('textbox', {name: '回复'})).toHaveValue('已经修改')
     await expect(independent.locator('article[data-message-id=u]')).toContainText('等回执')
   } finally { await independent.close() }
   await expect(draft).toHaveValue('已经修改')

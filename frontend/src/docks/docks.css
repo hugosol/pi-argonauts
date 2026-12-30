@@ -1,4 +1,4 @@
-.docks--register { overflow-wrap: anywhere; }
+.docks--register, .dock-reader-path { overflow-wrap: anywhere; }
 .docks--register .nier-toolbar { margin: 0; }
 .docks__intro { margin: 6px 0 0; font-size: 14px; line-height: 1.5; color: var(--nier-muted); }
 .docks__catalog { line-height: 1.5; }
@@ -272,6 +272,7 @@
   .dock-preview { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 }
 @media (max-width: 900px) {
+  .docks__catalog .docks__search input { min-width: 0; font-size: 16px; }
   .dock-item__open { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px 12px; }
   .dock-item__open::before { align-self: start; margin-top: 5px; }
   .dock-item__status { grid-column: 2; max-width: none; justify-content: flex-start; }

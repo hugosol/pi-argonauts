@@ -12,12 +12,6 @@ use std::path::Path;
 use common::{HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
 
-fn config_with_registry(registry: &Path) -> pi_argonauts::Config {
-    let mut config = common::config(registry.parent().unwrap());
-    config.docks.registry_file = registry.to_path_buf();
-    config
-}
-
 fn hex(text: &str) -> String {
     text.as_bytes()
         .iter()
@@ -99,8 +93,7 @@ async fn serves_html_and_relative_resources_with_isolated_content_type_and_csp()
     )
     .expect("写入 CSS");
     fs::write(dock.join("assets/pixel.png"), b"\x89PNG\r\n\x1a\n").expect("写入图片");
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &dock).await;
 
     let response = get_over_tcp(server.addr(), &reader_url(&dock, "lessons/page.html")).await;
@@ -140,8 +133,7 @@ async fn reader_resource_route_rejects_unregistered_docks_and_path_escapes() {
     fs::create_dir_all(dock.join("lessons")).expect("创建 dock");
     fs::write(dock.join("lessons/page.html"), "<h1>inside</h1>").expect("写入 HTML");
     fs::write(&outside, "outside").expect("写入根外文件");
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &dock).await;
 
     let escape = format!(

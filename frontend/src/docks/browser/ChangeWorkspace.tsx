@@ -39,6 +39,8 @@ type WorkspaceProps = {
   review: Review
   visible: boolean
   narrow: boolean
+  mobile: boolean
+  operationsOpen: boolean
   busy: boolean
   commit: ReactNode
   sync: ReactNode
@@ -46,20 +48,18 @@ type WorkspaceProps = {
   onOpen: (path: string) => void
 }
 
-export function ChangeWorkspace({ dock, tree, status, review, visible, narrow, busy, commit, sync, onCompare, onOpen }: WorkspaceProps) {
+export function ChangeWorkspace({ dock, tree, status, review, visible, narrow, mobile, operationsOpen, busy, commit, sync, onCompare, onOpen }: WorkspaceProps) {
   const { comparison, single, isDefault, changes, selectedChange, position, tabs, byId, preview } = review
   const [width, setWidth] = useState(288)
   const [hiddenAt, setHiddenAt] = useState<number | null>(null)
   const hidden = hiddenAt === review.reveal
   const [display, setDisplay] = useState<'tree' | 'list'>('tree')
-  const [operationsAt, setOperationsAt] = useState<number | null>(null)
   const [desktopUnified, setDesktopUnified] = useState(false)
   const [mobileUnified, setMobileUnified] = useState(true)
   const [wrap, setWrap] = useState(true)
   const sidebar = useRef<HTMLElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const detail = useRef<HTMLDivElement>(null)
-  const mobilePanel = narrow && isDefault && operationsAt === review.reveal
   const showDetail = !narrow || (selectedChange && review.changesShowingDiff)
   const showList = narrow ? !showDetail : !hidden
   const selected = tabs.selected
@@ -76,14 +76,14 @@ export function ChangeWorkspace({ dock, tree, status, review, visible, narrow, b
       list.current.scrollTop = position.current.list
     }
     lastReveal.current = review.reveal
-  }, [visible, showList, mobilePanel, changes, position, review.reveal])
+  }, [visible, showList, operationsOpen, changes, position, review.reveal])
   useLayoutEffect(() => {
     if (visible && selected && preview && detail.current) {
       const saved = position.current.details.get(selected)
       detail.current.scrollTop = saved?.top ?? 0
       detail.current.scrollLeft = saved?.left ?? 0
     }
-  }, [visible, showDetail, mobilePanel, selected, preview, position])
+  }, [visible, showDetail, operationsOpen, selected, preview, position])
 
   function diffPane() {
     if (!selectedChange) return <div className="explorer-empty" data-testid="diff-placeholder">
@@ -122,7 +122,7 @@ export function ChangeWorkspace({ dock, tree, status, review, visible, narrow, b
     </div>}
     {review.error ? <p className="browser-error" role="alert">{review.error}</p>
       : !changes ? <p className="browser-loading" role="status">正在比较版本……</p>
-      : <div className="file-explorer review-layout" hidden={mobilePanel} data-testid={narrow ? 'changes-mobile' : 'changes-layout'}>
+      : <div className="file-explorer review-layout" hidden={operationsOpen} data-testid={narrow ? 'changes-mobile' : 'changes-layout'}>
         {showList && <aside ref={sidebar} className="explorer-sidebar review-sidebar" aria-label="变更文件" style={narrow ? undefined : { width }}>
           <ChangeTree reveal={review.reveal} changes={changes} selected={selectedChange} display={display} onDisplay={setDisplay}
             collapsed={review.collapsedChanges} onCollapsed={review.setCollapsedChanges}
@@ -131,7 +131,7 @@ export function ChangeWorkspace({ dock, tree, status, review, visible, narrow, b
             conflict={isDefault && status.conflict}
             empty={<p className="browser-empty" data-testid="changes-empty">{isDefault ? '没有待提交变更。' : '两个版本没有差异。'}</p>} />
           {!narrow && <>
-            {commit}
+            {!mobile && commit}
             <SidebarSplitter sidebar={sidebar} width={width} onWidth={setWidth} label="调整变更文件栏宽度" />
           </>}
         </aside>}
@@ -145,7 +145,7 @@ export function ChangeWorkspace({ dock, tree, status, review, visible, narrow, b
           </div>}
           <div className="changes-detail" data-testid="changes-detail" ref={detail}
             onScroll={event => {
-              if (selected && preview && visible && !mobilePanel) {
+              if (selected && preview && visible && !operationsOpen) {
                 const { scrollTop: top, scrollLeft: left } = event.currentTarget
                 position.current.details.set(selected, { top, left })
               }
@@ -153,15 +153,6 @@ export function ChangeWorkspace({ dock, tree, status, review, visible, narrow, b
         </div>}
       </div>}
     <CommitRecords dock={dock} comparison={comparison} narrow={narrow} previewId={single?.target ?? null} onPreview={review.previewCommit} />
-    {isDefault && (narrow ? <>
-      <div className="review-operations" hidden={!mobilePanel}>
-        <button className="review-action" type="button" onClick={() => setOperationsAt(null)}><Icon name="back" />返回审查</button>
-        {commit}{sync}
-      </div>
-      {!mobilePanel && <div className="review-mobile-footer">
-        <span>{status.sync?.upstream?.short ?? '未配置 upstream'}</span>
-        <button type="button" className="review-action" onClick={() => setOperationsAt(review.reveal)}>提交与同步</button>
-      </div>}
-    </> : sync)}
+    {isDefault && (mobile ? <div className="review-operations" hidden={!operationsOpen}>{commit}{sync}</div> : sync)}
   </div>
 }

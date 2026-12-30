@@ -1,7 +1,7 @@
 import type { ComponentProps } from 'react'
 
 type Props = ComponentProps<'button'> & {
-  variant?: 'primary' | 'secondary' | 'quiet' | 'danger' | 'danger-confirm'
+  variant?: 'primary' | 'secondary' | 'quiet' | 'warning' | 'danger' | 'danger-confirm'
 }
 
 export function NierButton({ variant = 'secondary', className, type = 'button', ...props }: Props) {

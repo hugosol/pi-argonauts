@@ -419,11 +419,10 @@ async fn ah20_unavailable_cwd_restores_exact_native_identity_in_configured_defau
             let actual = root.path().join("global resume directory");
             std::fs::create_dir(&actual).unwrap();
             if scenario == "dock" {
-                config.docks.registry_file = root.path().join("docks.json");
-                std::fs::write(&config.docks.registry_file, json!({"docks":[
+                common::seed_docks(&config.data_directory, json!([
                     {"id":"default/Configured default","path":actual},
                     {"id":"default/bot-playground","path":root.path()}
-                ]}).to_string()).unwrap();
+                ]));
             } else {
                 config.sessions.default_resume_directory = Some(actual.clone());
             }
@@ -653,8 +652,7 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
                     json!([{"id":name,"path":root.path()}])
                 }
             };
-            config.docks.registry_file = root.path().join("docks.json");
-            std::fs::write(&config.docks.registry_file, json!({"docks":docks}).to_string()).unwrap();
+            common::seed_docks(&config.data_directory, docks);
             let git = std::process::Command::new("git").args(["init", "--quiet"]).arg(root.path()).output().unwrap();
             assert!(git.status.success(), "{}", String::from_utf8_lossy(&git.stderr));
         }
@@ -1011,11 +1009,9 @@ async fn exact_worktree_metadata_proves_main_root_before_default_cwd_fallback() 
         else { add_checkout(&main, &root.path().join("different checkout")); }
         if proof == "ambiguous" { add_checkout(&other, &old); }
         config.sessions.default_resume_directory = Some(fallback.clone());
-        config.docks.registry_file = config.data_directory.join("docks.json");
-        std::fs::create_dir_all(&config.data_directory).unwrap();
-        std::fs::write(&config.docks.registry_file, json!({"docks":[
+        common::seed_docks(&config.data_directory, json!([
             {"id":"repo","path":main},{"id":"other","path":other},{"id":"original-dock","path":rebound}
-        ]}).to_string()).unwrap();
+        ]));
         let file = root.path().join("selected.jsonl");
         std::fs::write(&file, format!("{}\n", json!({"type":"session","id":"selected","cwd":old}))).unwrap();
         let options = json!({"harness":"pi","taskType":"normal","role":"standalone","dockId":"original-dock",
@@ -1101,8 +1097,7 @@ async fn ah20_verified_header_preserves_the_selected_directory_across_resumes() 
 async fn ah20_missing_default_refuses_before_contacting_the_host() {
     let root = TempDir::new("missing resume default");
     let herdr = HerdrFixture::new("unexpected resume host");
-    let mut config = config(&root, &herdr);
-    config.docks.registry_file = root.path().join("docks.json");
+    let config = config(&root, &herdr);
     let missing = root.path().join("deleted checkout");
     let native = root.path().join("selected.jsonl");
     std::fs::write(&native, format!("{}\n", json!({"type":"session","id":"no-directory","cwd":missing}))).unwrap();
@@ -1125,10 +1120,10 @@ async fn ah20_missing_default_refuses_before_contacting_the_host() {
     assert!(!herdr.path().join("started.jsonl").exists());
 
     let binding = root.path().join("bound directory");
-    std::fs::write(&config.docks.registry_file, json!({"docks":[
+    common::seed_docks(&config.data_directory, json!([
         {"id":"other/bot-playground","path":root.path()},
         {"id":"default/bot-playground","path":binding}
-    ]}).to_string()).unwrap();
+    ]));
     let failed = resume(&server, "no-directory", "pi").await;
     assert_eq!(failed.status, 502, "{}", failed.body);
     assert_eq!(serde_json::from_str::<Value>(&failed.body).unwrap()["code"], "resume-directory-unavailable");

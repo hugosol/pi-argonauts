@@ -51,7 +51,7 @@ test('手机恢复 HTML 文件与滚动位置，切换文件和退出保持其�
   expect(await page.evaluate(() => history.length)).toBe(historyLength)
 
   await page.reload()
-  await expect(page.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('panel-files')).toBeVisible()
   await expect(content.getByRole('heading', { name: '阅读首页' })).toBeAttached()
   await expect.poll(async () => Math.abs(await content.locator('body').evaluate(element => element.ownerDocument.scrollingElement!.scrollTop) - savedScroll)).toBeLessThan(2)
   await expect(content.locator('details')).not.toHaveAttribute('open')
@@ -77,6 +77,7 @@ test('手机恢复 HTML 文件与滚动位置，切换文件和退出保持其�
   await expect(content.getByRole('heading', { name: '第二篇' })).toBeVisible()
   await page.getByRole('button', { name: '退出阅读模式' }).click()
   await expect(page.getByTestId('html-reader')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'reader', exact: true })).toBeVisible()
   const exited = new URL(page.url())
   expect(exited.searchParams.has('readerDock')).toBe(false)
   expect(exited.searchParams.has('readerFile')).toBe(false)
@@ -84,6 +85,8 @@ test('手机恢复 HTML 文件与滚动位置，切换文件和退出保持其�
   expect(exited.searchParams.get('source')).toBe('library')
   expect(exited.searchParams.get('collection')).toBe('guides')
   expect(exited.hash).toBe('#anchor')
+  await page.getByRole('button', { name: '展开导航' }).click()
+  await expect(page.getByRole('tab', { name: 'dock', exact: true })).toHaveAttribute('aria-selected', 'true')
 })
 
 test('预览与整页阅读各自定位锚点，文档内 Esc 保存阅读位置且不改变预览', async ({ page }) => {

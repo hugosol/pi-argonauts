@@ -29,6 +29,14 @@
   .session-reader-working > span { animation: none; }
 }
 
+.viewer-removal { width: min(32rem, 100% - 32px); color: var(--nier-ink); }
+.viewer-removal code { display: block; font: 13px/1.5 var(--nier-code-font); color: var(--nier-muted); margin-bottom: 12px; }
+.viewer-removal .dock-dialog__actions { margin-top: 12px; }
+@media (max-width: 510px) {
+  .viewer-removal .dock-dialog__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .viewer-removal .dock-dialog__actions :last-child { grid-column: 1 / -1; }
+}
+
 .session-reader {
   position: relative;
   display: flex;
@@ -170,8 +178,8 @@
   background: #e5ebe7;
   border-radius: 15px 15px 4px 15px;
 }
-.session-reader-list .console-block-copy:first-of-type, .session-reader-navigation button:first-of-type { margin-left: auto; }
-.reader-question-title button, .session-reader-navigation button, .session-reader-list .console-block-bar button {
+.session-reader-list .console-block-copy:first-of-type { margin-left: auto; }
+.reader-question-title button, .session-reader-navigation > button, .session-reader-list .console-block-bar button {
   min-height: 34px;
   padding-block: 4px;
   font-size: 13px;
@@ -215,12 +223,34 @@
   font-size: 16px;
 }
 .session-reader-navigation {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1.5em minmax(0, 1fr) auto auto;
+  container: reader-navigation / inline-size;
   flex: none;
   align-items: center;
   padding-block: 4px;
   border-top: 1px solid var(--reader-line);
   gap: 8px;
+}
+.reader-context { --usage-color: var(--nier-info); }
+.reader-context[data-stale='true'] { --usage-color: var(--nier-muted); }
+.reader-context .context-meter { min-height: 34px; font-family: inherit; white-space: nowrap; }
+.reader-context .context-meter:focus-visible { outline: 2px solid var(--nier-info); outline-offset: -2px; }
+.reader-context .context-meter-track { flex: 1 1 60px; min-width: 22px; }
+.reader-context .context-meter-status { color: var(--nier-warning); }
+.session-reader-navigation .reader-context {
+  grid-column: 2;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 400px;
+  padding-inline-start: 10px;
+  container: reader-context / inline-size;
+}
+@container reader-context (max-width: 300px) {
+  .context-meter-usage { display: none; }
+}
+@container reader-navigation (max-width: 480px) {
+  .nier-button span { display: none; }
 }
 .session-reader-navigation .nier-button { color: var(--reader-muted); gap: 4px; }
 .session-reader-navigation .nier-button:enabled:hover { color: var(--reader-teal); background: #e5ebe7; }
@@ -272,23 +302,10 @@
 .session-reader-reply :is([data-receipt='unknown'], [data-receipt='rejected'], [data-receipt='unavailable']) { color: var(--nier-negative); }
 :where([data-viewport='mobile']) {
   .session-reader { --reader-pad: 12px; }
-  .session-reader-toolbar { padding: 6px var(--reader-pad); flex-wrap: wrap; gap: 6px; }
-  .session-reader-toolbar .nier-button, .session-reader-actions .nier-button { padding-inline: 7px; }
-  .session-reader-actions { top: 6px; gap: 2px; }
-  .session-reader-actions button { font-size: 13px; }
-  .session-reader-heading { flex: 1 0 100%; margin: 0; flex-wrap: wrap; gap: 2px 8px; font-size: 13px; }
-  .session-reader .session-reader-heading h1 { font-size: 16px; flex: 1; }
-  .session-reader-heading code { display: none; }
-  .session-reader-backdrop { position: absolute; inset: 0; z-index: 1; background: rgb(63 61 54 / 55%); }
-  .session-reader-sidebar { position: absolute; inset: 0 auto 0 0; width: min(320px, 88vw); z-index: 2; }
+  .session-reader-conversation { position: relative; }
   .session-reader-messages { scrollbar-gutter: auto; }
-  .session-reader-list { padding-block: 12px; }
-  .session-reader-list article + article { margin-top: 14px; }
-  .session-reader-list .console-message[data-role='user'] { max-width: 94%; }
-  .session-reader-list [data-role='user'] .reader-body { padding: 9px 13px; }
-  :is(.reader-question-title, .reader-question-editor) .nier-button, .session-reader-list .console-block-bar button,
-  .session-reader-composer .nier-button, .session-reader-navigation button { min-height: 44px; }
-  .session-reader-navigation { padding-block: 0; }
+  .session-reader-error { max-height: 20cqh; overflow-y: auto; box-sizing: border-box; padding-block: 2px; }
+  .reader-question-title .nier-button, .session-reader-list .console-block-bar button { min-height: 44px; }
   .session-reader-reply p { font-size: 12px; }
 }
 @container session-reader (max-height: 500px) {

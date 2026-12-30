@@ -95,6 +95,7 @@ export function managerBranches(calls: WorkflowCall[], root: WorkflowCall | unde
 }
 
 type FocusProps = {
+  collapsed?: Set<string | undefined>
   location?: FailureLocation
   focusedConversationId: number
   inspectedCallId?: string
@@ -115,7 +116,8 @@ function TreeItem({ title, disambiguator, call, conversationId, children, root =
   focus: FocusProps
   tasks?: Map<string, string>
 }) {
-  const [expanded, setExpanded] = useState(true)
+  const branchId = call?.callId
+  const [expanded, setExpanded] = useState(() => !focus.collapsed?.has(branchId))
   const current = conversationId === focus.focusedConversationId
   const preview = !current && call && focus.inspectedCallId === call.callId
   const label = root ? title : `Map manager ${title}`
@@ -127,13 +129,20 @@ function TreeItem({ title, disambiguator, call, conversationId, children, root =
   const phase = live === 'failed' || (!terminal && !failures) ? live : undefined
   const located = focus.location && call?.callId === focus.location.callId
   useLayoutEffect(() => {
-    if (focus.location && (root || (call && focus.location.ancestors.has(call.callId)))) setExpanded(true)
-  }, [focus.location, root, call?.callId])
+    if (focus.location && (root || (branchId && focus.location.ancestors.has(branchId)))) {
+      focus.collapsed?.delete(branchId)
+      setExpanded(true)
+    }
+  }, [focus.location, root, branchId, focus.collapsed])
   const hasChildren = children.length > 0 || Boolean(tasks?.size)
   return <li aria-label={label}>
     <div className="console-tree-item" data-preview={preview || undefined}>
       {hasChildren && <button type="button" className="console-tree-disclosure" aria-expanded={expanded}
-        aria-label={branchLabel} onClick={() => setExpanded(!expanded)}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="m6 4 4 4-4 4" /></svg></button>}
+        aria-label={branchLabel} onClick={() => {
+          if (expanded) focus.collapsed?.add(branchId)
+          else focus.collapsed?.delete(branchId)
+          setExpanded(!expanded)
+        }}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="m6 4 4 4-4 4" /></svg></button>}
       <button type="button" className="console-tree-row console-tree-edge" aria-label={label}
         title={fullName} aria-description={fullName}
         data-located={located || undefined} aria-current={current ? 'true' : undefined} data-phase={phase}

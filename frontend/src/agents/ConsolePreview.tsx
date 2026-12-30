@@ -146,6 +146,9 @@ export function previewDocument(language: Language, source: string): Preview | n
     return html ? { srcDoc: `${head}<style>${previewStyles}</style><body>${html}</body>` } : null
   }
   const svg = template.content.firstElementChild
+  for (const node of template.content.childNodes) {
+    if (node.nodeType === Node.TEXT_NODE && node.textContent?.trim()) return null
+  }
   if (svg?.namespaceURI !== svgNamespace || svg.localName !== 'svg' || svg.nextElementSibling ||
     !/<\/svg\s*>/i.test(source) || !svg.querySelector('path,circle,ellipse,line,polygon,polyline,rect,text,use')) return null
   if (!svg.hasAttribute('viewBox')) {
@@ -180,5 +183,8 @@ export function PreviewFrame({ language, preview, transform, interactive = false
 
 export function ConsolePreview({ language, content }: { language: Language; content: string }) {
   const preview = previewDocument(language, content)
-  return preview ? <PreviewFrame language={language} preview={preview} /> : <pre>{content}</pre>
+  return preview ? <PreviewFrame language={language} preview={preview} /> : <>
+    <p className="graphic-error" role="status">无法完整预览，已显示源码。</p>
+    <pre>{content}</pre>
+  </>
 }

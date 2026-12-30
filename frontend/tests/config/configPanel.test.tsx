@@ -150,6 +150,17 @@ it('places root values before groups without reordering mixed array members', as
   expect(within(mixed).getAllByRole('definition').map(item => item.textContent)).toEqual(['first', 'second'])
 })
 
+it('keeps the mobile config-only header available without navigation while loading and when no checks apply', async () => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }))
+  mockConfig(Promise.resolve(Response.json({ diagnostics: [], files: [] })))
+  render(<ConfigPanel configOnly />)
+  expect(screen.getByRole('heading', { name: 'Config', level: 1 })).toBeVisible()
+  expect(screen.getByText('仅配置模式')).toBeVisible()
+  expect(await screen.findByRole('button', { name: '检查依赖' })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: '展开导航' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '更多操作' })).not.toBeInTheDocument()
+})
+
 it('shows startup blockers, differences by key and successful writes above the read-only files', async () => {
   const diagnostics = [
     { kind: 'source', key: 'features.docs.root', message: '', sources: [['bricks/docs/setup.toml', '']],

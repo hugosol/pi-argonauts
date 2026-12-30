@@ -1,4 +1,5 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { MobileHeader } from '../app/MobileHeader'
 import { NierButton } from '../app/NierButton'
 import { ConfigSession, createConfigSession, DetailList, DetailName, Disclosure, FilterView, Icon, IssueFilter, useBulkToggle } from './DetailList'
 import { brickCheckLabels, needsConfirmation, requestEnvironment, type CheckState, type Dependency, type EnvironmentSnapshot } from '../controllers/environmentController'
@@ -178,7 +179,9 @@ function received(result: EnvironmentSnapshot | 'forbidden'): PanelState {
   return result === 'forbidden' ? { kind: 'forbidden' } : { kind: 'ready', snapshot: result }
 }
 
-export function EnvironmentPanel({ configLoaded = true, children }: { configLoaded?: boolean; children?: ReactNode }) {
+export function EnvironmentPanel({ configLoaded = true, mobile = false, overview, children }: {
+  configLoaded?: boolean; mobile?: boolean; overview?: ReactNode; children?: ReactNode
+}) {
   const [state, setState] = useState<PanelState>({ kind: 'loading' })
   const { snapshot } = state
   const [onlyIssues, setOnlyIssues] = useState(false)
@@ -264,17 +267,20 @@ export function EnvironmentPanel({ configLoaded = true, children }: { configLoad
     if (!severity(states.get(key)!)) setOnlyIssues(false)
     setTarget({ key })
   }
+  const checkButton = snapshot && state.kind !== 'error' && <NierButton variant="primary" disabled={busy || (!snapshot.dependencies.length && !snapshot.bricks.length)}
+    aria-haspopup={snapshot.confirmation === null ? undefined : 'dialog'}
+    onClick={() => snapshot.confirmation === null ? check(snapshot) : setState({ kind: 'confirming', snapshot })}>
+    <Icon name={busy ? 'running' : 'check'} />{busy ? '检测中' : '检查依赖'}
+  </NierButton>
   return <ConfigSession.Provider value={session}>
+    {mobile && <MobileHeader title="Config" primary={checkButton} />}
+    {overview}
     <div className="config-columns" ref={columns}>
       <section className="inspector-sheet config-environment" aria-label="环境依赖">
         <div className="inspector-bar">
           <h2><Icon name="environment" />环境依赖</h2>
           {snapshot && <IssueFilter active={onlyIssues} onChange={setOnlyIssues} />}
-          {snapshot && state.kind !== 'error' && <NierButton variant="primary" disabled={busy || (!snapshot.dependencies.length && !snapshot.bricks.length)}
-            aria-haspopup={snapshot.confirmation === null ? undefined : 'dialog'}
-            onClick={() => snapshot.confirmation === null ? check(snapshot) : setState({ kind: 'confirming', snapshot })}>
-            <Icon name={busy ? 'running' : 'check'} />{busy ? '检测中' : '检查依赖'}
-          </NierButton>}
+          {!mobile && checkButton}
           {state.kind === 'error' && <NierButton onClick={() => setState({ kind: 'loading' })}>重新读取环境依赖</NierButton>}
         </div>
         <div className="environment-progress" aria-live="polite">

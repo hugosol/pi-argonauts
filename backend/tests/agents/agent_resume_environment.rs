@@ -21,7 +21,7 @@ impl Panel {
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
-                if let Some(address) = line.strip_prefix("[pi-argonauts] 监听：http://") {
+                if let Some(address) = line.strip_prefix("[pi-argonauts] Listening on http://") {
                     let _ = tx.send(address.trim_end_matches('/').parse::<SocketAddr>().unwrap().port());
                 }
             }
@@ -728,7 +728,7 @@ async fn history_reads_are_independent_of_herdr_without_persistent_enrichment() 
             assert_eq!(data_version(), version);
             assert_eq!(fs::read(root.path().join("options.toml")).unwrap(), catalog_bytes);
             assert!(!root.path().join("tasks.json").exists());
-            assert!(!data_directory.join("docks.json").exists());
+            assert_eq!(common::dock_snapshot(&data_directory), json!([]));
         }
         drop(panel);
     }

@@ -83,7 +83,8 @@ fn main() {
         let pid = if mode == "hold-parent" { holder(false).0 } else { process::id() };
         println!("{pid}");
         std::io::stdout().flush().unwrap();
-        thread::sleep(Duration::from_secs(120));
+        // A foreground launcher and its descendant share the admitted agent's exit signal.
+        wait_for_gate(&json!({"wait_for_file":format!("exit-{pid}"),"timeout_ms":120_000}), "");
         return;
     }
     // Include unsupported commands: a test must see attempted confirmation or
@@ -704,8 +705,9 @@ fn report_launch(settings: &Value, agent: &Value, business: bool, restore: bool)
 }
 
 fn end_launch(tab: &str) {
-    let Some(peer) = launch_endpoint() else { return; };
     let Some(agent) = read_records("started.jsonl").into_iter().find(|agent| agent["tab_id"] == tab) else { return; };
+    fs::write(data_dir().join(format!("exit-{}", agent["pid"].as_u64().unwrap())), "").unwrap();
+    let Some(peer) = launch_endpoint() else { return; };
     let Some(launch) = launch_correlation(agent["pane_id"].as_str().unwrap()) else { return; };
     let Some(path) = launch["launch"].as_str().and_then(owner_path) else { return; };
     let Ok(contents) = fs::read(path) else { return; };

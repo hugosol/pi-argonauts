@@ -82,6 +82,7 @@ pub struct AppState {
     #[cfg(windows)]
     services: Arc<services::Services>,
     pub sessions: Arc<sessions::SessionsState>,
+    pub(crate) viewer: Arc<sessions::viewer::Viewer>,
     /// 持久历史目录，与当前会话登记和临时关机意图独立。
     pub history: Arc<history::History>,
     /// Default native history roots for Retro reference text (Pi, OMP).
@@ -309,6 +310,7 @@ pub fn try_prepared_app(
             None => Ok(config.proxy.as_deref().map(Arc::from)),
         },
         agent: None,
+        viewer: Arc::new(sessions::viewer::Viewer::new(sessions.observation())?),
         history: Arc::new(history::History::new(database.clone(), sessions.clock())),
         chief,
         delegations: Arc::new(chief_delegation::Delegations::new(&config.data_directory)),
@@ -317,7 +319,7 @@ pub fn try_prepared_app(
         launches: Arc::new(agent_host::launch::Launches::new(Arc::clone(&sessions))),
         sessions,
         shutdown,
-        docks: Arc::new(docks::Docks::new(config.docks.registry_file.clone())),
+        docks: Arc::new(docks::Docks::new(database.clone())),
         tasks: Arc::new(tasks::Tasks::new(
             config.tasks.storage_file.clone(),
             config.tasks.metadata_file.clone(),
@@ -382,6 +384,7 @@ pub fn try_prepared_app(
         )
         // 历史与备注沿用浏览器局域网读写边界；不使用扩展上报的本机来源限制。
         .route("/api/sessions/conversation", get(controllers::sessions_controller::conversation).post(controllers::sessions_controller::reply))
+        .route("/api/sessions/viewer", post(controllers::sessions_controller::viewer))
         .route("/api/conversation-images", get(controllers::conversation_images_controller::read))
         .route("/api/agents/history", get(controllers::agents_controller::get_history))
         .route("/api/agents/history/memo", axum::routing::put(controllers::agents_controller::put_memo))

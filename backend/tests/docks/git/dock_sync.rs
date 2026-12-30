@@ -17,13 +17,6 @@ use common::{
 };
 use serde_json::{Value, json};
 
-/// 与交付配置同形，但把 Dock 登记文件放到隔离临时目录。
-fn config_with_registry(registry: &Path) -> pi_argonauts::Config {
-    let mut config = common::config(registry.parent().unwrap());
-    config.docks.registry_file = registry.to_path_buf();
-    config
-}
-
 fn encode(value: &str) -> String {
     let mut encoded = String::new();
     for byte in value.as_bytes() {
@@ -231,8 +224,7 @@ async fn check_remote_updates_real_references_while_status_reads_never_fetch() {
     let dir = TempDir::new("dock sync check remote");
     let root = dir.path().join("repository");
     let remote = init_with_remote(&root, "upstream", "feature");
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let checked_at_before = remote_head(&remote, "feature");
@@ -397,8 +389,7 @@ async fn sync_uses_non_default_upstream_and_checks_again_before_pulling_then_pus
     );
     let config_before = git_stdout(&root, &["config", "--local", "--list"]);
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let response = submit_sync(&server, &root).await;
@@ -474,8 +465,7 @@ async fn sync_follows_existing_rebase_configuration() {
     git_ok(&root, &["commit", "--quiet", "-m", "local on old base"]);
     git_ok(&root, &["config", "pull.rebase", "true"]);
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let response = submit_sync(&server, &root).await;
@@ -517,8 +507,7 @@ async fn behind_only_sync_never_creates_a_meaningless_push() {
         &format!("#!/bin/sh\necho pushed > '{marker_for_shell}'\n"),
     );
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let response = submit_sync(&server, &root).await;
@@ -563,8 +552,7 @@ async fn push_rejection_after_a_successful_pull_keeps_effective_local_state_and_
     )
     .expect("写入远端拒绝 hook");
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let response = submit_sync(&server, &root).await;
@@ -637,8 +625,7 @@ async fn fetch_and_pull_failures_stop_later_steps_and_are_not_reported_as_confli
         &format!("#!/bin/sh\necho pushed > '{marker_for_shell}'\n"),
     );
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let response = submit_sync(&server, &root).await;
@@ -791,8 +778,7 @@ async fn pull_policy_rejection_stops_before_push_and_does_not_override_configura
         &format!("#!/bin/sh\necho pushed > '{marker_for_shell}'\n"),
     );
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let response = submit_sync(&server, &root).await;
@@ -833,8 +819,7 @@ async fn pull_policy_rejection_stops_before_push_and_does_not_override_configura
 #[tokio::test]
 async fn plain_detached_dirty_and_no_upstream_are_rejected_without_writes() {
     let dir = TempDir::new("dock sync blocked states");
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
 
     // 普通目录：页面与直接请求都不产生 Sync。
     let plain = dir.path().join("plain");
@@ -976,8 +961,7 @@ async fn nested_repositories_and_submodules_keep_their_own_references_and_state(
     git_ok(&root, &["add", "parent.txt"]);
     git_ok(&root, &["commit", "--quiet", "-m", "parent next"]);
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
     let response = submit_sync(&server, &root).await;
     assert_eq!(
@@ -1031,8 +1015,7 @@ async fn concurrent_syncs_and_mixed_commit_calls_never_overlap_and_disconnect_do
         &format!("#!/bin/sh\necho started > '{marker_for_shell}'\nsleep 3\n"),
     );
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
     let status = git_status(&server, &root).await;
 
@@ -1131,8 +1114,7 @@ async fn configured_timeout_stops_the_running_command_and_keeps_effective_pull_s
         "#!/bin/sh\necho 'push hook started' >&2\n( sleep 30; echo child-alive > child-marker.txt ) &\nwait\n",
     );
 
-    let registry = dir.path().join("docks.json");
-    let mut config = config_with_registry(&registry);
+    let mut config = common::config(dir.path());
     // Leave ordinary local fetch/pull enough time on Windows so the deliberate
     // thirty-second pre-push hook, not setup work, exercises command termination.
     config.git.command_timeout_seconds =
@@ -1211,8 +1193,7 @@ async fn sync_runs_noninteractively_and_does_not_change_repository_configuration
     git_ok(&root, &["config", "credential.helper", ""]);
     let config_before = git_stdout(&root, &["config", "--local", "--list"]);
 
-    let registry = dir.path().join("docks.json");
-    let mut config = config_with_registry(&registry);
+    let mut config = common::config(dir.path());
     config.git.command_timeout_seconds =
         pi_argonauts::CommandTimeoutSeconds::new(20).expect("测试时限必须合法");
     let server = TestServer::start(&config).await;
@@ -1263,8 +1244,7 @@ async fn external_branch_switch_is_reflected_and_sync_targets_the_current_branch
     git_ok(&root, &["checkout", "--quiet", "main"]);
     assert_eq!(head_oid(&root), main_head);
 
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let status = git_status(&server, &root).await;
@@ -1315,8 +1295,7 @@ async fn open_request_surface_and_missing_dock_are_rejected_without_writes() {
     let root = dir.path().join("repository");
     let remote = init_with_remote(&root, "origin", "main");
     let remote_before = remote_head(&remote, "main");
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
 
     let response = post_json_over_tcp(
@@ -1430,8 +1409,7 @@ async fn successful_app_commit_returns_before_fetch_and_publishes_shared_remote_
         ],
     );
     write(&root, "tracked.txt", "local application change\n");
-    let registry = dir.path().join("docks.json");
-    let server = TestServer::start(&config_with_registry(&registry)).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
     let result =
         tokio::time::timeout(Duration::from_secs(8), commit_reviewed(&server, &root)).await;
@@ -1504,7 +1482,7 @@ async fn post_commit_fetch_failure_preserves_commit_and_local_known_counts() {
         ],
     );
     write(&root, "tracked.txt", "committed despite fetch failure\n");
-    let server = TestServer::start(&config_with_registry(&dir.path().join("docks.json"))).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
     let response = commit_reviewed(&server, &root).await;
     assert_eq!(response.status, 200, "{}", response.body);
@@ -1531,7 +1509,7 @@ async fn post_commit_without_upstream_explains_unavailable_check_without_configu
     init_repository(&root, "main");
     write(&root, "tracked.txt", "first application commit\n");
     let config_before = git_stdout(&root, &["config", "--local", "--list"]);
-    let server = TestServer::start(&config_with_registry(&dir.path().join("docks.json"))).await;
+    let server = TestServer::start(&common::config(dir.path())).await;
     register(&server, &root).await;
     let response = commit_reviewed(&server, &root).await;
     assert_eq!(response.status, 200, "{}", response.body);

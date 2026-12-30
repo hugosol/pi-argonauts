@@ -1,18 +1,23 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { ArrowUp, MessagesSquare } from 'lucide-react'
+import { useReplyHeight } from './useReplyHeight'
+import { MobileComposer } from './MobileComposer'
+import { MobileReaderHeader } from './MobileReaderHeader'
+import { ViewerRemoval } from './ViewerRemoval'
+import { ContextMeter } from '../agents/ContextMeter'
 import { PictureRevision } from '../agents/LocalPicture'
 import { NierButton } from '../app/NierButton'
 import { useIsMobile } from '../app/viewport'
 import {
-  fetchSessionConversation, replyToSession,
-  type ResendStatus, type SessionConversation, type SessionTarget,
+  fetchAnnotatedBranch, fetchSessionConversation, type SessionConversation, type SessionTarget,
 } from '../controllers/agentController'
 import type { ConnectionStatus, SessionFeed, SessionView } from './sessionFeed'
 import { findSession, type Viewer } from './useViewer'
 import { STATE_LABELS } from './SessionsPanel'
 import { useSessionFeedSnapshot } from './useSessionFeed'
 import { Transcript, type Bookmark } from './ReaderTranscript'
-import type { Annotations, Editing, QuestionActions } from './ReaderQuestion'
+import type { Annotations, Editing } from './ReaderQuestion'
 import './session-reader.css'
 import './reader-prose.css'
 
@@ -24,9 +29,6 @@ const RECEIPTS = {
   unavailable: '未提交。当前无法向此会话投递，请刷新并检查接入状态。',
   unknown: '提交结果不确定。请先核对对话，页面不会自动重发。',
 }
-
-type Draft = { text: string; revision: number; receipt?: ResendStatus | 'pending'; annotations: Annotations }
-const EMPTY_DRAFT: Draft = { text: '', revision: 0, annotations: new Map() }
 
 type Reading =
   | { kind: 'loading'; page?: SessionConversation }
@@ -45,114 +47,39 @@ function SessionStatus({ connection, session }: { connection: ConnectionStatus; 
 }
 
 export function SessionReader({ feed, viewer, active }: ReaderProps) {
-  const [positions] = useState(() => new Map<SessionTarget, Bookmark>())
-  const [drafts, setDrafts] = useState(() => new Map<SessionTarget, Draft>())
+  const mobile = useIsMobile()
+  const [positions] = useState(() => new WeakMap<SessionTarget, Bookmark>())
   const [collapsed, setCollapsed] = useState(false)
-  const annotate = useCallback<QuestionActions['annotate']>((id, question, text) => {
-    const target = viewer.selected!
-    setDrafts(current => {
-      const draft = current.get(target) ?? EMPTY_DRAFT
-      const answers = new Map(draft.annotations.get(id))
-      if (text.trim()) answers.set(question.offset, { ...question, text })
-      else answers.delete(question.offset)
-      const annotations = new Map(draft.annotations)
-      if (answers.size) annotations.set(id, answers)
-      else annotations.delete(id)
-      return new Map(current).set(target, { ...draft, annotations })
-    })
-  }, [viewer.selected])
-  const quote = useCallback((value: string) => {
-    const target = viewer.selected!
-    const citation = value.replace(/\r\n?/g, '\n').replace(/^/gm, '> ') + '\n\n'
-    setDrafts(current => {
-      const draft = current.get(target) ?? EMPTY_DRAFT
-      const separator = draft.text && !draft.text.endsWith('\n') ? '\n' : ''
-      return new Map(current).set(target, {
-        ...draft, text: draft.text + separator + citation, revision: draft.revision + 1,
-        receipt: draft.receipt === 'pending' ? 'pending' : undefined,
-      })
-    })
-  }, [viewer.selected])
   if (!active) return null
   if (!viewer.selected) return <div className="nier-sheet nier-empty">
-    <strong>viewer 暂无会话</strong>
-    <p>从 Agent 的当前会话或历史中点击 view，打开要阅读的会话。</p>
+    {viewer.status ? <p role="status">{viewer.status}</p> : <>
+      <strong>viewer 暂无会话</strong>
+      <p>从 Agent 的当前会话或历史中点击 view，打开要阅读的会话。</p>
+    </>}
   </div>
-  const target = viewer.selected
-  const draft = drafts.get(target) ?? EMPTY_DRAFT
-
-  function remove(item: SessionTarget) {
-    const saved = drafts.get(item)
-    if ((saved?.text || saved?.annotations.size) && !window.confirm('移出此会话并丢弃未发送的草稿和批注？')) return
-    positions.delete(item)
-    if (drafts.has(item)) setDrafts(current => {
-      const next = new Map(current)
-      next.delete(item)
-      return next
-    })
-    viewer.remove(item)
-  }
-
-  function edit(text: string, annotations = draft.annotations) {
-    setDrafts(current => new Map(current).set(target, {
-      text, annotations, revision: draft.revision + 1, receipt: draft.receipt === 'pending' ? 'pending' : undefined,
-    }))
-  }
-
-  async function send() {
-    setDrafts(current => new Map(current).set(target, { ...draft, receipt: 'pending' }))
-    const receipt = await replyToSession(target, draft.text)
-    setDrafts(current => {
-      // A removed and reopened session owns a different draft, even with the same native ID.
-      const latest = current.get(target)
-      if (!latest) return current
-      const clear = receipt === 'submitted' && latest.revision === draft.revision
-      return new Map(current).set(target, { ...latest, receipt, text: clear ? '' : latest.text })
-    })
-  }
-
-  return <ReaderPage feed={feed} target={target} viewer={viewer} remove={remove}
-    collapsed={collapsed} toggle={() => setCollapsed(!collapsed)}>
-    <Conversation key={JSON.stringify([target.harness, target.sessionId])} positions={positions} feed={feed} target={target}
-      draft={draft} quote={quote} annotate={annotate} edit={edit} send={send} />
-  </ReaderPage>
+  return <ReaderPage feed={feed} viewer={viewer} target={viewer.selected} positions={positions} mobile={mobile}
+    collapsed={collapsed} toggle={() => setCollapsed(value => !value)} />
 }
 
 type ReaderPageProps = {
   feed: SessionFeed
   viewer: Viewer
   target: SessionTarget
-  remove: (item: SessionTarget) => void
+  positions: WeakMap<SessionTarget, Bookmark>
+  mobile: boolean
   collapsed: boolean
   toggle: () => void
-  children: React.ReactNode
 }
 
-function ReaderPage({ feed, viewer, target, remove, collapsed, toggle, children }: ReaderPageProps) {
-  const menu = useRef<HTMLButtonElement>(null)
-  const close = useRef<HTMLButtonElement>(null)
-  const mobile = useIsMobile()
-  const [drawer, setDrawer] = useState(false)
-  const expanded = mobile ? drawer : !collapsed
+function ReaderPage({ feed, viewer, target, positions, mobile, collapsed, toggle }: ReaderPageProps) {
   const { sessions, connection } = useSessionFeedSnapshot(feed)
+  const [removing, setRemoving] = useState<SessionTarget | null>(null)
   const selected = findSession(sessions, target)
 
-  useLayoutEffect(() => {
-    if (!mobile) setDrawer(false)
-    else if (drawer) close.current?.focus({ preventScroll: true })
-  }, [mobile, drawer])
-
-  function dismiss() {
-    setDrawer(false)
-    menu.current?.focus({ preventScroll: true })
-  }
-
-  return <div className="session-reader" data-harness={target.harness} data-session-id={target.sessionId}
-    onKeyDown={event => { if (drawer && event.key === 'Escape') dismiss() }}>
-    <header className="session-reader-toolbar" inert={drawer}>
-      <NierButton ref={menu} aria-expanded={expanded} aria-controls="session-reader-sidebar"
-        onClick={() => mobile ? setDrawer(true) : toggle()}>
-        {mobile ? '切换会话' : collapsed ? '展开侧栏' : '收起侧栏'}
+  return <div className="session-reader" data-harness={target.harness} data-session-id={target.sessionId}>
+    {!mobile && <header className="session-reader-toolbar">
+      <NierButton aria-expanded={!collapsed} aria-controls="session-reader-sidebar" onClick={toggle}>
+        {collapsed ? '展开侧栏' : '收起侧栏'}
       </NierButton>
       <div className="session-reader-heading">
         <h1>{selected?.displayName ?? target.displayName}</h1>
@@ -162,11 +89,10 @@ function ReaderPage({ feed, viewer, target, remove, collapsed, toggle, children 
         </span>
         <code title={target.sessionId}>{target.sessionId}</code>
       </div>
-    </header>
+    </header>}
     <div className="session-reader-body">
-      {drawer && <div className="session-reader-backdrop" aria-hidden="true" onClick={dismiss} />}
-      {expanded && <nav id="session-reader-sidebar" className="session-reader-sidebar" aria-label="会话列表">
-        <header><h2>会话</h2>{mobile && <NierButton ref={close} aria-label="关闭会话列表" onClick={dismiss}>关闭</NierButton>}</header>
+      {!mobile && !collapsed && <nav id="session-reader-sidebar" className="session-reader-sidebar" aria-label="会话列表">
+        <header><h2>会话</h2></header>
         {viewer.sessions.map(item => {
           const { harness, sessionId } = item
           const session = findSession(sessions, item)
@@ -175,53 +101,92 @@ function ReaderPage({ feed, viewer, target, remove, collapsed, toggle, children 
             <NierButton variant="quiet" data-session-id={sessionId} data-harness={harness}
               aria-current={item === target ? 'page' : undefined} onClick={() => {
                 if (item !== target) viewer.open(item)
-                if (mobile) dismiss()
               }}>
               <strong title={name}>{name}</strong>
               <code title={sessionId}>{harness.toUpperCase()} · {sessionId.slice(0, 8)}</code>
               <span className="session-reader-status"><SessionStatus connection={connection} session={session} /></span>
             </NierButton>
-            <NierButton variant="quiet" aria-label={`移出 ${name}`} title="从 viewer 移出" onClick={() => remove(item)}>×</NierButton>
+            <NierButton variant="quiet" aria-label={`移出 ${name}`} title="从 viewer 移出" onClick={() => setRemoving(item)}>×</NierButton>
           </div>
         })}
       </nav>}
-      <section className="session-reader-conversation" inert={drawer} aria-label="所选对话">{children}</section>
+      <section className="session-reader-conversation" aria-label="所选对话">
+        <Conversation key={viewer.id} positions={positions} feed={feed} target={target}
+          mobile={mobile} viewer={viewer} remove={setRemoving} />
+      </section>
     </div>
+    {removing && viewer.sessions.includes(removing) && <ViewerRemoval target={removing}
+      session={findSession(sessions, removing)} connection={connection} mobile={mobile}
+      remove={viewer.remove} dismiss={() => setRemoving(null)} />}
   </div>
 }
 
-type ConversationProps = {
-  positions: Map<SessionTarget, Bookmark>
-  feed: SessionFeed
-  target: SessionTarget
-  draft: Draft
-  annotate: QuestionActions['annotate']
-  quote: (value: string) => void
-  edit: (text: string, annotations?: Annotations) => void
-  send: () => void
+type ConversationProps = Omit<ReaderPageProps, 'collapsed' | 'toggle'> & {
+  remove: (item: SessionTarget) => void
 }
 
-function Conversation({ positions, feed, target, draft, annotate, quote, edit, send }: ConversationProps) {
+function useAnnotationCount(id: string | undefined, page: SessionConversation | undefined, notes: Annotations) {
+  const [branch, setBranch] = useState<{ first: string; ids: Set<string> }>()
+  const first = page?.hasMore ? page.messages[0]?.id : undefined
+  const displayed = useMemo(() => new Set(page?.messages.map(message => message.id)), [page])
+  const missing = useMemo(() => {
+    if (!first || !notes.size) return
+    const hidden = Array.from(notes.keys()).filter(key => !displayed.has(key))
+    return hidden.length ? JSON.stringify(hidden) : undefined
+  }, [first, notes, displayed])
+  useLayoutEffect(() => {
+    if (!missing || !first || !id) return
+    const request = new AbortController()
+    void fetchAnnotatedBranch(id, request.signal).then(result => {
+      if (request.signal.aborted) return
+      if (result.kind === 'ok') setBranch({ first, ids: new Set(result.value.messageIds) })
+    })
+    return () => request.abort()
+  }, [id, missing, first, page])
+  let count = 0
+  for (const [messageId, answers] of notes) {
+    if (displayed.has(messageId) || (first && branch?.first === first && branch.ids.has(messageId))) count += answers.size
+  }
+  return count
+}
+
+function Conversation({ positions, feed, target, mobile, viewer, remove }: ConversationProps) {
+  const { draft, annotate, edit, quote, send, flush, focus } = viewer
+  const [showDraft, setShowDraft] = useState(false)
   const [bookmark] = useState<Bookmark>(() => positions.get(target) ?? { limit: PAGE_SIZE })
   const [reading, setReading] = useState<Reading>({ kind: 'loading' })
   const [pictureRevision, setPictureRevision] = useState(0)
   const [editing, setEditing] = useState<Editing | null>(null)
   const summary = useRef<HTMLButtonElement>(null)
-  const finish = useCallback(() => {
-    setEditing(null)
-    const button = summary.current!
-    const destination = button.disabled ? reply.current : button
-    destination?.focus({ preventScroll: true })
-  }, [])
+  useLayoutEffect(() => {
+    if (editing) focus({ messageId: editing.id, label: editing.questions[editing.index].label })
+    return () => {
+      focus(null)
+      flush()
+    }
+  }, [editing, focus, flush])
   const reply = useRef<HTMLTextAreaElement>(null)
+  const showReply = useCallback(() => {
+    setEditing(null)
+    if (mobile) setShowDraft(true)
+  }, [mobile])
+  const finish = useCallback(() => {
+    flushSync(showReply)
+    const button = summary.current
+    const destination = button && !button.disabled ? button : reply.current
+    destination?.focus({ preventScroll: true })
+  }, [showReply])
   const quoteMessage = useCallback((text: string) => {
-    quote(text)
+    flushSync(() => {
+      if (mobile) showReply()
+      quote(text)
+    })
     reply.current?.focus({ preventScroll: true })
     requestAnimationFrame(() => {
       const field = reply.current
       if (field && field === document.activeElement) field.setSelectionRange(field.value.length, field.value.length)
     })
-  }, [quote])
+  }, [mobile, quote, showReply])
   const pending = useRef<AbortController | null>(null)
   const snapshot = useSessionFeedSnapshot(feed)
   const selected = findSession(snapshot.sessions, target)
@@ -285,25 +250,14 @@ function Conversation({ positions, feed, target, draft, annotate, quote, edit, s
     void read()
   }, [bookmark, page, read])
 
-  // Only answers on the displayed branch participate. Keep notes on other branches intact.
-  const annotated = useMemo(() => draft.annotations.size && page
-    ? page.messages.filter(message => message.role === 'assistant' && draft.annotations.has(message.id))
-    : [], [draft.annotations, page])
-  const count = annotated.reduce((total, message) => total + draft.annotations.get(message.id)!.size, 0)
-  function collect() {
-    setEditing(null)
-    const remaining = new Map(draft.annotations)
-    let text = draft.text
-    if (text && !text.endsWith('\n')) text += '\n'
-    for (const { id } of annotated) {
-      const answers = remaining.get(id)!
-      for (const [, answer] of [...answers].sort(([a], [b]) => a - b)) {
-        text += answer.label + ' ' + answer.text + '\n'
-      }
-      remaining.delete(id)
-    }
-    edit(text, remaining)
-    reply.current?.focus()
+  const count = useAnnotationCount(viewer.id, page, draft.annotations)
+  async function collect() {
+    const collected = await viewer.collect()
+    if (!collected || !reply.current) return
+    flushSync(showReply)
+    const field = reply.current
+    field.focus({ preventScroll: true })
+    field.setSelectionRange(field.value.length, field.value.length)
   }
 
   const working = snapshot.connection === 'live' && !!selected?.online && selected.state === 'working'
@@ -313,30 +267,58 @@ function Conversation({ positions, feed, target, draft, annotate, quote, edit, s
     : reading.kind === 'failed' ? '未能核验对话，暂不能发送。'
     : !page ? '正在读取对话…' : null
   const canSend = !working && !reason && reading.kind === 'ready' && draft.receipt !== 'pending' && !!draft.text.trim()
-  useReplyHeight(reply, draft.text)
-  return <>
-    <div className="session-reader-actions">
-      {page?.hasMore && <NierButton disabled={reading.kind === 'loading'} onClick={() => {
-        bookmark.limit = Math.max(bookmark.limit, page.messages.length) + PAGE_SIZE
-        void read()
-      }}>加载更早消息</NierButton>}
-      <NierButton variant="quiet" onClick={() => {
-        setPictureRevision(value => value + 1)
-        void read()
-      }}>刷新</NierButton>
+  const offline = snapshot.connection === 'live' && !selected?.online
+  const stale = snapshot.connection === 'interrupted' ? '连接中断' : offline ? '离线' : undefined
+  const tokens = viewer.contextUsage?.tokens
+  const contextWindow = viewer.contextUsage?.contextWindow
+  const contextMeter = useMemo(() => {
+    const lastReport = stale && tokens !== undefined
+    return <div className="reader-context" data-stale={!!stale}>
+      <ContextMeter tokens={tokens} contextWindow={contextWindow} placeholder="--" hideLabel={!mobile}
+        title={stale ? `上下文 · ${stale}` : '上下文'} caption={lastReport ? '上次上报' : '当前占用'}
+        status={lastReport ? (mobile ? '上次上报' : `${stale} · 上次上报`) : mobile ? undefined : stale} />
     </div>
-    {reading.kind === 'failed' && <div className="session-reader-error" role="alert">
+  }, [tokens, contextWindow, stale, mobile])
+  const earlier = useCallback(() => {
+    if (pending.current || !page?.hasMore) return
+    bookmark.limit = Math.max(bookmark.limit, page.messages.length) + PAGE_SIZE
+    void read()
+  }, [bookmark, page, read])
+  function refresh() {
+    setPictureRevision(value => value + 1)
+    void read()
+  }
+  useReplyHeight(reply, draft.text, mobile)
+  return <>
+    {mobile ? <MobileReaderHeader viewer={viewer} feed={feed} target={target} remove={remove} contextMeter={contextMeter}
+      refresh={refresh} failure={reading.kind === 'failed' ? reading.message : undefined}
+      draftOpen={showDraft} openDraft={() => {
+        flushSync(() => { setEditing(null); setShowDraft(!showDraft) })
+        if (!showDraft) reply.current?.focus({ preventScroll: true })
+      }} /> : <div className="session-reader-actions">
+      {page?.hasMore && <NierButton disabled={reading.kind === 'loading'} onClick={earlier}>加载更早消息</NierButton>}
+      <NierButton variant="quiet" onClick={refresh}>刷新</NierButton>
+    </div>}
+    {reading.kind === 'failed' && (!mobile || !page) && <div className="session-reader-error" role="alert">
       <span>{reading.message}</span>{page && <span>下方为上次读取的内容。</span>}
     </div>}
+    {!mobile && viewer.status && <div className="session-reader-error" role="status">{viewer.status}</div>}
     <PictureRevision value={pictureRevision}>
       <Transcript page={page} bookmark={bookmark} loading={reading.kind === 'loading'} failed={reading.kind === 'failed'}
-        working={working} quote={quoteMessage} loadEarlier={loadEarlier} annotations={draft.annotations} editing={editing}
+        onTop={mobile && reading.kind === 'ready' && page?.hasMore ? earlier : undefined} bottomRequest={mobile ? draft.sent : undefined}
+        working={working} contextMeter={mobile ? null : contextMeter} quote={quoteMessage} loadEarlier={loadEarlier} annotations={draft.annotations} editing={editing}
         navigate={setEditing} annotate={annotate} finish={finish} />
     </PictureRevision>
-    <div className="session-reader-reply nier-form">
+    {mobile ? <MobileComposer reply={reply} summary={summary} focus={focus} flush={flush} status={viewer.status} text={draft.text} edit={edit} editing={editing}
+      annotations={draft.annotations} annotate={annotate} navigate={setEditing} finish={finish}
+      count={count} collect={collect} canSend={canSend} send={send} reason={reason} offline={offline}
+      receipt={draft.receipt === 'rejected' ? '未提交。会话拒绝了回复，可重新发送。'
+        : draft.receipt && (draft.receipt !== 'submitted' || draft.text) ? RECEIPTS[draft.receipt] : undefined}
+      showDraft={showDraft} sent={draft.sent ?? 0} /> : <div className="session-reader-reply nier-form">
       <div className="session-reader-composer">
         <textarea ref={reply} aria-label="回复" rows={2} placeholder="输入回复，Enter 换行，Ctrl + Enter 发送"
           value={draft.text} onChange={event => edit(event.target.value)}
+          onFocus={() => focus('draft')} onBlur={() => { focus(null); flush() }}
           onKeyDown={event => {
             if (event.key !== 'Enter' || !event.ctrlKey || event.nativeEvent.isComposing || event.keyCode === 229) return
             event.preventDefault()
@@ -347,32 +329,8 @@ function Conversation({ positions, feed, target, draft, annotate, quote, edit, s
       </div>
       {reason && <p>{reason}</p>}
       {draft.receipt && <p role="status" data-receipt={draft.receipt}>{RECEIPTS[draft.receipt]}</p>}
-    </div>
+    </div>}
   </>
 }
 
-const nativeSizing = globalThis.CSS?.supports?.('field-sizing', 'content')
-
-function fitReply(field: HTMLTextAreaElement) {
-  field.style.height = 'auto'
-  field.style.height = (field.scrollHeight + field.offsetHeight - field.clientHeight) + 'px'
-}
-
-function useReplyHeight(ref: React.RefObject<HTMLTextAreaElement | null>, text: string) {
-  useLayoutEffect(() => {
-    if (!nativeSizing) fitReply(ref.current!)
-  }, [ref, text])
-  useLayoutEffect(() => {
-    if (nativeSizing) return
-    const field = ref.current!
-    let width = field.offsetWidth
-    const observer = new ResizeObserver(() => {
-      if (width === field.offsetWidth) return
-      width = field.offsetWidth
-      fitReply(field)
-    })
-    observer.observe(field)
-    return () => observer.disconnect()
-  }, [ref])
-}
 

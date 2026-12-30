@@ -10,20 +10,24 @@ pub(crate) enum Error {
     Read(ReadError),
 }
 
-pub(crate) async fn read(
-    state: &AppState, harness: String, session_id: String, limit: usize, from: Option<String>,
-) -> Result<Page, Error> {
-    if !matches!(harness.as_str(), "pi" | "omp") {
+struct Source {
+    file: crate::agents::history::NativeFile,
+    runtime_cwd: Option<String>,
+    pending: Option<super::AgentStamp>,
+}
+
+async fn locate(state: &AppState, harness: &str, session_id: &str) -> Result<Source, Error> {
+    if !matches!(harness, "pi" | "omp") {
         return Err(Error::Unknown);
     }
     // Registration saves the same catalog record before publishing the session,
     // including when no Agent group could be established.
-    let file = state.history.native_file(harness.clone(), session_id.clone()).await
+    let file = state.history.native_file(harness.to_owned(), session_id.to_owned()).await
         .map_err(|_| Error::Read(ReadError::Unreadable))?.ok_or(Error::Unknown)?;
     let sessions = &state.sessions;
     let (runtime_cwd, pending) = {
         let inner = sessions.inner.lock().await;
-        let row = inner.rows.values().find(|row| row.is_native(&harness, &session_id));
+        let row = inner.rows.values().find(|row| row.is_native(harness, session_id));
         if let (Some(current), Some(path)) = (row.and_then(|row| row.session_file.as_ref()), &file.path)
             && !same_launch_path(current, path)
         {
@@ -33,8 +37,25 @@ pub(crate) async fn read(
         let pending = online.filter(|row| row.awaiting_file && row.session_file == file.path).map(|row| row.stamp);
         (online.map(|row| row.cwd.clone()), pending)
     };
+    if file.path.as_ref().is_some_and(|path| !Path::new(path).is_absolute()) { return Err(Error::Unlocated); }
+    Ok(Source { file, runtime_cwd, pending })
+}
+
+pub(super) async fn annotated(
+    state: &AppState, harness: String, session_id: String, ids: Vec<std::sync::Arc<str>>,
+) -> Result<Vec<std::sync::Arc<str>>, Error> {
+    let source = locate(state, &harness, &session_id).await?;
+    let path = source.file.path.ok_or(Error::Unlocated)?;
+    state.history.reader.annotated(path.into(), harness, session_id, ids).await.map_err(Error::Read)
+}
+
+pub(crate) async fn read(
+    state: &AppState, harness: String, session_id: String, limit: usize, from: Option<String>,
+) -> Result<Page, Error> {
+    let Source { file, runtime_cwd, pending } = locate(state, &harness, &session_id).await?;
+    let sessions = &state.sessions;
     let result = match file.path {
-        Some(path) if Path::new(&path).is_absolute() => state.history.reader.read(path.into(), harness, session_id, limit, from).await,
+        Some(path) => state.history.reader.read(path.into(), harness, session_id, limit, from).await,
         None if pending.is_some() => Err(ReadError::Missing),
         _ => return Err(Error::Unlocated),
     };
@@ -56,7 +77,20 @@ pub(crate) async fn read(
     Ok(page)
 }
 
-pub(crate) async fn reply(state: &AppState, harness: String, session_id: String, text: &str) -> Result<(), InputError> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Receipt { Pending, Submitted, Rejected, Unknown, Unavailable }
+
+pub(crate) async fn reply(state: &AppState, harness: String, session_id: String, text: &str) -> Receipt {
+    match deliver(state, harness, session_id, text).await {
+        Ok(()) => Receipt::Submitted,
+        Err(InputError::Rejected) => Receipt::Rejected,
+        Err(InputError::Unknown) => Receipt::Unknown,
+        Err(InputError::Unavailable) => Receipt::Unavailable,
+    }
+}
+
+async fn deliver(state: &AppState, harness: String, session_id: String, text: &str) -> Result<(), InputError> {
     if text.trim().is_empty() {
         return Err(InputError::Rejected);
     }

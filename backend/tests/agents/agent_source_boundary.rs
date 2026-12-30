@@ -80,7 +80,6 @@ async fn lan_source_manages_tasks_and_launches_agents_but_cannot_write_session_e
     fs::create_dir_all(&workspace).expect("创建 Dock 目录");
 
     let mut config = common::config(storage.path());
-    config.docks.registry_file = storage.path().join("docks.json");
     config.tasks.storage_file = storage.path().join("tasks.json");
     config.agent_host = crate::common::tui(herdr.executable());
 
@@ -222,7 +221,6 @@ async fn session_identity_fork_groups_retro_submits_only_the_selected_verified_f
     let root = common::TempDir::new("retro selected record");
     let herdr = common::HerdrFixture::new("retro selected record");
     let mut config = common::config(root.path());
-    config.docks.registry_file = root.path().join("docks.json");
     config.tasks.storage_file = root.path().join("tasks.json");
     config.agent_host = crate::common::tui(herdr.executable());
     let selected_id = "01a18564-c4a1-700b-81b2-4ffb35f043ed";

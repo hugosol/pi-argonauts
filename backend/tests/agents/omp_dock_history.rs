@@ -25,7 +25,6 @@ async fn post(server: &TestServer, path: &str, body: Value) -> Value {
 }
 fn configuration(root: &TempDir, herdr: &HerdrFixture) -> pi_argonauts::Config {
     let mut config = common::config(root.path());
-    config.docks.registry_file = root.path().join("docks.json");
     config.tasks.storage_file = root.path().join("tasks.json");
     config.agent_host = crate::common::tui(herdr.executable());
     config
