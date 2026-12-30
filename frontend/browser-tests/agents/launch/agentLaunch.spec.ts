@@ -6,7 +6,7 @@ import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
-import { confirmAgentAdmission, fixtureAgentConnection, registerAgent, startServer, writeSuite, type E2EServer } from '../../support/support'
+import { confirmAgentAdmission, fixtureAgentConnection, postAsAgent, registerAgent, startServer, writeSuite, type E2EServer } from '../../support/support'
 import { historySnapshot } from '../../support/history'
 import { clickMainTab, expectLaunchViewer, reloadSuiteDefinitions, openAgentOptions, selectAgentOption, switchToTaskList, dockRowFor } from '../../support/ui'
 
@@ -490,6 +490,64 @@ test('从普通目录与 Git 工作树对应的 Dock 行发起 Agent：预览名
   const prompts = callsOfKind('connect_input')
   expect(prompts).toHaveLength(1)
   expect(prompts[0].input).toBe('普通任务：检查登录逻辑')
+})
+
+test('viewer 只在确认关闭后台 Tab 后解除，关闭失败保留草稿', async ({ page }, info) => {
+  const sessionId = 'viewer-close'
+  const backend = server = await startServer({ herdr: { behavior: {
+    native_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: sessionId },
+  } } })
+  const docks = await prepareDocks(backend.baseURL)
+  await prepareTask(backend.baseURL)
+  await page.goto(backend.baseURL)
+  const launch = await openAgentDialog(page, docks.normal)
+  await launch.getByTestId('agent-input').fill('检查工作目录')
+  await launch.getByTestId('agent-launch-submit').click()
+  const reader = await expectLaunchViewer(page, { harness: 'omp', sessionId })
+  const connection = fixtureAgentConnection(backend, { sessionId })
+  const draft = reader.getByRole('textbox', { name: '回复' })
+  await draft.fill('尚未发送')
+  const remove = reader.getByRole('button', { name: /^移出 / })
+  await remove.click()
+  const dialog = page.getByRole('dialog', { name: '确认解除 view？' })
+  const close = dialog.getByRole('button', { name: '解除并关闭 Agent 会话' })
+  await expect(close).toBeEnabled()
+  const amber = await close.evaluate(el => getComputedStyle(el).backgroundColor)
+  expect(amber).not.toBe(await dialog.getByRole('button', { name: '仅解除' }).evaluate(el => getComputedStyle(el).backgroundColor))
+  await dialog.screenshot({ path: info.outputPath('viewer-idle.png') })
+  const working = await postAsAgent(backend, '/api/sessions/events', connection, { kind: 'state', data: { value: 'working', roundSequence: 1 } })
+  expect(working.ok).toBe(true)
+  await expect(close).not.toHaveCSS('background-color', amber)
+  await page.keyboard.press('Escape')
+  await expect(dialog).not.toBeVisible()
+  expect(callsOfKind('tab_close')).toEqual([])
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('button', { name: '切换会话' }).click()
+  await remove.click()
+  await expect(close).toBeInViewport({ ratio: 1 })
+  await dialog.screenshot({ path: info.outputPath('viewer-working.png') })
+  const gate = path.join(backend.cwd, 'allow-close')
+  backend.setHerdrBehavior({ fail_tab_close: true, tab_close_gate: { wait_for_file: gate, timeout_ms: 10000 } })
+  await close.click()
+  await waitForHerdrCall(page, 'tab_close')
+  await expect(dialog.getByRole('button', { name: '关闭中…' })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: '仅解除' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeVisible()
+  fs.writeFileSync(gate, '')
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await page.getByRole('button', { name: '关闭会话列表' }).click()
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await expect(draft).toHaveValue('尚未发送')
+  backend.setHerdrBehavior({})
+  await remove.click()
+  await close.click()
+  await expect(page.getByText('viewer 暂无会话')).toBeVisible()
+  const tab = backend.herdrTabs()[0].tab_id
+  expect(callsOfKind('tab_close').map(call => call.target)).toEqual([tab, tab])
+  expect(historySnapshot(backend).sessions).toContainEqual(expect.objectContaining({ session_id: sessionId }))
 })
 
 test('AH07 手动重新投递保留原始失败，刷新不重发', async ({ page }, info) => {

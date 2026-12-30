@@ -23,10 +23,10 @@ function liveView(name: string) {
 
 function mount(
   read: (query: URLSearchParams, signal: AbortSignal) => Response | Promise<Response>,
-  { initial = '甲', branch = () => [answer.id], send }: Parameters<typeof fakeViewer>[0] & { initial?: string } = {},
+  { initial = '甲', branch = () => [answer.id], ...options }: Parameters<typeof fakeViewer>[0] & { initial?: string } = {},
 ) {
   const source = new FakeSessionEventSource('/api/sessions/events')
-  const viewer = fakeViewer({ branch, send })
+  const viewer = fakeViewer({ branch, ...options })
   const reads: string[] = []
   vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
     const response = emptyTaskCatalog(input, init) ?? viewer.fetch(input, init)
@@ -41,9 +41,12 @@ function mount(
   act(() => source.emit('snapshot', { sessions: [pi, omp], shutdown }))
   clickMainTab(fireEvent, 'agent')
   fireEvent.click(liveView(initial))
-  return { source, reads, sends: viewer.sends, snapshot: viewer.snapshot }
+  return { source, reads, sends: viewer.sends, snapshot: viewer.snapshot, removals: viewer.removals }
 }
 
+const removal = () => screen.getByRole('dialog', { name: '确认解除 view？' })
+const choice = (name: string) => within(removal()).getByRole('button', { name })
+const closeSession = () => choice('解除并关闭 Agent 会话')
 const reader = () => within(screen.getByRole('tabpanel', { name: 'viewer' }))
 const list = () => within(reader().getByRole('navigation', { name: '会话列表' }))
 const selected = () => list().getByRole('button', { current: 'page' })
@@ -67,9 +70,7 @@ afterEach(() => {
 })
 
 it('opens only added sessions, keeps their order and confirms discarding a draft before selecting a neighbor', async () => {
-  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
-  vi.stubGlobal('confirm', confirm)
-  const { source } = mount(page)
+  const { source, snapshot, removals } = mount(page)
   await reader().findByText('旧回答')
   change('甲的草稿')
   act(() => source.emit('upsert', { session: { ...pi, sessionId: 'third', displayName: '丙' } }))
@@ -91,22 +92,27 @@ it('opens only added sessions, keeps their order and confirms discarding a draft
   expect(list().getAllByRole('button', { name: /^移出 / }).map(item => item.getAttribute('aria-label')))
     .toEqual(['移出 丙', '移出 乙', '移出 甲'])
   expect(selected()).toHaveTextContent('乙')
-  await act(async () => { fireEvent.click(button('移出 乙')) })
-  expect(confirm).toHaveBeenCalledTimes(1)
+  const [third, second, first] = snapshot.entries
+  fireEvent.click(button('移出 乙'))
+  expect(removal()).toHaveTextContent('解除后将清空该会话的批注及回复草稿。')
+  expect(removal()).toHaveTextContent('关闭会话将终止对应终端，保留历史记录。')
+  fireEvent.click(choice('取消'))
+  expect(removals).toEqual([])
   expect(selected()).toHaveTextContent('乙')
   expect(draft()).toHaveValue('乙的草稿')
-  await act(async () => { fireEvent.click(button('移出 乙')) })
-  expect(confirm).toHaveBeenCalledTimes(2)
-  expect(confirm).toHaveBeenCalledWith('确认移除viewer？将清空该会话批注及回复草稿')
+  fireEvent.click(button('移出 乙'))
+  await act(async () => { fireEvent.click(choice('仅解除')) })
   expect(selected()).toHaveTextContent('甲')
   expect(draft()).toHaveValue('甲的草稿')
   await reader().findByText('旧回答')
   change('')
   await act(async () => { fireEvent.blur(draft()) })
-  await act(async () => { fireEvent.click(button('移出 甲')) })
+  fireEvent.click(button('移出 甲'))
+  await act(async () => { fireEvent.click(choice('仅解除')) })
   expect(selected()).toHaveTextContent('丙')
-  await act(async () => { fireEvent.click(button('移出 丙')) })
-  expect(confirm).toHaveBeenCalledTimes(2)
+  fireEvent.click(button('移出 丙'))
+  await act(async () => { fireEvent.click(choice('仅解除')) })
+  expect(removals).toEqual([second, first, third].map(({ id }) => ({ action: 'remove', id, confirmed: true })))
   expect(reader().getByText(/从 Agent/)).toBeVisible()
   clickMainTab(fireEvent, 'agent')
   expect(liveView('乙')).toHaveAttribute('aria-pressed', 'false')
@@ -116,19 +122,115 @@ it('opens only added sessions, keeps their order and confirms discarding a draft
   expect(selected()).toHaveTextContent('已接入')
 })
 
-it('asks before discarding a draft saved by another viewer before its update arrives', async () => {
-  const confirm = vi.fn().mockReturnValue(false)
-  vi.stubGlobal('confirm', confirm)
-  const { snapshot } = mount(page)
+it('keeps a draft received from another viewer while removal of an empty entry awaits confirmation', async () => {
+  const { source, snapshot, removals } = mount(page)
   await reader().findByText('旧回答')
+  expect(draft()).toHaveValue('')
+  fireEvent.click(button('移出 甲'))
   snapshot.entries[0].text = '另一端的回复'
   snapshot.entries[0].draftVersion++
   snapshot.revision++
-  expect(draft()).toHaveValue('')
-  await act(async () => { fireEvent.click(button('移出 甲')) })
-  expect(confirm).toHaveBeenCalledWith('确认移除viewer？将清空该会话批注及回复草稿')
+  act(() => source.emit('viewer', snapshot))
+  fireEvent.click(choice('取消'))
+  expect(removals).toEqual([])
   expect(draft()).toHaveValue('另一端的回复')
   expect(selected()).toHaveTextContent('甲')
+})
+
+it('tracks the unselected Session’s live state and closes only its entry once, even when native IDs match', async () => {
+  const pending = Promise.withResolvers<void>()
+  const { source, snapshot, removals } = mount(page, { close: () => pending.promise })
+  await reader().findByText('旧回答')
+  const { id } = snapshot.entries[0]
+  const target = { ...pi, canClose: true }
+  act(() => source.emit('upsert', { session: target }))
+  clickMainTab(fireEvent, 'agent')
+  await act(async () => { fireEvent.click(liveView('乙')) })
+  await reader().findByText('旧回答')
+  change('乙的草稿')
+  fireEvent.click(button('移出 甲'))
+  expect(removal()).toHaveTextContent('甲')
+  expect(removal()).toHaveTextContent('PI · same')
+  expect(closeSession()).toHaveAttribute('data-variant', 'danger-confirm')
+  for (const state of ['idle', 'awaiting-input']) {
+    act(() => source.emit('upsert', { session: { ...target, state } }))
+    expect(closeSession()).toHaveAttribute('data-variant', 'warning')
+  }
+  act(() => source.emit('upsert', { session: target }))
+  expect(closeSession()).toHaveAttribute('data-variant', 'danger-confirm')
+  await act(async () => { fireEvent.click(closeSession()) })
+  expect(choice('关闭中…')).toBeDisabled()
+  expect(choice('仅解除')).toBeDisabled()
+  expect(choice('取消')).toBeDisabled()
+  fireEvent.click(choice('关闭中…'))
+  fireEvent.click(choice('仅解除'))
+  expect(removals).toEqual([{ action: 'close', id }])
+  expect(list().getByText('甲')).toBeVisible()
+  await act(async () => { pending.resolve() })
+  expect(screen.queryByRole('dialog', { name: '确认解除 view？' })).toBeNull()
+  expect(list().queryByText('甲')).toBeNull()
+  expect(selected()).toHaveTextContent('乙')
+  expect(draft()).toHaveValue('乙的草稿')
+  expect(removals).toEqual([{ action: 'close', id }])
+})
+
+it('shows the host failure in the dialog and keeps the Session, draft and annotations', async () => {
+  const closeError = '目标终端已变化，未关闭会话。'
+  const { source, snapshot, removals } = mount(notesPage, { close: () => ({ closeError }) })
+  await reader().findByText('旧回答')
+  act(() => source.emit('upsert', { session: { ...pi, canClose: true } }))
+  annotate('保留批注')
+  change('保留回复')
+  fireEvent.click(button('移出 甲'))
+  await act(async () => { fireEvent.click(closeSession()) })
+  expect(within(removal()).getByRole('alert')).toHaveTextContent(closeError)
+  expect(closeSession()).toBeEnabled()
+  expect(choice('仅解除')).toBeEnabled()
+  fireEvent.click(choice('取消'))
+  expect(selected()).toHaveTextContent('甲')
+  expect(draft()).toHaveValue('保留回复')
+  expect(reader().getByText('保留批注')).toBeVisible()
+  expect(removals).toEqual([{ action: 'close', id: snapshot.entries[0].id }])
+})
+
+it.each(['desktop', 'mobile'])('allows only removal without live, online close support (%s)', async layout => {
+  if (layout === 'mobile') vi.stubGlobal('matchMedia', (query: string) => Object.assign(new EventTarget(), { matches: query.includes('max-width') }))
+  const { source, snapshot, removals } = mount(page)
+  await reader().findByText('旧回答')
+  const { id } = snapshot.entries[0]
+  if (layout === 'mobile') fireEvent.click(screen.getByRole('button', { name: '切换会话' }))
+  fireEvent.click(button('移出 甲'))
+  expect(closeSession()).toBeDisabled()
+  expect(closeSession()).toHaveAccessibleDescription('当前终端不支持关闭此会话。')
+  expect(choice('仅解除')).toBeEnabled()
+  const session = { ...pi, canClose: true }
+  await act(async () => source.emit('upsert', { session: { ...session, online: false } }))
+  expect(closeSession()).toBeDisabled()
+  expect(closeSession()).toHaveAccessibleDescription('会话离线，无法关闭。')
+  await act(async () => source.emit('upsert', { session }))
+  expect(closeSession()).toBeEnabled()
+  act(() => source.fail())
+  expect(closeSession()).toBeDisabled()
+  expect(closeSession()).toHaveAccessibleDescription('连接已中断，无法确认会话状态。')
+  await act(async () => source.emit('snapshot', { sessions: [pi, omp], shutdown, viewer: snapshot }))
+  await act(async () => { fireEvent.click(choice('仅解除')) })
+  expect(removals).toEqual([{ action: 'remove', id, confirmed: true }])
+  expect(reader().getByText(/从 Agent/)).toBeVisible()
+})
+
+it('applies a stale close response without retrying against a replacement entry for the same Session', async () => {
+  const { source, snapshot, removals } = mount(page)
+  await reader().findByText('旧回答')
+  act(() => source.emit('upsert', { session: { ...pi, canClose: true } }))
+  fireEvent.click(button('移出 甲'))
+  const original = snapshot.entries[0]
+  snapshot.entries[0] = { ...original, id: 'replacement', text: '重新加入后的回复', draftVersion: 1 }
+  snapshot.revision++
+  await act(async () => { fireEvent.click(closeSession()) })
+  expect(removals).toEqual([{ action: 'close', id: original.id }])
+  expect(screen.queryByRole('dialog', { name: '确认解除 view？' })).toBeNull()
+  expect(selected()).toHaveTextContent('甲')
+  expect(draft()).toHaveValue('重新加入后的回复')
 })
 
 it('reads just the selected Session, preserves repeated input and replaces the entire paged branch', async () => {
@@ -375,9 +477,7 @@ it('collects a saved answer that has moved beyond the current page without loadi
 })
 
 it('deletes notes explicitly and confirms removal of an annotated Session even with an empty draft', async () => {
-  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
-  vi.stubGlobal('confirm', confirm)
-  mount(notesPage)
+  const { removals } = mount(notesPage)
   await reader().findByText('旧回答')
   annotate('删除这条')
   fireEvent.click(button('Q1 已批注'))
@@ -387,11 +487,12 @@ it('deletes notes explicitly and confirms removal of an annotated Session even w
   expect(reader().queryByText('删除这条')).toBeNull()
   expect(button('汇总批注 (0)')).toBeDisabled()
   annotate('仍有批注')
-  await act(async () => { fireEvent.click(button('移出 甲')) })
-  expect(confirm).toHaveBeenCalledTimes(1)
+  fireEvent.click(button('移出 甲'))
+  fireEvent.click(choice('取消'))
+  expect(removals).toEqual([])
   expect(reader().getByText('仍有批注')).toBeVisible()
-  await act(async () => { fireEvent.click(button('移出 甲')) })
-  expect(confirm).toHaveBeenCalledTimes(2)
+  fireEvent.click(button('移出 甲'))
+  await act(async () => { fireEvent.click(choice('仅解除')) })
   expect(reader().getByText(/从 Agent/)).toBeVisible()
   clickMainTab(fireEvent, 'agent')
   await act(async () => { fireEvent.click(liveView('甲')) })

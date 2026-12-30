@@ -167,6 +167,9 @@ pub struct SessionView {
     pub online: bool,
     /// 当前登记可接收输入；不表示任何一条输入已被接收。
     pub deliverable: bool,
+    /// 当前登记具有托管关闭能力。执行时仍须确认在线、进程归属和原生身份。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub can_close: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub initial_input_warning: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -211,6 +214,11 @@ impl SessionRow {
         self.session_id == session_id && self.harness == harness
     }
 
+    fn close_target(&self) -> Option<(&AgentInstance, u32)> {
+        let instance = self.registration.controllable()?;
+        instance.supports_close().then_some((instance, self.pid?))
+    }
+
     /// 从当前行取出浏览器可见视图。
     ///
     /// `online` 按 [`SessionPolicy::is_online`] 现算（与写入、维护同一判定），因此维护还没把旗标翻过来时，
@@ -229,6 +237,7 @@ impl SessionRow {
             model: self.model.clone(),
             online,
             deliverable: online && self.input_port.is_some(),
+            can_close: self.close_target().is_some(),
             initial_input_warning: self.initial_input_warning.clone(),
             host_control_warning: self.host_control_warning,
             round_sequence: status.round_sequence,
@@ -399,9 +408,10 @@ impl SessionsState {
                 expired.push(generation);
                 continue;
             }
+            let could_close = row.close_target().is_some();
             row.registration.discard_ended_target();
             let online = policy.is_online(row.last_seen, now);
-            if row.online == online {
+            if row.online == online && could_close == row.close_target().is_some() {
                 continue;
             }
             row.online = online;
@@ -434,6 +444,36 @@ impl SessionsState {
     }
 
     
+
+    async fn close_native(&self, harness: &str, session_id: &str) -> Result<(), &'static str> {
+        let (instance, stamp, cwd, pid, session_file) = {
+            let inner = self.inner.lock().await;
+            let row = inner.rows.values().find(|row| row.is_native(harness, session_id))
+                .filter(|row| self.policy.is_online(row.last_seen, self.now()))
+                .ok_or("该会话已离线或已切换，未发送关闭命令。")?;
+            let (instance, pid) = row.close_target().ok_or("该会话尚未确认托管，或当前托管方式不支持关闭。")?;
+            (instance.clone(), row.stamp, row.cwd.clone(), pid, row.session_file.clone())
+        };
+        instance.verify(OwnerEvidence {
+            kind: harness, cwd: &cwd, pid, id: session_id, file: session_file.as_deref(),
+        }).await.map_err(|_| "无法核实该会话的原生身份或进程归属，未发送关闭命令。")?;
+        // Verification can outlive the admission. The worker also checks revocation before writing.
+        {
+            let inner = self.inner.lock().await;
+            inner.rows.get(&stamp.generation).filter(|row| {
+                row.stamp == stamp && row.cwd == cwd && row.session_file == session_file
+                    && self.policy.is_online(row.last_seen, self.now()) && row.close_target().is_some()
+            }).ok_or("核验期间会话已变化或离线，未发送关闭命令。")?;
+        }
+        instance.close().await.map_err(|error| match error {
+            HostError::Unsupported(_) => "当前托管方式不支持关闭该会话。",
+            HostError::NativeSessionMismatch => "会话已切换或进程已结束，未发送关闭命令。",
+            HostError::NotStarted(_) => "无法连接托管服务，未发送关闭命令。",
+            HostError::CommandFailed { .. } => "托管服务拒绝关闭该会话，请检查终端。",
+            HostError::Timeout(_) => "关闭请求超时，无法确认会话是否已关闭，请检查终端。",
+            _ => "无法确认会话是否已关闭，请检查终端。",
+        })
+    }
 
     /// Every online, managed target belonging to one Agent. Auto-close uses
     /// this instead of picking a single business target: the Agent may have

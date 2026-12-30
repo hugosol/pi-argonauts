@@ -4,6 +4,7 @@ import { ArrowUp, MessagesSquare } from 'lucide-react'
 import { useReplyHeight } from './useReplyHeight'
 import { MobileComposer } from './MobileComposer'
 import { MobileReaderHeader } from './MobileReaderHeader'
+import { ViewerRemoval } from './ViewerRemoval'
 import { PictureRevision } from '../agents/LocalPicture'
 import { NierButton } from '../app/NierButton'
 import { useIsMobile } from '../app/viewport'
@@ -55,27 +56,23 @@ export function SessionReader({ feed, viewer, active }: ReaderProps) {
       <p>从 Agent 的当前会话或历史中点击 view，打开要阅读的会话。</p>
     </>}
   </div>
-  const target = viewer.selected
-  return <ReaderPage feed={feed} viewer={viewer} target={target} remove={viewer.remove} mobile={mobile}
-    collapsed={collapsed} toggle={() => setCollapsed(value => !value)}>
-    <Conversation key={viewer.id} positions={positions} feed={feed} target={target}
-      mobile={mobile} viewer={viewer} remove={viewer.remove} />
-  </ReaderPage>
+  return <ReaderPage feed={feed} viewer={viewer} target={viewer.selected} positions={positions} mobile={mobile}
+    collapsed={collapsed} toggle={() => setCollapsed(value => !value)} />
 }
 
 type ReaderPageProps = {
   feed: SessionFeed
   viewer: Viewer
   target: SessionTarget
-  remove: (item: SessionTarget) => void
+  positions: WeakMap<SessionTarget, Bookmark>
   mobile: boolean
   collapsed: boolean
   toggle: () => void
-  children: React.ReactNode
 }
 
-function ReaderPage({ feed, viewer, target, remove, mobile, collapsed, toggle, children }: ReaderPageProps) {
+function ReaderPage({ feed, viewer, target, positions, mobile, collapsed, toggle }: ReaderPageProps) {
   const { sessions, connection } = useSessionFeedSnapshot(feed)
+  const [removing, setRemoving] = useState<SessionTarget | null>(null)
   const selected = findSession(sessions, target)
 
   return <div className="session-reader" data-harness={target.harness} data-session-id={target.sessionId}>
@@ -108,17 +105,23 @@ function ReaderPage({ feed, viewer, target, remove, mobile, collapsed, toggle, c
               <code title={sessionId}>{harness.toUpperCase()} · {sessionId.slice(0, 8)}</code>
               <span className="session-reader-status"><SessionStatus connection={connection} session={session} /></span>
             </NierButton>
-            <NierButton variant="quiet" aria-label={`移出 ${name}`} title="从 viewer 移出" onClick={() => remove(item)}>×</NierButton>
+            <NierButton variant="quiet" aria-label={`移出 ${name}`} title="从 viewer 移出" onClick={() => setRemoving(item)}>×</NierButton>
           </div>
         })}
       </nav>}
-      <section className="session-reader-conversation" aria-label="所选对话">{children}</section>
+      <section className="session-reader-conversation" aria-label="所选对话">
+        <Conversation key={viewer.id} positions={positions} feed={feed} target={target}
+          mobile={mobile} viewer={viewer} remove={setRemoving} />
+      </section>
     </div>
+    {removing && viewer.sessions.includes(removing) && <ViewerRemoval target={removing}
+      session={findSession(sessions, removing)} connection={connection} mobile={mobile}
+      remove={viewer.remove} dismiss={() => setRemoving(null)} />}
   </div>
 }
 
-type ConversationProps = Pick<ReaderPageProps, 'feed' | 'viewer' | 'target' | 'remove' | 'mobile'> & {
-  positions: WeakMap<SessionTarget, Bookmark>
+type ConversationProps = Omit<ReaderPageProps, 'collapsed' | 'toggle'> & {
+  remove: (item: SessionTarget) => void
 }
 
 function useAnnotationCount(id: string | undefined, page: SessionConversation | undefined, notes: Annotations) {

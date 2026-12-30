@@ -1,6 +1,6 @@
 import type { ResendStatus, SessionTarget } from '../controllers/agentController'
 import type { Annotations } from './ReaderQuestion'
-import type { Note, ViewerCommand, ViewerEntry } from './viewerState'
+import type { Note, ViewerCommand, ViewerEntry, ViewerResult } from './viewerState'
 
 export type ViewerField = 'draft' | Pick<Note, 'messageId' | 'label'>
 type Save = Extract<ViewerCommand, { action: 'draft' | 'annotate' }>
@@ -15,7 +15,7 @@ type Change = {
 type Client = {
   live: () => boolean
   publish: () => void
-  post: (command: ViewerCommand, keepalive?: boolean) => Promise<'ok' | 'conflict' | 'failed' | 'stale'>
+  post: (command: ViewerCommand, keepalive?: boolean) => Promise<ViewerResult>
 }
 
 function key(field: ViewerField) {

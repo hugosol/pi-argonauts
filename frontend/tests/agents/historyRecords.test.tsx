@@ -554,7 +554,7 @@ it('Resume adds the restored session once without leaving history or replacing t
   await clickMainTab(user, 'viewer')
   expect(screen.getByRole('textbox', { name: '回复' })).toHaveValue('Pi 草稿')
   const list = within(screen.getByRole('navigation', { name: '会话列表' }))
-  expect(list.getAllByRole('button', { name: /^移出 / })).toHaveLength(2)
+  expect(list.getAllByRole('button', { name: /(?:PI|OMP) ·/ })).toHaveLength(2)
   expect(list.getByRole('button', { name: /PI ·/ })).toHaveAttribute('aria-current', 'page')
   expect(list.getByRole('button', { name: /OMP ·/ })).toHaveTextContent('Edited version')
 })

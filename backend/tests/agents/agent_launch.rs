@@ -12,6 +12,7 @@ mod fixed_suites;
 #[path = "../common/input_receiver.rs"]
 mod input_receiver;
 mod native_reminders;
+mod viewer_close;
 
 use std::fs;
 use std::path::{Path, PathBuf};

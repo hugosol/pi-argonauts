@@ -84,6 +84,9 @@ async fn viewer_is_shared_until_restart_and_rejects_stale_edits_after_removal() 
     change["expected"] = json!("no");
     assert_eq!(viewer(addr, change.clone(), 409).await, saved);
     assert_eq!(viewer(addr, json!({"action":"remove","id":id,"confirmed":false}), 409).await, saved);
+    let close = json!({"action":"close","id":id});
+    assert!(viewer(addr, close.clone(), 200).await["closeError"].as_str().is_some_and(|s| !s.is_empty()));
+    assert_eq!(observe(addr).await.1["viewer"], saved);
     let both = viewer(addr, open("omp"), 200).await;
     assert_eq!(stream.next_event("viewer").await.json(), both);
     assert_eq!(both["entries"][0]["harness"], "omp");
@@ -108,6 +111,7 @@ async fn viewer_is_shared_until_restart_and_rejects_stale_edits_after_removal() 
     assert_eq!(reopened["entries"][0]["annotations"], json!([]));
     assert_eq!(reopened["entries"][0]["text"], "");
     assert_eq!(viewer(addr, note, 409).await, reopened);
+    assert_eq!(viewer(addr, close, 409).await, reopened);
     let late = json!({"action":"draft","id":reopened["entries"][0]["id"],"text":"volatile draft"});
     viewer(addr, late.clone(), 200).await;
     drop(server);

@@ -39,6 +39,7 @@ export type SessionView = {
   online: boolean
   /** 当前接入支持投递；与已收到某条输入无关。 */
   deliverable?: boolean
+  canClose?: boolean
   initialInputWarning?: string
   hostControlWarning?: string
   /** 此接入观察到的原生轮次，不由页面推算。 */

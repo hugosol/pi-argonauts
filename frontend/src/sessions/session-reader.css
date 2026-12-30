@@ -29,6 +29,14 @@
   .session-reader-working > span { animation: none; }
 }
 
+.viewer-removal { width: min(32rem, 100% - 32px); color: var(--nier-ink); }
+.viewer-removal code { display: block; font: 13px/1.5 var(--nier-code-font); color: var(--nier-muted); margin-bottom: 12px; }
+.viewer-removal .dock-dialog__actions { margin-top: 12px; }
+@media (max-width: 510px) {
+  .viewer-removal .dock-dialog__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .viewer-removal .dock-dialog__actions :last-child { grid-column: 1 / -1; }
+}
+
 .session-reader {
   position: relative;
   display: flex;

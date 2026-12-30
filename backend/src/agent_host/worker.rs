@@ -320,6 +320,7 @@ impl Target {
 impl AgentTarget for Target {
     fn ended(&self) -> bool { self.proof.process.is_some() && self.proof.live_pid().is_none() }
     fn supports_focus(&self) -> bool { self.proof.data.as_ref().is_some_and(|controls| controls.focus) }
+    fn supports_close(&self) -> bool { self.proof.data.as_ref().is_some_and(|controls| controls.close) }
     fn revoke_pending(&self) { self.revoked.store(true, Ordering::Release); }
     fn for_next_admission(self: Arc<Self>) -> Option<Arc<dyn AgentTarget>> {
         Some(Arc::new(Self { proof: self.proof.clone(), revoked: AtomicBool::new(false) }))

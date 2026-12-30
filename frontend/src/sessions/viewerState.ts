@@ -12,8 +12,11 @@ export type ViewerEntry = SessionTarget & {
 
 export type ViewerSnapshot = { epoch: string; revision: number; entries: ViewerEntry[] }
 
+export type ViewerResult = 'ok' | 'conflict' | 'failed' | 'stale' | { closeError: string }
+
 export type ViewerCommand =
   | ({ action: 'open' } & SessionTarget)
+  | { action: 'close'; id: string }
   | { action: 'remove'; id: string; confirmed: boolean }
   | { action: 'draft'; id: string; text: string; expected?: string }
   | ({ action: 'annotate'; id: string; order: string[]; expected?: string } & Note)

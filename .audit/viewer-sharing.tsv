@@ -1,6 +1,0 @@
-ts	phase	decision	why	evidence	result
-2026-12-30T03:54:41Z	frame	Keep one shared snapshot per server and distinct view ids	Prevent late saves from restoring removed entries; reuse the existing session stream	GLOSSARY.md:305-331	contract agreed
-2026-12-30T04:00:31Z	integration	Check current branch for off-page annotations before collect	Preserve hidden history and exclude fork-only answers without downloading the transcript	frontend/src/sessions/SessionReader.tsx:122-144	browser verification pending
-2026-12-30T04:11:09Z	acceptance	Hold navigation until a requested view is selected; retain branch count for unchanged ancestry	Avoid reading the former selection on open and transiently omitting early answers after refresh	frontend/browser-tests/sessions/nativeReader.spec.ts:873	20 browser cases and 42 Rust cases passed
-2026-12-30T04:28:50Z	identity	Key answers by message and question label only; pass rendered order transiently	Repeated numbers in a message share one answer; page order differs from numeric and edit order	GLOSSARY.md:317	contract agreed
-2026-12-30T04:32:09Z	verification	Restored by label on second client, collected Q9 before Q3 despite reverse edits	Confirm page order without saved offsets across reloads and pagination	frontend/browser-tests/sessions/nativeReader.spec.ts:873	13 browser, 21 Rust and 63 focused frontend cases passed

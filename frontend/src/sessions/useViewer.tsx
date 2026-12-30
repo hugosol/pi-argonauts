@@ -4,7 +4,7 @@ import type { ResendStatus, SessionTarget } from '../controllers/agentController
 import type { Annotations, QuestionActions } from './ReaderQuestion'
 import type { SessionFeed } from './sessionFeed'
 import { ViewerItem, type ViewerField } from './viewerItem'
-import { isViewerSnapshot, type ViewerCommand, type ViewerSnapshot } from './viewerState'
+import { isViewerSnapshot, type ViewerCommand, type ViewerResult, type ViewerSnapshot } from './viewerState'
 
 export function findSession<T extends { harness?: string; sessionId: string }>(sessions: T[], target: SessionTarget) {
   return sessions.find(item => item.harness === target.harness && item.sessionId === target.sessionId)
@@ -17,7 +17,7 @@ export type Viewer = {
   draft: { text: string; annotations: Annotations; receipt?: ResendStatus | 'pending'; sent?: number }
   status: string | undefined
   open: (target: SessionTarget, mode?: 'foreground' | 'background') => void
-  remove: (target: SessionTarget) => void
+  remove: (target: SessionTarget, action: 'remove' | 'close') => Promise<string | undefined>
   edit: (text: string) => void
   quote: (text: string) => void
   annotate: QuestionActions['annotate']
@@ -28,7 +28,6 @@ export type Viewer = {
 }
 
 const emptyDraft: Viewer['draft'] = { text: '', annotations: new Map() }
-const confirmRemoval = '确认移除viewer？将清空该会话批注及回复草稿'
 
 async function request(command: ViewerCommand, keepalive: boolean) {
   try {
@@ -39,6 +38,10 @@ async function request(command: ViewerCommand, keepalive: boolean) {
     if (!response.ok && response.status !== 409) return
     const snapshot: unknown = await response.json()
     if (isViewerSnapshot(snapshot)) return { snapshot, ok: response.ok }
+    if (command.action === 'close' && snapshot && typeof snapshot === 'object' &&
+        'closeError' in snapshot && typeof snapshot.closeError === 'string') {
+      return { closeError: snapshot.closeError }
+    }
   } catch {
     // Without a valid snapshot we don't know whether the server accepted the command.
     return undefined
@@ -119,11 +122,12 @@ function createViewer(feed: SessionFeed) {
     publish()
   }
 
-  async function post(command: ViewerCommand, keepalive = false): Promise<'ok' | 'conflict' | 'failed' | 'stale'> {
+  async function post(command: ViewerCommand, keepalive = false): Promise<ViewerResult> {
     const start = generation
     const response = await request(command, keepalive)
     if (start !== generation) return 'stale'
     if (!response) return 'failed'
+    if (response.closeError !== undefined) return { closeError: response.closeError }
     if (server && response.snapshot.epoch !== server.epoch) return 'stale'
     apply(response.snapshot)
     return response.ok ? 'ok' : 'conflict'
@@ -167,22 +171,16 @@ function createViewer(feed: SessionFeed) {
     }
   }
 
-  async function remove(target: SessionTarget) {
+  async function remove(target: SessionTarget, action: 'remove' | 'close') {
     const item = items[sessions.indexOf(target)]
     if (!item) return
-    const { id, text, annotations } = item.entry
-    const confirmed = !!text || !!annotations.length || item.dirty
-    if (confirmed && !window.confirm(confirmRemoval)) return
+    const { id } = item.entry
     error = undefined
-    let result = await post({ action: 'remove', id, confirmed })
-    if (!confirmed && result === 'conflict' && items.includes(item)) {
-      if (!window.confirm(confirmRemoval)) return
-      result = await post({ action: 'remove', id, confirmed: true })
-    }
-    if (result !== 'ok' && items.includes(item)) {
-      error = `无法移出 ${target.displayName}，请检查连接后重试。`
-      publish()
-    }
+    const result = await post(action === 'close' ? { action, id } : { action, id, confirmed: true })
+    if (result === 'ok' || !items.includes(item)) return
+    if (typeof result === 'object') return result.closeError
+    if (result === 'conflict') return '会话状态已变化，请重新确认。'
+    return action === 'close' ? '无法确认关闭结果，请检查连接和终端状态。' : '无法解除 view，请检查连接后重试。'
   }
 
   function sync() {

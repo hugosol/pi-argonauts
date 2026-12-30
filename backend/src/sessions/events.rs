@@ -370,7 +370,9 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
                 row.session_name = name;
                 changed = true;
             }
+            let could_close = row.close_target().is_some();
             changed |= row.registration.report(update);
+            changed |= could_close != row.close_target().is_some();
         }
         Change::Session(SessionData { session_id, native, extra }) => {
             if !extra.is_empty() { return Err(SessionEventError::InvalidNativeSession); }

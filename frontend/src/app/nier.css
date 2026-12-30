@@ -83,6 +83,7 @@ body {
 }
 .nier-button:is([data-variant='quiet'], [data-variant='danger']) { border-color: transparent; padding-inline: 8px; }
 .nier-button[data-variant='danger'] { color: var(--nier-negative); }
+.nier-button[data-variant='warning'] { background: var(--nier-warning-bg); color: var(--nier-warning); border-color: var(--nier-warning); font-weight: 600; }
 .nier-button[data-variant='primary'] { background: var(--nier-ink); color: var(--nier-raised); border-color: var(--nier-ink); font-weight: 600; }
 .nier-button[data-variant='danger-confirm'] { background: var(--nier-negative); color: var(--nier-raised); border-color: var(--nier-negative); font-weight: 600; }
 .nier-button:disabled { background: var(--nier-surface); color: var(--nier-muted); border-color: var(--nier-control); cursor: not-allowed; }
@@ -90,6 +91,7 @@ body {
 @media (hover: hover) and (forced-colors: none) {
   .nier-button:enabled:hover { background: var(--nier-control); }
   .nier-button[data-variant='primary']:enabled:hover { background: var(--nier-muted); }
+  .nier-button[data-variant='warning']:enabled:hover { background: color-mix(in srgb, var(--nier-warning-bg), var(--nier-warning) 12%); }
   .nier-button[data-variant='danger']:enabled:hover { background: var(--nier-negative-bg); }
   .nier-button[data-variant='danger-confirm']:enabled:hover { background: color-mix(in srgb, var(--nier-negative), var(--nier-ink) 35%); }
 }

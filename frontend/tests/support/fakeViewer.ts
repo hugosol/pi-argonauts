@@ -1,12 +1,14 @@
 import type { ResendStatus, SessionIdentity } from '../../src/controllers/agentController'
 import type { ViewerCommand, ViewerEntry, ViewerSnapshot } from '../../src/sessions/viewerState'
 
-export function fakeViewer({ branch, send }: {
+export function fakeViewer({ branch, send, close }: {
   branch?: (entry: ViewerEntry) => string[]
   send?: () => ResendStatus | Promise<ResendStatus> | Response
+  close?: () => Promise<void> | { closeError: string }
 } = {}) {
   const snapshot: ViewerSnapshot = { epoch: 'test', revision: 0, entries: [] }
   const sends: (SessionIdentity & { text: string })[] = []
+  const removals: Extract<ViewerCommand, { action: 'remove' | 'close' }>[] = []
 
   function updateDraft(entry: ViewerEntry, text: string) {
     if (entry.text === text) return
@@ -22,13 +24,23 @@ export function fakeViewer({ branch, send }: {
       if (entries.some(item => item.harness === harness && item.sessionId === sessionId)) return Response.json(snapshot)
       entries.unshift({ id: `view-${snapshot.revision + 1}`, harness, sessionId, displayName, text: '', draftVersion: 0, annotations: [] })
     } else {
+      if (command.action === 'remove' || command.action === 'close') removals.push(command)
       const entry = entries.find(item => item.id === command.id)
       if (!entry) return Response.json(snapshot, { status: 409 })
       switch (command.action) {
-        case 'remove':
-          if (!command.confirmed && (entry.text || entry.annotations.length)) return Response.json(snapshot, { status: 409 })
-          entries.splice(entries.indexOf(entry), 1)
+        case 'close':
+        case 'remove': {
+          if (command.action === 'close') {
+            const failure = await close?.()
+            if (failure) return Response.json(failure)
+          } else if (!command.confirmed && (entry.text || entry.annotations.length)) {
+            return Response.json(snapshot, { status: 409 })
+          }
+          const index = entries.indexOf(entry)
+          if (index < 0) return Response.json(snapshot, { status: 409 })
+          entries.splice(index, 1)
           break
+        }
         case 'draft':
           if (command.expected !== undefined && command.expected !== entry.text) return Response.json(snapshot, { status: 409 })
           updateDraft(entry, command.text)
@@ -79,5 +91,5 @@ export function fakeViewer({ branch, send }: {
     if (String(input) === '/api/sessions/viewer' && init?.method === 'POST') return post(JSON.parse(String(init.body)))
   }
 
-  return { fetch, snapshot, sends }
+  return { fetch, snapshot, sends, removals }
 }

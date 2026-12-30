@@ -9,6 +9,7 @@ use super::{conversation::{self, Receipt}, observation::{Hub, Observation}};
 pub(crate) enum Command {
     Open { harness: String, session_id: String, display_name: String },
     Remove { id: String, confirmed: bool },
+    Close { id: String },
     Draft { id: String, text: String, expected: Option<String> },
     Annotate {
         id: String, message_id: Arc<str>, label: String, text: String,
@@ -38,6 +39,8 @@ struct Entry {
     draft_version: u64,
     annotations: Arc<Vec<Arc<Note>>>,
     receipt: Option<Receipt>,
+    #[serde(skip)]
+    closing: bool,
 }
 
 impl Entry {
@@ -124,6 +127,7 @@ impl ViewerSnapshot {
 pub(crate) enum Response {
     Snapshot(Arc<ViewerSnapshot>),
     Branch { message_ids: Vec<Arc<str>> },
+    CloseError { close_error: &'static str },
 }
 
 pub(crate) struct Viewer {
@@ -156,6 +160,30 @@ impl Viewer {
             }
         }
         Ok(Arc::clone(&current))
+    }
+
+    async fn close(&self, sessions: &super::SessionsState, id: &str) -> Result<Response, Arc<ViewerSnapshot>> {
+        let (harness, session_id) = {
+            let current = self.update(|snapshot| {
+                let entry = snapshot.edit(id)?;
+                if entry.closing { return Err(()); }
+                entry.closing = true;
+                Ok(false)
+            })?;
+            let entry = current.entry(id).unwrap();
+            (Arc::clone(&entry.harness), Arc::clone(&entry.session_id))
+        };
+        if let Err(close_error) = sessions.close_native(&harness, &session_id).await {
+            self.update(|snapshot| {
+                snapshot.edit(id)?.closing = false;
+                Ok(false)
+            })?;
+            return Ok(Response::CloseError { close_error });
+        }
+        self.update(|snapshot| {
+            snapshot.entries.retain(|entry| entry.id.as_ref() != id);
+            Ok(true)
+        }).map(Response::Snapshot)
     }
 
     async fn branch(&self, state: &AppState, id: &str, collect: bool) -> Result<Response, Arc<ViewerSnapshot>> {
@@ -197,17 +225,21 @@ pub(crate) async fn execute(state: AppState, command: Command) -> Result<Respons
             snapshot.entries.insert(0, Arc::new(Entry {
                 id: format!("{}-{}", snapshot.epoch, snapshot.revision + 1).into(),
                 harness: harness.into(), session_id: session_id.into(), display_name: display_name.into(),
-                text: Arc::default(), draft_version: 0, annotations: Arc::default(), receipt: None,
+                text: Arc::default(), draft_version: 0, annotations: Arc::default(), receipt: None, closing: false,
             }));
             Ok(true)
         }),
         Command::Remove { id, confirmed } => viewer.update(|snapshot| {
             let position = snapshot.entries.iter().position(|entry| entry.id.as_ref() == id).ok_or(())?;
             let entry = &snapshot.entries[position];
-            if !confirmed && (!entry.text.is_empty() || !entry.annotations.is_empty()) { return Err(()); }
+            if entry.closing || (!confirmed && (!entry.text.is_empty() || !entry.annotations.is_empty())) { return Err(()); }
             snapshot.entries.remove(position);
             Ok(true)
         }),
+        Command::Close { id } => {
+            return tokio::spawn(async move { state.viewer.close(&state.sessions, &id).await })
+                .await.expect("native close task panicked");
+        }
         Command::Draft { id, text, expected } => viewer.update(|snapshot| {
             let entry = snapshot.edit(&id)?;
             if expected.is_some_and(|old| old != entry.text.as_str()) { return Err(()); }
