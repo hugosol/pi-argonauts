@@ -130,16 +130,15 @@ fn snapshot_sessions(frame: &SseFrame) -> Vec<Value> {
     let data = frame.json();
     assert!(
         data.get("sessions").is_some_and(|s| s.is_array()),
-        "快照帧的 data 必须是 {{sessions:[…], shutdown:{{…}}}}：{data}"
+        "快照帧必须带有会话列表：{data}"
     );
     assert!(
         data.get("shutdown").is_some_and(|s| s.is_object()),
         "快照帧同时带关机状态（共享观察流）：{data}"
     );
-    assert!(
-        data.as_object().is_some_and(|object| object.len() == 2),
-        "快照帧不带版本/时间戳，只带 sessions 与 shutdown：{data}"
-    );
+    assert!(data["viewer"]["epoch"].as_str().is_some_and(|epoch| !epoch.is_empty()));
+    assert!(data["viewer"]["revision"].is_u64());
+    assert!(data["viewer"]["entries"].is_array());
     data["sessions"].as_array().cloned().unwrap_or_default()
 }
 
@@ -445,6 +444,10 @@ async fn a_lagged_subscriber_gets_a_fresh_snapshot_instead_of_the_missed_increme
     assert_eq!(snapshot_sessions(&snapshot).len(), 1);
 
     // 从这里起不再读这条连接，先把订阅者灌到落后（每一帧都是真实的可见变化）。
+    let open = json!({"action":"open", "harness":"omp", "sessionId":"s-big", "displayName":"shared"});
+    let response = common::post_json_over_tcp(server.server.addr(), "/api/sessions/viewer", &open.to_string()).await;
+    assert_eq!(response.status, 200);
+    let viewer: Value = serde_json::from_str(&response.body).unwrap();
     let flood = 300;
     let mut last = "working";
     for index in 0..flood {
@@ -469,6 +472,7 @@ async fn a_lagged_subscriber_gets_a_fresh_snapshot_instead_of_the_missed_increme
             break frame;
         }
     };
+    assert_eq!(recovered.json()["viewer"], viewer);
     let sessions = snapshot_sessions(&recovered);
     assert_eq!(sessions.len(), 1, "重发的快照是当下的全量视图");
     assert_eq!(

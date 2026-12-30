@@ -4,9 +4,10 @@ import { NierButton } from '../app/NierButton'
 import { answerShortcut, enterQuestion, type Annotations, type Editing, type QuestionActions } from './ReaderQuestion'
 import { useMobileBack } from '../app/useMobileBack'
 import { useReplyHeight } from './useReplyHeight'
+import type { Viewer } from './useViewer'
 import './mobile-composer.css'
 
-type Props = QuestionActions & {
+type Props = QuestionActions & Pick<Viewer, 'focus' | 'flush' | 'status'> & {
   reply: RefObject<HTMLTextAreaElement | null>
   summary: RefObject<HTMLButtonElement | null>
   text: string
@@ -24,7 +25,7 @@ type Props = QuestionActions & {
   sent: number
 }
 
-export function MobileComposer({ reply, summary, text, edit, editing, annotations, annotate, navigate, finish,
+export function MobileComposer({ reply, summary, focus, flush, status, text, edit, editing, annotations, annotate, navigate, finish,
   count, collect, canSend, send, receipt, reason, offline, showDraft, sent }: Props) {
   const [fullscreen, setFullscreen] = useState(false)
   // Whitespace alone is not a saved annotation, but Enter must still insert a newline.
@@ -34,9 +35,9 @@ export function MobileComposer({ reply, summary, text, edit, editing, annotation
   const collapsed = offline && !showDraft && !editing
   const answers = editing ? annotations.get(editing.id) : undefined
   const question = editing?.questions[editing.index]
-  const value = question ? answers?.get(question.offset)?.text ?? blankAnswer : text
+  const value = question ? answers?.get(question.label) ?? blankAnswer : text
   const last = editing && editing.index + 1 === editing.questions.length
-  const notice = editing ? null : receipt ?? (collapsed ? null : reason)
+  const notice = status ?? (editing ? null : receipt ?? (collapsed ? null : reason))
 
   useReplyHeight(reply, value)
   useMobileBack(!!editing, exit)
@@ -77,8 +78,7 @@ export function MobileComposer({ reply, summary, text, edit, editing, annotation
 
   function move(delta: number) {
     if (!editing) return
-    const { id, questions, index } = editing
-    enterQuestion({ id, answers, annotate, navigate, finish }, questions, index + delta)
+    enterQuestion({ id: editing.id, answers, annotate, navigate, finish }, { ...editing, index: editing.index + delta })
   }
 
   function advance() {
@@ -135,11 +135,13 @@ export function MobileComposer({ reply, summary, text, edit, editing, annotation
     <div className="mobile-composer-field" hidden={collapsed}>
       <textarea ref={reply} rows={1} aria-label={question ? `${question.label} 批注内容` : '回复'}
         placeholder={question ? '留空跳过' : '输入回复…'} value={value}
+        onFocus={() => focus(editing && question ? { messageId: editing.id, label: question.label } : 'draft')}
+        onBlur={() => { focus(null); flush() }}
         onChange={event => {
           const next = event.target.value
           if (!editing) return edit(next)
           if (!next.trim()) setBlankAnswer(next)
-          annotate(editing.id, question!, next)
+          annotate(editing.id, question!.label, next, editing.order)
         }}
         onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
         onKeyDown={keyDown} />

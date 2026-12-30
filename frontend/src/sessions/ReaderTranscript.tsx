@@ -6,7 +6,7 @@ import { NierButton } from '../app/NierButton'
 import { useIsMobile } from '../app/viewport'
 import type { SessionConversation, SessionMessage } from '../controllers/agentController'
 import { MessageActions, Outline, SelectionActions, type QuoteText } from './ReaderActions'
-import { MessageNotes, ReaderAnswer, ReaderProse, type Annotations, type Editing, type QuestionActions } from './ReaderQuestion'
+import { MessageNotes, ReaderAnswer, ReaderProse, useQuestionEnds, type Annotations, type Editing, type QuestionActions } from './ReaderQuestion'
 import './reader-transcript.css'
 
 type Expansion = { blocks: Map<string, boolean>; outlines: Set<string> }
@@ -252,12 +252,7 @@ const Message = memo(function Message({ answers, editing, navigate, annotate, fi
   const body = useRef<HTMLDivElement>(null)
   const { id, role, timestamp } = message
   const code = useMemo(() => expansion ? { id, blocks: expansion.blocks } : null, [id, expansion])
-  const ends = useMemo(() => {
-    if (!answers) return
-    const result = new Map<number, number>()
-    for (const [offset, answer] of answers) result.set(answer.end, offset)
-    return result
-  }, [answers])
+  const ends = useQuestionEnds(body, !raw && !!answers)
   const date = timestamp == null ? null : new Date(timestamp)
   const label = role === 'user' ? '用户' : '助手'
   const actions = message.text && <MessageActions mobile={!!expansion} text={message.text} raw={raw} quote={quote} toggle={() => {

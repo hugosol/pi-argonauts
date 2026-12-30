@@ -58,10 +58,30 @@ pub(crate) struct Reader {
     bytes_read: std::sync::atomic::AtomicU64,
 }
 
+trait Source: io::Read + io::Seek {}
+impl<T: io::Read + io::Seek> Source for T {}
+
 impl Reader {
     pub(crate) async fn read(
         self: &Arc<Self>, path: PathBuf, harness: String, session_id: String, limit: usize, from: Option<String>,
     ) -> Result<Page, ReadError> {
+        self.query(path, harness, session_id, move |index, file, harness, path| {
+            index.page(file, harness, path, limit, from.as_deref())
+        }).await
+    }
+
+    pub(super) async fn annotated(
+        self: &Arc<Self>, path: PathBuf, harness: String, session_id: String, ids: Vec<Arc<str>>,
+    ) -> Result<Vec<Arc<str>>, ReadError> {
+        self.query(path, harness, session_id, move |index, file, harness, path| {
+            index.annotated(file, harness, path, ids)
+        }).await
+    }
+
+    async fn query<T: Send + 'static>(
+        self: &Arc<Self>, path: PathBuf, harness: String, session_id: String,
+        select: impl FnOnce(&index::Index, &mut dyn Source, &str, &std::path::Path) -> Result<T, ReadError> + Send + 'static,
+    ) -> Result<T, ReadError> {
         let key = (path, harness, session_id);
         let mut snapshot = self.slot(&key).lock_owned().await;
         #[cfg(test)]
@@ -78,7 +98,7 @@ impl Reader {
             let file = tests::Meter { file, bytes: &reader.bytes_read };
             let mut source = file;
             let index = index::Index::open(previous, &handle, &metadata, &mut source, &harness, &session_id)?;
-            let page = index.page(&mut source, &harness, &path, limit, from.as_deref())?;
+            let selection = select(&index, &mut source, &harness, &path)?;
             let current = same_file::Handle::from_path(&path)?;
             let after = current.as_file().metadata()?;
             if current != handle || after.len() < metadata.len()
@@ -87,7 +107,7 @@ impl Reader {
                 return Err(ReadError::Unreadable);
             }
             *snapshot = Some(Snapshot { handle, index });
-            Ok(page)
+            Ok(selection)
         }).await.map_err(|_| ReadError::Unreadable)?
     }
 

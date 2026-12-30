@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import App from '../../src/app/App'
 import { createSseSessionFeed } from '../../src/sessions/sseSessionFeed'
 import { FakeSessionEventSource } from '../support/fakeSessionEventSource'
+import { fakeViewer } from '../support/fakeViewer'
 import { clickMainTab } from '../support/navigation'
 import { emptyTaskCatalog } from '../support/taskCatalog'
 
@@ -20,20 +21,19 @@ function liveView(name: string) {
   return within(agent.getByText(name).closest('article')!).getByRole('button', { name: 'view' })
 }
 
-function mount(read: (query: URLSearchParams, signal: AbortSignal) => Response | Promise<Response>, reply?: () => Response | Promise<Response>, initial = '甲') {
+function mount(
+  read: (query: URLSearchParams, signal: AbortSignal) => Response | Promise<Response>,
+  { initial = '甲', branch = () => [answer.id], send }: Parameters<typeof fakeViewer>[0] & { initial?: string } = {},
+) {
   const source = new FakeSessionEventSource('/api/sessions/events')
+  const viewer = fakeViewer({ branch, send })
   const reads: string[] = []
-  const posts: unknown[] = []
   vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
-    const catalog = emptyTaskCatalog(input, init)
-    if (catalog) return catalog
+    const response = emptyTaskCatalog(input, init) ?? viewer.fetch(input, init)
+    if (response) return response
     if (input.startsWith(url + '?')) {
       reads.push(input)
       return read(new URLSearchParams(input.slice(url.length + 1)), init!.signal!)
-    }
-    if (init?.method === 'POST' && input === url) {
-      posts.push(JSON.parse(String(init.body)))
-      return reply?.()
     }
     throw new Error(`Unexpected request ${input}`)
   })
@@ -41,7 +41,7 @@ function mount(read: (query: URLSearchParams, signal: AbortSignal) => Response |
   act(() => source.emit('snapshot', { sessions: [pi, omp], shutdown }))
   clickMainTab(fireEvent, 'agent')
   fireEvent.click(liveView(initial))
-  return { source, reads, posts }
+  return { source, reads, sends: viewer.sends, snapshot: viewer.snapshot }
 }
 
 const reader = () => within(screen.getByRole('tabpanel', { name: 'viewer' }))
@@ -77,41 +77,58 @@ it('opens only added sessions, keeps their order and confirms discarding a draft
   clickMainTab(fireEvent, 'agent')
   expect(liveView('甲')).toHaveAttribute('aria-pressed', 'true')
   expect(liveView('乙')).toHaveAttribute('aria-pressed', 'false')
-  fireEvent.click(liveView('乙'))
+  await act(async () => { fireEvent.click(liveView('乙')) })
   await reader().findByText('旧回答')
   change('乙的草稿')
   clickMainTab(fireEvent, 'agent')
-  fireEvent.click(liveView('丙'))
+  await act(async () => { fireEvent.click(liveView('丙')) })
   expect(selected()).toHaveTextContent('丙')
   clickMainTab(fireEvent, 'agent')
   expect(liveView('乙')).toHaveAttribute('aria-pressed', 'true')
-  fireEvent.click(liveView('乙'))
+  await act(async () => { fireEvent.click(liveView('乙')) })
   await reader().findByText('旧回答')
   await act(async () => source.emit('upsert', { session: { ...omp, state: 'working' } }))
   expect(list().getAllByRole('button', { name: /^移出 / }).map(item => item.getAttribute('aria-label')))
     .toEqual(['移出 丙', '移出 乙', '移出 甲'])
   expect(selected()).toHaveTextContent('乙')
-  fireEvent.click(button('移出 乙'))
+  await act(async () => { fireEvent.click(button('移出 乙')) })
   expect(confirm).toHaveBeenCalledTimes(1)
   expect(selected()).toHaveTextContent('乙')
   expect(draft()).toHaveValue('乙的草稿')
-  fireEvent.click(button('移出 乙'))
+  await act(async () => { fireEvent.click(button('移出 乙')) })
   expect(confirm).toHaveBeenCalledTimes(2)
+  expect(confirm).toHaveBeenCalledWith('确认移除viewer？将清空该会话批注及回复草稿')
   expect(selected()).toHaveTextContent('甲')
   expect(draft()).toHaveValue('甲的草稿')
   await reader().findByText('旧回答')
   change('')
-  fireEvent.click(button('移出 甲'))
+  await act(async () => { fireEvent.blur(draft()) })
+  await act(async () => { fireEvent.click(button('移出 甲')) })
   expect(selected()).toHaveTextContent('丙')
-  fireEvent.click(button('移出 丙'))
+  await act(async () => { fireEvent.click(button('移出 丙')) })
   expect(confirm).toHaveBeenCalledTimes(2)
   expect(reader().getByText(/从 Agent/)).toBeVisible()
   clickMainTab(fireEvent, 'agent')
   expect(liveView('乙')).toHaveAttribute('aria-pressed', 'false')
-  fireEvent.click(liveView('乙'))
+  await act(async () => { fireEvent.click(liveView('乙')) })
   await reader().findByText('旧回答')
   expect(draft()).toHaveValue('')
   expect(selected()).toHaveTextContent('已接入')
+})
+
+it('asks before discarding a draft saved by another viewer before its update arrives', async () => {
+  const confirm = vi.fn().mockReturnValue(false)
+  vi.stubGlobal('confirm', confirm)
+  const { snapshot } = mount(page)
+  await reader().findByText('旧回答')
+  snapshot.entries[0].text = '另一端的回复'
+  snapshot.entries[0].draftVersion++
+  snapshot.revision++
+  expect(draft()).toHaveValue('')
+  await act(async () => { fireEvent.click(button('移出 甲')) })
+  expect(confirm).toHaveBeenCalledWith('确认移除viewer？将清空该会话批注及回复草稿')
+  expect(draft()).toHaveValue('另一端的回复')
+  expect(selected()).toHaveTextContent('甲')
 })
 
 it('reads just the selected Session, preserves repeated input and replaces the entire paged branch', async () => {
@@ -182,7 +199,9 @@ it('recognizes only assistant question blocks and collects by source position ra
     '> Q4：引用', '```text\nQ5：示例\n```', '`Q6：示例`', '普通正文'].join('\n\n')
   const messages = [{ ...prompt, text: 'Q7：用户输入' }, answer, { ...questions, id: 'many', text },
     { ...answer, id: 'later', text: 'Q9：后续回答' }]
-  const { posts } = mount(() => Response.json({ cwd: pi.cwd, messages, hasMore: false }))
+  const { sends } = mount(() => Response.json({ cwd: pi.cwd, messages, hasMore: false }), {
+    branch: () => messages.map(message => message.id),
+  })
   await reader().findByText(/后续回答/)
   expect(reader().getAllByRole('button', { name: / 批注$/ }).map(item => item.getAttribute('aria-label')))
     .toEqual(['Q9 批注', 'Q12 批注', 'Q3 批注', 'Q01 批注', 'Q9 批注'])
@@ -190,12 +209,12 @@ it('recognizes only assistant question blocks and collects by source position ra
   annotate('颜色', button('Q01 批注'))
   annotate('先核对\n  再执行', button('Q9 批注'))
   change('我的意见')
-  fireEvent.click(button('汇总批注 (3)'))
+  await act(async () => { fireEvent.click(button('汇总批注 (3)')) })
   expect(draft()).toHaveValue('我的意见\nQ9 先核对\n  再执行\nQ01 颜色\nQ9 补充说明\n')
   expect(draft()).toHaveFocus()
   expect(button('汇总批注 (0)')).toBeDisabled()
   expect(reader().queryByText('补充说明')).toBeNull()
-  expect(posts).toEqual([])
+  expect(sends).toEqual([])
 })
 
 it('allows whitespace after a marked question number without treating plain summaries as questions', async () => {
@@ -205,7 +224,7 @@ it('allows whitespace after a marked question number without treating plain summ
     '❓ **Q3** 拆分后，Suite 和 Brick 是否完全沿用桌面端的交互规则？',
     '❓ Q4 手机端导航布局', 'Q1 已确认', 'Q2 采用第二种方案', 'Q1–Q8 已确认',
   ].join('\n\n')
-  mount(() => Response.json({ cwd: omp.cwd, messages: [{ ...answer, text }], hasMore: false }), undefined, '乙')
+  mount(() => Response.json({ cwd: omp.cwd, messages: [{ ...answer, text }], hasMore: false }), { initial: '乙' })
   const buttons = await reader().findAllByRole('button', { name: / 批注$/ })
   expect(buttons.map(item => item.getAttribute('aria-label'))).toEqual(['Q1 批注', 'Q2 批注', 'Q3 批注', 'Q4 批注'])
 })
@@ -235,7 +254,7 @@ it('keeps editing and saved answers after the recommendation and before the next
 
 it('starts midway, protects IME and multiline editing, saves on upward navigation and skips empty answers', async () => {
   const text = 'Q1：最早\n\nQ2：中间\n\nQ3：最后'
-  const { posts } = mount(() => Response.json({ cwd: pi.cwd, messages: [{ ...answer, text }], hasMore: false }))
+  const { sends } = mount(() => Response.json({ cwd: pi.cwd, messages: [{ ...answer, text }], hasMore: false }))
   await reader().findByRole('button', { name: 'Q3 批注' })
   fireEvent.click(button('Q2 批注'))
   expect(note()).toHaveValue('是')
@@ -259,12 +278,12 @@ it('starts midway, protects IME and multiline editing, saves on upward navigatio
   expect([note().selectionStart, note().selectionEnd]).toEqual([0, note().value.length])
   fireEvent.keyDown(note(), { key: 'Tab' })
   expect(button('汇总批注 (1)')).toHaveFocus()
-  fireEvent.click(button('汇总批注 (1)'))
+  await act(async () => { fireEvent.click(button('汇总批注 (1)')) })
   expect(draft()).toHaveValue('Q3 两行\n答案\n')
-  expect(posts).toEqual([])
+  expect(sends).toEqual([])
 })
 
-it('keeps repeated question numbers on either side of an image independent', async () => {
+it('shares one answer for a repeated question number across an image in the same message', async () => {
   const before = 'Q1：图片之前\n\n'
   const message = { ...answer, text: before + 'Q1：图片之后', images: [{ offset: before.length, src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }] }
   mount(() => Response.json({ cwd: pi.cwd, messages: [message], hasMore: false }))
@@ -276,20 +295,38 @@ it('keeps repeated question numbers on either side of an image independent', asy
   fireEvent.change(note(), { target: { value: '后一个' } })
   fireEvent.keyDown(note(), { key: 'Escape' })
   expect(reader().queryByRole('textbox', { name: /批注内容/ })).toBeNull()
-  fireEvent.click(button('汇总批注 (2)'))
-  expect(draft()).toHaveValue('Q1 是\nQ1 后一个\n')
+  expect(reader().getAllByText('后一个')).toHaveLength(2)
+  await act(async () => { fireEvent.click(button('汇总批注 (1)')) })
+  expect(draft()).toHaveValue('Q1 后一个\n')
+})
+
+it('restores by label at a new separator when the Markdown layout changes', async () => {
+  let text = 'Q7：原来的问题'
+  mount(() => Response.json({ cwd: pi.cwd, messages: [{ ...answer, text }], hasMore: false }))
+  await reader().findByText(/原来的问题/)
+  annotate('保留答案', button('Q7 批注'))
+  text = '前言\n\nQ7：原来的问题\n\n补充说明\n\n---\n\nQ2：其他问题'
+  fireEvent.click(button('刷新'))
+  const rule = await reader().findByRole('separator')
+  const saved = await reader().findByText('保留答案')
+  expect(reader().getByText('补充说明')).toAppearBefore(saved)
+  expect(saved).toAppearBefore(rule)
+  expect(button('Q7 已批注')).toBeVisible()
+  expect(button('Q2 批注')).toBeVisible()
 })
 
 it('keeps notes with their Session and collects only answers in the active branch, even offline', async () => {
   const branch = { ...answer, id: 'branch', text: '另一分支\n\nQ1：保留吗？' }
   let switched = false
-  const { source, posts } = mount(query => switched && query.get('harness') === 'pi'
-    ? Response.json({ cwd: pi.cwd, messages: [prompt, branch], hasMore: false }) : notesPage())
+  const { source, sends } = mount(query => switched && query.get('harness') === 'pi'
+    ? Response.json({ cwd: pi.cwd, messages: [prompt, branch], hasMore: false }) : notesPage(), {
+    branch: entry => [switched && entry.harness === 'pi' ? branch.id : answer.id],
+  })
   await reader().findByText('旧回答')
   fireEvent.click(button('Q1 批注'))
   fireEvent.change(note(), { target: { value: '原分支意见' } })
   clickMainTab(fireEvent, 'agent')
-  fireEvent.click(liveView('乙'))
+  await act(async () => { fireEvent.click(liveView('乙')) })
   await reader().findByText('旧回答')
   expect(button('汇总批注 (0)')).toBeDisabled()
   annotate('乙的意见')
@@ -302,20 +339,39 @@ it('keeps notes with their Session and collects only answers in the active branc
   expect(draft()).not.toHaveAttribute('readonly')
   change('离线草稿\n')
   annotate('另一条意见')
-  fireEvent.click(button('汇总批注 (1)'))
+  await act(async () => { fireEvent.click(button('汇总批注 (1)')) })
   expect(draft()).toHaveValue('离线草稿\nQ1 另一条意见\n')
   expect(button('发送')).toBeDisabled()
   switched = false
   fireEvent.click(button('刷新'))
   expect(await reader().findByText('原分支意见')).toBeVisible()
-  fireEvent.click(button('汇总批注 (1)'))
+  await act(async () => { fireEvent.click(button('汇总批注 (1)')) })
   expect(draft()).toHaveValue('离线草稿\nQ1 另一条意见\nQ1 原分支意见\n')
   fireEvent.click(list().getByText('乙'))
   expect(await reader().findByText('乙的意见')).toBeVisible()
   expect(draft()).toHaveValue('')
-  fireEvent.click(button('汇总批注 (1)'))
+  await act(async () => { fireEvent.click(button('汇总批注 (1)')) })
   expect(draft()).toHaveValue('Q1 乙的意见\n')
-  expect(posts).toEqual([])
+  expect(sends).toEqual([])
+})
+
+it('collects a saved answer that has moved beyond the current page without loading older messages', async () => {
+  let paged = false
+  const { reads, sends } = mount(() => paged
+    ? Response.json({ cwd: pi.cwd, messages: [{ ...answer, id: 'later', text: '后续消息' }], hasMore: true })
+    : notesPage())
+  await reader().findByText('旧回答')
+  annotate('前页的答案')
+  paged = true
+  fireEvent.click(button('刷新'))
+  expect(await reader().findByText('后续消息')).toBeVisible()
+  expect(reader().queryByText('前页的答案')).toBeNull()
+  const collect = await reader().findByRole('button', { name: '汇总批注 (1)' })
+  await act(async () => { fireEvent.click(collect) })
+  expect(draft()).toHaveValue('Q1 前页的答案\n')
+  expect(button('汇总批注 (0)')).toBeDisabled()
+  expect(reads).toHaveLength(2)
+  expect(sends).toEqual([])
 })
 
 it('deletes notes explicitly and confirms removal of an annotated Session even with an empty draft', async () => {
@@ -331,14 +387,14 @@ it('deletes notes explicitly and confirms removal of an annotated Session even w
   expect(reader().queryByText('删除这条')).toBeNull()
   expect(button('汇总批注 (0)')).toBeDisabled()
   annotate('仍有批注')
-  fireEvent.click(button('移出 甲'))
+  await act(async () => { fireEvent.click(button('移出 甲')) })
   expect(confirm).toHaveBeenCalledTimes(1)
   expect(reader().getByText('仍有批注')).toBeVisible()
-  fireEvent.click(button('移出 甲'))
+  await act(async () => { fireEvent.click(button('移出 甲')) })
   expect(confirm).toHaveBeenCalledTimes(2)
   expect(reader().getByText(/从 Agent/)).toBeVisible()
   clickMainTab(fireEvent, 'agent')
-  fireEvent.click(liveView('甲'))
+  await act(async () => { fireEvent.click(liveView('甲')) })
   await reader().findByText('旧回答')
   expect(button('汇总批注 (0)')).toBeDisabled()
 })
@@ -428,8 +484,51 @@ it('copies a multiline code block without the Clipboard API and restores focus',
   }
 })
 
+it('saves the latest draft after 300 ms of inactivity and defers competing text until blur', async () => {
+  const { source, snapshot } = mount(page)
+  await reader().findByText('旧回答')
+  vi.useFakeTimers()
+  act(() => { draft().focus() })
+  change('输入中')
+  await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+  change('本机完成')
+  await act(async () => { await vi.advanceTimersByTimeAsync(299) })
+  expect(snapshot.entries[0].text).toBe('')
+  await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+  expect(snapshot.entries[0].text).toBe('本机完成')
+  act(() => source.emit('viewer', {
+    ...snapshot, revision: snapshot.revision + 1,
+    entries: [{ ...snapshot.entries[0], text: '另一台设备', draftVersion: snapshot.entries[0].draftVersion + 1 }],
+  }))
+  expect(draft()).toHaveValue('本机完成')
+  act(() => { draft().blur() })
+  expect(draft()).toHaveValue('另一台设备')
+  act(() => source.emit('viewer', snapshot))
+  expect(draft()).toHaveValue('另一台设备')
+})
+
+it('can keep local changes after reconnecting to a conflicting save without overwriting unrelated answers', async () => {
+  const { source, snapshot } = mount(notesPage)
+  await reader().findByText('旧回答')
+  act(() => source.fail())
+  change('断线编辑')
+  const confirm = vi.fn().mockReturnValue(true)
+  vi.stubGlobal('confirm', confirm)
+  const entry = snapshot.entries[0]
+  entry.text = '另一台设备'
+  entry.draftVersion++
+  entry.annotations = [{ messageId: answer.id, label: 'Q1', text: '其他设备的答案' }]
+  snapshot.revision++
+  await act(async () => source.emit('snapshot', { sessions: [pi, omp], shutdown, viewer: snapshot }))
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(draft()).toHaveValue('断线编辑')
+  expect(snapshot.entries[0].text).toBe('断线编辑')
+  expect(reader().getByText('其他设备的答案')).toBeVisible()
+  expect(reader().queryByText(/未同步/)).toBeNull()
+})
+
 it('coalesces selected round changes and checks once more after completion, then only on recovery and visibility', async () => {
-  const { source, reads, posts } = mount(page)
+  const { source, reads, sends, snapshot } = mount(page)
   await reader().findByText('旧回答')
   vi.useFakeTimers()
   const upsert = async (session: typeof pi) => act(async () => source.emit('upsert', { session }))
@@ -453,7 +552,7 @@ it('coalesces selected round changes and checks once more after completion, then
   expect(button('发送')).toBeDisabled()
   fireEvent.click(button('发送'))
   fireEvent.keyDown(draft(), { key: 'Enter', ctrlKey: true })
-  expect(posts).toEqual([])
+  expect(sends).toEqual([])
   act(() => source.fail())
   expect(working()).toBeNull()
   expect(selected()).toHaveTextContent('状态未知')
@@ -463,10 +562,11 @@ it('coalesces selected round changes and checks once more after completion, then
   fireEvent.keyDown(draft(), { key: 'Enter', ctrlKey: true })
   act(() => source.open())
   expect(reads).toHaveLength(5)
-  await act(async () => source.emit('snapshot', { sessions: [{ ...done, state: 'working' }, omp], shutdown }))
+  await act(async () => source.emit('snapshot', { sessions: [{ ...done, state: 'working' }, omp], shutdown, viewer: snapshot }))
   expect(working()).toBeVisible()
   expect(button('发送')).toBeDisabled()
   expect(reads).toHaveLength(6)
+  expect(snapshot.entries[0].text).toBe('保留')
   await act(async () => { fireEvent(document, new Event('visibilitychange')) })
   expect(reads).toHaveLength(7)
   await upsert({ ...pi, online: false })
@@ -487,10 +587,10 @@ it('coalesces selected round changes and checks once more after completion, then
   expect(reader().getByText('此会话当前不可投递，仍可编辑草稿。')).toBeVisible()
   expect(button('发送')).toBeDisabled()
   fireEvent.keyDown(draft(), { key: 'Enter', ctrlKey: true })
-  expect(posts).toEqual([])
+  expect(sends).toEqual([])
   await upsert(done)
   expect(working()).toBeNull()
-  expect(posts).toEqual([])
+  expect(sends).toEqual([])
   expect(button('发送')).toBeEnabled()
   expect(draft()).toHaveValue('保留')
   expect(reads.every(value => value.includes('harness=pi&sessionId=same'))).toBe(true)
@@ -498,18 +598,18 @@ it('coalesces selected round changes and checks once more after completion, then
 
 it('cancels old reads and keeps drafts and delayed receipts with their own Session through drawer switches', async () => {
   vi.stubGlobal('matchMedia', (query: string) => Object.assign(new EventTarget(), { matches: query.includes('max-width') }))
-  const pending = Promise.withResolvers<Response>()
+  const pending = Promise.withResolvers<'submitted'>()
   const slow = Promise.withResolvers<Response>()
   let old: AbortSignal | undefined
-  const { source, posts } = mount((query, signal) => {
+  const { source, sends } = mount((query, signal) => {
     if (query.get('harness') === 'omp') return Response.json({ cwd: 'D:/work', messages: [{ ...answer, text: '乙的对话' }], hasMore: false })
     if (query.has('from') && !old) { old = signal; return slow.promise }
     return page()
-  }, () => pending.promise, '乙')
+  }, { send: () => pending.promise, initial: '乙' })
   await reader().findByText('乙的对话')
   act(() => source.emit('upsert', { session: { ...pi, state: 'awaiting-input' } }))
   clickMainTab(fireEvent, 'agent')
-  fireEvent.click(liveView('甲'))
+  await act(async () => { fireEvent.click(liveView('甲')) })
   await reader().findByText('旧回答')
   change('  \n ')
   expect(button('发送')).toBeDisabled()
@@ -518,12 +618,13 @@ it('cancels old reads and keeps drafts and delayed receipts with their own Sessi
   change(submitted)
   fireEvent.keyDown(draft(), { key: 'Enter' })
   fireEvent.keyDown(draft(), { key: 'Enter', ctrlKey: true, isComposing: true })
-  expect(posts).toEqual([])
-  fireEvent.keyDown(draft(), { key: 'Enter', ctrlKey: true })
+  expect(sends).toEqual([])
+  await act(async () => { fireEvent.keyDown(draft(), { key: 'Enter', ctrlKey: true }) })
   expect(button('发送')).toBeDisabled()
+  expect(sends).toEqual([{ harness: 'pi', sessionId: 'same', text: submitted }])
   change('下一条')
-  fireEvent.keyDown(draft(), { key: 'Enter', ctrlKey: true })
-  expect(posts).toEqual([{ harness: 'pi', sessionId: 'same', text: submitted }])
+  await act(async () => { fireEvent.keyDown(draft(), { key: 'Enter', ctrlKey: true }) })
+  expect(sends).toHaveLength(1)
   fireEvent.click(screen.getByRole('button', { name: '更多操作' }))
   fireEvent.click(screen.getByRole('button', { name: '刷新' }))
   fireEvent.click(screen.getByRole('button', { name: '切换会话' }))
@@ -533,7 +634,7 @@ it('cancels old reads and keeps drafts and delayed receipts with their own Sessi
   expect(reader().queryByRole('navigation')).toBeNull()
   expect(draft()).toHaveValue('')
   change('乙的草稿')
-  await act(async () => { pending.resolve(Response.json({ status: 'submitted' })); slow.resolve(page()) })
+  await act(async () => { pending.resolve('submitted'); slow.resolve(page()) })
   expect(reader().queryByText('旧回答')).toBeNull()
   expect(reader().queryByText(/已提交/)).toBeNull()
   expect(draft()).toHaveValue('乙的草稿')
@@ -570,7 +671,7 @@ it('does not replace verified text with a superseded failure or refresh a Sessio
 it('distinguishes empty history from failed verification and revokes sending after a later failure', async () => {
   const error = (message: string) => Response.json({ code: 'branch', message }, { status: 409 })
   const responses = [error('原生会话尚未落盘。'), Response.json({ cwd: 'D:/work', messages: [], hasMore: false }), error('原生会话父链断裂。'), Response.json({ cwd: 'D:/work', messages: [{ role: 'tool' }], hasMore: false }), page()]
-  const { posts } = mount(() => responses.shift()!, undefined, '乙')
+  const { sends } = mount(() => responses.shift()!, { initial: '乙' })
   expect(await reader().findByText('原生会话尚未落盘。')).toBeVisible()
   expect(selected()).toHaveTextContent('乙')
   expect(button('移出 乙')).toBeEnabled()
@@ -585,7 +686,7 @@ it('distinguishes empty history from failed verification and revokes sending aft
   expect(reader().getByText('未能核验对话，暂不能发送。')).toBeVisible()
   expect(button('发送')).toBeDisabled()
   fireEvent.keyDown(draft(), { key: 'Enter', ctrlKey: true })
-  expect(posts).toEqual([])
+  expect(sends).toEqual([])
   await act(async () => { fireEvent.click(button('刷新')) })
   expect(button('发送')).toBeDisabled()
   expect(reader().getByRole('alert')).toBeVisible()
@@ -598,8 +699,12 @@ it('distinguishes empty history from failed verification and revokes sending aft
 it.each(['desktop', 'mobile'])('clears only confirmed submissions, never inserts a reply or retries on an ambiguous receipt (%s)', async layout => {
   const mobile = layout === 'mobile'
   if (mobile) vi.stubGlobal('matchMedia', (query: string) => Object.assign(new EventTarget(), { matches: query.includes('max-width') }))
-  const results = [Response.json({ status: 'rejected' }), Response.json({ status: 'unavailable' }, { status: 409 }), Response.json({ status: 'unknown' }), Response.json({ accepted: true }), Response.json({ status: 'submitted' }, { status: 503 }), Response.error(), Response.json({ status: 'submitted' })]
-  const { posts } = mount(page, () => results.shift()!, '乙')
+  const results = ['rejected', 'unavailable', 'unknown', Response.json({ accepted: true }),
+    Response.json({ epoch: 'test', revision: 100, entries: [
+      { ...omp, id: 'view-1', text: '', draftVersion: 2, annotations: [], receipt: 'submitted' },
+    ] }, { status: 503 }), Response.error(), 'submitted'] as const
+  let next = 0
+  const { sends } = mount(page, { initial: '乙', send: () => results[next++] })
   await reader().findByText('旧回答')
   change('确认前\n保留')
   for (const expected of [/未提交/, /未提交/, /先核对对话/, /先核对对话/, /先核对对话/, /先核对对话/]) {
@@ -610,12 +715,12 @@ it.each(['desktop', 'mobile'])('clears only confirmed submissions, never inserts
     const controls = mobile ? within(screen.getByRole('dialog', { name: '更多操作' })) : reader()
     await act(async () => { fireEvent.click(controls.getByRole('button', { name: '刷新' })) })
   }
-  expect(posts).toHaveLength(6)
+  expect(sends).toHaveLength(6)
   await act(async () => { fireEvent.click(button('发送')) })
   if (!mobile) expect(await reader().findByText(/已提交/)).toBeVisible()
   expect(draft()).toHaveValue('')
   expect(reader().getAllByRole('article')).toHaveLength(2)
-  expect(posts).toHaveLength(7)
+  expect(sends).toHaveLength(7)
 })
 
 it('keeps questions after an unclosed SVG fence annotatable without changing the original message or loading external images', async () => {

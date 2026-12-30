@@ -70,7 +70,7 @@ export default function App({
   dockWatchFeed?: DockWatchFeed
 } = {}) {
   const [historyAgentId, setHistoryAgentId] = useState(selectedHistoryAgentId)
-  const viewer = useViewer()
+  const viewer = useViewer(sessionFeed)
   const view = { viewer, onView: () => selectTab('viewer') }
   const [initialReader] = useState(selectedReaderLocation)
   const initialTab: TabKey = initialReader ? 'files' : historyAgentId !== null ? 'agent' : TAB_GROUPS[0][0]

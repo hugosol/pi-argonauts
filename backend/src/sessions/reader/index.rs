@@ -5,6 +5,7 @@ use std::{
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     ops::Range,
     path::Path,
+    sync::Arc,
     time::SystemTime,
 };
 use same_file::Handle;
@@ -239,8 +240,42 @@ impl Index {
         std::iter::successors(self.leaf, |&i| self.records[i].parent)
     }
 
+    fn message(
+        &self, i: usize, file: &mut dyn super::Source, harness: &str, path: &Path, bytes: &mut Vec<u8>,
+    ) -> Result<Option<super::Message>, ReadError> {
+        let Some(span) = &self.records[i].message else { return Ok(None); };
+        file.seek(SeekFrom::Start(span.start))?;
+        bytes.resize((span.end - span.start) as usize, 0);
+        file.read_exact(bytes)?;
+        let mut entry: Value = serde_json::from_slice(bytes).map_err(|_| Invalid)?;
+        if self.linear { entry["id"] = Value::String(legacy_id(span.start)); }
+        let id = nonempty(entry.get("id")).ok_or(Invalid)?;
+        if self.by_id.get(id) != Some(&i) { return Err(Branch); }
+        Ok(visible::message(&entry, harness, path))
+    }
+
+    pub(super) fn annotated(
+        &self, file: &mut dyn super::Source, harness: &str, path: &Path, ids: Vec<Arc<str>>,
+    ) -> Result<Vec<Arc<str>>, ReadError> {
+        let mut candidates: HashMap<_, _> = ids.into_iter().filter_map(|id| {
+            self.by_id.get(id.as_ref()).map(|&i| (i, id))
+        }).collect();
+        let mut bytes = Vec::new();
+        let mut ordered = Vec::new();
+        for i in self.branch() {
+            if candidates.is_empty() { break; }
+            if let Some(id) = candidates.remove(&i)
+                && self.message(i, file, harness, path, &mut bytes)?.is_some_and(|message| message.role == "assistant")
+            {
+                ordered.push(id);
+            }
+        }
+        ordered.reverse();
+        Ok(ordered)
+    }
+
     pub(super) fn page(
-        &self, file: &mut (impl Read + Seek), harness: &str, path: &Path, limit: usize, from: Option<&str>,
+        &self, file: &mut dyn super::Source, harness: &str, path: &Path, limit: usize, from: Option<&str>,
     ) -> Result<Page, ReadError> {
         let mut messages = Vec::new();
         let mut has_more = false;
@@ -249,17 +284,9 @@ impl Index {
                 .filter(|&i| self.records[i].message.is_some() && self.branch().any(|j| j == i));
             let mut bytes = Vec::new();
             for i in self.branch() {
-                let Some(span) = &self.records[i].message else { continue; };
                 let include = anchor.is_some() || messages.len() < limit;
                 if anchor == Some(i) { anchor = None; }
-                file.seek(SeekFrom::Start(span.start))?;
-                bytes.resize((span.end - span.start) as usize, 0);
-                file.read_exact(&mut bytes)?;
-                let mut entry: Value = serde_json::from_slice(&bytes).map_err(|_| Invalid)?;
-                if self.linear { entry["id"] = Value::String(legacy_id(span.start)); }
-                let id = nonempty(entry.get("id")).ok_or(Invalid)?;
-                if self.by_id.get(id) != Some(&i) { return Err(Branch); }
-                if let Some(message) = visible::message(&entry, harness, path) {
+                if let Some(message) = self.message(i, file, harness, path, &mut bytes)? {
                     if !include { has_more = true; break; }
                     messages.push(message);
                 }

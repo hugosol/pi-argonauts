@@ -716,17 +716,17 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     await expect(draft).toHaveValue('另一条草稿')
     await page.reload()
     await clickMainTab(page, 'viewer', touch)
-    await expect(viewer(page)).toContainText('从 Agent')
-    await expect(draft).toHaveCount(0)
-    await clickMainTab(page, 'agent', touch)
-    await expect(liveView(page, 'pi')).toHaveAttribute('aria-pressed', 'false')
-    await expect(liveView(page, 'omp')).toHaveAttribute('aria-pressed', 'false')
-    await activate(liveView(page, 'omp'), touch)
     await expect(scroll).toContainText('另一条原生回答')
-    await expect(draft).toHaveValue('')
+    await expect(draft).toHaveValue('另一条草稿')
+    await clickMainTab(page, 'agent', touch)
+    await expect(liveView(page, 'pi')).toHaveAttribute('aria-pressed', 'true')
+    await expect(liveView(page, 'omp')).toHaveAttribute('aria-pressed', 'true')
+    await activate(liveView(page, 'omp'), touch)
     if (touch) await button(page, '切换会话').tap()
-    await activate(viewer(page).getByRole('button', { name: /^移出 / }), touch)
-    await expect(viewer(page)).toContainText('从 Agent')
+    page.once('dialog', dialog => dialog.accept())
+    await activate(viewer(page).getByRole('button', { name: /^移出 omp/ }), touch)
+    await expect(scroll).toContainText('发布检查')
+    await expect(draft).toHaveValue('')
     await clickMainTab(page, 'agent', touch)
     await expect(liveView(page, 'omp')).toHaveAttribute('aria-pressed', 'false')
   })
@@ -845,7 +845,7 @@ test('returning to a hidden tab reads saved text without a session event', async
   } finally { await owned.close() }
 })
 
-test('same-state SSE recovery reloads the selection without reviving the old admission', async ({page}) => {
+test('server restart clears viewer state and offline edits without deleting native history', async ({page}) => {
   await join('pi', entry('q', null, '重启前', 'user'))
   await open(page)
   const scroll = page.locator('.session-reader-messages')
@@ -855,20 +855,173 @@ test('same-state SSE recovery reloads the selection without reviving the old adm
   await expect(viewer(page).getByText('状态连接已中断，仍可编辑草稿。')).toBeVisible()
   const draft = page.getByRole('textbox', {name: '回复'})
   await draft.fill('断线草稿')
+  await expect(viewer(page)).toContainText('未同步')
   await expect(button(page, '发送')).toBeDisabled()
   fs.appendFileSync(file('pi-shared'), entry('offline', 'q', '观察中断期间保存'))
   await host.restart()
+  await expect(viewer(page)).toContainText('viewer 暂无会话')
+  await clickMainTab(page, 'agent')
+  await button(page, '查看 Agent 历史').click()
+  await button(page, 'view').click()
   await expect(scroll).toContainText('观察中断期间保存')
   await expect(page.locator('.session-reader-heading')).toContainText('未接入')
   await expect(draft).toBeEditable()
-  await expect(draft).toHaveValue('断线草稿')
+  await expect(draft).toHaveValue('')
   await expect(button(page, '发送')).toBeDisabled()
-  await host.stop()
-  await expect(page.locator('.session-reader-heading')).toContainText('状态未知')
-  await expect(viewer(page).getByText('状态连接已中断，仍可编辑草稿。')).toBeVisible()
-  fs.appendFileSync(file('pi-shared'), entry('again', 'offline', '未重新登记仍可读'))
-  await host.restart()
-  await expect(scroll).toContainText('未重新登记仍可读')
+})
+
+test('two devices share answers, collect across pages and discard late saves on removal', async ({page, browser}, info) => {
+  const long = Array.from({length: 45}, (_, i) => entry('m' + i, i ? 'm' + (i - 1) : 'first', '旧消息 ' + i)).join('')
+  const pi = await join('pi', entry('first', null, 'Q1：早期问题') + long + entry('last', 'm44', 'Q9：末尾问题\n\n建议先看说明。\n\n---\n\nQ3：需要验证吗？'))
+  await join('omp', entry('only', null, '另一会话'))
+  await open(page)
+  const other = await browser.newPage()
+  const reply = (p: Page) => viewer(p).getByRole('textbox', {name: '回复'})
+  async function answer(p: Page, number: number, text: string) {
+    await button(p, 'Q' + number + ' 批注').click()
+    const field = viewer(p).getByRole('textbox', { name: /批注内容$/ })
+    await field.fill(text)
+    await field.press('Escape')
+  }
+  try {
+    await other.goto(host.baseURL)
+    await clickMainTab(other, 'viewer')
+    await expect(viewer(other)).toContainText('末尾问题')
+    await button(page, '加载更早消息').click()
+    await answer(page, 1, '跨页答案')
+    await answer(page, 3, '第三题')
+    await expect(viewer(other).getByText('第三题', {exact:true})).toBeVisible()
+    await answer(other, 9, '第九题')
+    await expect(button(other, '汇总批注 (3)')).toBeVisible()
+    await expect(viewer(other)).not.toContainText('早期问题')
+    await expect(viewer(page).getByText('第九题', {exact:true})).toBeVisible()
+    await other.reload()
+    await clickMainTab(other, 'viewer')
+    const last = viewer(other).locator('[data-message-id=last]')
+    await expect(last.locator('.reader-question-answer')).toHaveText(['Q9 第九题', 'Q3 第三题'])
+    await expect(last.locator('.reader-question-answer + hr')).toHaveCount(1)
+    await reply(page).fill('共享草稿')
+    await expect(reply(other)).toHaveValue('共享草稿')
+    await viewSession(page, 'omp')
+    await expect(side(other, 'omp')).toBeVisible()
+    await expect(side(other, 'pi')).toHaveAttribute('aria-current', 'page')
+    await retireAgent(host, pi)
+    await expect(viewer(other).locator('.session-reader-heading')).toContainText('未接入')
+    await expect(button(other, '汇总批注 (3)')).toBeVisible()
+    await button(other, '回到底部').click()
+    await expectBottom(viewer(other).locator('.session-reader-messages'))
+    await other.screenshot({path:info.outputPath('shared-viewer.png')})
+    await button(other, '汇总批注 (3)').click()
+    const combined = '共享草稿\nQ1 跨页答案\nQ9 第九题\nQ3 第三题\n'
+    await expect(reply(other)).toHaveValue(combined)
+    await side(page, 'pi').click()
+    await expect(reply(page)).toHaveValue(combined)
+    await expect(button(page, '汇总批注 (0)')).toBeDisabled()
+    const held = Promise.withResolvers<void>()
+    const delayed = Promise.withResolvers<void>()
+    await other.route('**/api/sessions/viewer', async route => {
+      if (route.request().postDataJSON().action === 'draft') {
+        held.resolve()
+        await delayed.promise
+      }
+      await route.continue()
+    })
+    await reply(other).fill('迟到的编辑')
+    await held.promise
+    let confirmation = ''
+    page.once('dialog', dialog => { confirmation = dialog.message(); void dialog.accept() })
+    await viewer(page).getByRole('button', {name: /^移出 pi/}).click()
+    await expect(viewer(other)).toContainText('另一会话')
+    expect(confirmation).toBe('确认移除viewer？将清空该会话批注及回复草稿')
+    await clickMainTab(page, 'agent')
+    await button(page, '查看 Agent 历史').click()
+    await page.getByRole('listitem').filter({hasText:'pi · shared'}).getByRole('button', {name:'view', exact:true}).click()
+    await expect(reply(page)).toHaveValue('')
+    await side(other, 'pi').click()
+    const stale = other.waitForResponse(r => r.url().endsWith('/api/sessions/viewer') && r.request().postDataJSON().action === 'draft')
+    delayed.resolve()
+    expect((await stale).status()).toBe(409)
+    await expect(reply(other)).toHaveValue('')
+    await expect(reply(page)).toHaveValue('')
+  } finally { await other.close() }
+})
+
+test('two devices replay disconnected edits, prompt on conflicting drafts and warn before leaving', async ({page, browser}) => {
+  await join('pi', entry('question', null, 'Q1：保留修改吗？'))
+  await open(page)
+  const device = await browser.newContext()
+  const peer = await device.newPage()
+  const streams = new Set<() => void>()
+  let resume: PromiseWithResolvers<void> | undefined
+  const relay = await startLoopbackHttpServer(async (request, response) => {
+    const controller = new AbortController()
+    const disconnect = () => response.destroy()
+    response.once('close', () => { controller.abort(); streams.delete(disconnect) })
+    try {
+      if (resume && request.url === '/api/sessions/viewer') {
+        response.destroy()
+        return
+      }
+      if (request.url === '/api/sessions/events') {
+        await resume?.promise
+        if (controller.signal.aborted) return
+        streams.add(disconnect)
+      }
+      const buffers: Buffer[] = []
+      for await (const part of request) buffers.push(part)
+      const upstream = await fetch(host.baseURL + request.url, {
+        method: request.method, signal: controller.signal,
+        headers: { 'content-type': request.headers['content-type'] ?? 'application/octet-stream' },
+        body: buffers.length ? Buffer.concat(buffers) : undefined,
+      })
+      response.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/octet-stream' })
+      if (upstream.body) for await (const data of upstream.body) response.write(data)
+      response.end()
+    } catch (error) {
+      if (!controller.signal.aborted) response.destroy(error instanceof Error ? error : undefined)
+    }
+  })
+  const draft = viewer(page).getByRole('textbox', {name:'回复'})
+  const local = viewer(peer).getByRole('textbox', {name:'回复'})
+  const loseConnection = async () => {
+    resume = Promise.withResolvers<void>()
+    for (const disconnect of streams) disconnect()
+    await expect(viewer(peer)).toContainText('状态未知')
+    return () => {
+      resume?.resolve()
+      resume = undefined
+    }
+  }
+  try {
+    await peer.goto(relay.baseURL)
+    await clickMainTab(peer, 'viewer')
+    await expect(viewer(peer)).toContainText('保留修改吗')
+    const reconnect = await loseConnection()
+    await local.click()
+    await local.fill('断线期间填写')
+    await expect(viewer(peer)).toContainText('未同步')
+    const [warning] = await Promise.all([peer.waitForEvent('dialog'), peer.close({runBeforeUnload:true})])
+    expect(warning.type()).toBe('beforeunload')
+    await warning.dismiss()
+    reconnect()
+    await expect(draft).toHaveValue('断线期间填写')
+    const reconcile = await loseConnection()
+    await local.fill('使用本机')
+    const saved = page.waitForResponse(r => r.url().endsWith('/api/sessions/viewer') && r.request().postDataJSON().action === 'draft')
+    await draft.fill('其他设备已修改')
+    expect((await saved).ok()).toBe(true)
+    const choice = peer.waitForEvent('dialog')
+    reconcile()
+    const conflict = await choice
+    expect(conflict.type()).toBe('confirm')
+    await conflict.dismiss()
+    await expect(local).toHaveValue('其他设备已修改')
+    await expect(viewer(peer)).not.toContainText('未同步')
+  } finally {
+    resume?.resolve()
+    await device.close()
+    await relay.close()
+  }
 })
 
 test('a delayed submission cannot change another draft, erase newer text, or duplicate a saved reply', async ({page, context}) => {
@@ -878,18 +1031,25 @@ test('a delayed submission cannot change another draft, erase newer text, or dup
   await join('omp', entry('o', null, '另一会话'))
   await open(page)
   const draft = page.getByRole('textbox', {name: '回复'})
+  const peer = await context.newPage()
+  await peer.goto(host.baseURL)
+  await clickMainTab(peer, 'viewer')
   await draft.fill('等回执')
+  await expect(button(peer, '发送')).toBeEnabled()
   await button(page, '发送').click()
   await expect.poll(() => inputs().map(call => call.input)).toEqual(['等回执'])
+  await expect(button(peer, '发送')).toBeDisabled()
+  await expect(viewer(peer)).toContainText('正在提交')
+  await peer.close()
   await draft.fill('已经修改')
   fs.appendFileSync(file('pi-shared'), entry('u', 'q', '等回执', 'user'))
   await button(page, '刷新').click()
   await expect(page.locator('article[data-message-id=u]')).toContainText('等回执')
   await viewSession(page, 'omp')
   await draft.fill('乙的消息')
-  const complete = page.waitForResponse(r => new URL(r.url()).pathname === route && r.request().method() === 'POST')
+  const complete = page.waitForResponse(r => new URL(r.url()).pathname === '/api/sessions/viewer' && r.request().postDataJSON().action === 'send')
   fs.writeFileSync(gate, '')
-  expect(await (await complete).json()).toEqual({status: 'submitted'})
+  expect((await complete).ok()).toBe(true)
   await expect(draft).toHaveValue('乙的消息')
   await side(page, 'pi').click()
   await expect(draft).toHaveValue('已经修改')
@@ -897,7 +1057,7 @@ test('a delayed submission cannot change another draft, erase newer text, or dup
   const independent = await context.newPage()
   try {
     await open(independent)
-    await expect(independent.getByRole('textbox', {name: '回复'})).toHaveValue('')
+    await expect(independent.getByRole('textbox', {name: '回复'})).toHaveValue('已经修改')
     await expect(independent.locator('article[data-message-id=u]')).toContainText('等回执')
   } finally { await independent.close() }
   await expect(draft).toHaveValue('已经修改')

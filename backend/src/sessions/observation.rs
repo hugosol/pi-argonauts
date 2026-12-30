@@ -1,12 +1,7 @@
-//! 共享观察流：会话与关机状态走同一条只读 SSE 长连接（契约 P46；ADR 0005）。
+//! 共享观察流：会话、关机状态与 viewer 走同一条只读 SSE 长连接。
 //!
-//! 批准契约选择复用既有会话观察流，而不是新开一条关机观察连接：一条连接、一次恢复、一个 adapter。
-//! 因此两类状态共用同一个广播通道（[`Hub`]）：每次（重）连的**首帧**同时带上会话快照与关机状态，
-//! 之后的会话增量保持原有 `upsert` / `remove` 语义，关机变化则以独立命名事件 `shutdown` 携带**完整**
-//! 关机状态（阶段、安排标识、截止时间、服务端时间与当前监听集合）。
-//!
-//! 首帧与增量既不漏也不重：读路径**先订阅、再取两份快照**，而两类状态的写入都在各自的状态锁内发布，
-//! 因此订阅之后发生的每一次可见变化都会作为帧送达；快照里已经含有的变化再送一次只是幂等的重复。
+//! 首帧包含三份快照。会话增量沿用 `upsert` / `remove`，`shutdown` 和 `viewer` 各自携带完整状态。
+//! 读路径先订阅再取快照，写入都在各自的状态锁内发布。客户端按 viewer 版本丢弃已包含在快照里的变化。
 //! 订阅者落后太多（[`RecvError::Lagged`]）时丢弃错过的增量、重发一帧完整快照，读连接不追赶历史。
 //!
 //! 时间编码只有一种：截止时间与服务端时间都是**服务端时钟的 Unix 毫秒**。前端据此对齐自己与后端的
@@ -20,9 +15,10 @@ use crate::AppState;
 use crate::shutdown::ShutdownView;
 use crate::sessions::SessionView;
 
-/// 浏览器可见的一帧：某个会话被建行／变化／注销，或关机状态发生变化。
-///
-/// 会话与关机是两类独立的状态，共用一条通道只是复用同一次读取；帧本身不合并两者。
+pub use super::viewer::ViewerSnapshot;
+use std::sync::Arc;
+
+/// 每帧对应一个独立的状态变化。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Observation {
     /// 某个会话被建行或发生了变化。
@@ -31,6 +27,7 @@ pub enum Observation {
     SessionRemove { agent_id: String, harness: String, session_id: String },
     /// 关机状态发生变化：携带**完整**关机状态，而不是差分。
     Shutdown(ShutdownView),
+    Viewer(Arc<ViewerSnapshot>),
 }
 
 /// 每个订阅者的有界帧缓冲：落后太多时丢弃增量（读路径用重发快照收敛），不拖慢写入方。
@@ -70,7 +67,7 @@ impl Default for Hub {
 
 /// Typed observation data; the HTTP adapter alone chooses SSE framing.
 pub(crate) enum ObservationEvent {
-    Snapshot { sessions: Vec<SessionView>, shutdown: ShutdownView },
+    Snapshot { sessions: Vec<SessionView>, shutdown: ShutdownView, viewer: Arc<ViewerSnapshot> },
     Change(Observation),
 }
 
@@ -78,27 +75,30 @@ pub(crate) enum ObservationEvent {
 pub(crate) async fn observe(state: &AppState) -> impl futures_util::Stream<Item = ObservationEvent> + Send + use<> {
     let sessions = state.sessions.clone();
     let shutdown = state.shutdown.clone();
+    let viewer = state.viewer.clone();
     // 先订阅、再取首帧：订阅之前的可见变化都在快照里，之后的都会作为帧送达。
     let receiver = sessions.observation().subscribe();
-    let first = (sessions.snapshot().await, shutdown.snapshot().await);
+    let first = (sessions.snapshot().await, shutdown.snapshot().await, viewer.snapshot());
     stream::unfold((receiver, Some(first)), move |(mut receiver, pending)| {
         let sessions = sessions.clone();
         let shutdown = shutdown.clone();
+        let viewer = viewer.clone();
         async move {
-            let (views, shutdown_view) = match pending {
+            let (views, shutdown_view, viewer) = match pending {
                 Some(snapshot) => snapshot,
                 None => match receiver.recv().await {
                     Ok(frame) => {
                         return Some((ObservationEvent::Change(frame), (receiver, None)));
                     }
                     Err(RecvError::Lagged(_)) => {
-                        (sessions.snapshot().await, shutdown.snapshot().await)
+                        receiver = receiver.resubscribe();
+                        (sessions.snapshot().await, shutdown.snapshot().await, viewer.snapshot())
                     }
                     Err(RecvError::Closed) => return None,
                 },
             };
             Some((
-                ObservationEvent::Snapshot { sessions: views, shutdown: shutdown_view },
+                ObservationEvent::Snapshot { sessions: views, shutdown: shutdown_view, viewer },
                 (receiver, None),
             ))
         }

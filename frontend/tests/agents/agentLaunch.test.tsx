@@ -11,6 +11,7 @@ import { previewAgent, type NativeSessionRecord } from '../../src/controllers/ag
 import type { Task, TaskOptions } from '../../src/controllers/taskController'
 import { pickLaunchOption, showLaunchOptions } from '../support/agentLaunch'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
+import { fakeViewer } from '../support/fakeViewer'
 
 function jsonResponse(status: number, body: unknown): Response {
   return {
@@ -28,11 +29,14 @@ function mockFetch(
   activeAgents: readonly unknown[] = [],
 ) {
   const calls: RecordedCall[] = []
+  const viewer = fakeViewer()
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? 'GET'
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, method, body })
+    const response = viewer.fetch(input, init)
+    if (response) return response
     if (url === '/api/agents/console' && method === 'GET') return jsonResponse(200, { agents: activeAgents })
     if (url.startsWith('/api/sessions/conversation?')) return jsonResponse(200, { cwd: PREVIEW.dock, messages: [], hasMore: false })
     return url === '/api/scheduler/behaviors' ? loadBehaviors() : reply(url, method, body)
@@ -72,10 +76,11 @@ function launch(stage: string, extra: Record<string, unknown> = {}) {
 async function expectViewerSession(harness: 'pi' | 'omp', name = PREVIEW.name) {
   const viewer = await screen.findByRole('tabpanel', { name: 'viewer' })
   expect(screen.queryByTestId('agent-launch-dialog')).toBeNull()
+  const heading = await within(viewer).findByRole('heading', { level: 1 })
+  expect(heading.textContent).toBe(name)
   const reader = viewer.querySelector('.session-reader')
   expect(reader).toHaveAttribute('data-harness', harness)
   expect(reader).toHaveAttribute('data-session-id', 'native-session')
-  expect(within(viewer).getByRole('heading', { level: 1 }).textContent).toBe(name)
   const list = within(within(viewer).getByRole('navigation', { name: '会话列表' }))
   expect(list.getByRole('button', { current: 'page' })).toHaveTextContent(name, { normalizeWhitespace: false })
   return list
@@ -1238,8 +1243,9 @@ it.each([false, true])('关闭后的 OMP 发起不抢占后发的 Pi 会话，�
   await expectViewerSession('pi', '[Pi] alpha')
   await act(() => poll.resolve(jsonResponse(200, launch('succeeded'))))
   const list = await expectViewerSession('pi', '[Pi] alpha')
+  const omp = await list.findByRole('button', { name: /OMP ·/ })
   expect(list.getAllByRole('button', { name: /^移出 / })).toHaveLength(2)
-  await user.click(list.getByRole('button', { name: /OMP ·/ }))
+  await user.click(omp)
   await expectViewerSession('omp')
 })
 

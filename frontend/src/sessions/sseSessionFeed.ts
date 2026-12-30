@@ -16,6 +16,7 @@
 
 import { toShutdownView, type ShutdownView } from '../server/shutdown/shutdownView'
 import { EMPTY_SESSION_FEED, type SessionState, type SessionFeed, type SessionFeedSnapshot, type SessionView } from './sessionFeed'
+import { isViewerSnapshot } from './viewerState'
 
 /** 一帧命名事件的载荷：SSE 的 `data:` 字段。 */
 export type SessionFrameEvent = { data: string }
@@ -186,13 +187,23 @@ export function createSseSessionFeed(options: SseSessionFeedOptions = {}): Sessi
       if (shutdown === null) return
       // A replacement snapshot can cover a missed remove and re-registration of the same native session.
       const refresh = snapshot !== EMPTY_SESSION_FEED.getSnapshot() || sessions.length > 0
-      publish({ sessions, connection: 'live', shutdown, historyRevision: snapshot.historyRevision + Number(refresh) })
+      const viewer = payload.viewer
+      if (viewer !== undefined && !isViewerSnapshot(viewer)) return
+      publish({ sessions, connection: 'live', shutdown, historyRevision: snapshot.historyRevision + Number(refresh), viewer })
       return
     }
 
     // 断线期间除了上面的完整首帧，任何帧都不改变展示：手上那份快照原样保留并继续标注可能过期。
     // 增量各只覆盖一个域，都不能替代一次完整恢复（P45）。
     if (snapshot.connection === 'interrupted') return
+
+    if (name === 'viewer') {
+      if (!isViewerSnapshot(payload)) return
+      const current = snapshot.viewer
+      if (current && (current.epoch !== payload.epoch || current.revision >= payload.revision)) return
+      publish({ ...snapshot, viewer: payload })
+      return
+    }
 
     if (name === 'upsert') {
       const session = toSessionView(payload.session)
@@ -230,6 +241,7 @@ export function createSseSessionFeed(options: SseSessionFeedOptions = {}): Sessi
     const opened = createEventSource(url)
     source = opened
     opened.addEventListener('snapshot', (event) => handleFrame('snapshot', event.data))
+    opened.addEventListener('viewer', (event) => handleFrame('viewer', event.data))
     opened.addEventListener('upsert', (event) => handleFrame('upsert', event.data))
     opened.addEventListener('remove', (event) => handleFrame('remove', event.data))
     opened.addEventListener('shutdown', (event) => handleFrame('shutdown', event.data))

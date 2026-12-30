@@ -6,6 +6,7 @@ import { clickMainTab } from '../support/navigation'
 import type { ScriptOutputObservation } from '../../src/controllers/agentController'
 import { pickLaunchOption, showLaunchOptions } from '../support/agentLaunch'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
+import { fakeViewer } from '../support/fakeViewer'
 
 const base = '/api/agents/console'
 const alpha = { agentId: 'alpha', runId: 'run-alpha', conversationId: 1, name: 'Alpha', model: 'fixture/alpha-model', thinking: 'high', status: 'ready', messages: [] }
@@ -260,7 +261,10 @@ const retroOptions = { harnesses: ['omp'], models: ['default', 'fixture/model'],
 it('console:history_retro opens a manual launch for the chosen conversation without reading or resuming it', async () => {
   const requests: string[] = []
   const launches: unknown[] = []
+  const shared = fakeViewer()
   const user = openApp((url, init) => {
+    const response = shared.fetch(url, init)
+    if (response) return response
     if (url === firstPage) return historyPage([
       { ...alpha, purpose: 'chief', dockId: 'dock' },
       { ...beta, purpose: 'manager', dockId: 'source', conversationId: 37 },
@@ -307,7 +311,7 @@ it('console:history_retro opens a manual launch for the chosen conversation with
   await user.click(submit)
   const viewer = await screen.findByRole('tabpanel', { name: 'viewer' })
   expect(screen.queryByTestId('agent-launch-dialog')).toBeNull()
-  expect(within(viewer).getByRole('heading', { name: 'Retro · a7f3c2' })).toBeVisible()
+  expect(await within(viewer).findByRole('heading', { name: 'Retro · a7f3c2' })).toBeVisible()
   const reader = viewer.querySelector('.session-reader')
   expect(reader).toHaveAttribute('data-harness', 'omp')
   expect(reader).toHaveAttribute('data-session-id', 'retro-native')

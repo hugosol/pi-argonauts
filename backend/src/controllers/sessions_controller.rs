@@ -2,7 +2,8 @@ use std::convert::Infallible;
 use axum::{Json, extract::{Query, State}, http::{HeaderMap, StatusCode}, response::{IntoResponse, Response, sse::{Event, KeepAlive, Sse}}};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
-use crate::sessions::{conversation, input::InputError, reader::ReadError};
+use crate::sessions::{conversation, reader::ReadError, viewer::{self, ViewerSnapshot}};
+use std::sync::Arc;
 use super::{extractors::system::{LocalSessionSource, SessionEventBody}, responses::HttpError};
 use crate::{AppState, sessions::{self, SessionView, observation::{Observation, ObservationEvent}}, shutdown::ShutdownView};
 
@@ -47,13 +48,21 @@ pub(crate) struct Reply {
 }
 
 pub(crate) async fn reply(State(state): State<AppState>, Json(request): Json<Reply>) -> Response {
-    let status = match conversation::reply(&state, request.harness, request.session_id, &request.text).await {
-        Ok(()) => "submitted",
-        Err(InputError::Rejected) => "rejected",
-        Err(InputError::Unknown) => "unknown",
-        Err(InputError::Unavailable) => "unavailable",
-    };
+    let status = conversation::reply(&state, request.harness, request.session_id, &request.text).await;
     Json(serde_json::json!({"status": status})).into_response()
+}
+
+pub(crate) async fn viewer(
+    State(state): State<AppState>, request: Result<Json<viewer::Command>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let response = match request {
+        Err(error) => error.into_response(),
+        Ok(Json(command)) => match viewer::execute(state, command).await {
+            Ok(result) => Json(result).into_response(),
+            Err(snapshot) => (StatusCode::CONFLICT, Json(snapshot)).into_response(),
+        },
+    };
+    ([(axum::http::header::CACHE_CONTROL, "no-store")], response).into_response()
 }
 
 pub(crate) async fn post_session_event(State(state): State<AppState>, _: LocalSessionSource, headers: HeaderMap, SessionEventBody(event): SessionEventBody) -> Response {
@@ -78,7 +87,7 @@ const SSE_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
 /// keep-alive 只是心跳，不携带任何内容，也不是命名事件：页面不因它改变视图。
 const SSE_KEEP_ALIVE: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// 命名事件 `snapshot`：每次（重）连的第一帧，会话与关机状态的全量视图。
+/// 命名事件 `snapshot`：每次（重）连的第一帧，会话、关机状态与 viewer 的全量视图。
 const SNAPSHOT_EVENT: &str = "snapshot";
 
 /// 命名事件 `upsert`：某个会话被建行、注销之外地发生了变化。
@@ -90,13 +99,16 @@ const REMOVE_EVENT: &str = "remove";
 /// 命名事件 `shutdown`：关机状态发生了变化（携带完整关机状态）。
 const SHUTDOWN_EVENT: &str = "shutdown";
 
-/// `snapshot` 帧的内容：会话快照在前、关机状态在后。
+const VIEWER_EVENT: &str = "viewer";
+
+/// 连接和落后恢复都发送同一份完整快照。
 #[derive(Debug, Serialize)]
 struct SnapshotData {
     /// 全部会话的视图，按注册顺序升序。
     sessions: Vec<SessionView>,
     /// 当前完整的关机状态。
     shutdown: ShutdownView,
+    viewer: Arc<ViewerSnapshot>,
 }
 
 /// `upsert` 帧的内容：变化后的那**一个**会话视图。
@@ -129,8 +141,7 @@ fn stream_item(event: Event) -> Result<Event, Infallible> {
 
 /// 组装一帧命名事件。
 ///
-/// 帧只含字符串、数字、布尔与封闭枚举，序列化不可能失败；帧里没有版本位、没有时间戳，
-/// 也没有 `id:` 游标字段。
+/// viewer 自带版本号，观察流不依赖 `id:` 游标字段。
 fn named_event(name: &'static str, data: &impl Serialize) -> Event {
     Event::default()
         .event(name)
@@ -147,6 +158,7 @@ fn frame_event(frame: Observation) -> Event {
         Observation::SessionRemove { agent_id, harness, session_id } => {
             named_event(REMOVE_EVENT, &RemoveData { agent_id, harness, session_id })
         }
+        Observation::Viewer(view) => named_event(VIEWER_EVENT, &view),
         Observation::Shutdown(view) => {
             named_event(SHUTDOWN_EVENT, &ShutdownData { shutdown: view })
         }
@@ -156,13 +168,13 @@ fn frame_event(frame: Observation) -> Event {
 /// 把一份快照转成下发帧。
 ///
 /// 首帧与「订阅者落后太多」的重发走的是同一个形状，因此重连与重发在页面上是同一条收敛路径。
-fn snapshot_event(sessions: Vec<SessionView>, shutdown: ShutdownView) -> Event {
-    named_event(SNAPSHOT_EVENT, &SnapshotData { sessions, shutdown }).retry(SSE_RETRY)
+fn snapshot_event(sessions: Vec<SessionView>, shutdown: ShutdownView, viewer: Arc<ViewerSnapshot>) -> Event {
+    named_event(SNAPSHOT_EVENT, &SnapshotData { sessions, shutdown, viewer }).retry(SSE_RETRY)
 }
 
 pub(crate) async fn sse_observation(State(state): State<AppState>) -> Response {
     let stream = sessions::observation::observe(&state).await.map(|event| stream_item(match event {
-        ObservationEvent::Snapshot { sessions, shutdown } => snapshot_event(sessions, shutdown),
+        ObservationEvent::Snapshot { sessions, shutdown, viewer } => snapshot_event(sessions, shutdown, viewer),
         ObservationEvent::Change(frame) => frame_event(frame),
     }));
     Sse::new(stream).keep_alive(KeepAlive::new().interval(SSE_KEEP_ALIVE)).into_response()

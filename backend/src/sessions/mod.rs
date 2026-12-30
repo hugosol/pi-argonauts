@@ -23,9 +23,8 @@
 //! 离线保留时仅允许匹配 token 的心跳恢复在线或主动注销。
 //!
 //! 读侧是同一路径上的 `GET` 长连接（`text/event-stream`），由 [`crate::sessions::observation`] 提供：每次（重）连的
-//! 第一帧是**全量快照**（会话 + 关机状态），之后只推增量。读侧不读来源，对局域网全开、不引入 token。
-//! 两个方向共用那把锁（写侧在锁内发布可见变化），因此读连接既不需要版本位，也不需要游标或事件日志——
-//! 重连即收敛。订阅者落后太多时丢弃错过的增量、重发一帧快照。
+//! 第一帧是**全量快照**（会话、关机状态与 viewer），之后只推变化。读侧不读来源，对局域网全开、不引入 token。
+//! 各写侧在自己的锁内发布变化。订阅者落后太多时丢弃错过的增量、重发一帧快照。
 //!
 //! 本模块负责会话接入、历史记录、membership 原子性与「会话变化 → 共享观察流」的发布。
 //! [`crate::sessions::observation`] 提供类型化快照与变化，controllers/sessions_controller.rs
@@ -33,6 +32,7 @@
 
 pub(crate) mod conversation;
 pub(crate) mod reader;
+pub(crate) mod viewer;
 pub mod input;
 pub mod observation;
 

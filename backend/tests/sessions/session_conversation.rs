@@ -39,6 +39,251 @@ async fn register(addr: SocketAddr, path: &Path, port: u16) -> AgentCredentials 
     AgentCredentials::register(addr, "shared", json!({"harness":"pi","cwd":"C:/work","sessionFile":path,"inputPort":port})).await
 }
 
+async fn viewer(addr: SocketAddr, command: Value, status: u16) -> Value {
+    let response = post_json_over_tcp(addr, "/api/sessions/viewer", &command.to_string()).await;
+    assert!(response.headers.iter().any(|(name, value)| name == "cache-control" && value == "no-store"));
+    body(response, status)
+}
+
+fn open(harness: &str) -> Value {
+    json!({"action":"open","harness":harness,"sessionId":"shared","displayName":"first name"})
+}
+
+async fn observe(addr: SocketAddr) -> (common::sse::SseConnection, Value) {
+    let mut stream = common::sse::SseConnection::open(addr, "/api/sessions/events", &[]).await;
+    let snapshot = stream.next_event("snapshot").await.json();
+    (stream, snapshot)
+}
+
+#[tokio::test]
+async fn viewer_is_shared_until_restart_and_rejects_stale_edits_after_removal() {
+    let root = TempDir::new("viewer-lifetime");
+    let config = common::config(root.path());
+    let server = TestServer::start(&config).await;
+    let addr = server.addr();
+    let agent = AgentCredentials::register(addr, "shared", json!({"harness":"pi","cwd":"C:/work"})).await;
+    let (mut stream, first) = observe(addr).await;
+    let epoch = &first["viewer"]["epoch"];
+    assert!(epoch.as_str().is_some_and(|s| !s.is_empty()));
+    assert_eq!(first["viewer"]["entries"], json!([]));
+    let pi = viewer(addr, open("pi"), 200).await;
+    assert_eq!(pi["epoch"], *epoch);
+    assert_eq!(stream.next_event("viewer").await.json(), pi);
+    let id = &pi["entries"][0]["id"];
+    let draft = viewer(addr, json!({"action":"draft","id":id,"text":"in progress","expected":""}), 200).await;
+    assert_eq!(stream.next_event("viewer").await.json(), draft);
+    assert!(draft["revision"].as_u64().unwrap() > pi["revision"].as_u64().unwrap());
+    let note = json!({"action":"annotate","id":id,"messageId":"a","order":["Q1"],"label":"Q1","text":"yes"});
+    let saved = viewer(addr, note.clone(), 200).await;
+    assert_eq!(stream.next_event("viewer").await.json(), saved);
+    assert_eq!(saved["entries"][0]["text"], "in progress");
+    assert_eq!(saved["entries"][0]["annotations"], json!([{"messageId":"a","label":"Q1","text":"yes"}]));
+    assert_eq!(viewer(addr, json!({"action":"draft","id":id,"text":"stale","expected":""}), 409).await, saved);
+    let mut change = note.clone();
+    change["text"] = json!(" ");
+    change["expected"] = json!("no");
+    assert_eq!(viewer(addr, change.clone(), 409).await, saved);
+    assert_eq!(viewer(addr, json!({"action":"remove","id":id,"confirmed":false}), 409).await, saved);
+    let both = viewer(addr, open("omp"), 200).await;
+    assert_eq!(stream.next_event("viewer").await.json(), both);
+    assert_eq!(both["entries"][0]["harness"], "omp");
+    assert_eq!(both["entries"][1], saved["entries"][0]);
+    let mut duplicate = open("pi");
+    duplicate["displayName"] = json!("other name");
+    assert_eq!(viewer(addr, duplicate, 200).await, both);
+    assert_eq!(agent.event(addr, "unregister", None).await.status, 200);
+    stream.next_event("remove").await;
+    drop(stream);
+    let fresh = observe(addr).await.1;
+    assert_eq!(fresh["sessions"], json!([]));
+    assert_eq!(fresh["viewer"], both);
+    change["expected"] = json!("yes");
+    let cleared = viewer(addr, change, 200).await;
+    assert_eq!(cleared["entries"][1]["annotations"], json!([]));
+    assert_eq!(cleared["entries"][1]["draftVersion"], draft["entries"][0]["draftVersion"]);
+    viewer(addr, note.clone(), 200).await;
+    viewer(addr, json!({"action":"remove","id":id,"confirmed":true}), 200).await;
+    let reopened = viewer(addr, open("pi"), 200).await;
+    assert_ne!(reopened["entries"][0]["id"], *id);
+    assert_eq!(reopened["entries"][0]["annotations"], json!([]));
+    assert_eq!(reopened["entries"][0]["text"], "");
+    assert_eq!(viewer(addr, note, 409).await, reopened);
+    let late = json!({"action":"draft","id":reopened["entries"][0]["id"],"text":"volatile draft"});
+    viewer(addr, late.clone(), 200).await;
+    drop(server);
+    let restarted = TestServer::start(&config).await;
+    let seed = observe(restarted.addr()).await.1;
+    assert_ne!(seed["viewer"]["epoch"], *epoch);
+    assert_eq!(seed["viewer"]["entries"], json!([]));
+    let new = viewer(restarted.addr(), open("pi"), 200).await;
+    assert_ne!(new["entries"][0]["id"], pi["entries"][0]["id"]);
+    assert_eq!(viewer(restarted.addr(), late, 409).await, new);
+}
+
+#[tokio::test]
+async fn viewer_collects_only_current_branch_answers_in_native_order_even_outside_the_page() {
+    let root = TempDir::new("viewer-branch");
+    let server = TestServer::start(&common::config(root.path())).await;
+    let addr = server.addr();
+    let file = root.path().join("omp.jsonl");
+    let mut data = header("shared") + &message("z", None, "assistant", "Q8\nQ2\nQ5\nQ8")
+        + &message("other", Some("z"), "assistant", "Q8");
+    let mut parent = "z".to_owned();
+    for n in 0..45 {
+        let id = format!("m{n}");
+        data.push_str(&message(&id, Some(&parent), "user", "more"));
+        parent = id;
+    }
+    data.push_str(&message("a", Some(&parent), "assistant", "Q4"));
+    fs::write(&file, &data).unwrap();
+    let agent = AgentCredentials::register(addr, "shared", json!({"harness":"omp","cwd":"C:/work","sessionFile":file})).await;
+    assert_eq!(agent.event(addr, "unregister", None).await.status, 200);
+    let page = body(read(addr, "harness=omp&sessionId=shared").await, 200);
+    assert_eq!(page["hasMore"], true);
+    assert!(page["messages"].as_array().unwrap().iter().all(|m| m["id"] != "z"));
+    let opened = viewer(addr, open("omp"), 200).await;
+    let id = &opened["entries"][0]["id"];
+    viewer(addr, json!({"action":"draft","id":id,"text":"prefix "}), 200).await;
+    let answer = |label: &str, text: &str, expected: &str| json!({
+        "action":"annotate","id":id,"messageId":"z","order":["Q8","Q2","Q5","Q8"],
+        "label":label,"text":text,"expected":expected
+    });
+    viewer(addr, json!({"action":"annotate","id":id,"messageId":"a","order":["Q4"],"label":"Q4","text":"last"}), 200).await;
+    viewer(addr, answer("Q5", "third", ""), 200).await;
+    viewer(addr, json!({"action":"annotate","id":id,"messageId":"other","order":["Q8"],"label":"Q8","text":"saved"}), 200).await;
+    viewer(addr, answer("Q2", "old", ""), 200).await;
+    viewer(addr, answer("Q8", "early", ""), 200).await;
+    let edited = viewer(addr, answer("Q8", "first", "early"), 200).await;
+    assert_eq!(viewer(addr, answer("Q8", "stale", "early"), 409).await, edited);
+    let mut remove = answer("Q2", "", "old");
+    remove["order"] = json!(["Q5", "Q2"]);
+    let deleted = viewer(addr, remove, 200).await;
+    let notes = deleted["entries"][0]["annotations"].as_array().unwrap();
+    let remaining: Vec<_> = notes.iter().filter(|n| n["messageId"] == "z").collect();
+    assert_eq!(json!(remaining), json!([
+        {"messageId":"z","label":"Q5","text":"third"},
+        {"messageId":"z","label":"Q8","text":"first"}
+    ]));
+    viewer(addr, answer("Q2", "second", ""), 200).await;
+    let branch = json!({"action":"branch","id":id});
+    let collect = json!({"action":"collect","id":id});
+    let (mut stream, initial) = observe(addr).await;
+    assert_eq!(viewer(addr, branch.clone(), 200).await, json!({"messageIds":["z","a"]}));
+    fs::write(&file, header("wrong")).unwrap();
+    assert_eq!(viewer(addr, collect.clone(), 409).await, initial["viewer"]);
+    fs::write(&file, &data).unwrap();
+    let saved = viewer(addr, collect.clone(), 200).await;
+    assert_eq!(stream.next_event("viewer").await.json(), saved);
+    let entry = &saved["entries"][0];
+    assert_eq!(entry["text"], "prefix \nQ8 first\nQ2 second\nQ5 third\nQ4 last\n");
+    assert_eq!(entry["annotations"], json!([{"messageId":"other","label":"Q8","text":"saved"}]));
+    assert_eq!(viewer(addr, collect.clone(), 200).await, saved);
+    assert_eq!(viewer(addr, branch.clone(), 200).await, json!({"messageIds":[]}));
+    let leaf = json!({"type":"session_activation","id":"late","parentId":"a","activeLeafId":"other"});
+    fs::write(&file, format!("{data}{leaf}\n")).unwrap();
+    assert_eq!(viewer(addr, branch, 200).await, json!({"messageIds":["other"]}));
+    let switched = viewer(addr, collect, 200).await;
+    assert_eq!(switched["entries"][0]["text"], "prefix \nQ8 first\nQ2 second\nQ5 third\nQ4 last\nQ8 saved\n");
+    assert_eq!(switched["entries"][0]["annotations"], json!([]));
+    assert_eq!(stream.next_event("viewer").await.json(), switched);
+}
+
+#[tokio::test]
+async fn viewer_send_reserves_the_saved_version_and_late_receipts_cannot_erase_new_edits_or_reopenings() {
+    let root = TempDir::new("viewer-send");
+    let server = TestServer::start(&common::config(root.path())).await;
+    let addr = server.addr();
+    let file = root.path().join("pi.jsonl");
+    fs::write(&file, header("shared") + &message("a", None, "assistant", "Q1")).unwrap();
+    let mut peer = Receiver::start().await;
+    let agent = register(addr, &file, peer.port()).await;
+    let opened = viewer(addr, open("pi"), 200).await;
+    let id = &opened["entries"][0]["id"];
+    let draft = |text: &str| json!({"action":"draft","id":id,"text":text});
+    let send = |snapshot: &Value| json!({"action":"send","id":id,"draftVersion":snapshot["entries"][0]["draftVersion"]});
+    let saved = viewer(addr, draft(" first\n"), 200).await;
+    assert_eq!(viewer(addr, send(&opened), 409).await, saved);
+    peer.assert_empty();
+    let (mut stream, _) = observe(addr).await;
+    let (submitted, ()) = tokio::join!(viewer(addr, send(&saved), 200), async {
+        let request = peer.next().await;
+        let pending = stream.next_event("viewer").await.json();
+        assert_eq!(pending["entries"][0]["receipt"], "pending");
+        assert_eq!(viewer(addr, send(&saved), 409).await, pending);
+        let newer = viewer(addr, draft("second"), 200).await;
+        assert_eq!(newer["entries"][0]["receipt"], "pending");
+        assert_eq!(stream.next_event("viewer").await.json(), newer);
+        assert_eq!(viewer(addr, send(&newer), 409).await, newer);
+        let annotated = viewer(addr, json!({"action":"annotate","id":id,"messageId":"a","order":["Q1"],"label":"Q1","text":"later"}), 200).await;
+        assert_eq!(stream.next_event("viewer").await.json(), annotated);
+        assert_eq!(request.accept(&agent)["input"], " first\n");
+    });
+    assert_eq!(stream.next_event("viewer").await.json(), submitted);
+    assert_eq!(submitted["entries"][0]["receipt"], "submitted");
+    assert_eq!(submitted["entries"][0]["text"], "second");
+    assert_eq!(submitted["entries"][0]["annotations"][0]["text"], "later");
+    for (result, status) in [("broken", "unknown"), (r#"{"status":"rejected","reason":"busy","retryable":true}"#, "rejected")] {
+        let (failed, packet) = tokio::join!(viewer(addr, send(&submitted), 200), async { peer.next().await.respond(&agent, result.as_bytes()) });
+        assert_eq!(packet["input"], "second");
+        assert_eq!(failed["entries"][0]["receipt"], status);
+        assert_eq!(failed["entries"][0]["text"], "second");
+        peer.assert_empty();
+    }
+    let (cleared, packet) = tokio::join!(viewer(addr, send(&submitted), 200), async { peer.next().await.accept(&agent) });
+    assert_eq!(packet["input"], "second");
+    assert_eq!(cleared["entries"][0]["text"], "");
+    assert_eq!(cleared["entries"][0]["annotations"], submitted["entries"][0]["annotations"]);
+    assert_eq!(viewer(addr, send(&submitted), 409).await, cleared);
+    assert_eq!(viewer(addr, json!({"action":"remove","id":id,"confirmed":false}), 409).await, cleared);
+    let last = viewer(addr, draft("last"), 200).await;
+    let (late, reopened) = tokio::join!(viewer(addr, send(&last), 200), async {
+        let request = peer.next().await;
+        viewer(addr, json!({"action":"remove","id":id,"confirmed":true}), 200).await;
+        let opened = viewer(addr, open("pi"), 200).await;
+        let fresh = viewer(addr, json!({"action":"draft","id":opened["entries"][0]["id"],"text":"new draft"}), 200).await;
+        assert_eq!(request.accept(&agent)["input"], "last");
+        fresh
+    });
+    assert_eq!(late, reopened);
+    assert_eq!(observe(addr).await.1["viewer"], reopened);
+    assert_eq!(agent.event(addr, "unregister", None).await.status, 200);
+    let new = &reopened["entries"][0];
+    let offline = viewer(addr, json!({"action":"send","id":new["id"],"draftVersion":new["draftVersion"]}), 200).await;
+    assert_eq!(offline["entries"][0]["receipt"], "unavailable");
+    assert_eq!(offline["entries"][0]["text"], "new draft");
+    peer.assert_empty();
+}
+
+#[tokio::test]
+async fn viewer_finishes_native_send_after_the_requesting_browser_disconnects() {
+    let root = TempDir::new("viewer-disconnect");
+    let app = pi_argonauts::app(&common::config(root.path()));
+    let server = TestServer::start_app(app.clone()).await;
+    let addr = server.addr();
+    let file = root.path().join("pi.jsonl");
+    fs::write(&file, header("shared")).unwrap();
+    let mut peer = Receiver::start().await;
+    let agent = register(addr, &file, peer.port()).await;
+    let opened = viewer(addr, open("pi"), 200).await;
+    let id = &opened["entries"][0]["id"];
+    let saved = viewer(addr, json!({"action":"draft","id":id,"text":"once"}), 200).await;
+    let (mut stream, _) = observe(addr).await;
+    let command = json!({"action":"send","id":id,"draftVersion":saved["entries"][0]["draftVersion"]});
+    let request = Request::post("/api/sessions/viewer").header("content-type", "application/json")
+        .body(Body::from(command.to_string())).unwrap();
+    let caller = tokio::spawn(app.oneshot(request));
+    let held = peer.next().await;
+    assert_eq!(stream.next_event("viewer").await.json()["entries"][0]["receipt"], "pending");
+    caller.abort();
+    assert!(caller.await.unwrap_err().is_cancelled());
+    assert_eq!(held.accept(&agent)["input"], "once");
+    let completed = stream.next_event("viewer").await.json();
+    assert_eq!(completed["entries"][0]["receipt"], "submitted");
+    assert_eq!(completed["entries"][0]["text"], "");
+    assert_eq!(viewer(addr, command, 409).await, completed);
+    peer.assert_empty();
+}
+
 #[tokio::test]
 async fn reads_only_known_exact_native_files_even_ungrouped_and_after_restart() {
     let root = TempDir::new("reader-catalog");
