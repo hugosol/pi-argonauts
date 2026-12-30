@@ -9,6 +9,7 @@ type Props = {
   tokens?: number
   contextWindow?: number
   title: string
+  hideLabel?: boolean
   placeholder?: string
   caption?: string
   status?: string
@@ -18,9 +19,10 @@ type Props = {
   children?: ReactNode
 }
 
-export function ContextMeter({ tokens, contextWindow, title, placeholder, caption = '当前占用', status, warning, ticks, icon, children }: Props) {
+export function ContextMeter({ tokens, contextWindow, title, hideLabel, placeholder, caption = '当前占用', status, warning, ticks, icon, children }: Props) {
   const used = tokens !== undefined && contextWindow !== undefined ? tokens / contextWindow * 100 : undefined
-  const usage = used === undefined && placeholder ? '上下文' : `上下文 ${compact(tokens)} / ${compact(contextWindow)}`
+  const counts = used === undefined && placeholder ? '' : `${compact(tokens)} / ${compact(contextWindow)}`
+  const usage = counts ? `上下文 ${counts}` : '上下文'
   const percentage = used === undefined ? placeholder ?? '未知' : `${used.toFixed(1)}%`
   const [open, setOpen] = useState<'preview' | 'pinned'>()
   const trigger = useRef<HTMLButtonElement>(null)
@@ -64,7 +66,7 @@ export function ContextMeter({ tokens, contextWindow, title, placeholder, captio
       onMouseLeave={() => { if (open === 'preview' && document.activeElement !== trigger.current) setOpen(undefined) }}
       onFocus={() => setOpen(current => current ?? 'preview')} onBlur={() => setOpen(undefined)}
       onClick={() => setOpen(current => current === 'pinned' ? undefined : 'pinned')}>
-      <span className="context-meter-usage">{usage}</span>
+      {(!hideLabel || counts) && <span className="context-meter-usage">{hideLabel ? counts : usage}</span>}
       <span className="context-meter-track" aria-hidden="true">
         {used !== undefined && <span className="context-meter-fill" style={{ width: `${Math.min(used, 100)}%` }} />}
         {ticks}

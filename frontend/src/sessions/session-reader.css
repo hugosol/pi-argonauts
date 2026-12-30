@@ -240,11 +240,13 @@
 .reader-context .context-meter-status { color: var(--nier-warning); }
 .session-reader-navigation .reader-context {
   grid-column: 2;
+  box-sizing: border-box;
   min-width: 0;
   max-width: 400px;
+  padding-inline-start: 10px;
   container: reader-context / inline-size;
 }
-@container reader-context (max-width: 345px) {
+@container reader-context (max-width: 300px) {
   .context-meter-usage { display: none; }
 }
 @container reader-navigation (max-width: 480px) {

@@ -132,7 +132,7 @@ it('shows only the selected native context, including zero and a cleared reading
   entry.contextUsage = { tokens: 12_345, contextWindow: 100_000 }
   snapshot.revision++
   act(() => source.emit('viewer', snapshot))
-  expect(meter).toHaveTextContent('12.3%')
+  expect(meter).toHaveTextContent(/^12\.3K \/ 100K\s*12\.3%$/)
   expect(meter.querySelector('[data-tick]')).toBeNull()
   act(() => meter.focus())
   expect(meter).toHaveAccessibleDescription(/12,345 \/ 100,000/)

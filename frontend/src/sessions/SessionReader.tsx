@@ -274,7 +274,7 @@ function Conversation({ positions, feed, target, mobile, viewer, remove }: Conve
   const contextMeter = useMemo(() => {
     const lastReport = stale && tokens !== undefined
     return <div className="reader-context" data-stale={!!stale}>
-      <ContextMeter tokens={tokens} contextWindow={contextWindow} placeholder="--"
+      <ContextMeter tokens={tokens} contextWindow={contextWindow} placeholder="--" hideLabel={!mobile}
         title={stale ? `上下文 · ${stale}` : '上下文'} caption={lastReport ? '上次上报' : '当前占用'}
         status={lastReport ? (mobile ? '上次上报' : `${stale} · 上次上报`) : mobile ? undefined : stale} />
     </div>

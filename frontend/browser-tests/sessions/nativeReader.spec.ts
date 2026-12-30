@@ -134,6 +134,8 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
       const percent = (await meter.getByText('41.2%').boundingBox())!
       expect(percent.y + percent.height).toBeLessThanOrEqual((await row.getByText('工作中').boundingBox())!.y)
     } else {
+      await expect(meter.locator('.context-meter-fill')).toBeVisible()
+      await expect(meter).toHaveText(/^82\.4K \/ 200K\s*41\.2%$/, { useInnerText: true })
       const loader = (await row.getByRole('status', {name: '会话工作中'}).boundingBox())!
       expect(position.x).toBeGreaterThan(loader.x + loader.width)
       expect(position.x + position.width).toBeLessThanOrEqual((await button(row, '回到上次用户回复').boundingBox())!.x)
@@ -148,7 +150,7 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     await expect(meter).toHaveAccessibleName('上下文 0 / 200K 0.0%')
     if (!touch) expect((await meter.boundingBox())!.x).toBe(position.x)
     await retireAgent(host, pi)
-    await expect(meter).toContainText('上次上报')
+    await expect(meter).toHaveAccessibleName(/上次上报$/)
     await expect(row).toContainText('离线')
     await page.reload()
     await clickMainTab(page, 'viewer', touch)
