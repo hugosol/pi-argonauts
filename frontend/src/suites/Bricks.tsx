@@ -5,6 +5,8 @@ import { useBrickLinks } from './BrickLinks'
 import { BrickDetail, BrickStatus } from './BrickDetail'
 import { capabilities } from './SuiteCapabilities'
 import { SuiteDialog } from './SuiteDialog'
+import { MobileCatalogHeader } from './SuiteNavigation'
+import { MobileHeader } from '../app/MobileHeader'
 import { NierButton } from '../app/NierButton'
 import type { EditProps } from './SuiteFields'
 import './bricks.css'
@@ -165,11 +167,10 @@ function hostOf(brick: Brick): Host {
   return brick.harnesses.length > 1 ? 'shared' : brick.harnesses[0]
 }
 
+type BrickGroup = { type: Brick['brickType']; rows: Record<Host, Brick[]>; count: number }
+
 function groupBricks(list: BrickList, needle: string) {
-  const groups = types.map(type => {
-    const rows: Record<Host, Brick[]> = { shared: [], omp: [], pi: [] }
-    return { type, rows, count: 0 }
-  })
+  const groups: BrickGroup[] = types.map(type => ({ type, rows: { shared: [], omp: [], pi: [] }, count: 0 }))
   for (const brick of list.bricks) {
     if (!matches(brick, needle)) continue
     const group = groups.find(item => item.type === brick.brickType)!
@@ -209,12 +210,12 @@ function BrickCard({ brick, checks, onOpen }: { brick: Brick; checks: Checks; on
   </button>
 }
 
-function BrickNavigation({ groups, checks, search, id, scope, onScope, onSelect, onBack }: {
-  groups: ReturnType<typeof groupBricks>; checks: Checks; search: ReactNode
+function BrickNavigation({ groups, checks, search, id, scope, mobile, reload, onScope, onSelect, onBack }: {
+  groups: BrickGroup[]; checks: Checks; search: ReactNode
+  mobile: boolean; reload: ReactNode
   scope: Host | 'all'; onScope: (scope: Host | 'all') => void
   id: string; onSelect: (id: string) => void; onBack: () => void
 }) {
-  const [drawer, setDrawer] = useState(false)
   const sidebar = useRef<HTMLDivElement>(null)
   const active = useRef<HTMLButtonElement>(null)
   const detail = useRef<HTMLDivElement>(null)
@@ -244,9 +245,9 @@ function BrickNavigation({ groups, checks, search, id, scope, onScope, onSelect,
     if (top < 0 || top + row.offsetHeight > list.clientHeight) {
       list.scrollTop = row.offsetTop - (list.clientHeight - row.offsetHeight) / 2
     }
-  }, [selected, drawer, visible])
+  }, [selected, mobile, visible])
 
-  const switcher = <section className="suite-switcher brick-switcher" aria-label="Brick 切换">
+  const switcher = (close?: () => void) => <section className="suite-switcher brick-switcher" aria-label="Brick 切换">
     {search}
     <div className="suites-filters" role="group" aria-label="按宿主筛选">
       {(['all', ...hosts] as const).map(host => <button type="button" key={host} aria-pressed={scope === host} onClick={() => onScope(host)}>
@@ -254,12 +255,12 @@ function BrickNavigation({ groups, checks, search, id, scope, onScope, onSelect,
       </button>)}
     </div>
     <div className="suite-switch-list" ref={sidebar}>
-      {!selected && drawer && <p>没有匹配的 Brick。</p>}
+      {!selected && mobile && <p>没有匹配的 Brick。</p>}
       {visible.map(({ type, bricks }) => <section key={type}>
         <h3>{brickTypes[type]} <small>{bricks.length}</small></h3>
         {bricks.map(brick => <button key={brick.id} type="button" className="work-option suite-row"
           aria-label={brick.name + ' · ' + brick.id} title={brick.id} aria-pressed={brick === selected}
-          ref={brick === selected ? active : undefined} onClick={() => { onSelect(brick.id); setDrawer(false) }}>
+          ref={brick === selected ? active : undefined} onClick={() => { onSelect(brick.id); close?.() }}>
           <span>{brick.name}{brick.id !== brick.name && <code>{brick.id}</code>}</span>
           <small>{hostNames[hostOf(brick)]}</small>
         </button>)}
@@ -268,23 +269,26 @@ function BrickNavigation({ groups, checks, search, id, scope, onScope, onSelect,
   </section>
 
   return <div className="brick-workspace">
-    <aside className="suite-rail">
+    {mobile ? <MobileCatalogHeader kind="Brick" title={selected?.name ?? 'Brick'} onBack={onBack} reload={reload}>
+      {switcher}
+    </MobileCatalogHeader> : <aside className="suite-rail">
       <div className="work-actions">
         <NierButton className="suite-back" variant="quiet" aria-label="返回 Brick 清单" onClick={onBack}>
           <span aria-hidden="true">‹</span>全部 Brick
         </NierButton>
-        <NierButton variant="quiet" className="suite-mobile-switch" aria-haspopup="dialog" onClick={() => setDrawer(true)}>切换 Brick</NierButton>
       </div>
-      {drawer ? <SuiteDialog drawer title="切换 Brick" onClose={() => setDrawer(false)}>{switcher}</SuiteDialog> : switcher}
-    </aside>
+      {switcher()}
+    </aside>}
     <div className="suite-workspace" tabIndex={-1} ref={detail}>
-      {selected ? <BrickDetail key={selected.id} brick={selected} result={checkFor(checks, selected.id)} /> :
+      {selected ? <BrickDetail key={selected.id} brick={selected} result={checkFor(checks, selected.id)} showName={!mobile} /> :
         <p role="status">没有匹配的 Brick。</p>}
     </div>
   </div>
 }
 
-export function BrickCatalog({ suites, active }: { suites: SuiteList | null; active: boolean }) {
+export function BrickCatalog({ suites, active, mobile, reload }: {
+  suites: SuiteList | null; active: boolean; mobile: boolean; reload: ReactNode
+}) {
   const { list, failed, checks } = useBricks(suites, active)
   const [query, setQuery] = useState('')
   const [id, setId] = useState<string>()
@@ -294,8 +298,9 @@ export function BrickCatalog({ suites, active }: { suites: SuiteList | null; act
   const needle = query.trim().toLowerCase()
   const groups = useMemo(() => list ? groupBricks(list, needle) : [], [list, needle])
   if (!active) return null
-  if (failed) return <p role="alert" className="suites-alert">无法读取 Brick 清单。请重新打开清单。</p>
-  if (!list) return <p role="status">正在读取 Brick…</p>
+  const header = mobile && <MobileHeader title="Brick" more={reload} />
+  if (failed) return <>{header}<p role="alert" className="suites-alert">无法读取 Brick 清单。请重新打开清单。</p></>
+  if (!list) return <>{header}<p role="status">正在读取 Brick…</p></>
   const search = <input className="suite-input" type="search" aria-label="搜索 Brick" placeholder={id ? '搜索 Brick…' : '搜索名称、ID、描述、来源或资源…'}
     value={query} onChange={event => setQuery(event.target.value)} />
   function open(brick: Brick) {
@@ -316,10 +321,12 @@ export function BrickCatalog({ suites, active }: { suites: SuiteList | null; act
     })
   }
 
-  if (id) return <BrickNavigation groups={groups} checks={checks} search={search} id={id} scope={scope} onScope={setScope} onSelect={setId} onBack={back} />
+  if (id) return <BrickNavigation groups={groups} checks={checks} search={search} id={id} scope={scope} mobile={mobile} reload={reload}
+    onScope={setScope} onSelect={setId} onBack={back} />
   const count = groups.reduce((sum, group) => sum + group.count, 0)
   const errors = list.errors.filter(error => !needle || [error.id, error.message, ...error.suites].some(text => text.toLowerCase().includes(needle)))
   return <div ref={catalog}>
+    {header}
     <div className="suite-search brick-search">
       {search}
       <span role="status">{needle ? '匹配 ' + count + ' / ' + list.bricks.length : '共 ' + count + ' 项'}</span>

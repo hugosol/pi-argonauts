@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ConfigSession, createConfigSession, DetailList, DetailName, Disclosure, FilterView, Icon, IssueFilter, type ConfigNavigation } from './DetailList'
 import { InspectorHeading } from '../app/InspectorHeading'
 import { NierButton } from '../app/NierButton'
+import { useIsMobile } from '../app/viewport'
 import { loadConfig, type ConfigDiagnostic, type ConfigSnapshot, type SourceTree } from '../controllers/configController'
 import { ConfigBrowser } from './ConfigBrowser'
 import { EnvironmentPanel } from './EnvironmentPanel'
@@ -142,9 +143,11 @@ export function ConfigPanel({ configOnly = false, session }: { configOnly?: bool
     return () => abort.abort()
   }, [state.kind])
 
-  return <ConfigSession.Provider value={navigation}><div className="inspector config-panel">
-    <InspectorHeading title="Config" meta={configOnly ? <strong>仅配置模式</strong> : '只读配置'} />
-    <p className="config-panel__snapshot">本次启动快照 · 修改配置后请重启 Pi-Argonauts。</p>
+  const mobile = useIsMobile()
+  const mode = configOnly ? <strong>仅配置模式</strong> : '只读配置'
+  const overview = <>
+    {!mobile && <InspectorHeading title="Config" meta={mode} />}
+    <p className="config-panel__snapshot">{mobile && <>{mode} · </>}本次启动快照 · 修改配置后请重启 Pi-Argonauts。</p>
     {snapshot && snapshot.blockers.length > 0 && <div className="inspector-sheet config-diagnostics config-blockers">
       <DiagnosticGroup kind="required" label="阻止正常启动" items={snapshot.blockers} />
     </div>}
@@ -152,7 +155,9 @@ export function ConfigPanel({ configOnly = false, session }: { configOnly?: bool
       {state.message} <NierButton onClick={() => setState({ kind: 'loading' })}>重试读取配置</NierButton>
     </div>}
     {state.kind === 'loading' && <p className="inspector-note" role="status">正在读取配置……</p>}
-    <EnvironmentPanel configLoaded={state.kind !== 'loading'}>
+  </>
+  return <ConfigSession.Provider value={navigation}><div className="inspector config-panel">
+    <EnvironmentPanel mobile={mobile} overview={overview} configLoaded={state.kind !== 'loading'}>
       {snapshot && (snapshot.diagnostics.length > 0 || snapshot.sourceCount > 0) && <ConfigDiagnostics snapshot={snapshot} />}
     </EnvironmentPanel>
     {snapshot && <ConfigBrowser files={snapshot.files} />}

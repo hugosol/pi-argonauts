@@ -6,6 +6,8 @@ import { GroupButton, announceGroupChange } from '../app/entityGroups'
 import { dockOrder, dockSections, type DockMove } from './dockGroups'
 import { readRecent, writeRecent } from './recent'
 import { InspectorHeading } from '../app/InspectorHeading'
+import { MobileHeader } from '../app/MobileHeader'
+import { useIsMobile } from '../app/viewport'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
 import { GitAheadIndicator } from './git/GitAheadIndicator'
@@ -67,6 +69,7 @@ export function DocksPanel({
   active: boolean
   watchFeed?: DockWatchFeed
 }) {
+  const mobile = useIsMobile()
   const watch = useDockWatch(watchFeed, active)
 
   const [ordering, setOrdering] = useState(false)
@@ -233,24 +236,31 @@ export function DocksPanel({
     const error = listFailure ?? (docks !== null
       ? `Dock ${initialReader.dockId} 已取消登记，无法恢复 HTML 阅读。`
       : null)
+    const back = () => {
+      replaceReaderLocation(null)
+      setInitialReader(null)
+      setRestorePending(false)
+    }
     return (
       <section className="inspector" data-testid="reader-recovery">
-        <InspectorHeading title="恢复 HTML 阅读" meta={<code>{initialReader.path}</code>} />
+        {mobile ? <>
+          <MobileHeader title="恢复 HTML 阅读" back={{ label: '返回 Dock', onClick: back }} />
+          <code className="dock-reader-path">{initialReader.path}</code>
+        </> : <InspectorHeading title="恢复 HTML 阅读" meta={<code>{initialReader.path}</code>} />}
         {loading || error === null
           ? <p className="inspector-note" role="status">正在读取 Dock……</p>
           : <p className="inspector-note" role="alert">{error}</p>}
         <div className="inspector-actions">
           <NierButton disabled={loading} onClick={() => void refresh()}>重试</NierButton>
-          <NierButton onClick={() => {
-            replaceReaderLocation(null)
-            setInitialReader(null)
-            setRestorePending(false)
-          }}>返回 Dock</NierButton>
+          {!mobile && <NierButton onClick={back}>返回 Dock</NierButton>}
         </div>
       </section>
     )
   }
 
+  const launchDialog = agentDock !== null && (
+    <AgentLaunchDialog dock={agentDock} onConsoleLaunched={onConsoleLaunched} onClose={() => setAgentDock(null)} />
+  )
   if (openRegistration !== null) {
     const watchEntry =
       watch.docks.find((entry) => entry.dock === openDock) ?? null
@@ -267,11 +277,13 @@ export function DocksPanel({
             connection: watch.connection,
             generation: watchEntry?.generation ?? 0,
           }}
+          onLaunch={() => setAgentDock(openRegistration.id)}
           onBack={() => {
             setOpenDock(null)
             setInitialReader(null)
           }}
         />
+        {launchDialog}
       </section>
     )
   }
@@ -384,27 +396,26 @@ export function DocksPanel({
     )
   }
 
+  const actions = <>
+    <NierButton data-testid="register-open" disabled={busy} onClick={() => openDialog({ kind: 'register' })}>
+      登记已有目录
+    </NierButton>
+    <NierButton variant="primary" data-testid="create-open" disabled={busy || !creation?.available}
+      onClick={() => openDialog({ kind: 'create', parent })}>
+      新建 Dock
+    </NierButton>
+  </>
   return (
-    <section className="docks docks--register nier-form" data-testid="file-list" aria-labelledby="dock-title">
-      <header className="nier-toolbar">
-        <div>
-          <h1 id="dock-title"><NierTitleText>Dock</NierTitleText></h1>
-          <p className="docks__intro">服务器上的工作目录，连接文件、Git 与 Agent。</p>
-        </div>
-        <div className="nier-toolbar-actions">
-          <NierButton data-testid="register-open" disabled={busy} onClick={() => openDialog({ kind: 'register' })}>
-            登记已有目录
-          </NierButton>
-          <NierButton
-            variant="primary"
-            data-testid="create-open"
-            disabled={busy || !creation?.available}
-            onClick={() => openDialog({ kind: 'create', parent })}
-          >
-            新建 Dock
-          </NierButton>
-        </div>
-      </header>
+    <section className="docks docks--register nier-form" data-testid="file-list" aria-label={mobile ? 'Dock' : undefined} aria-labelledby={mobile ? undefined : 'dock-title'}>
+      {mobile ? <MobileHeader title="Dock" more={actions} /> : (
+        <header className="nier-toolbar">
+          <div>
+            <h1 id="dock-title"><NierTitleText>Dock</NierTitleText></h1>
+            <p className="docks__intro">服务器上的工作目录，连接文件、Git 与 Agent。</p>
+          </div>
+          <div className="nier-toolbar-actions">{actions}</div>
+        </header>
+      )}
 
       {creation && !creation.available && (
         <p className="dock-note" data-testid="create-unavailable" role="note">
@@ -499,9 +510,7 @@ export function DocksPanel({
       </div>
 
       {dialog && <DockDialog action={dialog} list={list} onClose={() => setDialog(null)} onDone={finishDialog} />}
-      {agentDock !== null && (
-        <AgentLaunchDialog dock={agentDock} onConsoleLaunched={onConsoleLaunched} onClose={() => setAgentDock(null)} />
-      )}
+      {launchDialog}
     </section>
   )
 }

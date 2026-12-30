@@ -6,7 +6,7 @@ import path from 'node:path'
 import { withPreviewSample } from '../agents/previewSample'
 import { launchReceiver } from '../support/launchReceiver'
 import { postAsAgent, registerAgent, retireAgent, startLoopbackHttpServer, startServer, type AgentConnection, type E2EServer, type LoopbackServer } from '../support/support'
-import { activate, clickMainTab } from '../support/ui'
+import { activate, clickMainTab, swipe } from '../support/ui'
 
 let host: E2EServer
 let receiver: LoopbackServer | undefined
@@ -110,8 +110,8 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
   test.use(touch ? { hasTouch: true, isMobile: true, viewport: {width: 390, height: 844} } : {})
 
   async function refresh(page: Page) {
-    if (touch) await button(viewer(page), '更多操作').tap()
-    await activate(button(viewer(page), '刷新'), touch)
+    if (touch) await button(page, '更多操作').tap()
+    await activate(button(touch ? page.getByRole('dialog', { name: '更多操作' }) : viewer(page), '刷新'), touch)
   }
 
   test('rich answers keep their source, chapter destinations, selections and annotations', async ({page}, info) => {
@@ -189,7 +189,7 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     const reader = viewer(page)
     const body = reader.getByRole('region', { name: '对话正文' })
     const draft = reader.getByRole('textbox', { name: '回复' })
-    const menu = button(reader, '切换会话')
+    const menu = button(page, '切换会话')
     await expect(body.locator('article')).toHaveCount(40)
     await expectBottom(body)
     expect((await body.boundingBox())!.height).toBeGreaterThan(844 * .87)
@@ -251,6 +251,13 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     await expect.poll(async () => (await sheet.boundingBox())!.height).toBeGreaterThan(half * 1.8)
     await page.goBack()
     await expect(sheet).toBeHidden()
+    await menu.tap()
+    await expect(button(sheet, '切换至半屏')).toBeVisible()
+    await swipe(button(sheet, '切换至半屏'), { y: 100 })
+    await expect.poll(async () => (await sheet.boundingBox())!.height).toBeCloseTo(half, 0)
+    await swipe(button(sheet, '展开至全屏'), { y: 100 })
+    await expect(sheet).toBeHidden()
+    await expect(menu).toBeFocused()
     fs.appendFileSync(file('pi-shared'), entry('new', 'm44', '新增回复'))
     await report(pi, 'working', 2)
     await expect(button(reader, '有新消息，回到底部')).toBeVisible()
@@ -278,7 +285,7 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     await button(reader, '完成').tap()
     await expect(button(reader, '汇总批注 (1)')).toBeVisible()
     await viewSession(page, 'omp', true)
-    await button(reader, '切换会话').tap()
+    await button(page, '切换会话').tap()
     await side(page, 'pi').tap()
     await expect(outline).toHaveJSProperty('open', true)
     await expect(button(reader, '折叠代码')).toHaveAttribute('aria-expanded', 'true')
@@ -353,10 +360,10 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     await expect(second).toContainText('再核对回滚步骤。')
     await retireAgent(host, pi)
     if (touch) {
-      await expect(viewer(page).getByText('离线', {exact: true})).toBeVisible()
+      await expect(page.locator('.mobile-header').getByText('离线', {exact: true})).toBeVisible()
       await expect(viewer(page).getByRole('textbox', {name: '回复'})).toBeHidden()
-      await button(viewer(page), '更多操作').tap()
-      await button(viewer(page), '编辑草稿').tap()
+      await button(page, '更多操作').tap()
+      await button(page, '编辑草稿').tap()
     } else await expect(viewer(page)).toContainText('会话已离线，仍可编辑草稿。')
     const draft = page.getByRole('textbox', {name: '回复'})
     const height = async () => (await draft.boundingBox())!.height
@@ -631,7 +638,7 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     const start = await open(page, touch)
     const scroll = page.locator('.session-reader-messages')
     const draft = page.getByRole('textbox', {name: '回复'})
-    const heading = viewer(page).locator(touch ? '.mobile-reader-header' : '.session-reader-heading')
+    const heading = touch ? page.locator('.mobile-header') : viewer(page).locator('.session-reader-heading')
     if (!touch) await expect(heading).toContainText('已接入')
     await expect(heading).toContainText('等待用户输入')
     await expect(scroll.locator('article')).toHaveCount(40)

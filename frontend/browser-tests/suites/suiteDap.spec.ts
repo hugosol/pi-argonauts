@@ -65,6 +65,7 @@ test('OMP edits only the changed native file and can clear it without deleting s
   await expect(lspEditor).toHaveValue(lsp)
   await page.getByRole('button', { name: '取消编辑', exact: true }).click()
   await page.getByRole('button', { name: '返回 Suite 列表', exact: true }).click()
+  await page.getByRole('button', { name: '更多操作', exact: true }).click()
   await page.getByRole('button', { name: '重新加载定义', exact: true }).click()
   await page.getByRole('searchbox', { name: '搜索 Suite', exact: true }).fill('go')
   await page.getByRole('button', { name: '调试工具 · debug · LSP', exact: true }).click()

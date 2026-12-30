@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type TouchEvent as ReactTouchEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { Menu } from 'lucide-react'
+import { MobileHeader, MobileHeaderSlot } from './MobileHeader'
+import { ViewTabs } from './ViewTabs'
 import './navigation.css'
 import { useBooleanPreference } from './useBooleanPreference'
 import { observeVisualViewport, useIsMobile } from './viewport'
@@ -12,7 +15,7 @@ import { SuitesPanel } from '../suites/SuitesPanel'
 import { DocksPanel } from '../docks/DocksPanel'
 import { AgentPanel, selectedHistoryAgentId } from '../agents/AgentPanel'
 import { SessionReader } from '../sessions/SessionReader'
-import { useMobileBack } from '../sessions/useMobileBack'
+import { useMobileBack } from './useMobileBack'
 import { LaunchView, useViewer } from '../sessions/useViewer'
 import { ChiefEntry } from '../agents/ChiefEntry'
 import { AgentLaunchDialog } from '../agents/AgentLaunchDialog'
@@ -83,31 +86,30 @@ export default function App({
   const mobile = useIsMobile()
   const [drawer, setDrawer] = useState<'closed' | 'open' | 'closing'>('closed')
   const drawerOpen = mobile && drawer === 'open'
-  const layout = mobile ? (drawer === 'closed' ? 'compact' : 'drawer') : 'expanded'
+  const layout = mobile ? (drawer === 'closed' ? 'mobile' : 'drawer') : 'expanded'
   const layoutToggle = useRef<HTMLButtonElement>(null)
   const group = groupForTab(tab)
   const [expanded, saveExpanded] = useBooleanPreference('navigation.expanded')
   const showAll = mobile || expanded || group !== 0
-  const lastTabs = useRef<TabKey[]>([initialTab, TAB_GROUPS[1][0], TAB_GROUPS[2][0]])
+  const [header, setHeader] = useState<HTMLDivElement | null>(null)
+  function page(active: boolean, content: ReactNode) {
+    return <MobileHeaderSlot value={active ? header : null}>{content}</MobileHeaderSlot>
+  }
   const [taskEditRequest, setTaskEditRequest] = useState<{ id: string } | null>(null)
   const [taskDetailRequest, setTaskDetailRequest] = useState<{ id: string }>()
   const [schedulerNavigationRequest, setSchedulerNavigationRequest] = useState<SchedulerNavigation>()
   const schedulerNavigationGuard = useRef<(() => boolean) | null>(null)
   const acceptedHash = useRef(window.location.hash)
-  const touchStart = useRef<{ id: number; x: number; y: number; horizontal: boolean } | null>(null)
-  const navigation = useRef<HTMLElement>(null)
-  const navTrack = useRef<HTMLDivElement>(null)
-  const navViewport = useRef<HTMLDivElement>(null)
   const schedulerTab = tab === 'scheduler' || tab === 'behavior'
-  const visibleTabs: readonly TabKey[] = layout === 'compact' ? TAB_GROUPS[group] : showAll ? TAB_ORDER : TAB_GROUPS[0]
+  const visibleTabs: readonly TabKey[] = showAll ? TAB_ORDER : TAB_GROUPS[0]
   const appLayout = useRef<HTMLDivElement>(null)
   const conversationVisible = tab === 'viewer' || (consoleActive && consoleView === 'conversation')
 
-  const mobileViewer = mobile && tab === 'viewer'
+  const mobileConversation = mobile && conversationVisible
   const [keyboard, setKeyboard] = useState(false)
-  useMobileBack(mobileViewer && drawerOpen, dismissDrawer)
-  useMobileBack(mobileViewer && keyboard, () => {
-    appLayout.current?.querySelector<HTMLTextAreaElement>('#panel-viewer textarea:focus')?.blur()
+  useMobileBack(drawerOpen, dismissDrawer)
+  useMobileBack(mobileConversation && keyboard, () => {
+    appLayout.current?.querySelector<HTMLTextAreaElement>('#panel-viewer textarea:focus, .console-composer textarea:focus')?.blur()
     setKeyboard(false)
   }, true)
   useLayoutEffect(() => {
@@ -116,7 +118,7 @@ export default function App({
     let width = window.innerWidth
     let restingHeight = window.innerHeight
     const stop = observeVisualViewport(element, 'conversation', height => {
-      if (!mobileViewer) {
+      if (!mobileConversation) {
         if (document.activeElement?.matches('.console-composer textarea, #panel-viewer textarea')) {
           document.activeElement.scrollIntoView?.({ block: 'nearest' })
         }
@@ -128,7 +130,7 @@ export default function App({
         width = window.innerWidth
         restingHeight = window.innerHeight
       }
-      const focused = document.activeElement?.matches('#panel-viewer textarea')
+      const focused = document.activeElement?.matches('#panel-viewer textarea, .console-composer textarea')
       if (!focused) restingHeight = window.innerHeight
       setKeyboard(height < Math.max(restingHeight, window.innerHeight) * .85)
     })
@@ -136,11 +138,10 @@ export default function App({
       stop?.()
       setKeyboard(false)
     }
-  }, [conversationVisible, mobileViewer])
+  }, [conversationVisible, mobileConversation, tab])
 
   useLayoutEffect(() => {
     if (!mobile) setDrawer('closed')
-    cancelSwipe()
   }, [mobile])
 
   useEffect(() => {
@@ -155,19 +156,17 @@ export default function App({
   }
 
   function focusMenu() {
-    const toggle = layoutToggle.current ?? appLayout.current?.querySelector<HTMLButtonElement>('#panel-viewer [aria-controls="main-navigation"]')
-    toggle?.focus({ preventScroll: true })
+    layoutToggle.current?.focus({ preventScroll: true })
   }
 
   useLayoutEffect(() => {
     if (drawerOpen || !restoreMenuFocus.current) return
     restoreMenuFocus.current = false
     focusMenu()
-  }, [drawerOpen, mobileViewer])
+  }, [drawerOpen])
 
   function selectTab(next: TabKey, guarded = true) {
     if (next !== tab && guarded && schedulerTab && schedulerNavigationGuard.current?.() === false) return false
-    lastTabs.current[groupForTab(next)] = next
     setTab(next)
     return true
   }
@@ -237,54 +236,6 @@ export default function App({
     return () => window.removeEventListener('hashchange', navigate)
   })
 
-  function cancelSwipe() {
-    const track = navTrack.current
-    if (touchStart.current?.horizontal && track) {
-      delete track.dataset.dragging
-      track.style.removeProperty('--drag-offset')
-    }
-    touchStart.current = null
-  }
-
-  useEffect(() => {
-    const nav = navigation.current
-    if (!nav || layout !== 'compact') return
-    function moveSwipe(event: TouchEvent) {
-      const start = touchStart.current
-      const track = navTrack.current
-      if (!start || !track) return
-      if (event.touches.length !== 1 || event.touches[0].identifier !== start.id) { cancelSwipe(); return }
-      const dx = event.touches[0].clientX - start.x
-      const dy = event.touches[0].clientY - start.y
-      if (!start.horizontal) {
-        if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return
-        if (Math.abs(dx) <= Math.abs(dy) * 1.5) { cancelSwipe(); return }
-        start.horizontal = true
-        track.dataset.dragging = 'true'
-      }
-      // Claim only horizontal drags before Chrome starts a fling and consumes the next tap.
-      if (event.cancelable) event.preventDefault()
-      const width = navViewport.current?.clientWidth ?? 0
-      const offset = Math.max(group === TAB_GROUPS.length - 1 ? 0 : -width, Math.min(group === 0 ? 0 : width, dx))
-      track.style.setProperty('--drag-offset', `${offset}px`)
-    }
-    nav.addEventListener('touchmove', moveSwipe, { passive: false })
-    return () => nav.removeEventListener('touchmove', moveSwipe)
-  }, [layout, group])
-
-  function finishSwipe(event: ReactTouchEvent<HTMLElement>) {
-    const start = touchStart.current
-    cancelSwipe()
-    if (!start?.horizontal || layout !== 'compact' || event.touches.length !== 0 || event.changedTouches.length !== 1) return
-    if (event.cancelable) event.preventDefault()
-    const end = event.changedTouches[0]
-    const width = navViewport.current?.clientWidth ?? 0
-    if (end.identifier !== start.id || width === 0) return
-    const dx = end.clientX - start.x
-    if (Math.abs(dx) < width / 3) return
-    const next = lastTabs.current[group - Math.sign(dx)]
-    if (next) selectTab(next)
-  }
   const tabRefs = useRef<Partial<Record<TabKey, HTMLButtonElement | null>>>({})
   const [confirmingShutdown, setConfirmingShutdown] = useState(false)
   const [shutdownTakeover, setShutdownTakeover] = useState(false)
@@ -333,37 +284,37 @@ export default function App({
     // 方向键只属于顶层入口：阻止页面滚动，并同步选中态与焦点。
     event.preventDefault()
     const next = visibleTabs[nextIndex]
-    if (selectTab(next)) {
-      if (mobile && next === 'viewer' && !drawerOpen) restoreMenuFocus.current = true
-      else tabRefs.current[next]?.focus()
-    }
+    if (selectTab(next)) tabRefs.current[next]?.focus()
   }
 
   return (
-    <div ref={appLayout} className="app-layout" data-layout={layout} data-mobile-viewer={mobileViewer || undefined}
-      data-viewer-keyboard={mobileViewer && keyboard || undefined} data-conversation={conversationVisible || undefined} data-drawer={layout === 'drawer' ? drawer : undefined}
+    <div ref={appLayout} className="app-layout" data-layout={layout}
+      data-conversation-keyboard={mobileConversation && keyboard || undefined} data-conversation={conversationVisible || undefined} data-drawer={layout === 'drawer' ? drawer : undefined}
       onKeyDown={event => { if (drawerOpen && event.key === 'Escape') dismissDrawer() }}>
-      <header className="layout-header">
+      {mobile ? <header className="mobile-header">
+        <NierButton ref={layoutToggle} variant="quiet" className="mobile-header-icon" data-action="layout"
+          aria-label={drawerOpen ? '收起导航' : '展开导航'} aria-expanded={drawerOpen} aria-controls="main-navigation"
+          onClick={() => drawerOpen ? dismissDrawer() : setDrawer('open')}>
+          <Menu size={21} aria-hidden="true" />
+        </NierButton>
+        <div className="mobile-header-slot" ref={setHeader} inert={drawerOpen}>
+          <span className="mobile-header-fallback">{TAB_LABELS[tab]}</span>
+        </div>
+      </header> : <header className="layout-header">
         <div className="layout-header-start">
-          {mobile && !mobileViewer && <button type="button" ref={layoutToggle} data-action="layout" aria-label={drawerOpen ? '收起导航' : '展开导航'} aria-expanded={drawerOpen} aria-controls="main-navigation" onClick={() => drawerOpen ? dismissDrawer() : setDrawer('open')}>
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16" /><path d="M4 12h16" /><path d="M4 19h16" /></svg>
-          </button>}
           <p className="layout-brand">
             <svg aria-hidden="true" viewBox="0 0 18 24"><path d="M0 0h5v24H0z" /><path d="M7 4h5v20H7z" /><path d="M14 0h4v12h-4z" /></svg>
             <NierTitleText>Pi-Argonauts</NierTitleText>
           </p>
         </div>
         <div className="layout-light" aria-hidden="true" />
-      </header>
+      </header>}
       <div className="layout-shell">
         {layout === 'drawer' && <div className="layout-nav-backdrop" aria-hidden="true" onClick={dismissDrawer} />}
-        <nav ref={navigation} id="main-navigation" className="layout-nav" aria-label="主导航" hidden={mobileViewer && layout === 'compact'} inert={drawer === 'closing'}
-          onAnimationEnd={event => { if (drawer === 'closing' && event.target === event.currentTarget) setDrawer('closed') }}
-          onTouchStart={(event) => { cancelSwipe(); const touch = event.touches[0]; touchStart.current = layout === 'compact' && event.touches.length === 1 ? { id: touch.identifier, x: touch.clientX, y: touch.clientY, horizontal: false } : null }}
-          onTouchCancel={cancelSwipe} onTouchEnd={finishSwipe}>
-          <div className="layout-nav-viewport" ref={navViewport}>
-          <div role="tablist" aria-label="Pi-Argonauts 主界面分区" onKeyDown={selectAdjacentTab} className="layout-nav-track" ref={navTrack} style={layout === 'compact' ? { transform: `translateX(calc(${-100 * group}% + var(--drag-offset, 0px)))` } : undefined}>
-            {TAB_GROUPS.map((tabs, index) => (showAll || index === 0) && <div key={index} className="layout-nav-group" inert={layout === 'compact' && group !== index} aria-hidden={layout === 'compact' && group !== index ? true : undefined}>
+        <nav id="main-navigation" className="layout-nav" aria-label="主导航" hidden={layout === 'mobile'} inert={drawer === 'closing'}
+          onAnimationEnd={event => { if (drawer === 'closing' && event.target === event.currentTarget) setDrawer('closed') }}>
+          <div role="tablist" aria-label="Pi-Argonauts 主界面分区" onKeyDown={selectAdjacentTab}>
+            {TAB_GROUPS.map((tabs, index) => (showAll || index === 0) && <div key={index} className="layout-nav-group">
               {tabs.map(key => {
                 const count = key === 'suite' || key === 'brick' ? issues[key] : 0
                 const issueLabel = count ? `配置错误 · ${count}` : undefined
@@ -383,44 +334,31 @@ export default function App({
                 : <div className="nav-disclosure" aria-hidden="true" />)}
             </div>)}
           </div>
-          </div>
-          {layout === 'compact' && <div className="nav-pages" role="img" aria-label={`导航第 ${group + 1} 组，共 ${TAB_GROUPS.length} 组`}>
-            {TAB_GROUPS.map((_, index) => <span key={index} aria-current={group === index ? 'page' : undefined} />)}
-          </div>}
+
         </nav>
         <LaunchView value={view}>
         <main inert={drawerOpen} className={tab === 'console' && consoleView === 'conversation' ? 'panel panel--console layout-content' : (tab === 'files' || tab === 'tasks' || tab === 'service' || tab === 'config' || (tab === 'console' && consoleView === 'history')) ? 'panel panel--wide layout-content' : 'panel layout-content'}>
 
       <div id="panel-console" role="tabpanel" aria-labelledby="tab-console" className="tabpanel" hidden={tab !== 'console'}>
         <div className="console-page-heading">
-        <button type="button" className="console-nav-return" aria-label="返回主导航" onClick={() => {
-          appLayout.current?.scrollTo({ top: 0 })
-          tabRefs.current.console?.focus({ preventScroll: true })
-        }}>
-          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 5h16M6 15l6-6 6 6M12 9v12" /></svg>
-        </button>
-        {consoleActive && <h1><NierTitleText>Console</NierTitleText></h1>}
-        <div className="console-agent-tabs console-view-tabs" role="tablist" aria-label="Console 视图" onKeyDown={event => {
-          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-          event.preventDefault()
-          const next = event.key === 'Home' ? 'conversation' : event.key === 'End' ? 'history'
-            : consoleView === 'conversation' ? 'history' : 'conversation'
-          setConsoleView(next)
-          document.getElementById('console-view-' + next)?.focus()
-        }}>
+        {!mobile && consoleActive && <h1><NierTitleText>Console</NierTitleText></h1>}
+        {mobile && consoleView === 'history' && page(consoleActive, <MobileHeader title="Console" primary={<ChiefEntry onConsoleLaunched={openConsoleAgent} />} />)}
+        <ViewTabs className="console-agent-tabs console-view-tabs" label="Console 视图">
           {(['conversation', 'history'] as const).map(view => <button key={view} type="button" role="tab" className="dock-dialog__cancel"
             id={'console-view-' + view} aria-selected={consoleView === view} aria-controls={'console-panel-' + view}
             tabIndex={consoleView === view ? 0 : -1} onClick={() => setConsoleView(view)}>
             {view === 'conversation' ? '对话' : '历史'}
           </button>)}
-        </div>
-        <ChiefEntry onConsoleLaunched={openConsoleAgent} />
-        {consoleView === 'conversation' && <NierButton variant="primary" className="console-launch" onClick={() => setConsoleLaunchOpen(true)}>发起 Agent</NierButton>}
+        </ViewTabs>
+        {!mobile && <ChiefEntry onConsoleLaunched={openConsoleAgent} />}
+        {!mobile && consoleView === 'conversation' && <NierButton variant="primary" className="console-launch" onClick={() => setConsoleLaunchOpen(true)}>发起 Agent</NierButton>}
         </div>
         <div id="console-panel-conversation" role="tabpanel" aria-labelledby="console-view-conversation" hidden={consoleView !== 'conversation'}>
           {consoleDiscoveryError && <p role="alert">{consoleDiscoveryError}</p>}
-          <ConsoleAgentWorkspace active={tab === 'console' && consoleView === 'conversation'} agents={consoleState.agents} selectedId={consoleState.selectedId} onReleased={removeConsoleRun}
-            onSelect={selectedId => setConsoleState(current => ({ ...current, selectedId }))} />
+          {page(consoleActive && consoleView === 'conversation', <ConsoleAgentWorkspace active={consoleActive && consoleView === 'conversation'}
+            agents={consoleState.agents} selectedId={consoleState.selectedId} onReleased={removeConsoleRun}
+            mobileChief={mobile ? <ChiefEntry onConsoleLaunched={openConsoleAgent} /> : undefined} onLaunch={() => setConsoleLaunchOpen(true)}
+            onSelect={selectedId => setConsoleState(current => ({ ...current, selectedId }))} />)}
         </div>
         <div id="console-panel-history" role="tabpanel" aria-labelledby="console-view-history" hidden={consoleView !== 'history'}>
           <ConsoleAgentHistory active={tab === 'console' && consoleView === 'history'} onResume={openConsoleAgent} />
@@ -437,11 +375,11 @@ export default function App({
         data-testid="panel-agent"
         hidden={tab !== 'agent'}
       >
-        <AgentPanel feed={sessionFeed} {...view} historyAgentId={historyAgentId ?? undefined} onCloseHistoryLink={() => { window.location.hash = '' }} />
+        {page(tab === 'agent', <AgentPanel feed={sessionFeed} {...view} historyAgentId={historyAgentId ?? undefined} onCloseHistoryLink={() => { window.location.hash = '' }} />)}
       </div>
 
       <div id="panel-viewer" role="tabpanel" aria-labelledby="tab-viewer" className="tabpanel" hidden={tab !== 'viewer'}>
-        <SessionReader feed={sessionFeed} viewer={viewer} active={tab === 'viewer'} openMenu={() => setDrawer('open')} />
+        {page(tab === 'viewer', <SessionReader feed={sessionFeed} viewer={viewer} active={tab === 'viewer'} />)}
       </div>
 
       <div
@@ -452,16 +390,16 @@ export default function App({
         data-testid="panel-tasks"
         hidden={tab !== 'tasks'}
       >
-        <TasksPanel onConsoleLaunched={openConsoleAgent} active={tab === 'tasks'} editRequest={taskEditRequest} onEditRequestHandled={() => setTaskEditRequest(null)}
+        {page(tab === 'tasks', <TasksPanel onConsoleLaunched={openConsoleAgent} active={tab === 'tasks'} editRequest={taskEditRequest} onEditRequestHandled={() => setTaskEditRequest(null)}
           detailRequest={taskDetailRequest}
           onNavigate={target => {
             setTaskEditRequest(null)
             setSchedulerNavigationRequest(target)
             selectTab(target.kind === 'behavior' ? 'behavior' : 'scheduler', false)
-          }} />
+          }} />)}
       </div>
 
-      <SuitesPanel active={tab === 'suite' || tab === 'brick' ? tab : null} onIssueCount={setIssues} />
+      {page(tab === 'suite' || tab === 'brick', <SuitesPanel active={tab === 'suite' || tab === 'brick' ? tab : null} onIssueCount={setIssues} />)}
 
       <div
         id="panel-files"
@@ -471,7 +409,7 @@ export default function App({
         data-testid="panel-files"
         hidden={tab !== 'files'}
       >
-        <DocksPanel onConsoleLaunched={openConsoleAgent} active={tab === 'files'} watchFeed={dockWatchFeed} />
+        {page(tab === 'files', <DocksPanel onConsoleLaunched={openConsoleAgent} active={tab === 'files'} watchFeed={dockWatchFeed} />)}
       </div>
 
       <div
@@ -482,24 +420,24 @@ export default function App({
         data-testid="panel-scheduler"
         hidden={!schedulerTab}
       >
-        <SchedulerPanel onConsoleLaunched={openConsoleAgent} active={schedulerTab} view={tab === 'behavior' ? 'behavior' : 'map'}
+        {page(schedulerTab, <SchedulerPanel onConsoleLaunched={openConsoleAgent} active={schedulerTab} view={tab === 'behavior' ? 'behavior' : 'map'}
           navigationRequest={schedulerNavigationRequest}
           onNavigateTask={(id) => { setTaskEditRequest(null); setTaskDetailRequest({ id }); selectTab('tasks', false) }}
           onViewChange={(view) => { selectTab(view === 'behavior' ? 'behavior' : 'scheduler', false) }} navigationGuard={schedulerNavigationGuard}
           onTask={(id) => { if (selectTab('tasks')) setTaskEditRequest(id ? { id } : null) }}
-          onDocks={() => { selectTab('files') }} />
+          onDocks={() => { selectTab('files') }} />)}
       </div>
 
       <div id="panel-trigger" role="tabpanel" aria-labelledby="tab-trigger" className="tabpanel" hidden={tab !== 'trigger'}>
-        <TriggerPanel active={tab === 'trigger'} />
+        {page(tab === 'trigger', <TriggerPanel active={tab === 'trigger'} />)}
       </div>
 
       <div id="panel-config" role="tabpanel" aria-labelledby="tab-config" className="tabpanel" tabIndex={0} hidden={tab !== 'config'}>
-        {tab === 'config' && <ConfigPanel session={configSession} />}
+        {tab === 'config' && page(true, <ConfigPanel session={configSession} />)}
       </div>
 
       <div id="panel-service" role="tabpanel" aria-labelledby="tab-service" className="tabpanel" data-testid="panel-service" hidden={tab !== 'service'}>
-        {tab === 'service' && <ServicePanel disabled={shutdownTakeover} onShutdown={() => setConfirmingShutdown(true)} />}
+        {tab === 'service' && page(true, <ServicePanel disabled={shutdownTakeover} onShutdown={() => setConfirmingShutdown(true)} />)}
       </div>
 
       {/* 关机提醒始终可见，手动入口只在 Service 显示。 */}

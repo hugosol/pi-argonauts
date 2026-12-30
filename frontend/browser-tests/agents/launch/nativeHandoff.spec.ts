@@ -328,7 +328,7 @@ export function createNativeWorkflow(sdk, context, options) {
     const toggle = page.getByRole('button', { name: '会话树', exact: true })
     const drawer = page.getByRole('dialog', { name: '编排详情' })
     const back = drawer.getByRole('button', { name: '返回会话树' })
-    const close = drawer.getByRole('button', { name: '关闭', exact: true })
+    const close = drawer.getByRole('button', { name: '关闭编排详情', exact: true })
     const outerManager = tree.getByRole('button', { name: 'Map manager Outer', exact: true })
     const innerManager = tree.getByRole('button', { name: 'Map manager Nested', exact: true })
     if (touch) {
@@ -349,6 +349,7 @@ export function createNativeWorkflow(sdk, context, options) {
     await activate(outerManager, touch)
     if (touch) {
       await expect(drawer).toBeHidden()
+      await page.getByRole('button', { name: '更多操作', exact: true }).tap()
       await inspect.tap()
     }
     await expect(details.getByRole('heading', { name: 'Outer · 已结束' })).toBeVisible()
@@ -357,6 +358,7 @@ export function createNativeWorkflow(sdk, context, options) {
       await expect(tree).toBeHidden()
       await close.tap()
       await expect(drawer).toBeHidden()
+      await page.getByRole('button', { name: '更多操作', exact: true }).tap()
       await inspect.tap()
       await expect(details.getByRole('heading', { name: 'Outer · 已结束' })).toBeVisible()
       await back.tap()
@@ -366,10 +368,11 @@ export function createNativeWorkflow(sdk, context, options) {
     await activate(innerManager, touch)
     if (touch) {
       await expect(drawer).toBeHidden()
+      await page.getByRole('button', { name: '更多操作', exact: true }).tap()
       await inspect.tap()
     }
     await expect(details.getByRole('heading', { name: 'Inner · 已结束' })).toBeVisible()
-    if (touch) await expect(drawer.getByRole('button', { name: '切换至半屏' })).toBeVisible()
+    if (touch) await drawer.getByRole('button', { name: '展开至全屏' }).tap()
     await activate(details.getByText('调用信息', { exact: true }), touch)
     await expect(details.getByRole('list', { name: '变量绑定' })).toContainText(`delivery：${artifact}`)
     await expect(details.getByRole('list', { name: '交付成果' })).toContainText(`result：${artifact}`)
@@ -412,6 +415,7 @@ export function createNativeWorkflow(sdk, context, options) {
     await info.attach('workflow-state', { body: JSON.stringify(state, null, 2), contentType: 'application/json' })
     await info.attach('artifact', { body: fs.readFileSync(artifact), contentType: 'text/plain' })
     const releasing = page.waitForResponse(response => response.url() === agentUrl + '/release' && response.request().method() === 'POST')
+    if (touch) await page.getByRole('button', { name: '更多操作', exact: true }).tap()
     await activate(page.getByRole('button', { name: '释放会话', exact: true }), touch)
     const release = await releasing
     expect(release.ok()).toBe(true)

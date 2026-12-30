@@ -118,9 +118,9 @@ type Props = {
 export function BehaviorDirectory({ behaviors, directory, headingRef, actions, selected, disabled, onSelect, showEmpty }: Props) {
   const { filters, setFilters, collapsed, setCollapsed, reset } = directory
   const results = useMemo(() => behaviors && filterBehaviors(behaviors, filters), [behaviors, filters])
-  return <section aria-label="共享 Behavior 列表" className="scheduler-behavior-directory">
+  return <section aria-label="共享 Behavior 列表" className="scheduler-behavior-directory" tabIndex={-1}>
     <header className="nier-toolbar behavior-toolbar">
-      <h1 ref={headingRef} tabIndex={-1}><NierTitleText>Behavior</NierTitleText></h1>
+      {actions && <h1 ref={headingRef} tabIndex={-1}><NierTitleText>Behavior</NierTitleText></h1>}
       <div className="behavior-filters">
         <input type="search" aria-label="筛选 Behavior" value={filters.search} placeholder="搜索名称、ID 或组名" onChange={event => setFilters({ ...filters, search: event.target.value })} />
         {behaviors && results && <>
@@ -130,7 +130,7 @@ export function BehaviorDirectory({ behaviors, directory, headingRef, actions, s
             hasOtherFilters={!!filters.search || filters.groups.size > 0 || collapsed.size > 0} clearOtherFilters={reset} />
         </>}
       </div>
-      <div className="work-actions">{actions}</div>
+      {actions && <div className="work-actions">{actions}</div>}
     </header>
     {showEmpty && <p data-testid="scheduler-behavior-empty">共享 Behavior 目录没有 Behavior JSON 文件。</p>}
     {behaviors && behaviors.length > 0 && results?.matched === 0 && <p>没有匹配的 Behavior。清除筛选可查看全部。</p>}

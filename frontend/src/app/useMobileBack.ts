@@ -11,11 +11,11 @@ let removing = false
 function syncHistory() {
   if (removing) return
   if (layers.size && !armed) {
-    window.history.pushState({ ...window.history.state, viewerOverlay: true }, '')
+    window.history.pushState({ ...window.history.state, mobileOverlay: true }, '')
     window.addEventListener('popstate', onBack)
     armed = true
   } else if (!layers.size && armed) {
-    if (window.history.state?.viewerOverlay) {
+    if (window.history.state?.mobileOverlay) {
       removing = true
       window.history.back()
     } else disarm()

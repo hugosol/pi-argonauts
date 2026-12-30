@@ -30,7 +30,7 @@ for (const width of [1280, 390]) {
     }
     await page.goto(server.baseURL)
     await clickMainTab(page, 'agent')
-    await page.getByRole('button', { name: '查看 Agent 历史' }).click()
+    await page.getByRole('button', { name: '查看 Agent 历史' }).or(page.getByRole('tab', { name: 'Agent 历史', exact: true })).click()
     const row = page.getByRole('row').filter({ hasText: 'Shared memo agent' })
     await row.getByRole('button', { name: '新增备注' }).click()
     const editor = row.getByRole('textbox', { name: 'Shared memo agent的备注' })
@@ -91,7 +91,7 @@ for (const width of [1280, 390]) {
       const other = await device.newPage()
       await other.goto(server.baseURL)
       await clickMainTab(other, 'agent')
-      await other.getByRole('button', { name: '查看 Agent 历史' }).click()
+      await other.getByRole('button', { name: '查看 Agent 历史' }).or(other.getByRole('tab', { name: 'Agent 历史', exact: true })).click()
       const shared = other.getByRole('row').filter({ hasText: 'Shared memo agent' })
       await expect(shared.locator('.history-memo__text')).toHaveText(memo)
       await shared.getByRole('button', { name: '编辑备注' }).click()
@@ -102,7 +102,7 @@ for (const width of [1280, 390]) {
       const sameOrigin = new URL(page.url()).origin === server.baseURL
       await page.goto(server.baseURL)
       await clickMainTab(page, 'agent')
-      if (!sameOrigin) await page.getByRole('button', { name: '查看 Agent 历史' }).click()
+      if (!sameOrigin) await page.getByRole('button', { name: '查看 Agent 历史' }).or(page.getByRole('tab', { name: 'Agent 历史', exact: true })).click()
       await row.getByRole('button', { name: '编辑备注' }).click()
       await expect(editor).toHaveValue('')
     } finally { await device.close() }

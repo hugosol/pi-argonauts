@@ -74,4 +74,4 @@
   }
   & .reader-jumps .nier-button:has([role='status']) { background: var(--reader-teal); color: white; }
 }
-[data-viewport='mobile'] .app-layout[data-viewer-keyboard] .reader-jump-slot { display: none; }
+[data-viewport='mobile'] .app-layout[data-conversation-keyboard] .reader-jump-slot { display: none; }

@@ -21,7 +21,7 @@ test('AH31 delivered mobile page reports the selected record mismatch without tr
   seedHistory(server, [record, historyAgent(later, { agentId: record.agentId })])
   await page.goto(server.baseURL)
   await clickMainTab(page, 'agent')
-  await page.getByRole('button', { name: '查看 Agent 历史' }).click()
+  await page.getByRole('tab', { name: 'Agent 历史' }).click()
   const selected = page.getByRole('listitem').filter({ hasText: 'Failure Agent' })
   const response = page.waitForResponse(r => r.url().endsWith('/api/agents/resume') && r.request().method() === 'POST')
   await selected.getByRole('button', { name: 'Resume', exact: true }).click()

@@ -151,7 +151,6 @@ body {
   .dock-form__select { appearance: auto; background-image: none; -webkit-text-fill-color: currentColor; }
   body { background-image: none; }
   .layout-content h1 { text-shadow: none; }
-  .layout-nav-item[aria-selected='true'],
-  .app-layout[data-layout='compact'] .layout-nav-item[aria-selected='true'] { color: HighlightText; background: Highlight; border-color: Highlight; forced-color-adjust: none; }
+  .layout-nav-item[aria-selected='true'] { color: HighlightText; background: Highlight; border-color: Highlight; forced-color-adjust: none; }
   .entity-group-dialog, .entity-group-dialog :is(input, select) { color: CanvasText; background: Canvas; border-color: CanvasText; }
 }

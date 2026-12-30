@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { CopyButton } from '../agents/CopyButton'
 import { NierButton } from '../app/NierButton'
-import { useMobileBack } from './useMobileBack'
+import { useMobileBack } from '../app/useMobileBack'
 
 export type QuoteText = (text: string) => void
 
@@ -69,9 +69,18 @@ export function Outline({ body, text, id, expanded }: {
   const [chapters, setChapters] = useState<HTMLElement[]>([])
   const menu = useRef<HTMLDetailsElement>(null)
   useEffect(() => {
-    const headings = body.current!.querySelectorAll<HTMLElement>('.console-markdown > :is(h1,h2,h3,h4,h5,h6)')
-    if (headings.length >= 3) setChapters(Array.from(headings))
-    else setChapters(current => current.length ? [] : current)
+    const root = body.current!
+    function update() {
+      const headings = root.querySelectorAll<HTMLElement>('.console-markdown > :is(h1,h2,h3,h4,h5,h6)')
+      if (headings.length >= 3) setChapters(Array.from(headings))
+      else setChapters(current => current.length ? [] : current)
+    }
+    update()
+    // Mermaid validation may add a second Markdown fragment after the first render.
+    if (!/(?:```|~~~)[ \t]*mermaid\b/i.test(text)) return
+    const observer = new MutationObserver(update)
+    observer.observe(root, { childList: true })
+    return () => observer.disconnect()
   }, [body, text])
   if (!chapters.length) return null
   return <details ref={menu} className="reader-outline" open={expanded?.has(id)} onToggle={event => {

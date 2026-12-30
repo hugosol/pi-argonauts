@@ -145,7 +145,6 @@
 @media (max-width: 600px) {
   .trigger-detail { --section-gap: 18px; }
   .trigger-detail-heading > .trigger-id { flex-basis: 100%; }
-  .trigger-detail-heading .trigger-actions { margin-left: auto; gap: 6px; }
   .trigger-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .trigger-fields > :only-child, .trigger-bindings > * { grid-column: 1/-1; }
   .trigger-detail h2 { font-size: 21px; }

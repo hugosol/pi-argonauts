@@ -148,12 +148,15 @@
   .browser[data-view] { --tool-height: 44px; }
   .file-tab button:not([role]):not([hidden]) { min-width: 44px; }
 }
-@media (max-width: 720px) {
-  .explorer-heading { gap: 4px; padding: 4px; }
+@media (max-width: 900px) {
+  .explorer-heading { flex: none; gap: 8px; padding: 6px 12px; }
   .explorer-heading__title { max-width: none; flex: 1; }
-  .explorer-heading .browser-branch { max-width: 28%; margin: 0; gap: 3px; }
-  .explorer-heading__actions { gap: 0; }
-  .explorer-heading__actions button span, .file-view__size { display: none; }
+  .explorer-heading__title code { overflow-x: auto; text-overflow: clip; scrollbar-width: thin; }
+  .explorer-heading .browser-branch { max-width: 60%; margin: 0; gap: 4px; overflow-x: auto; scrollbar-width: thin; }
+  .explorer-heading .browser-branch > span { flex: none; }
+}
+@media (max-width: 720px) {
+  .file-view__size { display: none; }
   .explorer-shade { position: absolute; inset: 0; z-index: 4; background: rgb(63 61 54 / 40%); }
   .explorer-sidebar { position: absolute; inset: 0 auto 0 0; width: min(360px, 88vw); max-width: 100%; min-width: 0; z-index: 5; }
   .file-tab span { max-width: 35vw; }

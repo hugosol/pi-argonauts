@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { ArrowUp, Menu, MessagesSquare } from 'lucide-react'
+import { ArrowUp, MessagesSquare } from 'lucide-react'
 import { useReplyHeight } from './useReplyHeight'
 import { MobileComposer } from './MobileComposer'
 import { MobileReaderHeader } from './MobileReaderHeader'
@@ -37,7 +37,7 @@ type Reading =
   | { kind: 'ready'; page: SessionConversation }
   | { kind: 'failed'; page?: SessionConversation; message: string }
 
-type ReaderProps = { feed: SessionFeed; viewer: Viewer; active: boolean; openMenu: () => void }
+type ReaderProps = { feed: SessionFeed; viewer: Viewer; active: boolean }
 
 function SessionStatus({ connection, session }: { connection: ConnectionStatus; session?: SessionView }) {
   if (connection !== 'live') return <span>状态未知</span>
@@ -48,7 +48,7 @@ function SessionStatus({ connection, session }: { connection: ConnectionStatus; 
   </>
 }
 
-export function SessionReader({ feed, viewer, active, openMenu }: ReaderProps) {
+export function SessionReader({ feed, viewer, active }: ReaderProps) {
   const mobile = useIsMobile()
   const [positions] = useState(() => new Map<SessionTarget, Bookmark>())
   const [drafts, setDrafts] = useState(() => new Map<SessionTarget, Draft>())
@@ -80,9 +80,6 @@ export function SessionReader({ feed, viewer, active, openMenu }: ReaderProps) {
   }, [viewer.selected])
   if (!active) return null
   if (!viewer.selected) return <>
-    {mobile && <NierButton variant="quiet" aria-label="展开导航" aria-controls="main-navigation" onClick={openMenu}>
-      <Menu size={20} aria-hidden="true" /> viewer
-    </NierButton>}
     <div className="nier-sheet nier-empty">
     <strong>viewer 暂无会话</strong>
     <p>从 Agent 的当前会话或历史中点击 view，打开要阅读的会话。</p>
@@ -124,7 +121,7 @@ export function SessionReader({ feed, viewer, active, openMenu }: ReaderProps) {
   return <ReaderPage feed={feed} target={target} viewer={viewer} remove={remove}
     mobile={mobile} collapsed={collapsed} toggle={() => setCollapsed(!collapsed)}>
     <Conversation key={JSON.stringify([target.harness, target.sessionId])} positions={positions} feed={feed} target={target}
-      mobile={mobile} viewer={viewer} remove={remove} openMenu={openMenu}
+      mobile={mobile} viewer={viewer} remove={remove}
       draft={draft} quote={quote} annotate={annotate} edit={edit} send={send} />
   </ReaderPage>
 }
@@ -185,7 +182,6 @@ function ReaderPage({ feed, viewer, target, remove, mobile, collapsed, toggle, c
 
 type ConversationProps = Pick<ReaderPageProps, 'feed' | 'viewer' | 'target' | 'remove' | 'mobile'> & {
   positions: Map<SessionTarget, Bookmark>
-  openMenu: () => void
   draft: Draft
   annotate: QuestionActions['annotate']
   quote: (value: string) => void
@@ -193,7 +189,7 @@ type ConversationProps = Pick<ReaderPageProps, 'feed' | 'viewer' | 'target' | 'r
   send: () => void
 }
 
-function Conversation({ positions, feed, target, draft, annotate, quote, edit, send, mobile, viewer, remove, openMenu }: ConversationProps) {
+function Conversation({ positions, feed, target, draft, annotate, quote, edit, send, mobile, viewer, remove }: ConversationProps) {
   const [showDraft, setShowDraft] = useState(false)
   const [bookmark] = useState<Bookmark>(() => positions.get(target) ?? { limit: PAGE_SIZE })
   const [reading, setReading] = useState<Reading>({ kind: 'loading' })
@@ -328,7 +324,7 @@ function Conversation({ positions, feed, target, draft, annotate, quote, edit, s
   }
   useReplyHeight(reply, draft.text, mobile)
   return <>
-    {mobile ? <MobileReaderHeader viewer={viewer} feed={feed} target={target} remove={remove} openMenu={openMenu}
+    {mobile ? <MobileReaderHeader viewer={viewer} feed={feed} target={target} remove={remove}
       refresh={refresh} failure={reading.kind === 'failed' ? reading.message : undefined}
       draftOpen={showDraft} openDraft={() => {
         flushSync(() => { setEditing(null); setShowDraft(!showDraft) })

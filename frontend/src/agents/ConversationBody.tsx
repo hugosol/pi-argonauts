@@ -2,14 +2,17 @@ import type { SessionMessage } from '../controllers/agentController'
 import { ConsoleMarkdown, type ProseRenderer } from './ConsoleMarkdown'
 import { ConversationPicture } from './ConversationPicture'
 import { LocalPicture } from './LocalPicture'
+import { useFenceRecovery } from './fenceRecovery'
 
 type Body = Pick<SessionMessage, 'role' | 'text' | 'images'> & { cwd?: string; prose?: ProseRenderer; raw?: boolean }
 
 export function ConversationBody({ role, text, images, cwd, prose, raw }: Body) {
+  const split = useFenceRecovery(!raw && role === 'assistant' && images?.length ? text : undefined, images)
   function renderText(value: string, offset: number) {
     if (raw) return <pre key={offset} className="reader-source">{value}</pre>
     if (!prose && role === 'user') return <p key={offset} className="console-user-text">{value}</p>
-    return <ConsoleMarkdown key={offset} text={value} cwd={cwd} prose={prose} offset={offset} user={role === 'user'} />
+    return <ConsoleMarkdown key={offset} text={value} cwd={cwd} prose={prose} offset={offset}
+      user={role === 'user'} split={images?.length ? split : undefined} />
   }
   if (!images?.length) return renderText(text, 0)
   const parts = []

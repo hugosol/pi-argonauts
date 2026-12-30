@@ -63,21 +63,24 @@ const CodeLines = memo(function CodeLines({ language, content, count, preview }:
 
 export const CodeExpansion = createContext<{ id: string; blocks: Map<string, boolean> } | null>(null)
 
-export function ReaderCode({ language, content, action, offset }: Source & { action?: ReactNode; offset?: number }) {
+export function ReaderCode({ language, content, action, offset, expandedByDefault }: Source & {
+  action?: ReactNode; offset?: number; expandedByDefault?: boolean
+}) {
   const count = useMemo(() => lineCount(content), [content])
   const long = count > previewLines
   const saved = useContext(CodeExpansion)
   const key = saved && offset !== undefined ? `${saved.id}:${offset}` : undefined
+  const initiallyOpen = expandedByDefault || !long
   const [open, setOpen] = useState(() => key ? saved?.blocks.get(key) : undefined)
   function disclose(next: boolean) {
     if (saved && key) {
-      if (next === !long) saved.blocks.delete(key)
+      if (next === initiallyOpen) saved.blocks.delete(key)
       else saved.blocks.set(key, next)
     }
     setOpen(next)
   }
   const [wrap, setWrap] = useState(false)
-  const expanded = open ?? !long
+  const expanded = open ?? initiallyOpen
   const id = useId()
   const toggle = useRef<HTMLButtonElement>(null)
   const label = expanded ? '折叠代码' : '展开代码'
@@ -106,7 +109,7 @@ export function ReaderCode({ language, content, action, offset }: Source & { act
     <div className="reader-code-fold" id={id} inert={!long && !expanded}>
       <div>
         <pre tabIndex={wrap ? undefined : 0} style={{ '--digits': String(count).length } as React.CSSProperties}>
-          <code><CodeLines language={language} content={content} count={count} preview={long && open === undefined} /></code>
+          <code><CodeLines language={language} content={content} count={count} preview={long && !expanded && open === undefined} /></code>
         </pre>
       </div>
     </div>

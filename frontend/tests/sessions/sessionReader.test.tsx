@@ -524,9 +524,9 @@ it('cancels old reads and keeps drafts and delayed receipts with their own Sessi
   change('下一条')
   fireEvent.keyDown(draft(), { key: 'Enter', ctrlKey: true })
   expect(posts).toEqual([{ harness: 'pi', sessionId: 'same', text: submitted }])
-  fireEvent.click(button('更多操作'))
-  fireEvent.click(button('刷新'))
-  fireEvent.click(button('切换会话'))
+  fireEvent.click(screen.getByRole('button', { name: '更多操作' }))
+  fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+  fireEvent.click(screen.getByRole('button', { name: '切换会话' }))
   fireEvent.click(list().getByText('乙'))
   await reader().findByText('乙的对话')
   expect(old?.aborted).toBe(true)
@@ -537,13 +537,13 @@ it('cancels old reads and keeps drafts and delayed receipts with their own Sessi
   expect(reader().queryByText('旧回答')).toBeNull()
   expect(reader().queryByText(/已提交/)).toBeNull()
   expect(draft()).toHaveValue('乙的草稿')
-  fireEvent.click(button('切换会话'))
+  fireEvent.click(screen.getByRole('button', { name: '切换会话' }))
   fireEvent.click(list().getByText('甲'))
   expect(await reader().findByText('旧回答')).toBeVisible()
   expect(draft()).toHaveValue('下一条')
   expect(reader().getByText(/已提交/)).toBeVisible()
   expect(reader().getAllByRole('article')).toHaveLength(2)
-  fireEvent.click(button('切换会话'))
+  fireEvent.click(screen.getByRole('button', { name: '切换会话' }))
   fireEvent.click(button('关闭会话列表'))
   expect(draft()).toHaveValue('下一条')
 })
@@ -606,8 +606,9 @@ it.each(['desktop', 'mobile'])('clears only confirmed submissions, never inserts
     await act(async () => { fireEvent.click(button('发送')) })
     expect(reader().getByText(expected)).toBeVisible()
     expect(draft()).toHaveValue('确认前\n保留')
-    if (mobile) fireEvent.click(button('更多操作'))
-    await act(async () => { fireEvent.click(button('刷新')) })
+    if (mobile) fireEvent.click(screen.getByRole('button', { name: '更多操作' }))
+    const controls = mobile ? within(screen.getByRole('dialog', { name: '更多操作' })) : reader()
+    await act(async () => { fireEvent.click(controls.getByRole('button', { name: '刷新' })) })
   }
   expect(posts).toHaveLength(6)
   await act(async () => { fireEvent.click(button('发送')) })
@@ -615,4 +616,42 @@ it.each(['desktop', 'mobile'])('clears only confirmed submissions, never inserts
   expect(draft()).toHaveValue('')
   expect(reader().getAllByRole('article')).toHaveLength(2)
   expect(posts).toHaveLength(7)
+})
+
+it('keeps questions after an unclosed SVG fence annotatable without changing the original message or loading external images', async () => {
+  const svg = '<svg viewBox="0 0 20 20"><circle r="5"/><image href="https://example.org/inside.png"/></svg>'
+  const source = [svg, 'Q18：保留图示吗？', '### Q19 - 调整布局吗？', 'Q20：需要图例吗？',
+    'Q21：是否发布？', '![附图](https://example.org/after.png)'].join('\n\n')
+  const text = '```svg\n' + source
+  const messages = [{ ...prompt, text }, { ...answer, text }]
+  mount(() => Response.json({ cwd: pi.cwd, messages, hasMore: false }))
+  const assistant = within(await reader().findByRole('article', { name: '助手' }))
+  const input = reader().getByRole('article', { name: '用户' })
+  expect(input.querySelector('pre')?.textContent).toBe(source)
+  expect(within(input).queryByText(/未闭合/)).toBeNull()
+  const preview = assistant.getByTitle<HTMLIFrameElement>('SVG 预览')
+  expect(preview).toHaveAttribute('sandbox', '')
+  expect(preview.srcdoc).not.toContain('example.org')
+  expect(assistant.queryByRole('img')).toBeNull()
+  expect(assistant.getByRole('button', { name: /加载图片.*example.org/ })).toBeVisible()
+  for (const label of ['Q18', 'Q19', 'Q20', 'Q21']) {
+    expect(assistant.getByRole('button', { name: `${label} 批注` })).toBeVisible()
+  }
+  annotate('需要图例', button('Q20 批注'))
+  expect(assistant.getByText('需要图例')).toAppearBefore(button('Q21 批注'))
+
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+  try {
+    await act(async () => { fireEvent.click(assistant.getByRole('button', { name: '复制源码' })) })
+    expect(writeText).toHaveBeenLastCalledWith(svg)
+    await act(async () => { fireEvent.click(assistant.getByRole('button', { name: '复制' })) })
+    expect(writeText).toHaveBeenLastCalledWith(text)
+  } finally {
+    if (previous) Object.defineProperty(navigator, 'clipboard', previous)
+    else Reflect.deleteProperty(navigator, 'clipboard')
+  }
+  fireEvent.click(assistant.getByRole('button', { name: '原文' }))
+  expect(assistant.getByText(text, { selector: 'pre', normalizer: value => value })).toBeVisible()
 })

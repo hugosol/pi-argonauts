@@ -38,7 +38,7 @@ async function open(root: WorkflowMap, others: Record<string, Definition> = {}) 
     ...files.map(id => ({ ...behavior, id, name: id, map_file: `${id}.json` })),
   ]
   const effects: unknown[] = []
-  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
     if (method === 'GET') {

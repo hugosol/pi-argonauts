@@ -10,7 +10,7 @@
     background: var(--reader-paper);
     overflow: visible;
   }
-  .app-layout[data-viewer-keyboard] .session-reader-reply.mobile-composer:not([hidden]) { padding-bottom: 6px; }
+  .app-layout[data-conversation-keyboard] .session-reader-reply.mobile-composer:not([hidden]) { padding-bottom: 6px; }
   .mobile-composer .nier-button {
     flex: none;
     min-width: 44px;

@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject }
 import { ArrowUp, Maximize2 } from 'lucide-react'
 import { NierButton } from '../app/NierButton'
 import { answerShortcut, enterQuestion, type Annotations, type Editing, type QuestionActions } from './ReaderQuestion'
-import { useMobileBack } from './useMobileBack'
+import { useMobileBack } from '../app/useMobileBack'
 import { useReplyHeight } from './useReplyHeight'
 import './mobile-composer.css'
 

@@ -25,8 +25,10 @@ export function BehaviorPreview({ behavior, target, groupControl, actions, activ
   }
 
   return <>
-    <EditableTitle value={behavior.name} label="Behavior 名称" heading="h3" className="scheduler-text" active={active} disabled={disabled} onSave={onRename} />
-    <p className="scheduler-filename scheduler-reference">{behavior.id}</p>
+    <div className="behavior-identity">
+      <EditableTitle value={behavior.name} label="Behavior 名称" heading="h3" className="scheduler-text" active={active} disabled={disabled} onSave={onRename} />
+      <p className="scheduler-filename scheduler-reference">{behavior.id}</p>
+    </div>
     <div className="behavior-metadata">
       {target}
       <div className="behavior-group">{groupControl}<span>{behavior.group ?? '未分组'}</span></div>

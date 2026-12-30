@@ -89,6 +89,7 @@ function TechnicalDetails({ node }: { node: WorkflowNode }) {
 
 type SeenFailures = Map<string, string | undefined>
 type Reading = { top: number; expanded: Set<string>; seen: SeenFailures }
+export type MapReadings = Map<string, Reading>
 
 function NodeDetails({ node, duplicate, seen, location, saved, child }: {
   node: WorkflowNode; duplicate: boolean; seen: SeenFailures; location?: FailureLocation; saved?: Reading; child?: Branch
@@ -146,14 +147,14 @@ type Navigation = {
   onFocus: (conversationId: number) => void
 }
 
-export function MapDetails({ call, ...navigation }: Navigation & { call?: WorkflowCall }) {
-  const [readings] = useState(() => new Map<string, Reading>())
+export function MapDetails({ call, savedReadings, ...navigation }: Navigation & { call?: WorkflowCall; savedReadings?: MapReadings }) {
+  const [readings] = useState(() => savedReadings ?? new Map<string, Reading>())
   return call ? <CallDetails key={call.callId} call={call} readings={readings} {...navigation} /> : null
 }
 
 function CallDetails({ call, readings, branches, disabled, detached, onInspect, onFocus, location }: Navigation & {
   call: WorkflowCall
-  readings: Map<string, Reading>
+  readings: MapReadings
 }) {
   const viewport = useRef<HTMLElement>(null)
   const [saved] = useState(() => readings.get(call.callId))

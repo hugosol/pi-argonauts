@@ -595,6 +595,11 @@ test('modified node drafts confirm return, Map and page switches, application re
     await page.setViewportSize({ width: create ? 1280 : 390, height: create ? 900 : 844 })
     const menu = page.getByRole('button', { name: '展开导航' })
     if (!create) await expect(menu).toBeVisible()
+    async function expectSelected(tab: string) {
+      if (!create) await menu.click()
+      await expect(page.getByTestId(`tab-${tab}`)).toHaveAttribute('aria-selected', 'true')
+      if (!create) await page.keyboard.press('Escape')
+    }
     for (const action of ['map', 'file', 'behavior-tab', 'refresh', 'tab', 'keyboard-tab', 'service', 'browser']) {
       await clickMainTab(page, 'scheduler')
       const back = page.getByRole('button', { name: '返回 Map', exact: true })
@@ -621,11 +626,12 @@ test('modified node drafts confirm return, Map and page switches, application re
         const acceptedDialog = await accepted
         expect(acceptedDialog.type()).toBe('beforeunload')
         await acceptedDialog.accept(); await loaded
-        await expect(page.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
+        await expectSelected('tasks')
         await browserPage.detach()
       } else {
         const exit = async () => {
-          if (action === 'file' || action === 'refresh') await showMapDirectory(page)
+          if (action === 'file') await showMapDirectory(page)
+          if (action === 'refresh' && !create) await page.getByRole('button', { name: '更多操作', exact: true }).click()
           if (action === 'keyboard-tab') await pressMainTab(page, 'task')
           else if (action === 'tab') await clickMainTab(page, 'console')
           else if (action === 'service') await clickMainTab(page, 'service')
@@ -639,16 +645,19 @@ test('modified node drafts confirm return, Map and page switches, application re
           if (await page.getByRole('button', { name: '收起导航' }).isVisible()) await page.keyboard.press('Escape')
           await expect(menu).toHaveAttribute('aria-expanded', 'false')
         }
-        await expect(page.getByRole('tab', { name: 'scheduler', exact: true })).toHaveAttribute('aria-selected', 'true')
+        await expectSelected('scheduler')
         await expect(page.getByLabel('node_id', { exact: true })).toHaveValue(create ? 'navigation-draft' : 'B')
         await expect((await openNodeJson(page))).toHaveValue(raw)
         page.once('dialog', dialog => { expect(dialog.type()).toBe('confirm'); return dialog.accept() })
         await exit()
         await expect(page.getByRole('form', { name: 'node 编辑', exact: true })).toHaveCount(0)
-        if (action === 'file') await expect(page.locator('[data-map-file="untouched.json"]')).toHaveAttribute('aria-pressed', 'true')
-        else if (action === 'behavior-tab') await expect(page.getByRole('region', { name: '共享 Behavior 列表', exact: true })).toBeVisible()
-        else if (action === 'tab') await expect(page.getByTestId('tab-console')).toHaveAttribute('aria-selected', 'true')
-        else if (action === 'keyboard-tab') await expect(page.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
+        if (action === 'file') {
+          await showMapDirectory(page)
+          await expect(page.locator('[data-map-file="untouched.json"]')).toHaveAttribute('aria-pressed', 'true')
+          if (!create) await page.keyboard.press('Escape')
+        } else if (action === 'behavior-tab') await expect(page.getByRole('region', { name: '共享 Behavior 列表', exact: true })).toBeVisible()
+        else if (action === 'tab') await expectSelected('console')
+        else if (action === 'keyboard-tab') await expectSelected('tasks')
         else if (action === 'service') await expect(page.getByTestId('panel-service')).toBeVisible()
         else await expect(page.getByRole('region', { name: 'Map 预览', exact: true })).toBeVisible()
       }

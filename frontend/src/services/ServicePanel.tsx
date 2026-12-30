@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { MobileHeader } from '../app/MobileHeader'
 import { NierButton } from '../app/NierButton'
+import { useIsMobile } from '../app/viewport'
 import { NierTitleText } from '../app/NierTitleText'
 import { useToast, type ToastMessage } from '../app/Toast'
 import {
@@ -183,6 +185,14 @@ function ServiceRow({ service, disabled, reload, setToast }: {
   </article>
 }
 
+function ShutdownButton({ onShutdown, disabled }: { onShutdown: () => void; disabled?: boolean }) {
+  return <NierButton variant="danger" data-testid="shutdown-button" disabled={disabled} onClick={onShutdown}>
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+      <path d="M10 2v8M5.5 4.5a7.5 7.5 0 1 0 9 0" />
+    </svg>关闭主机…
+  </NierButton>
+}
+
 function HostMenu({ onShutdown }: { onShutdown: () => void }) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
@@ -215,11 +225,7 @@ function HostMenu({ onShutdown }: { onShutdown: () => void }) {
     </NierButton>
     {open && <div className="service-host-menu nier-sheet" role="group" aria-label="主机操作">
       <span>主机操作</span>
-      <NierButton variant="danger" data-testid="shutdown-button" onClick={() => { close(); onShutdown() }}>
-        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
-          <path d="M10 2v8M5.5 4.5a7.5 7.5 0 1 0 9 0" />
-        </svg>关闭主机…
-      </NierButton>
+      <ShutdownButton onShutdown={() => { close(); onShutdown() }} />
     </div>}
   </div>
 }
@@ -261,14 +267,19 @@ export function ServicePanel({ disabled, onShutdown }: { disabled: boolean; onSh
     }
   }, [reload])
 
+  const mobile = useIsMobile()
+  const add = <NierButton variant={mobile ? 'quiet' : 'primary'} disabled={disabled} onClick={() => setAdding(true)}>新增服务</NierButton>
   return <section className="services">
-    <div className="nier-toolbar">
+    {mobile ? <MobileHeader title="Service" more={<>
+      {add}
+      {SHUTDOWN_BUTTON_VISIBLE && <ShutdownButton disabled={disabled} onShutdown={onShutdown} />}
+    </>} /> : <div className="nier-toolbar">
       <h1><NierTitleText>Service</NierTitleText></h1>
       <div className="service-toolbar-actions">
-        <NierButton variant="primary" disabled={disabled} onClick={() => setAdding(true)}>新增服务</NierButton>
+        {add}
         {SHUTDOWN_BUTTON_VISIBLE && <HostMenu onShutdown={onShutdown} />}
       </div>
-    </div>
+    </div>}
     {(failed || disconnected) && <div className="watch-warning" role="alert">
       {failed ? '无法读取服务列表。' : '实时更新已中断，托管状态可能已过期。'}
       <NierButton onClick={reload}>刷新列表</NierButton>

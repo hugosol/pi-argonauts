@@ -1,21 +1,45 @@
 import { useMemo, useState, type ReactNode } from 'react'
+import { MobileHeader } from '../app/MobileHeader'
+import { MobileSheet } from '../app/MobileSheet'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
 import { harnessLabels, type Suite, type SuiteList } from '../controllers/suiteController'
 import type { Capability } from './SuiteCapabilities'
-import { SuiteDialog } from './SuiteDialog'
 import { catalogEntries, HostMark, SuitePlate } from './SuitePlate'
 import './suiteNavigation.css'
 
 type Host = Suite['harness']
 const hosts = ['omp', 'pi'] as const
 
+export function MobileCatalogHeader({ kind, title, reload, onBack, busy, children }: {
+  kind: 'Suite' | 'Brick'
+  title: string
+  reload: ReactNode
+  onBack: () => void
+  busy?: boolean
+  children: (close: () => void) => ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const label = `切换 ${kind}`
+  return <>
+    <MobileHeader title={title} more={reload}
+      back={{ label: kind === 'Suite' ? '返回 Suite 列表' : '返回 Brick 清单', onClick: onBack, disabled: busy }}
+      switcher={{ label, expanded: open, onClick: () => setOpen(true), disabled: busy }} />
+    {open && <MobileSheet title={label} onClose={() => setOpen(false)} storageKey={`pi-argonauts.${kind.toLowerCase()}.switcher.expanded`}
+      className="suite-switch-sheet" initialFocus=".suite-row[aria-pressed='true']">
+      {children(() => setOpen(false))}
+    </MobileSheet>}
+  </>
+}
+
 type NavigationProps = {
   data: SuiteList
   reload: ReactNode
   notice: ReactNode
   current?: string
-  workspace: boolean
+  workspaceTitle?: string
+  active: boolean
+  mobile: boolean
   busy: boolean
   onCreate: (host: Host) => void
   onSelect: (suite: Suite, kind?: Capability) => void
@@ -23,11 +47,10 @@ type NavigationProps = {
   onBack: () => void
 }
 
-export function SuiteNavigation({ data, notice, current, workspace, busy, onCreate, onSelect, onRepair, onBack, reload }: NavigationProps) {
+export function SuiteNavigation({ data, notice, current, workspaceTitle, active, mobile, busy, onCreate, onSelect, onRepair, onBack, reload }: NavigationProps) {
   const [scope, setScope] = useState<Host | 'all'>('all')
   const [query, setQuery] = useState('')
   const [folded, setFolded] = useState({ omp: false, pi: false })
-  const [drawer, setDrawer] = useState(false)
   const [fixed, setFixed] = useState(false)
   const [errorsOpen, setErrorsOpen] = useState(false)
   const groups = useMemo(() => {
@@ -45,11 +68,9 @@ export function SuiteNavigation({ data, notice, current, workspace, busy, onCrea
   }, [data, query, scope, fixed])
   const count = groups.reduce((sum, group) => sum + group.rows.length, 0)
   const filter = [scope === 'all' ? '' : harnessLabels[scope], query.trim()].filter(Boolean).join(' · ')
-  const back = <NierButton className="suite-back" variant="quiet" onClick={onBack} disabled={busy} aria-label="返回 Suite 列表">
-    <span aria-hidden="true">‹</span>全部 Suite</NierButton>
-
-  if (workspace) {
-    const switcher = <section className="suite-switcher" aria-label="Suite 切换">
+  if (mobile && !active) return null
+  if (workspaceTitle !== undefined) {
+    const switcher = (close?: () => void) => <section className="suite-switcher" aria-label="Suite 切换">
       {filter && <div className="suite-active-filter">
         <span>筛选结果 · {count}</span><strong>{filter}</strong>
         <button type="button" aria-label="清除筛选" title="清除筛选" onClick={() => { setScope('all'); setQuery('') }}>×</button>
@@ -60,29 +81,34 @@ export function SuiteNavigation({ data, notice, current, workspace, busy, onCrea
           <h3>{harnessLabels[host]}</h3>
           {rows.map(({ suite }) => <button key={suite.id} type="button" className="work-option suite-row" disabled={busy}
             aria-label={`${suite.name} · ${suite.id}`} aria-pressed={current === suite.id} title={suite.id}
-            onClick={() => { setDrawer(false); onSelect(suite) }}>
+            onClick={() => { close?.(); onSelect(suite) }}>
             <HostMark host={host} /><span>{suite.name}{duplicates.has(suite.name) && <code>{suite.id}</code>}</span>
           </button>)}
         </section>)}
       </div>
     </section>
+    if (mobile) return <MobileCatalogHeader kind="Suite" title={workspaceTitle} onBack={onBack} busy={busy} reload={reload}>
+      {switcher}
+    </MobileCatalogHeader>
     return <aside className="suite-rail">
-      <div className="work-actions">{back}{reload}
-        <NierButton variant="quiet" className="suite-mobile-switch" aria-haspopup="dialog" onClick={() => setDrawer(true)}>切换 Suite</NierButton>
+      <div className="work-actions">
+        <NierButton className="suite-back" variant="quiet" onClick={onBack} disabled={busy} aria-label="返回 Suite 列表">
+          <span aria-hidden="true">‹</span>全部 Suite</NierButton>
+        {reload}
       </div>
-      {!drawer && switcher}
-      {drawer && <SuiteDialog drawer title="切换 Suite" onClose={() => setDrawer(false)}>{switcher}</SuiteDialog>}
+      {switcher()}
     </aside>
   }
 
-  const header = <header className="work-actions">
-    <h1><NierTitleText>Suite</NierTitleText></h1>
-    {reload}
-    <label className="suite-fixed-toggle"><input type="checkbox" checked={fixed} onChange={event => setFixed(event.target.checked)} />显示固定 Suite</label>
-    <NierButton variant="primary" disabled={busy} onClick={() => onCreate(scope === 'pi' ? 'pi' : 'omp')} aria-label="创建 Suite"><span aria-hidden="true">＋</span>创建</NierButton>
-  </header>
+  const fixedToggle = <label className="suite-fixed-toggle"><input type="checkbox" checked={fixed} onChange={event => setFixed(event.target.checked)} />显示固定 Suite</label>
+  const create = <NierButton variant={mobile ? 'quiet' : 'primary'} disabled={busy} onClick={() => onCreate(scope === 'pi' ? 'pi' : 'omp')} aria-label="创建 Suite">
+    {mobile ? '创建 Suite' : <><span aria-hidden="true">＋</span>创建</>}
+  </NierButton>
   return <section className="suite-catalog" aria-label="Suite 列表">
-    {header}
+    {mobile ? <MobileHeader title="Suite" more={<>{create}{reload}</>} /> : <header className="work-actions">
+      <h1><NierTitleText>Suite</NierTitleText></h1>
+      {reload}{fixedToggle}{create}
+    </header>}
     {notice}
     {data.errors.length > 0 && <details className="suites-errors" open={errorsOpen} onToggle={event => setErrorsOpen(event.currentTarget.open)}>
       <summary>配置错误 · {data.errors.length}</summary>
@@ -100,6 +126,7 @@ export function SuiteNavigation({ data, notice, current, workspace, busy, onCrea
           {host === 'all' ? '全部' : harnessLabels[host]}
         </button>)}
       </div>
+      {mobile && fixedToggle}
     </div>
     {!count && <p>{filter ? '没有匹配的 Suite。' : '尚未定义 Suite'}</p>}
     {groups.map(({ host, rows }) => <section className="suite-group" key={host}>

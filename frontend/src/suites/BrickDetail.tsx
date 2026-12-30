@@ -139,12 +139,12 @@ const BrickResources = memo(function BrickResources({ brick }: { brick: Brick })
   </section>
 })
 
-export function BrickDetail({ brick, result }: { brick: Brick; result: Result }) {
+export function BrickDetail({ brick, result, showName = true }: { brick: Brick; result: Result; showName?: boolean }) {
   const check = typeof result === 'string' ? undefined : result
   return <section aria-label="Brick 详情" className="brick-detail">
     <header className="brick-detail__overview">
       <div className="brick-detail__title">
-        <h2>{brick.name}</h2>
+        {showName && <h2>{brick.name}</h2>}
         <code>{brick.id}</code>
         <div>Config 检测结果 <BrickStatus result={result} /></div>
       </div>

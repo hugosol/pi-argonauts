@@ -22,6 +22,7 @@
 .tasks .task-toolbar h1 { margin: 0; font-size: 25px; }
 .task-toolbar .work-actions { margin-left: auto; max-width: 100%; justify-content: flex-end; gap: 12px; }
 .task-toolbar .nier-button.task-cutover { max-width: min(100%, 24rem); white-space: normal; overflow-wrap: anywhere; }
+.mobile-header-actions .nier-button.task-cutover { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .task-cutover-dialog .dock-dialog__actions { flex-wrap: wrap; }
 .task-cutover-dialog .nier-button[data-variant='danger'] { margin-right: auto; grid-column: 1 / -1; }
 .task-toolbar .nier-button, .task-filters :is(input, select) {
@@ -56,17 +57,22 @@
 @media (max-width: 1080px) {
   .task-filters { flex-basis: 100%; order: 1; }
 }
-@media (max-width: 760px), (any-pointer: coarse) {
+@media (max-width: 900px), (any-pointer: coarse) {
   .task-toolbar { --control-height: 44px; gap: 10px; }
   .task-filters :is(input, select) { font-size: 16px; }
 }
-@media (max-width: 700px) {
-  .task-toolbar { padding-bottom: 8px; margin-bottom: 16px; }
-  .task-filters { grid-template-columns: minmax(0, 1fr) minmax(120px, 34%); gap: 6px 8px; }
-  .task-filters select { padding-inline: 6px; }
+@media (max-width: 900px) {
+  .task-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 30%) auto; gap: 6px 8px; padding-bottom: 8px; margin-bottom: 16px; }
+  .task-filters { display: contents; }
+  .task-filters select, .task-toolbar .nier-button { padding-inline: 6px; }
+  .task-toolbar .work-actions { grid-area: 1 / -2; }
   .task-filters .work-results { grid-column: 1 / -1; flex-wrap: wrap; }
-  .task-toolbar .work-actions { gap: 8px; }
-  .task-toolbar .nier-button { padding-inline: 6px; }
+  .task-cutover-status { grid-column: 1 / -1; margin: 0; font-size: 13px; color: var(--task-accent); overflow-wrap: anywhere; }
+}
+@media (max-width: 420px) {
+  .task-toolbar { grid-template-columns: minmax(0, 1fr) auto; }
+  .task-search { grid-column: 1 / -1; }
+  .task-toolbar .work-actions { grid-row: 2; }
 }
 .tasks .dock-feedback { overflow-wrap: anywhere; }
 .tasks .task-issues { padding-block: 0; }

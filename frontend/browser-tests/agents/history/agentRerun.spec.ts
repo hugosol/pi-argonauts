@@ -94,7 +94,7 @@ test('Rerun without launch metadata opens the shared dialog for manual completio
   await registerAgent(server, 'external-rerun', { harness: 'omp', cwd: root, sessionName: 'External Agent' })
   await page.goto(server.baseURL)
   await clickMainTab(page, 'agent')
-  await page.getByRole('button', { name: '查看 Agent 历史' }).click()
+  await page.getByRole('tab', { name: 'Agent 历史' }).click()
   await page.getByRole('row').filter({ hasText: 'External Agent' }).getByRole('button', { name: 'Rerun', exact: true }).click()
   const dialog = page.getByTestId('agent-launch-dialog')
   await expect(dialog).toBeVisible()

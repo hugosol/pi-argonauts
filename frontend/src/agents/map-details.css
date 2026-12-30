@@ -129,7 +129,7 @@
   min-height: var(--map-row-height);
 }
 .map-node-row:has(.map-navigation) .map-node > summary { margin-right: 36px; }
-.console-drawer .console-map-details { --map-inset: 20px; border-radius: 0; margin-inline: -16px; }
+.console-drawer .console-map-details { --map-inset: 8px; border-radius: 0; }
 #panel-console .console-drawer .map-node-row .map-navigation { width: 44px; }
 .console-drawer .map-node-row:has(.map-navigation) .map-node > summary { margin-right: 44px; }
 .console-drawer .map-technical > summary, .console-drawer .map-call-info > summary { min-height: 44px; }

@@ -163,6 +163,7 @@ async function addTaskThroughUi(
   },
 ) {
   const { touch, checkTouch, literal } = options
+  if (touch) await page.getByRole('button', { name: '更多操作', exact: true }).tap()
   await activate(page.getByTestId('task-create-open'), touch)
   const dialog = page.getByTestId('task-dialog')
   await expect(dialog).toBeVisible()
@@ -213,7 +214,7 @@ for (const profile of PROFILES) {
       await registerAgent(server, 'modal-history', { harness: 'omp', cwd, sessionName: '历史来源' })
       await page.goto(server.baseURL)
 
-      async function checkEntry(opener: Locator, empty = false) {
+      async function checkEntry(opener: Locator, empty = false, returnFocus = opener) {
         await opener.press('Enter')
         const dialog = page.getByRole('dialog', { name: /发起 Agent/ })
         await expect(dialog.getByRole('heading')).toBeFocused()
@@ -250,7 +251,7 @@ for (const profile of PROFILES) {
           expect(field.x + field.width).toBeLessThanOrEqual(action.x)
         }
         // Even a direct focus request cannot move focus behind a native modal.
-        await opener.focus()
+        await returnFocus.focus()
         await expect(title).toBeFocused()
         await expectDialogInsideViewport(dialog)
         const appearance = await dialog.locator('form, [data-testid="agent-launch-submit"], [data-testid="agent-launch-close"], [data-testid="agent-quick-title"]').evaluateAll(nodes => nodes.map(node => {
@@ -262,18 +263,22 @@ for (const profile of PROFILES) {
         await expectDraftAfterDoubleEscape(input, MULTILINE_INPUT)
         await dialog.getByTestId('agent-launch-close').click()
         await expect(dialog).toHaveCount(0)
-        await expect(opener).toBeFocused()
+        await expect(returnFocus).toBeFocused()
         return appearance
       }
 
       await clickMainTab(page, 'console', profile.hasTouch)
       const standard = await checkEntry(page.getByRole('button', { name: 'chief', exact: true }), true)
       await clickMainTab(page, 'agent', profile.hasTouch)
-      await page.getByRole('button', { name: '查看 Agent 历史' }).click()
+      if (profile.isMobile) await page.getByRole('tab', { name: 'Agent 历史' }).tap()
+      else await page.getByRole('button', { name: '查看 Agent 历史' }).click()
       const source = page.getByRole('row').filter({ hasText: '历史来源' })
       expect(await checkEntry(source.getByRole('button', { name: 'Rerun' }))).toEqual(standard)
       await clickMainTab(page, 'console', profile.hasTouch)
-      expect(await checkEntry(page.getByRole('button', { name: '发起 Agent', exact: true }), true)).toEqual(standard)
+      const more = page.getByRole('button', { name: '更多操作', exact: true })
+      if (profile.isMobile) await more.tap()
+      const launch = page.getByRole('button', { name: '发起 Agent', exact: true })
+      expect(await checkEntry(launch, true, profile.isMobile ? more : launch)).toEqual(standard)
       await clickMainTab(page, 'task', profile.hasTouch)
       const taskLaunch = page.getByTestId('task-launch-agent')
       expect(await checkEntry(taskLaunch)).toEqual(standard)
@@ -440,7 +445,7 @@ for (const profile of PROFILES) {
       await expect(progress).toContainText('正在提交初始指示', { timeout: 10_000 })
       await expect(progress).toBeInViewport({ ratio: 1 })
       const reader = await expectLaunchViewer(page, { harness: 'omp', sessionId: 'mobile-launch-native' }, 10_000)
-      await expect(reader.getByRole('heading', { level: 1 })).toHaveText(previewName)
+      await expect(page.getByRole('heading', { level: 1, name: previewName, exact: true })).toBeVisible()
       await expect(reader).toBeInViewport()
       await expectNoHorizontalOverflow(page)
       await page.screenshot({ path: info.outputPath('launch-complete.png') })
@@ -495,7 +500,7 @@ test.describe('移动尺寸失败结果', () => {
     const failure = dialog.getByTestId('agent-launch-failure')
     await expect(failure).toBeVisible({ timeout: 20_000 })
     await expect(progress).toContainText('初始指示被拒绝')
-    await expect(page.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByTestId('panel-files')).toBeVisible()
     await expect(failure.getByText(/Agent 已接入.*提交初始指示/)).toBeInViewport()
     await expect(dialog.getByRole('heading')).toBeInViewport({ ratio: 1 })
     await expect(dialog.getByTestId('agent-launch-close')).toBeInViewport({ ratio: 1 })
@@ -512,7 +517,7 @@ test.describe('移动尺寸失败结果', () => {
     await scrollToDialogAction(dialog, close)
     await close.tap()
     await expect(page.getByTestId('agent-launch-dialog')).toHaveCount(0)
-    await expect(page.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByTestId('panel-files')).toBeVisible()
 
     // 接收端明确拒绝后不重建、不重发，也不改向终端提交。
     await page.waitForTimeout(300)

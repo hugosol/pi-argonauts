@@ -75,7 +75,7 @@
   }
   .review-primary:enabled:hover { background: var(--nier-resource); }
 }
-.commit-preview, .review-mobile-footer {
+.commit-preview {
   display: flex;
   flex: none;
   align-items: center;
@@ -155,16 +155,15 @@
   .sync-bar__row > span:first-child { max-width: 100%; }
   .sync-bar__state { flex: 1 1 180px; }
 }
-@media (max-width: 720px) {
-  .browser-view { flex: 1; padding-inline: 4px; }
-  .review-layout .review-sidebar { width: 100%; position: relative; inset: auto; z-index: auto; border: 0; }
+@media (max-width: 900px) {
+  .browser-view { flex: 1; }
   .review-operations { flex: 1; min-height: 0; overflow: auto; }
   .review-operations :is(.commit-bar, .sync-bar) { max-height: none; }
   .review-operations .commit-editor textarea { font-size: 16px; min-height: 110px; }
   .review-operations .sync-bar { padding-block: 8px; }
-  .review-mobile-footer { border-top: var(--nier-panel-edge); border-bottom: 0; }
-  .review-mobile-footer > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .review-mobile-footer button { flex: none; }
+}
+@media (max-width: 720px) {
+  .review-layout .review-sidebar { width: 100%; position: relative; inset: auto; z-index: auto; border: 0; }
   .diff-heading { flex-wrap: wrap; padding-block: 4px; }
   .diff-heading .file-view__path { flex: 1 1 100%; }
   .diff-basis { padding: 0; font-size: 11px; }

@@ -56,17 +56,16 @@
   overflow: hidden;
 }
 #panel-viewer { height: 100%; min-height: 0; }
-.app-layout[data-mobile-viewer] {
-  --header-height: 0px;
-  overflow: hidden;
+.app-layout:not([data-layout='expanded']) {
+  --header-height: calc(48px + env(safe-area-inset-top));
   box-sizing: border-box;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
-  .layout-header, &[data-layout='compact'] .layout-nav { display: none; }
-  .layout-shell { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
-  .layout-shell .layout-content { grid-row: 1; }
-  .layout-nav { max-height: 100%; }
-  &[data-viewer-keyboard] .mobile-reader-header,
-  .session-reader-conversation:has(.is-fullscreen) .mobile-reader-header { display: none; }
+  .layout-shell { grid-template-columns: minmax(0, 1fr); padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
+  .mobile-header-fallback { padding-inline: 4px; font-weight: 600; text-transform: capitalize; }
+  &[data-conversation-keyboard], &:has(.mobile-composer.is-fullscreen) {
+    --header-height: 0px;
+    > .mobile-header { display: none; }
+  }
+  &[data-conversation]:has(#panel-viewer:not([hidden])) { overflow: hidden; }
 }
 .layout-nav {
   min-width: 0;
@@ -203,70 +202,9 @@ button.nav-disclosure:is(:hover, :focus-visible) { background: var(--nier-contro
 button.nav-disclosure:focus-visible { outline: 2px solid var(--nier-info); }
 .nav-disclosure[aria-expanded='true'] svg { transform: rotate(180deg); }
 
-/* The strip and the open drawer reserve the same row, so the page never jumps. */
-:where([data-viewport='mobile']) .layout-shell {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 56px 1fr;
-}
-
-/* From Uiverse.io by cf2-exe - https://uiverse.io/cf2-exe/silly-panda-87
-   MIT License, Copyright (c) 3bdel3ziz-T (3bdel3zizT), cf2-exe */
-.app-layout[data-layout='compact'] {
-  .layout-nav { padding: 1px 10px 0; }
-  .nav-pages { display: flex; align-items: center; justify-content: center; gap: 5px; height: 7px; }
-  .nav-pages span { height: 4px; width: 4px; border-radius: 2px; background: var(--nier-border); }
-  .nav-pages [aria-current] { width: 12px; background: var(--nier-ink); }
-  .layout-nav-viewport {
-    max-width: 560px;
-    height: 48px;
-    margin: 0 auto;
-    overflow: hidden;
-    border: 1px solid var(--nier-line);
-    border-radius: var(--nier-panel-radius);
-    box-shadow: 0 3px 8px rgb(63 61 54 / 15%);
-  }
-  .layout-nav-track { display: flex; height: 100%; transition: transform 220ms ease-out; }
-  .layout-nav-track[data-dragging='true'] { transition: none; }
-  .layout-nav-group {
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
-    flex: 0 0 100%;
-    gap: 0;
-    padding: 1px;
-    margin: 0;
-    border: 0;
-  }
-  .layout-nav-item {
-    justify-content: center;
-    padding: 0;
-    border: 1px solid transparent;
-    border-radius: 12px;
-    transition: background-color 200ms, color 200ms, border-color 200ms, box-shadow 200ms;
-  }
-  .layout-nav-item:focus-visible { outline-offset: -4px; outline-color: currentColor; }
-  .layout-nav-item[aria-selected='true'] {
-    border-color: var(--nier-ink);
-    box-shadow: 0 3px 6px rgb(63 61 54 / 24%);
-  }
-  .layout-nav-item span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-  .layout-nav-icon { width: 24px; height: 24px; transition: transform 200ms ease-out; }
-  .layout-nav-item[aria-selected='true'] .layout-nav-icon { transform: scale(1.2); }
-  @media (hover: hover) {
-    .layout-nav-item:hover .layout-nav-icon { transform: scale(1.2); }
-  }
-}
-
 html:has(.app-layout[data-drawer]), .app-layout[data-drawer][data-conversation] { overflow: hidden; }
 .app-layout[data-drawer] {
-  .layout-header { z-index: 32; background-color: var(--nier-ground); }
-  .layout-shell { position: relative; }
-  .layout-content { grid-row: 2; }
+  .mobile-header { z-index: 32; }
   .layout-nav-backdrop {
     position: fixed;
     inset: 0;
@@ -275,8 +213,8 @@ html:has(.app-layout[data-drawer]), .app-layout[data-drawer][data-conversation] 
     animation: backdrop-in 200ms ease-out;
   }
   .layout-nav {
-    position: absolute;
-    inset: 0 auto auto 0;
+    position: fixed;
+    inset: calc(var(--conversation-top, 0px) + var(--header-height)) auto auto env(safe-area-inset-left);
     z-index: 31;
     width: min(76vw, 280px);
     max-height: calc(var(--conversation-height, 100dvh) - var(--header-height) - 6px);

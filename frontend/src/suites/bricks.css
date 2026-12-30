@@ -111,7 +111,7 @@
   .brick-card:hover :is(code, .brick-description, .brick-status, .brick-capabilities > *) { color: inherit; }
 }
 
-.brick-workspace { display: grid; grid-template-columns: clamp(220px, 22%, 290px) minmax(0, 1fr); align-items: start; gap: 22px; }
+.brick-workspace:has(> .suite-rail) { display: grid; grid-template-columns: clamp(220px, 22%, 290px) minmax(0, 1fr); align-items: start; gap: 22px; }
 .brick-workspace .suite-rail { max-height: max(260px, calc(var(--suite-height) - 62px)); }
 .brick-switcher .suite-input { width: 100%; margin: 6px 0; }
 .brick-switcher .suite-switch-list { position: relative; padding-block: 8px 12px; }
@@ -122,8 +122,5 @@
 .brick-switcher .suite-row small { flex: none; font-size: 11px; }
 .brick-switcher .suite-row code { font-size: 11px; white-space: normal; }
 @media (max-width: 760px) {
-  .brick-workspace { display: block; }
-  .brick-workspace .suite-rail { margin-bottom: 8px; }
-  .brick-workspace .suite-dialog-content { display: flex; flex-direction: column; }
   .brick-group .suite-plates { gap: 10px; }
 }

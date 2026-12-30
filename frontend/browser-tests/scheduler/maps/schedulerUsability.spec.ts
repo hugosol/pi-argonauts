@@ -90,7 +90,7 @@ for (const [size, width, height] of [['desktop', 1280, 900], ['narrow', 390, 844
     await activate(page, page.getByRole('region', { name: '共享 Behavior 列表', exact: true }).getByRole('button', { name: '目的地天气摘要 · destination-weather', exact: true }))
     const preview = page.getByRole('region', { name: 'Behavior 预览', exact: true })
     await expect(preview).toContainText('destination-weather')
-    await expect(preview).toContainText('目的地天气摘要')
+    await expect(page.getByRole('heading', { name: '目的地天气摘要', exact: true })).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath(`${size}-behavior-preview.png`), fullPage: true })
     await activate(page, button('编辑 Behavior'))
     const behaviorID = page.getByLabel('Behavior ID', { exact: true })
@@ -121,6 +121,7 @@ for (const [size, width, height] of [['desktop', 1280, 900], ['narrow', 390, 844
     // New independent ID, raw invalid JSON and server-side conflict must remain
     // usable on the actual narrow page, not merely present in a screenshot.
     if (width <= 1100) await activate(page, button('关闭节点详情'))
+    if (size === 'narrow') await activate(page, button('更多操作'))
     await activate(page, button('新增 node'))
     await activate(page, button('JSON 编辑'))
     const nodeID = page.getByLabel('node_id', { exact: true })
@@ -171,6 +172,7 @@ for (const [size, width, height] of [['desktop', 1280, 900], ['narrow', 390, 844
     await expect(details.getByRole('heading', { name: '冲突后重新保存', exact: true })).toBeVisible()
     await expect(details.getByText('keyboard-node', { exact: true })).toBeVisible()
     await switchDefinition('behavior')
+    if (size === 'narrow') await activate(page, button('更多操作'))
     await activate(page, button('新增 Behavior'))
     await type(page, behaviorID, 'keyboard-behavior')
     const capability = { name: '键盘核对能力', when: '人工核对时。', description: '只作静态说明。', input_rule: JSON.stringify({ inputs: { city: '城市名称。' }, outputs: { summary: '说明文本。' } }), output_rule: '' }
@@ -178,7 +180,7 @@ for (const [size, width, height] of [['desktop', 1280, 900], ['narrow', 390, 844
     await page.screenshot({ path: testInfo.outputPath(`${size}-behavior-editor.png`), fullPage: true })
     await fitted(page)
     await activate(page, button('保存 Behavior'))
-    await expect(preview).toContainText('键盘核对能力')
+    await expect(page.getByRole('heading', { name: '键盘核对能力', exact: true })).toBeVisible()
     if (size === 'narrow') await activate(page, button('← 返回 Behavior 列表'))
     await expect(page.getByRole('region', { name: '共享 Behavior 列表', exact: true })).toBeVisible()
     await activate(page, button('目的地天气摘要 · destination-weather'))
@@ -187,6 +189,7 @@ for (const [size, width, height] of [['desktop', 1280, 900], ['narrow', 390, 844
     await activate(page, button('键盘核对能力 · keyboard-behavior'))
     await expect(preview).toContainText('keyboard-behavior')
     fs.unlinkSync(path.join(behaviors, 'broken.json'))
+    if (size === 'narrow') await activate(page, button('更多操作'))
     await activate(page, button('刷新全部'))
     await expect(problems).toContainText('trip-summary')
     await expect(problems).not.toContainText('broken.json')

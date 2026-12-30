@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { MobileHeader } from '../app/MobileHeader'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
+import { useIsMobile } from '../app/viewport'
 import {
   harnessLabels, readDefinitionIssues, readSuite, reloadDefinitions, suiteRequest,
   SuiteRequestError, type Suite, type SuiteList,
@@ -33,6 +35,7 @@ export function SuitesPanel({ active, onIssueCount }: {
   active: DefinitionView | null
   onIssueCount?: (counts: Record<DefinitionView, number>) => void
 }) {
+  const mobile = useIsMobile()
   const [data, setData] = useState<SuiteList | null>(null)
   const [selected, setSelected] = useState<Suite | null>(null)
   const [snapshot, setSnapshot] = useState<Editor | null>(null)
@@ -236,6 +239,8 @@ export function SuitesPanel({ active, onIssueCount }: {
     title="从磁盘读取 Suite 和 Brick 资源定义。修改 setup.toml 或 config.toml 后需重启服务。">重新加载定义</NierButton>
   const bricks = active === 'brick'
   const fields = editor?.fields
+  const workspaceTitle = identity ? '创建 Suite' : draft && !fields ? `修复 ${draft.id}`
+    : fields?.name.trim() || selected?.name || editor?.id
   const type = editor?.source?.suiteType ?? 'feature'
   const combined = type === 'feature' ? editor?.source?.effectiveComposition : undefined
   const fixed = !!combined && showFixed
@@ -243,36 +248,37 @@ export function SuitesPanel({ active, onIssueCount }: {
   return <>
     <div id="panel-brick" role="tabpanel" aria-labelledby="tab-brick" className="tabpanel" hidden={!bricks}>
       <section className="workbench suites-panel suite-catalog" aria-label="Brick 清单">
-        <header className="work-actions">
+        {!mobile && <header className="work-actions">
           <h1><NierTitleText>Brick</NierTitleText></h1>
           {reloadButton}
-        </header>
+        </header>}
         {bricks && brickFeedback && <FeedbackMessage feedback={brickFeedback} />}
-        <BrickCatalog suites={data} active={bricks} />
+        <BrickCatalog suites={data} active={bricks} mobile={mobile} reload={reloadButton} />
       </section>
     </div>
     <div id="panel-suite" role="tabpanel" aria-labelledby="tab-suite" className="tabpanel" hidden={active !== 'suite'}>
     <section className="workbench suites-panel" aria-label="Suite 管理" ref={panel}>
     {!data ? <>
       {feedbackNode || <p role="status">正在读取 Suite…</p>}
-      {feedbackNode && reloadButton}
+      {feedbackNode && (mobile ? <MobileHeader title="Suite" more={reloadButton} /> : reloadButton)}
     </> : <>
-      <SuiteNavigation data={data} reload={reloadButton} notice={feedbackNode} current={selected?.id} workspace={workspace} busy={busy}
+      <SuiteNavigation data={data} reload={reloadButton} notice={feedbackNode} current={selected?.id} workspaceTitle={workspaceTitle}
+        active={active === 'suite'} mobile={mobile} busy={busy}
         onCreate={create} onSelect={open} onRepair={repair} onBack={() => cancel(true)} />
       {workspace && <div className="suite-workspace" tabIndex={-1} ref={detail}>
         {!editor || (!draft && !fields) ? feedbackNode || <p role="status">正在读取 Suite…</p> :
           <form aria-label={draft ? 'Suite 编辑' : 'Suite 概览'} onSubmit={save}>
             <fieldset disabled={busy}>
               <header className="suite-heading work-actions">
-                <div className="suite-title">
-                  {identity ? <h2>创建 Suite</h2> : !fields ? <h2>修复 {editor.id}</h2> : <>
+                {(!mobile || (!identity && fields)) && <div className="suite-title">
+                  {identity || !fields ? <h2>{workspaceTitle}</h2> : <>
                     <div>{draft && type === 'feature' ? <input aria-label="Suite 名称" className="suite-input" value={fields.name} required pattern=".*\S.*"
-                      onChange={event => setDraft({ ...draft, fields: { ...fields, name: event.target.value } })} /> : <h2>{fields.name}</h2>}
+                      onChange={event => setDraft({ ...draft, fields: { ...fields, name: event.target.value } })} /> : !mobile && <h2>{fields.name}</h2>}
                       <span>{harnessLabels[fields.harness]}</span>
                     </div>
                     <code>{editor.id}</code>
                   </>}
-                </div>
+                </div>}
                 {draft ? <>
                   {dirty && !identity && <span className="suite-dirty">未保存</span>}
                   <NierButton onClick={() => cancel(false)}>取消编辑</NierButton>

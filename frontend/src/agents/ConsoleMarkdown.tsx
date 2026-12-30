@@ -13,6 +13,8 @@ import { isEmbeddedImage } from '../controllers/agentController'
 import { NierButton } from '../app/NierButton'
 import { HighlightedCode } from '../docks/browser/CodePreview'
 import { ConsolePreview, renderMermaid } from './ConsolePreview'
+import { fenceBoundary } from './fenceBoundary'
+import { remarkFences, useFenceRecovery } from './fenceRecovery'
 import { ConversationPicture } from './ConversationPicture'
 import { LocalPicture } from './LocalPicture'
 
@@ -162,7 +164,7 @@ function RemotePicture({ url, alt }: { url: URL; alt: string }) {
   </span>
 }
 
-function Mermaid({ content, children }: { content: string; children: ReactNode }) {
+function Mermaid({ content, children, unclosed }: { content: string; children: ReactNode; unclosed: boolean }) {
   const [svg, setSvg] = useState<string | null>()
   const id = useId()
   useEffect(() => {
@@ -174,7 +176,7 @@ function Mermaid({ content, children }: { content: string; children: ReactNode }
     return () => { active = false }
   }, [content, id])
   if (svg === undefined) return <p role="status">正在绘制 Mermaid 图…</p>
-  if (svg === null) return <><p role="status">无法渲染 Mermaid 图，已显示源码。</p>{children}</>
+  if (svg === null) return <><p role="status">{unclosed && '代码块未闭合，'}无法渲染 Mermaid 图，已显示源码。</p>{children}</>
   return <ConsolePreview language="mermaid" content={svg} />
 }
 
@@ -201,6 +203,39 @@ function MarkdownPicture({ src, alt }: { src?: string | Blob; alt?: string }) {
   return <LocalPicture path={path} cwd={cwd} alt={alt || '会话图片'} />
 }
 
+function codeBlock({ reader = false, user = false, offset = 0, checking = false }: {
+  reader?: boolean; user?: boolean; offset?: number; checking?: boolean
+}): Components['pre'] {
+  return ({ node, children }) => {
+    const code = node?.children[0]
+    if (code?.type !== 'element') return <pre>{children}</pre>
+    const text = code.children[0]
+    const content = text?.type === 'text' ? text.value.replace(/\n$/, '') : ''
+    const classes = String(code.properties.className ?? '').split(/[ ,]+/)
+    if (reader && classes.includes('math-display')) return <Formula node={node} content={content} display />
+    const language = classes[0].replace(/^language-/, '')
+    const format = language.toLowerCase()
+    const unclosed = !!code.properties['data-unclosed']
+    const fallback = unclosed && fenceBoundary(format, content) !== content.trimEnd().length
+    if (checking && fallback && format === 'mermaid') return <p role="status">正在绘制 Mermaid 图…</p>
+    if (!user && !fallback && (format === 'svg' || format === 'mermaid' || format === 'html')) {
+      if (reader) return <GraphicBlock key={content} language={format} content={content} unclosed={unclosed} />
+      if (format === 'html') return <HtmlBlock key={content} node={node} language={language} content={content} />
+      if (format === 'svg') return <ConsolePreview language="svg" content={content} />
+    }
+    const start = node?.position?.start.offset
+    const source = reader
+      ? <ReaderCode language={language} content={content} expandedByDefault={fallback}
+        offset={start === undefined ? undefined : offset + start} />
+      : <Block node={node} code={content} language={language}>
+        <HighlightedCode language={language} content={content} />
+      </Block>
+    if (fallback) return <><p className="graphic-error" role="status">代码块未闭合，已显示完整内容。</p>{source}</>
+    if (!reader && format === 'mermaid') return <Mermaid key={content} content={content} unclosed={unclosed}>{source}</Mermaid>
+    return source
+  }
+}
+
 const components: Components = {
   img: MarkdownPicture,
   h1: 'h3', h2: 'h3',
@@ -213,25 +248,12 @@ const components: Components = {
   table: ({ node, ...props }) => <Block node={node}>
     <div className="console-table-scroll"><table {...props} /></div>
   </Block>,
-  pre: ({ node, children }) => {
-    const code = node?.children[0]
-    if (code?.type !== 'element') return <pre>{children}</pre>
-    const text = code.children[0]
-    const language = String(code.properties.className ?? '').replace(/^language-/, '')
-    const content = text?.type === 'text' ? text.value.replace(/\n$/, '') : ''
-    const format = language.toLowerCase()
-    if (format === 'html') return <HtmlBlock key={content} node={node} language={language} content={content} />
-    if (format === 'svg') return <ConsolePreview language="svg" content={content} />
-    const source = <Block node={node} code={content} language={language}>
-      <HighlightedCode language={language} content={content} />
-    </Block>
-    return format === 'mermaid' ? <Mermaid key={content} content={content}>{source}</Mermaid> : source
-  },
+  pre: codeBlock({}),
 }
 
 export type ProseRenderer = ComponentType<{ source: string; offset: number; separator?: boolean; children: ReactNode }>
 
-function readerBlocks(user: boolean, offset: number): Components {
+function readerBlocks(user: boolean, offset: number, checking: boolean): Components {
   return {
     ...directiveComponents,
     ...semanticComponents,
@@ -239,27 +261,25 @@ function readerBlocks(user: boolean, offset: number): Components {
     code: ({ node, className, children, ...props }) => className?.includes('math-inline')
       ? <Formula node={node} content={String(children)} display={false} />
       : <code className={className} {...props}>{children}</code>,
-    pre: ({ node, children }) => {
-      const code = node?.children[0]
-      if (code?.type !== 'element') return <pre>{children}</pre>
-      const text = code.children[0]
-      const content = text?.type === 'text' ? text.value.replace(/\n$/, '') : ''
-      const classes = String(code.properties.className ?? '').split(/[ ,]+/)
-      if (classes.includes('math-display')) return <Formula node={node} content={content} display />
-      const language = classes[0].replace(/^language-/, '')
-      const format = language.toLowerCase()
-      if (!user && (format === 'svg' || format === 'mermaid' || format === 'html')) {
-        return <GraphicBlock key={content} language={format} content={content} />
-      }
-      const start = node?.position?.start.offset
-      return <ReaderCode language={language} content={content} offset={start === undefined ? undefined : offset + start} />
-    },
+    pre: codeBlock({ reader: true, user, offset, checking }),
   }
 }
 
 type MarkdownProps = { text: string; user?: boolean; cwd?: string; prose?: ProseRenderer; offset?: number }
 
-export const ConsoleMarkdown = memo(function ConsoleMarkdown({ text, cwd, prose: Prose, offset = 0, user = false }: MarkdownProps) {
+export const ConsoleMarkdown = memo(function ConsoleMarkdown({ split, ...props }: MarkdownProps & { split?: ReturnType<typeof useFenceRecovery> }) {
+  const { text, offset = 0, user } = props
+  const local = useFenceRecovery(!user && split === undefined ? text : undefined)
+  const end = split === undefined ? local : split
+  if (end === 'checking') return <MarkdownFragment {...props} checking />
+  if (end === null || end <= offset || end >= offset + text.length) return <MarkdownFragment {...props} />
+  return <>
+    <MarkdownFragment {...props} text={text.slice(0, end - offset)} />
+    <MarkdownFragment {...props} text={text.slice(end - offset)} offset={end} />
+  </>
+})
+
+const MarkdownFragment = memo(function MarkdownFragment({ text, cwd, prose: Prose, offset = 0, user = false, checking = false }: MarkdownProps & { checking?: boolean }) {
   const id = useId()
   const fragment = useRef<HTMLDivElement>(null)
   const [continuedQuestion, setContinuedQuestion] = useState(false)
@@ -279,11 +299,11 @@ export const ConsoleMarkdown = memo(function ConsoleMarkdown({ text, cwd, prose:
   }, [Prose, offset, user, text])
   const plugins = useMemo<PluggableList>(() => Prose
     ? [remarkGfm, remarkMath, [standaloneMedia, { user, reader: true }], remarkReaderDirectives,
-      ...(user ? [remarkBreaks] : []),
+      user ? remarkBreaks : remarkFences,
       [remarkReaderSemantics, { assistant: !user, continuedQuestion }]]
-    : [remarkGfm, standaloneMedia], [user, Prose, continuedQuestion])
+    : [remarkGfm, remarkFences, standaloneMedia], [user, Prose, continuedQuestion])
   const renderers = useMemo(() => {
-    if (!Prose) return components
+    if (!Prose) return checking ? { ...components, pre: codeBlock({ checking }) } : components
     const Paragraph: Components['p'] = ({ node, ...props }) => {
       const source = useContext(Source)
       const Tag = node!.tagName as 'p' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'
@@ -302,8 +322,8 @@ export const ConsoleMarkdown = memo(function ConsoleMarkdown({ text, cwd, prose:
         <hr {...props} data-offset={offset + start} />
       </Prose>
     }
-    return { ...components, ...readerBlocks(user, offset), hr: Rule, p: Paragraph, h1: Paragraph, h2: Paragraph, h3: Paragraph, h4: Paragraph, h5: Paragraph, h6: Paragraph }
-  }, [Prose, offset, user])
+    return { ...components, ...readerBlocks(user, offset, checking), hr: Rule, p: Paragraph, h1: Paragraph, h2: Paragraph, h3: Paragraph, h4: Paragraph, h5: Paragraph, h6: Paragraph }
+  }, [Prose, offset, user, checking])
   return <div ref={fragment} className="console-markdown dock-syntax">
     <PictureDirectory value={cwd}>
       <Source value={text}>

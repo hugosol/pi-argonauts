@@ -71,7 +71,6 @@
 .suite-repair .suite-file + .suite-file { margin-top: 24px; padding-top: 12px; border-top: 1px solid var(--nier-line); }
 .dock-dialog.suites-removal { width: min(42rem, calc(100% - 2rem)); color: var(--nier-ink); }
 .suites-panel .dock-dialog.suite-dialog { width: min(56rem, calc(100% - 2rem)); color: var(--nier-ink); border-radius: 0; }
-.suites-panel .dock-dialog.suite-drawer { margin: 0; width: min(21rem, 90vw); height: 100dvh; max-height: none; }
 .suites-removal::backdrop, .suite-dialog::backdrop { background: rgb(63 61 54 / 55%); }
 .suites-removal-body, .suite-dialog-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px; }
 .suites-removal-body:focus-visible { outline: 2px solid var(--nier-info); }
@@ -85,9 +84,9 @@
 @media (max-width: 1160px) {
   .suite-heading .nier-button { padding-inline: 8px; }
 }
+[data-viewport='mobile'] .suite-title:not(:has(input)) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
 @media (max-width: 760px) {
   .suite-mode { margin-bottom: 10px; padding: 9px 12px; }
-  .suites-panel:has(> .suite-rail) { display: block; }
   .suites-panel { --suite-height: calc(100dvh - var(--header-height) - 88px); }
   .suite-heading { gap: 6px; padding-bottom: 12px; margin-bottom: 14px; }
   .suite-title { flex-basis: 100%; margin-bottom: 4px; }
