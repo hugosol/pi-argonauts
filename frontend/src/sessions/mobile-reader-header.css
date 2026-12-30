@@ -9,14 +9,15 @@
 }
 .mobile-reader-state .reader-context { grid-area: 1 / 1; }
 .mobile-reader-state .context-meter {
+  position: relative;
   height: 44px;
   padding: 0 0 19px;
   gap: 5px;
   font-size: 11px;
 }
 .mobile-reader-state .reader-context .context-meter-track { flex-basis: 32px; height: 5px; }
-.mobile-reader-state .context-meter-usage { display: none; }
-.mobile-reader-state .context-meter-status { order: -1; }
+.mobile-reader-state .context-meter-status { position: absolute; left: 0; bottom: 2px; line-height: 17px; }
+.mobile-reader-state:has(.context-meter-status) [aria-live] { padding-inline-start: 50px; }
 .mobile-reader-state [aria-live] {
   grid-area: 1 / 1;
   align-self: end;

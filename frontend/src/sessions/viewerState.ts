@@ -6,7 +6,7 @@ export type ViewerEntry = SessionTarget & {
   id: string
   text: string
   draftVersion: number
-  contextUsage?: { tokens: number; contextWindow: number }
+  contextUsage?: { tokens: number; contextWindow: number; provider?: string; budget?: number }
   annotations: Note[]
   receipt?: ResendStatus | 'pending' | null
 }
@@ -37,12 +37,18 @@ function isNote(value: unknown): value is Note {
     typeof value.text === 'string'
 }
 
+function isContextUsage(value: unknown): value is NonNullable<ViewerEntry['contextUsage']> {
+  return record(value) && counter(value.tokens) && counter(value.contextWindow) && value.contextWindow > 0 &&
+    (value.provider === undefined || (typeof value.provider === 'string' && value.provider.trim() !== '')) &&
+    (value.budget === undefined || (value.provider !== undefined && counter(value.budget) &&
+      value.budget > 0 && value.budget <= value.contextWindow))
+}
+
 function isEntry(value: unknown): value is ViewerEntry {
   return record(value) && typeof value.id === 'string' && (value.harness === 'pi' || value.harness === 'omp') &&
     typeof value.sessionId === 'string' && typeof value.displayName === 'string' && typeof value.text === 'string' &&
     counter(value.draftVersion) && Array.isArray(value.annotations) && value.annotations.every(isNote) &&
-    (value.contextUsage === undefined || (record(value.contextUsage) && counter(value.contextUsage.tokens) &&
-      counter(value.contextUsage.contextWindow) && value.contextUsage.contextWindow > 0)) &&
+    (value.contextUsage === undefined || isContextUsage(value.contextUsage)) &&
     (value.receipt == null || value.receipt === 'pending' || value.receipt === 'submitted' ||
       value.receipt === 'unknown' || value.receipt === 'rejected' || value.receipt === 'unavailable')
 }

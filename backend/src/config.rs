@@ -61,6 +61,8 @@ pub struct Config {
     /// 会话登记的两个窗口；整个 `[sessions]` 段可缺省，缺省等于默认（在线 10 秒、离线保留 30 秒）。
     #[serde(default)]
     pub sessions: SessionsConfig,
+    #[serde(default)]
+    pub viewer: Arc<ViewerConfig>,
     /// Dock 设置；登记列表固定保存在运行数据根目录下。
     #[serde(default)]
     pub docks: DocksConfig,
@@ -124,6 +126,13 @@ pub struct NodeToolchain {
 #[serde(deny_unknown_fields)]
 pub struct BunToolchain {
     pub version: semver::Version,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ViewerConfig {
+    #[serde(default)]
+    pub context_budget: std::collections::BTreeMap<String, std::num::NonZeroU64>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -1007,6 +1016,16 @@ mod tests {
         ] {
             let raw = format!("toolchain.{key} = {value}\n{LEGACY_CONFIG}");
             assert!(Config::from_toml(&raw).is_err(), "{key} = {value}");
+        }
+    }
+
+    #[test]
+    fn viewer_context_budget_requires_positive_integer_token_counts() {
+        let source = std::env::current_dir().unwrap().join("owned/pi-argonauts.toml");
+        for value in ["0", "-1", "1.5", "'1000'", "true", "'/*unset*/'"] {
+            let raw = format!("{LEGACY_CONFIG}[core.viewer.context_budget]\ncustom = {value}");
+            let error = Config::from_toml_at(&raw, &source).unwrap_err();
+            assert!(error.to_string().contains("core.viewer.context_budget.custom"), "{value}: {error}");
         }
     }
 

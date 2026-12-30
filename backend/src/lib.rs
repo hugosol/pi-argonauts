@@ -310,7 +310,7 @@ pub fn try_prepared_app(
             None => Ok(config.proxy.as_deref().map(Arc::from)),
         },
         agent: None,
-        viewer: Arc::new(sessions::viewer::Viewer::new(sessions.observation())?),
+        viewer: Arc::new(sessions::viewer::Viewer::new(sessions.observation(), Arc::clone(&config.viewer))?),
         history: Arc::new(history::History::new(database.clone(), sessions.clock())),
         chief,
         delegations: Arc::new(chief_delegation::Delegations::new(&config.data_directory)),

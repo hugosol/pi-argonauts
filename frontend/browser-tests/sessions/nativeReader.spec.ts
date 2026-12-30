@@ -115,6 +115,40 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     await activate(button(touch ? page.getByRole('dialog', { name: '更多操作' }) : viewer(page), '刷新'), touch)
   }
 
+  test('native context follows provider switches and keeps the model window in details', async ({page}, info) => {
+    fs.appendFileSync(host.localConfigPath, '\n[core.viewer.context_budget]\nopenai-codex = 272000\ndeepseek = 450000\n')
+    await host.restart()
+    const pi = await join('pi', entry('a', null, '核对上下文预算'))
+    let timestamp = 0
+    const usage = async (provider: string, tokens: number, contextWindow = 922_000) => {
+      const result = await postAsAgent(host, '/api/sessions/events', pi, { kind: 'report', data: {
+        timestamp: ++timestamp, value: 'awaiting-input', ready: true, roundSequence: 1,
+        contextUsage: { tokens, contextWindow, provider },
+      } })
+      expect(result.status).toBe(200)
+    }
+    await usage('openai-codex', 136_000)
+    await open(page, touch)
+    const row = page.locator(touch ? '.mobile-header' : '.session-reader-navigation')
+    const meter = row.getByRole('button', { name: /^上下文/ })
+    await expect(meter).toHaveAccessibleName('上下文 136K / 272K 50.0%')
+    await row.screenshot({ path: info.outputPath('budget.png') })
+    await activate(meter, touch)
+    const details = page.getByRole('tooltip')
+    await expect(details).toContainText('136,000 / 272,000')
+    await expect(details).toContainText('922,000')
+    await expect(details).toContainText('openai-codex')
+    await usage('deepseek', 136_000)
+    await expect(meter).toHaveAccessibleName('上下文 136K / 450K 30.2%')
+    await expect(details).toContainText('deepseek')
+    await usage('deepseek', 64_000, 128_000)
+    await expect(meter).toHaveAccessibleName('上下文 64K / 128K 50.0%')
+    await usage('openai-codex', 300_000)
+    await expect(meter).toHaveAccessibleName('上下文 300K / 272K 110.3%')
+    await expect(details).toContainText('300,000 / 272,000')
+    await page.screenshot({ path: info.outputPath('over-budget.png') })
+  })
+
   test('native context stays beside navigation or above status through updates and disconnects', async ({page}, info) => {
     const pi = await join('pi', entry('a', null, '请核对本次修改。'))
     const usage = async (timestamp: number, tokens: number | null, value = 'awaiting-input') => {

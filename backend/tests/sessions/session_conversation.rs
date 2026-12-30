@@ -72,6 +72,50 @@ async fn compact_report(addr: SocketAddr, agent: &AgentCredentials, timestamp: u
 }
 
 #[tokio::test]
+async fn viewer_context_usage_follows_current_provider_and_merged_budgets() {
+    let root = TempDir::new("viewer-context-budgets");
+    let host = common::HerdrFixture::new("viewer-budget-host");
+    let local = json!({
+        "core": {
+            "agent_host":common::tui(host.executable()),
+            "viewer":{"context_budget":{"deepseek":320000, "custom":900000}}
+        },
+        "tasks":{"metadata_file":common::test_metadata_file()}
+    });
+    fs::write(root.path().join("config.toml"), toml::to_string(&local).unwrap()).unwrap();
+    let config = pi_argonauts::Config::from_toml_at(
+        include_str!("../../../pi-argonauts.toml"), &root.path().join("pi-argonauts.toml"),
+    ).unwrap();
+    let server = TestServer::start(&config).await;
+    let addr = server.addr();
+    let mut usage = json!({"tokens":300000, "contextWindow":400000, "provider":"openai-codex"});
+    let mut forged = usage.clone();
+    forged["budget"] = json!(1);
+    assert_eq!(body(full_report(addr, "pi", Some(forged.clone())).await, 400)["code"], "invalid-event");
+    let agent = AgentCredentials::from_registration(&full_report(addr, "pi", Some(usage.clone())).await);
+    let opened = viewer(addr, open("pi"), 200).await;
+    assert_eq!(opened["entries"][0]["contextUsage"], json!({
+        "tokens":300000, "contextWindow":400000, "provider":"openai-codex", "budget":272000
+    }));
+    let (mut stream, _) = observe(addr).await;
+    assert_eq!(body(compact_report(addr, &agent, 11, forged).await, 400)["code"], "invalid-event");
+    for (timestamp, provider, budget) in [
+        (11, Some("deepseek"), Some(320000)),
+        (12, Some("custom"), Some(400000)),
+        (13, Some("unknown"), None),
+        (14, Some("another"), None),
+        (15, None, None),
+    ] {
+        if let Some(name) = provider { usage["provider"] = json!(name); }
+        else { usage.as_object_mut().unwrap().remove("provider"); }
+        assert_eq!(compact_report(addr, &agent, timestamp, usage.clone()).await.status, 200);
+        let mut expected = usage.clone();
+        if let Some(limit) = budget { expected["budget"] = json!(limit); }
+        assert_eq!(stream.next_event("viewer").await.json()["entries"][0]["contextUsage"], expected);
+    }
+}
+
+#[tokio::test]
 async fn viewer_context_usage_publishes_only_fresh_changes_and_keeps_drafts_and_history() {
     let root = TempDir::new("viewer-context-reports");
     let config = common::config(root.path());
