@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { createSseSessionFeed } from '../../src/sessions/sseSessionFeed'
+import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 import { emptyTaskCatalog } from '../support/taskCatalog'
 import { clickMainTab } from '../support/navigation'
 
@@ -11,7 +13,22 @@ beforeEach(() => {
   localStorage.clear()
 })
 
-afterEach(() => { vi.unstubAllGlobals() })
+afterEach(() => {
+  vi.unstubAllGlobals()
+  resetFakeEventSources()
+})
+
+function renderWithSessionFeed() {
+  const source = new FakeSessionEventSource('/api/sessions/events')
+  render(<App sessionFeed={createSseSessionFeed({ eventSourceFactory: () => source })} />)
+  return () => act(() => source.emit('snapshot', {
+    sessions: [],
+    shutdown: { phase: 'none', serverTime: 1700000000000, monitoredAgentIds: [] },
+    viewer: { epoch: 'shared', revision: 1, entries: [
+      { id: 'offline', harness: 'pi', sessionId: 'saved', displayName: '离线会话', text: '', draftVersion: 0, annotations: [] },
+    ] },
+  }))
+}
 
 function mobileViewport(reducedMotion = false) {
   const media = Object.assign(new EventTarget(), { matches: true })
@@ -24,9 +41,9 @@ describe('App navigation', () => {
     const user = userEvent.setup()
     const page = render(<App />)
     const nav = within(screen.getByRole('navigation', { name: '主导航' }))
-    expect(nav.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['task', 'dock', 'agent', 'viewer', 'suite', 'brick'])
+    expect(nav.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['task', 'dock', 'agent', 'suite', 'brick'])
     await user.click(nav.getByRole('button', { name: '展开更多入口' }))
-    expect(nav.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['task', 'dock', 'agent', 'viewer', 'suite', 'brick', 'scheduler', 'console', 'behavior', 'trigger', 'service', 'config', 'security', 'login'])
+    expect(nav.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['task', 'dock', 'agent', 'suite', 'brick', 'scheduler', 'console', 'behavior', 'trigger', 'service', 'config', 'security', 'login'])
     expect(nav.getByRole('tab', { selected: true })).toHaveAccessibleName('task')
     expect(screen.getByRole('tabpanel', { name: 'task' })).toBeVisible()
     await user.click(nav.getByRole('tab', { name: 'console' }))
@@ -43,9 +60,9 @@ describe('App navigation', () => {
     expect(screen.queryByRole('tab', { name: 'console' })).toBeNull()
   })
 
-  it('wraps within desktop rows and visible columns before and after expanding', async () => {
+  it('skips the empty viewer slot and restores desktop keyboard access for an offline session', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    const addOfflineSession = renderWithSessionFeed()
     const nav = within(screen.getByRole('navigation', { name: '主导航' }))
     const move = async (key: string, name: string) => {
       await user.keyboard(`{${key}}`)
@@ -53,6 +70,16 @@ describe('App navigation', () => {
     }
     nav.getByRole('tab', { name: 'task' }).focus()
     await move('ArrowDown', 'agent')
+    await move('ArrowRight', 'agent')
+    await move('ArrowLeft', 'agent')
+    await move('ArrowDown', 'suite')
+    await move('ArrowRight', 'brick')
+    await move('ArrowUp', 'dock')
+    await move('ArrowDown', 'brick')
+    await move('Home', 'task')
+    await move('ArrowDown', 'agent')
+    addOfflineSession()
+    expect(nav.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['task', 'dock', 'agent', 'viewer', 'suite', 'brick'])
     await move('ArrowRight', 'viewer')
     await move('ArrowRight', 'agent')
     await move('ArrowLeft', 'viewer')
@@ -62,6 +89,9 @@ describe('App navigation', () => {
     await move('Home', 'task')
     await move('End', 'brick')
     await user.click(nav.getByRole('button', { name: '展开更多入口' }))
+    expect(nav.getAllByRole('tab').map(tab => tab.textContent)).toEqual([
+      'task', 'dock', 'agent', 'viewer', 'suite', 'brick', 'scheduler', 'console', 'behavior', 'trigger', 'service', 'config', 'security', 'login',
+    ])
     nav.getByRole('tab', { name: 'brick' }).focus()
     await move('ArrowDown', 'console')
     await move('ArrowDown', 'trigger')
@@ -140,7 +170,7 @@ describe('App navigation', () => {
   it('wraps across the full mobile menu and restores focus after keyboard activation and Escape', async () => {
     mobileViewport(true)
     const user = userEvent.setup()
-    render(<App />)
+    const addOfflineSession = renderWithSessionFeed()
     const menu = () => screen.getByRole('button', { name: '展开导航' })
     const expectClosed = () => {
       expect(screen.queryByRole('navigation', { name: '主导航' })).toBeNull()
@@ -152,13 +182,22 @@ describe('App navigation', () => {
     await user.keyboard('{Enter}')
     const nav = within(screen.getByRole('navigation', { name: '主导航' }))
     expect(nav.getAllByRole('tab').map(tab => tab.textContent)).toEqual([
-      'task', 'dock', 'agent', 'viewer', 'suite', 'brick', 'scheduler', 'console', 'behavior', 'trigger', 'service', 'config', 'security', 'login',
+      'task', 'dock', 'agent', 'suite', 'brick', 'scheduler', 'console', 'behavior', 'trigger', 'service', 'config', 'security', 'login',
     ])
     expect(nav.getByRole('tab', { selected: true, name: 'task' })).toHaveFocus()
     const move = async (key: string, name: string) => {
       await user.keyboard(`{${key}}`)
       expect(nav.getByRole('tab', { selected: true, name })).toHaveFocus()
     }
+    await move('ArrowDown', 'dock')
+    await move('ArrowDown', 'agent')
+    await move('ArrowDown', 'suite')
+    await move('ArrowUp', 'agent')
+    await move('Home', 'task')
+    addOfflineSession()
+    expect(nav.getAllByRole('tab').map(tab => tab.textContent)).toEqual([
+      'task', 'dock', 'agent', 'viewer', 'suite', 'brick', 'scheduler', 'console', 'behavior', 'trigger', 'service', 'config', 'security', 'login',
+    ])
     await move('ArrowLeft', 'login')
     await move('ArrowRight', 'task')
     await move('ArrowUp', 'login')

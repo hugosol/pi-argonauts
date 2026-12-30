@@ -61,7 +61,7 @@ export function MobileReaderHeader({ viewer, feed, target, remove, contextMeter,
           const label = session?.displayName ?? item.displayName
           return <div className="session-reader-item" key={JSON.stringify([harness, sessionId])}>
             <NierButton variant="quiet" data-session-id={sessionId} data-harness={harness}
-              aria-current={item === target ? 'page' : undefined} onClick={() => { close(); viewer.open(item) }}>
+              aria-current={item === target ? 'page' : undefined} onClick={() => { close(); viewer.select(item) }}>
               <strong title={label}>{label}</strong>
               <code title={sessionId}>{harness.toUpperCase()} · {sessionId.slice(0, 8)}</code>
               <Status connection={connection} session={session} />

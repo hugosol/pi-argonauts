@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { ArrowUp, MessagesSquare } from 'lucide-react'
 import { useReplyHeight } from './useReplyHeight'
@@ -50,13 +50,7 @@ export function SessionReader({ feed, viewer, active }: ReaderProps) {
   const mobile = useIsMobile()
   const [positions] = useState(() => new WeakMap<SessionTarget, Bookmark>())
   const [collapsed, setCollapsed] = useState(false)
-  if (!active) return null
-  if (!viewer.selected) return <div className="nier-sheet nier-empty">
-    {viewer.status ? <p role="status">{viewer.status}</p> : <>
-      <strong>viewer 暂无会话</strong>
-      <p>从 Agent 的当前会话或历史中点击 view，打开要阅读的会话。</p>
-    </>}
-  </div>
+  if (!active || !viewer.selected) return null
   return <ReaderPage feed={feed} viewer={viewer} target={viewer.selected} positions={positions} mobile={mobile}
     collapsed={collapsed} toggle={() => setCollapsed(value => !value)} />
 }
@@ -99,9 +93,7 @@ function ReaderPage({ feed, viewer, target, positions, mobile, collapsed, toggle
           const name = session?.displayName ?? item.displayName
           return <div className="session-reader-item" key={JSON.stringify([harness, sessionId])}>
             <NierButton variant="quiet" data-session-id={sessionId} data-harness={harness}
-              aria-current={item === target ? 'page' : undefined} onClick={() => {
-                if (item !== target) viewer.open(item)
-              }}>
+              aria-current={item === target ? 'page' : undefined} onClick={() => viewer.select(item)}>
               <strong title={name}>{name}</strong>
               <code title={sessionId}>{harness.toUpperCase()} · {sessionId.slice(0, 8)}</code>
               <span className="session-reader-status"><SessionStatus connection={connection} session={session} /></span>
@@ -210,7 +202,7 @@ function Conversation({ positions, feed, target, mobile, viewer, remove }: Conve
     }
   }, [target, bookmark])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     positions.set(target, bookmark)
     let previous = feed.getSnapshot()
     let delayed: number | undefined

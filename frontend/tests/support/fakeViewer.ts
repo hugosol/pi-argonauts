@@ -1,7 +1,8 @@
 import type { ResendStatus, SessionIdentity } from '../../src/controllers/agentController'
 import type { ViewerCommand, ViewerEntry, ViewerSnapshot } from '../../src/sessions/viewerState'
 
-export function fakeViewer({ branch, send, close }: {
+export function fakeViewer({ branch, send, close, open }: {
+  open?: () => Promise<Response | void>
   branch?: (entry: ViewerEntry) => string[]
   send?: () => ResendStatus | Promise<ResendStatus> | Response
   close?: () => Promise<void> | { closeError: string }
@@ -20,6 +21,10 @@ export function fakeViewer({ branch, send, close }: {
   async function post(command: ViewerCommand | { action: 'branch'; id: string }) {
     const { entries } = snapshot
     if (command.action === 'open') {
+      if (open) {
+        const failure = await open()
+        if (failure) return failure
+      }
       const { harness, sessionId, displayName } = command
       if (entries.some(item => item.harness === harness && item.sessionId === sessionId)) return Response.json(snapshot)
       entries.unshift({ id: `view-${snapshot.revision + 1}`, harness, sessionId, displayName, text: '', draftVersion: 0, annotations: [] })

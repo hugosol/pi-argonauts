@@ -22,9 +22,9 @@ function liveView(name: string) {
   return within(agent.getByText(name).closest('article')!).getByRole('button', { name: 'view' })
 }
 
-function mount(
+function mountAgent(
   read: (query: URLSearchParams, signal: AbortSignal) => Response | Promise<Response>,
-  { initial = '甲', branch = () => [answer.id], ...options }: Parameters<typeof fakeViewer>[0] & { initial?: string } = {},
+  { branch = () => [answer.id], ...options }: Parameters<typeof fakeViewer>[0] = {},
 ) {
   const source = new FakeSessionEventSource('/api/sessions/events')
   const viewer = fakeViewer({ branch, ...options })
@@ -44,10 +44,28 @@ function mount(
     throw new Error(`Unexpected request ${input}`)
   })
   render(<StrictMode><App sessionFeed={createSseSessionFeed({ eventSourceFactory: () => source })} /></StrictMode>)
-  act(() => source.emit('snapshot', { sessions: [pi, omp], shutdown }))
+  act(() => source.emit('snapshot', { sessions: [pi, omp], shutdown, viewer: viewer.snapshot }))
   clickMainTab(fireEvent, 'agent')
-  fireEvent.click(liveView(initial))
   return { source, reads, imageReads, sends: viewer.sends, snapshot: viewer.snapshot, removals: viewer.removals }
+}
+
+async function mount(
+  read: Parameters<typeof mountAgent>[0],
+  { initial = '甲', ...options }: Parameters<typeof fakeViewer>[0] & { initial?: string } = {},
+) {
+  const app = mountAgent(read, options)
+  fireEvent.click(liveView(initial))
+  await screen.findByRole('tabpanel', { name: 'viewer' })
+  return app
+}
+
+async function pendingFirstView() {
+  const pending = Promise.withResolvers<Response | void>()
+  mountAgent(page, { open: () => pending.promise })
+  await act(async () => { fireEvent.click(liveView('甲')) })
+  expect(screen.getByRole('tabpanel', { name: 'agent' })).toBeVisible()
+  expect(screen.queryByRole('tab', { name: 'viewer' })).toBeNull()
+  return pending
 }
 
 const removal = () => screen.getByRole('dialog', { name: '确认解除 view？' })
@@ -75,8 +93,43 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('keeps Agent visible and reports a failed first view without exposing an empty viewer', async () => {
+  const pending = await pendingFirstView()
+  await act(async () => { pending.resolve(new Response(null, { status: 503 })) })
+  expect(screen.getByRole('alert')).toHaveTextContent(/无法将\s*甲\s*加入 viewer/)
+  expect(liveView('甲')).toHaveAttribute('aria-pressed', 'false')
+  expect(screen.queryByRole('tab', { name: 'viewer' })).toBeNull()
+})
+
+it('opens the requested session only after it joins the shared viewer', async () => {
+  const pending = await pendingFirstView()
+  await act(async () => { pending.resolve() })
+  expect(screen.getByRole('tab', { name: 'viewer', selected: true })).toBeVisible()
+  expect(selected()).toHaveTextContent('甲')
+  expect(await reader().findByText('旧回答')).toBeVisible()
+})
+
+it('does not open viewer after navigating away and back to Agent during a pending view', async () => {
+  const pending = await pendingFirstView()
+  clickMainTab(fireEvent, 'task')
+  expect(screen.getByRole('tabpanel', { name: 'task' })).toBeVisible()
+  clickMainTab(fireEvent, 'agent')
+  await act(async () => { pending.resolve() })
+  expect(screen.getByRole('tab', { name: 'viewer', selected: false })).toBeVisible()
+  expect(liveView('甲')).toHaveAttribute('aria-pressed', 'true')
+})
+
+it.each([['viewer', 'agent'], ['task', 'task']])('shows %s then %s when another client removes the last entry', async (current, destination) => {
+  const { source, snapshot } = await mount(page)
+  if (current === 'task') clickMainTab(fireEvent, 'task')
+  expect(screen.getByRole('tab', { name: current, selected: true })).toBeVisible()
+  await act(async () => source.emit('viewer', { ...snapshot, revision: snapshot.revision + 1, entries: [] }))
+  expect(screen.queryByRole('tab', { name: 'viewer' })).toBeNull()
+  expect(screen.getByRole('tabpanel', { name: destination })).toBeVisible()
+})
+
 it('opens only added sessions, keeps their order and confirms discarding a draft before selecting a neighbor', async () => {
-  const { source, snapshot, removals } = mount(page)
+  const { source, snapshot, removals } = await mount(page)
   await reader().findByText('旧回答')
   change('甲的草稿')
   act(() => source.emit('upsert', { session: { ...pi, sessionId: 'third', displayName: '丙' } }))
@@ -119,8 +172,8 @@ it('opens only added sessions, keeps their order and confirms discarding a draft
   fireEvent.click(button('移出 丙'))
   await act(async () => { fireEvent.click(choice('仅解除')) })
   expect(removals).toEqual([second, first, third].map(({ id }) => ({ action: 'remove', id, confirmed: true })))
-  expect(reader().getByText(/从 Agent/)).toBeVisible()
-  clickMainTab(fireEvent, 'agent')
+  expect(screen.getByRole('tabpanel', { name: 'agent' })).toBeVisible()
+  expect(screen.queryByRole('tab', { name: 'viewer' })).toBeNull()
   expect(liveView('乙')).toHaveAttribute('aria-pressed', 'false')
   await act(async () => { fireEvent.click(liveView('乙')) })
   await reader().findByText('旧回答')
@@ -129,7 +182,7 @@ it('opens only added sessions, keeps their order and confirms discarding a draft
 })
 
 it('shows only the selected native context, including zero and a cleared reading, without reloading the conversation', async () => {
-  const { source, snapshot, reads } = mount(page)
+  const { source, snapshot, reads } = await mount(page)
   await reader().findByText('旧回答')
   const meter = button('上下文 --')
   expect(meter).toHaveTextContent('--')
@@ -170,7 +223,7 @@ it('shows only the selected native context, including zero and a cleared reading
 })
 
 it('uses the current provider’s budget and updates open details when only the provider changes', async () => {
-  const { source, snapshot, reads } = mount(page)
+  const { source, snapshot, reads } = await mount(page)
   await reader().findByText('旧回答')
   const meter = button('上下文 --')
   const report = (provider?: string, budget?: number) => {
@@ -202,7 +255,7 @@ it('uses the current provider’s budget and updates open details when only the 
 })
 
 it('colors Viewer usage by the unrounded ratio for both budgets and full windows', async () => {
-  const { source, snapshot } = mount(page)
+  const { source, snapshot } = await mount(page)
   await reader().findByText('旧回答')
   const meter = button('上下文 --')
   for (const policy of [{ contextWindow: 20_000, provider: 'custom', budget: 10_000 }, { contextWindow: 10_000 }]) {
@@ -222,7 +275,7 @@ it('colors Viewer usage by the unrounded ratio for both budgets and full windows
 })
 
 it('keeps the last good reading on invalid frames and distinguishes offline from an interrupted feed', async () => {
-  const { source, snapshot } = mount(page)
+  const { source, snapshot } = await mount(page)
   await reader().findByText('旧回答')
   const entry = snapshot.entries[0]
   entry.contextUsage = { tokens: 75, contextWindow: 100 }
@@ -253,7 +306,7 @@ it('keeps the last good reading on invalid frames and distinguishes offline from
 it('opens exact usage from the mobile header while keeping the session state and refresh failure visible', async () => {
   vi.stubGlobal('matchMedia', (query: string) => Object.assign(new EventTarget(), { matches: query.includes('max-width') }))
   let fail = false
-  const { source, snapshot } = mount(() => fail ? new Response(null, { status: 500 }) : page())
+  const { source, snapshot } = await mount(() => fail ? new Response(null, { status: 500 }) : page())
   await reader().findByText('旧回答')
   const header = within(screen.getByRole('button', { name: '切换会话' }).closest('header')!)
   const meter = header.getByRole('button', { name: '上下文 --' })
@@ -281,7 +334,7 @@ it('opens exact usage from the mobile header while keeping the session state and
 })
 
 it('keeps a draft received from another viewer while removal of an empty entry awaits confirmation', async () => {
-  const { source, snapshot, removals } = mount(page)
+  const { source, snapshot, removals } = await mount(page)
   await reader().findByText('旧回答')
   expect(draft()).toHaveValue('')
   fireEvent.click(button('移出 甲'))
@@ -297,7 +350,7 @@ it('keeps a draft received from another viewer while removal of an empty entry a
 
 it('tracks the unselected Session’s live state and closes only its entry once, even when native IDs match', async () => {
   const pending = Promise.withResolvers<void>()
-  const { source, snapshot, removals } = mount(page, { close: () => pending.promise })
+  const { source, snapshot, removals } = await mount(page, { close: () => pending.promise })
   await reader().findByText('旧回答')
   const { id } = snapshot.entries[0]
   const target = { ...pi, canClose: true }
@@ -334,7 +387,7 @@ it('tracks the unselected Session’s live state and closes only its entry once,
 
 it('shows the host failure in the dialog and keeps the Session, draft and annotations', async () => {
   const closeError = '目标终端已变化，未关闭会话。'
-  const { source, snapshot, removals } = mount(notesPage, { close: () => ({ closeError }) })
+  const { source, snapshot, removals } = await mount(notesPage, { close: () => ({ closeError }) })
   await reader().findByText('旧回答')
   act(() => source.emit('upsert', { session: { ...pi, canClose: true } }))
   annotate('保留批注')
@@ -353,7 +406,7 @@ it('shows the host failure in the dialog and keeps the Session, draft and annota
 
 it.each(['desktop', 'mobile'])('allows only removal without live, online close support (%s)', async layout => {
   if (layout === 'mobile') vi.stubGlobal('matchMedia', (query: string) => Object.assign(new EventTarget(), { matches: query.includes('max-width') }))
-  const { source, snapshot, removals } = mount(page)
+  const { source, snapshot, removals } = await mount(page)
   await reader().findByText('旧回答')
   const { id } = snapshot.entries[0]
   if (layout === 'mobile') fireEvent.click(screen.getByRole('button', { name: '切换会话' }))
@@ -373,11 +426,12 @@ it.each(['desktop', 'mobile'])('allows only removal without live, online close s
   await act(async () => source.emit('snapshot', { sessions: [pi, omp], shutdown, viewer: snapshot }))
   await act(async () => { fireEvent.click(choice('仅解除')) })
   expect(removals).toEqual([{ action: 'remove', id, confirmed: true }])
-  expect(reader().getByText(/从 Agent/)).toBeVisible()
+  expect(screen.getByRole('tabpanel', { name: 'agent' })).toBeVisible()
+  expect(screen.queryByRole('tab', { name: 'viewer' })).toBeNull()
 })
 
 it('applies a stale close response without retrying against a replacement entry for the same Session', async () => {
-  const { source, snapshot, removals } = mount(page)
+  const { source, snapshot, removals } = await mount(page)
   await reader().findByText('旧回答')
   act(() => source.emit('upsert', { session: { ...pi, canClose: true } }))
   fireEvent.click(button('移出 甲'))
@@ -399,7 +453,7 @@ it('reads just the selected Session, preserves repeated input and replaces the e
     Response.json({ cwd: 'D:/work', messages: [older, prompt, answer], hasMore: false }),
     Response.json({ cwd: 'D:/work', messages: [older, prompt, { id: 'new', role: 'assistant', text: '# 新回答' }], hasMore: false }),
   ]
-  const { reads } = mount(() => responses.shift()!)
+  const { reads } = await mount(() => responses.shift()!)
   expect(await reader().findByRole('heading', { name: '旧回答' })).toBeVisible()
   const input = reader().getByRole('article', { name: '用户' })
   expect(within(input).getByRole('heading', { name: '原文' })).toBeVisible()
@@ -432,7 +486,7 @@ it.each([true, false])('pages only on demand until it finds the latest user inpu
   const earlier = { ...answer, id: 'earlier', text: '较早回答' }
   const first = found ? prompt : { ...answer, id: 'first', text: '最早回答' }
   const limits: number[] = []
-  mount(query => {
+  await mount(query => {
     const limit = Number(query.get('limit'))
     limits.push(limit)
     const messages = limit === 40 ? [answer] : limit === 80 ? [earlier, answer] : [first, earlier, answer]
@@ -459,7 +513,7 @@ it('recognizes only assistant question blocks and collects by source position ra
     '> Q4：引用', '```text\nQ5：示例\n```', '`Q6：示例`', '普通正文'].join('\n\n')
   const messages = [{ ...prompt, text: 'Q7：用户输入' }, answer, { ...questions, id: 'many', text },
     { ...answer, id: 'later', text: 'Q9：后续回答' }]
-  const { sends } = mount(() => Response.json({ cwd: pi.cwd, messages, hasMore: false }), {
+  const { sends } = await mount(() => Response.json({ cwd: pi.cwd, messages, hasMore: false }), {
     branch: () => messages.map(message => message.id),
   })
   await reader().findByText(/后续回答/)
@@ -484,7 +538,7 @@ it('allows whitespace after a marked question number without treating plain summ
     '❓ **Q3** 拆分后，Suite 和 Brick 是否完全沿用桌面端的交互规则？',
     '❓ Q4 手机端导航布局', 'Q1 已确认', 'Q2 采用第二种方案', 'Q1–Q8 已确认',
   ].join('\n\n')
-  mount(() => Response.json({ cwd: omp.cwd, messages: [{ ...answer, text }], hasMore: false }), { initial: '乙' })
+  await mount(() => Response.json({ cwd: omp.cwd, messages: [{ ...answer, text }], hasMore: false }), { initial: '乙' })
   const buttons = await reader().findAllByRole('button', { name: / 批注$/ })
   expect(buttons.map(item => item.getAttribute('aria-label'))).toEqual(['Q1 批注', 'Q2 批注', 'Q3 批注', 'Q4 批注'])
 })
@@ -492,7 +546,7 @@ it('allows whitespace after a marked question number without treating plain summ
 it('keeps editing and saved answers after the recommendation and before the next top-level boundary', async () => {
   const text = ['Q1：是否启用？', '> ---', '```text\n---\n```', '建议启用。', '---', '题间说明',
     '### Q2 - 重试', '最多重试两次。', 'Q3：是否记录？', '建议记录。', '以上可直接回复。'].join('\n\n')
-  mount(() => Response.json({ cwd: pi.cwd, messages: [{ ...answer, text }], hasMore: false }))
+  await mount(() => Response.json({ cwd: pi.cwd, messages: [{ ...answer, text }], hasMore: false }))
   const last = await reader().findByText('以上可直接回复。')
   const rule = reader().getAllByRole('separator').at(-1)!
   fireEvent.click(button('Q1 批注'))
@@ -514,7 +568,7 @@ it('keeps editing and saved answers after the recommendation and before the next
 
 it('starts midway, protects IME and multiline editing, saves on upward navigation and skips empty answers', async () => {
   const text = 'Q1：最早\n\nQ2：中间\n\nQ3：最后'
-  const { sends } = mount(() => Response.json({ cwd: pi.cwd, messages: [{ ...answer, text }], hasMore: false }))
+  const { sends } = await mount(() => Response.json({ cwd: pi.cwd, messages: [{ ...answer, text }], hasMore: false }))
   await reader().findByRole('button', { name: 'Q3 批注' })
   fireEvent.click(button('Q2 批注'))
   expect(note()).toHaveValue('是')
@@ -546,7 +600,7 @@ it('starts midway, protects IME and multiline editing, saves on upward navigatio
 it('shares one answer for a repeated question number across an image in the same message', async () => {
   const before = 'Q1：图片之前\n\n'
   const message = { ...answer, text: before + 'Q1：图片之后', images: [{ offset: before.length, src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }] }
-  mount(() => Response.json({ cwd: pi.cwd, messages: [message], hasMore: false }))
+  await mount(() => Response.json({ cwd: pi.cwd, messages: [message], hasMore: false }))
   await reader().findByText(/图片之后/)
   fireEvent.click(reader().getAllByRole('button', { name: 'Q1 批注' })[0])
   expect(reader().getByRole('img', { name: '会话图片' })).toAppearBefore(note())
@@ -562,7 +616,7 @@ it('shares one answer for a repeated question number across an image in the same
 
 it('restores by label at a new separator when the Markdown layout changes', async () => {
   let text = 'Q7：原来的问题'
-  mount(() => Response.json({ cwd: pi.cwd, messages: [{ ...answer, text }], hasMore: false }))
+  await mount(() => Response.json({ cwd: pi.cwd, messages: [{ ...answer, text }], hasMore: false }))
   await reader().findByText(/原来的问题/)
   annotate('保留答案', button('Q7 批注'))
   text = '前言\n\nQ7：原来的问题\n\n补充说明\n\n---\n\nQ2：其他问题'
@@ -578,7 +632,7 @@ it('restores by label at a new separator when the Markdown layout changes', asyn
 it('keeps notes with their Session and collects only answers in the active branch, even offline', async () => {
   const branch = { ...answer, id: 'branch', text: '另一分支\n\nQ1：保留吗？' }
   let switched = false
-  const { source, sends } = mount(query => switched && query.get('harness') === 'pi'
+  const { source, sends } = await mount(query => switched && query.get('harness') === 'pi'
     ? Response.json({ cwd: pi.cwd, messages: [prompt, branch], hasMore: false }) : notesPage(), {
     branch: entry => [switched && entry.harness === 'pi' ? branch.id : answer.id],
   })
@@ -617,7 +671,7 @@ it('keeps notes with their Session and collects only answers in the active branc
 
 it('collects a saved answer that has moved beyond the current page without loading older messages', async () => {
   let paged = false
-  const { reads, sends } = mount(() => paged
+  const { reads, sends } = await mount(() => paged
     ? Response.json({ cwd: pi.cwd, messages: [{ ...answer, id: 'later', text: '后续消息' }], hasMore: true })
     : notesPage())
   await reader().findByText('旧回答')
@@ -635,7 +689,7 @@ it('collects a saved answer that has moved beyond the current page without loadi
 })
 
 it('deletes notes explicitly and confirms removal of an annotated Session even with an empty draft', async () => {
-  const { removals } = mount(notesPage)
+  const { removals } = await mount(notesPage)
   await reader().findByText('旧回答')
   annotate('删除这条')
   fireEvent.click(button('Q1 已批注'))
@@ -651,8 +705,8 @@ it('deletes notes explicitly and confirms removal of an annotated Session even w
   expect(reader().getByText('仍有批注')).toBeVisible()
   fireEvent.click(button('移出 甲'))
   await act(async () => { fireEvent.click(choice('仅解除')) })
-  expect(reader().getByText(/从 Agent/)).toBeVisible()
-  clickMainTab(fireEvent, 'agent')
+  expect(screen.getByRole('tabpanel', { name: 'agent' })).toBeVisible()
+  expect(screen.queryByRole('tab', { name: 'viewer' })).toBeNull()
   await act(async () => { fireEvent.click(liveView('甲')) })
   await reader().findByText('旧回答')
   expect(button('汇总批注 (0)')).toBeDisabled()
@@ -661,7 +715,7 @@ it('deletes notes explicitly and confirms removal of an annotated Session even w
 it('preserves user soft breaks without doubling Markdown breaks or changing assistant prose, code and galleries', async () => {
   stubObjectUrls()
   const text = '第一行\r\n**第二行**  \r\n第三行\n\n```text\na\nb\n```\n\n![甲](a.png)\n![乙](b.png)'
-  mount(() => Response.json({ cwd: pi.cwd, messages: [{ ...prompt, text }, { ...answer, text }], hasMore: false }))
+  await mount(() => Response.json({ cwd: pi.cwd, messages: [{ ...prompt, text }, { ...answer, text }], hasMore: false }))
   const user = await reader().findByRole('article', { name: '用户' })
   const assistant = reader().getByRole('article', { name: '助手' })
   expect(user.querySelectorAll('p br')).toHaveLength(2)
@@ -678,7 +732,7 @@ it('keeps repeated user pictures in place and resolves the reply again when the 
   const blob = 'C:\\agent\\blobs\\' + 'a'.repeat(64)
   const question = { ...prompt, images: [{ offset: 0, src: blob }, { offset: 0, src: blob }] }
   let cwd = pi.cwd
-  const { source, imageReads } = mount(() => Response.json({ cwd, messages: [question, { ...answer, text: '![截图](image.png)' }], hasMore: false }))
+  const { source, imageReads } = await mount(() => Response.json({ cwd, messages: [question, { ...answer, text: '![截图](image.png)' }], hasMore: false }))
   const picture = await reader().findByRole<HTMLImageElement>('img', { name: '截图' })
   const rows = reader().getAllByRole('article')
   expect(rows.map(row => row.getAttribute('aria-label'))).toEqual(['用户', '助手'])
@@ -696,7 +750,7 @@ it('keeps repeated user pictures in place and resolves the reply again when the 
 })
 
 it('rejects network URLs in native image blocks without opening a network resource', async () => {
-  mount(() => Response.json({ cwd: 'D:/work', messages: [{ ...prompt, images: [{ offset: 0, src: 'https://example.org/private' }] }], hasMore: false }))
+  await mount(() => Response.json({ cwd: 'D:/work', messages: [{ ...prompt, images: [{ offset: 0, src: 'https://example.org/private' }] }], hasMore: false }))
   expect(await reader().findByRole('alert')).toBeVisible()
   expect(reader().queryByRole('article')).toBeNull()
   change('仍不可投递')
@@ -710,7 +764,7 @@ it('keeps invalid math and fenced dollar signs literal, and copies safe tab-sepa
   const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
   try {
-    mount(() => Response.json({ cwd: pi.cwd, messages: [{ ...answer, text }], hasMore: false }))
+    await mount(() => Response.json({ cwd: pi.cwd, messages: [{ ...answer, text }], hasMore: false }))
     await reader().findByRole('table')
     await act(() => vi.dynamicImportSettled())
     expect(reader().getByText('$\\unknownCommand{x}$')).toBeVisible()
@@ -727,7 +781,7 @@ it('keeps invalid math and fenced dollar signs literal, and copies safe tab-sepa
 
 it('copies a multiline code block without the Clipboard API and restores focus', async () => {
   const code = 'if (a < b) {\n  print("&");\n}'
-  mount(() => Response.json({ cwd: 'D:/work', messages: [{ ...answer, text: '```js\n' + code + '\n```' }], hasMore: false }))
+  await mount(() => Response.json({ cwd: 'D:/work', messages: [{ ...answer, text: '```js\n' + code + '\n```' }], hasMore: false }))
   const copy = await reader().findByRole('button', { name: '复制代码' })
   const original = Object.getOwnPropertyDescriptor(document, 'execCommand')
   let clipboard = ''
@@ -750,7 +804,7 @@ it('copies a multiline code block without the Clipboard API and restores focus',
 })
 
 it('saves the latest draft after 300 ms of inactivity and defers competing text until blur', async () => {
-  const { source, snapshot } = mount(page)
+  const { source, snapshot } = await mount(page)
   await reader().findByText('旧回答')
   vi.useFakeTimers()
   act(() => { draft().focus() })
@@ -773,7 +827,7 @@ it('saves the latest draft after 300 ms of inactivity and defers competing text 
 })
 
 it('can keep local changes after reconnecting to a conflicting save without overwriting unrelated answers', async () => {
-  const { source, snapshot } = mount(notesPage)
+  const { source, snapshot } = await mount(notesPage)
   await reader().findByText('旧回答')
   act(() => source.fail())
   change('断线编辑')
@@ -793,7 +847,7 @@ it('can keep local changes after reconnecting to a conflicting save without over
 })
 
 it('coalesces selected round changes and checks once more after completion, then only on recovery and visibility', async () => {
-  const { source, reads, sends, snapshot } = mount(page)
+  const { source, reads, sends, snapshot } = await mount(page)
   await reader().findByText('旧回答')
   vi.useFakeTimers()
   const upsert = async (session: typeof pi) => act(async () => source.emit('upsert', { session }))
@@ -866,7 +920,7 @@ it('cancels old reads and keeps drafts and delayed receipts with their own Sessi
   const pending = Promise.withResolvers<'submitted'>()
   const slow = Promise.withResolvers<Response>()
   let old: AbortSignal | undefined
-  const { source, sends } = mount((query, signal) => {
+  const { source, sends } = await mount((query, signal) => {
     if (query.get('harness') === 'omp') return Response.json({ cwd: 'D:/work', messages: [{ ...answer, text: '乙的对话' }], hasMore: false })
     if (query.has('from') && !old) { old = signal; return slow.promise }
     return page()
@@ -917,7 +971,7 @@ it('cancels old reads and keeps drafts and delayed receipts with their own Sessi
 it('does not replace verified text with a superseded failure or refresh a Session after leaving it', async () => {
   const stale = Promise.withResolvers<Response>()
   let hold = false
-  const { source, reads } = mount(() => hold ? stale.promise : page())
+  const { source, reads } = await mount(() => hold ? stale.promise : page())
   await reader().findByText('旧回答')
   change('当前草稿')
   vi.useFakeTimers()
@@ -936,7 +990,7 @@ it('does not replace verified text with a superseded failure or refresh a Sessio
 it('distinguishes empty history from failed verification and revokes sending after a later failure', async () => {
   const error = (message: string) => Response.json({ code: 'branch', message }, { status: 409 })
   const responses = [error('原生会话尚未落盘。'), Response.json({ cwd: 'D:/work', messages: [], hasMore: false }), error('原生会话父链断裂。'), Response.json({ cwd: 'D:/work', messages: [{ role: 'tool' }], hasMore: false }), page()]
-  const { sends } = mount(() => responses.shift()!, { initial: '乙' })
+  const { sends } = await mount(() => responses.shift()!, { initial: '乙' })
   expect(await reader().findByText('原生会话尚未落盘。')).toBeVisible()
   expect(selected()).toHaveTextContent('乙')
   expect(button('移出 乙')).toBeEnabled()
@@ -969,7 +1023,7 @@ it.each(['desktop', 'mobile'])('clears only confirmed submissions, never inserts
       { ...omp, id: 'view-1', text: '', draftVersion: 2, annotations: [], receipt: 'submitted' },
     ] }, { status: 503 }), Response.error(), 'submitted'] as const
   let next = 0
-  const { sends } = mount(page, { initial: '乙', send: () => results[next++] })
+  const { sends } = await mount(page, { initial: '乙', send: () => results[next++] })
   await reader().findByText('旧回答')
   change('确认前\n保留')
   for (const expected of [/未提交/, /未提交/, /先核对对话/, /先核对对话/, /先核对对话/, /先核对对话/]) {
@@ -994,7 +1048,7 @@ it('keeps questions after an unclosed SVG fence annotatable without changing the
     'Q21：是否发布？', '![附图](https://example.org/after.png)'].join('\n\n')
   const text = '```svg\n' + source
   const messages = [{ ...prompt, text }, { ...answer, text }]
-  mount(() => Response.json({ cwd: pi.cwd, messages, hasMore: false }))
+  await mount(() => Response.json({ cwd: pi.cwd, messages, hasMore: false }))
   const assistant = within(await reader().findByRole('article', { name: '助手' }))
   const input = reader().getByRole('article', { name: '用户' })
   expect(input.querySelector('pre')?.textContent).toBe(source)

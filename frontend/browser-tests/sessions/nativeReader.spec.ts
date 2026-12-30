@@ -927,6 +927,34 @@ test('returning to a hidden tab reads saved text without a session event', async
   } finally { await owned.close() }
 })
 
+test('removing the last shared session returns desktop and mobile readers to Agent but leaves Task open', async ({page, context}) => {
+  const pi = await join('pi', entry('first', null, '共享的最后一条会话'))
+  await open(page)
+  const mobile = await context.newPage()
+  await mobile.setViewportSize({width: 390, height: 844})
+  await openApp(mobile, host.baseURL)
+  await clickMainTab(mobile, 'viewer')
+  await expect(viewer(mobile)).toContainText('共享的最后一条会话')
+  const task = await context.newPage()
+  await openApp(task, host.baseURL)
+  const taskViewerTab = task.getByRole('tab', {name: 'viewer', exact: true})
+  await expect(taskViewerTab).toBeVisible()
+  await retireAgent(host, pi)
+  await expect(viewer(page).locator('.session-reader-heading')).toContainText('未接入')
+  await expect(mobile.locator('.mobile-header')).toContainText('离线')
+  await viewer(page).getByRole('button', {name: /^移出 pi/}).click()
+  await button(page.getByRole('dialog', {name: '确认解除 view？'}), '仅解除').click()
+  for (const reader of [page, mobile]) {
+    await expect(reader.getByRole('tabpanel', {name: 'agent', exact: true})).toBeVisible()
+    await expect(viewer(reader)).toBeHidden()
+  }
+  await button(mobile, '展开导航').click()
+  await expect(mobile.getByRole('tab', {name: 'agent', selected: true})).toBeFocused()
+  await expect(mobile.getByRole('tab', {name: 'viewer', exact: true})).toHaveCount(0)
+  await expect(taskViewerTab).toHaveCount(0)
+  await expect(task.getByRole('tabpanel', {name: 'task', exact: true})).toBeVisible()
+})
+
 test('server restart clears viewer state and offline edits without deleting native history', async ({page}) => {
   await join('pi', entry('q', null, '重启前', 'user'))
   await open(page)
@@ -941,8 +969,8 @@ test('server restart clears viewer state and offline edits without deleting nati
   await expect(button(page, '发送')).toBeDisabled()
   fs.appendFileSync(file('pi-shared'), entry('offline', 'q', '观察中断期间保存'))
   await host.restart()
-  await expect(viewer(page)).toContainText('viewer 暂无会话')
-  await clickMainTab(page, 'agent')
+  await expect(page.getByRole('tabpanel', { name: 'agent', exact: true })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'viewer', exact: true })).toHaveCount(0)
   await button(page, '查看 Agent 历史').click()
   await button(page, 'view').click()
   await expect(scroll).toContainText('观察中断期间保存')

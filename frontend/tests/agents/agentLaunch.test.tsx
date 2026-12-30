@@ -1226,9 +1226,14 @@ it.each(['succeeded', 'failed'])('在发起请求返回前关闭，保留新草�
   expect(draft).toBeVisible()
   expect(draft).toHaveValue('下一次发起')
   await user.click(next.getByTestId('agent-launch-close'))
-  await clickMainTab(user, 'viewer')
-  if (stage === 'succeeded') await expectViewerSession('omp')
-  else expect(screen.getByText('viewer 暂无会话')).toBeVisible()
+  if (stage === 'succeeded') {
+    await screen.findByRole('tab', { name: 'viewer' })
+    expect(screen.getByRole('tab', { name: 'dock', selected: true })).toBeVisible()
+    await clickMainTab(user, 'viewer')
+    await expectViewerSession('omp')
+  } else {
+    expect(screen.queryByRole('tab', { name: 'viewer' })).toBeNull()
+  }
   expect(calls.filter(call => call.url === '/api/agents')).toHaveLength(1)
 })
 
@@ -1730,6 +1735,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     if (dismissed) await user.click(dialog.getByTestId('agent-launch-close'))
     await act(() => pending.resolve(jsonResponse(200, { status: 'submitted' })))
     if (dismissed) {
+      await screen.findByRole('tab', { name: 'viewer' })
       expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
       await clickMainTab(user, 'viewer')
     }
@@ -1767,8 +1773,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     expect(calls.filter(call => call.url.endsWith('/resend'))).toHaveLength(2)
     expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
     await user.click(dialog.getByTestId('agent-launch-close'))
-    await clickMainTab(user, 'viewer')
-    expect(screen.getByText('viewer 暂无会话')).toBeVisible()
+    expect(screen.queryByRole('tab', { name: 'viewer' })).toBeNull()
   })
 
   it('AH07 AH13 接入后明确拒绝初始 Skill，说明原因且不会自动重发', async () => {
