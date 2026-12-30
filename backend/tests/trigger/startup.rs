@@ -96,7 +96,7 @@ metadata_file = '{}'
             loop {
                 let log = fs::read_to_string(&stdout).unwrap();
                 if let Some(addr) = log.lines().find_map(|line| {
-                    line.strip_prefix("[pi-argonauts] 监听：http://")?.strip_suffix('/')?.parse().ok()
+                    line.strip_prefix("[pi-argonauts] Listening on http://")?.strip_suffix('/')?.parse().ok()
                 }) { break addr; }
                 assert!(backend.child.try_wait().unwrap().is_none(), "{log}\n{}", fs::read_to_string(&stderr).unwrap());
                 tokio::time::sleep(Duration::from_millis(20)).await;

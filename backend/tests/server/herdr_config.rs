@@ -269,7 +269,7 @@ fn assert_startup_rejected(label: &str, section: &str) {
         "{label}：启动错误必须指出 Herdr Workspace 配置，实际 stderr：{stderr}"
     );
     assert!(
-        !String::from_utf8_lossy(&output.stdout).contains("监听："),
+        !String::from_utf8_lossy(&output.stdout).contains("Listening on "),
         "{label}：配置失败时不得进入监听"
     );
 }
@@ -399,7 +399,7 @@ fn wait_for_listener(child: &mut Child) -> String {
     let mut log = String::new();
     while let Ok(line) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
         log.push_str(&line);
-        if line.contains("监听：http://127.0.0.1:") { return log; }
+        if line.contains("Listening on http://127.0.0.1:") { return log; }
         log.push('\n');
     }
     let _ = child.kill();
@@ -410,7 +410,7 @@ fn wait_for_listener(child: &mut Child) -> String {
 }
 
 fn start(config_path: &Path, active: &str) {
-    let target = format!("AgentHost：{active}");
+    let target = format!("AgentHost: {active}");
     let observed = config_path.with_extension("imports");
     std::fs::write(&observed, "").unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))

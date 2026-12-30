@@ -103,10 +103,10 @@ impl Panel {
 
     /// 从启动输出里的监听行取得实际监听端口（配置用的是 0 端口，端口由系统分配）。
     fn wait_for_listen_port(&mut self) -> u16 {
-        let text = self.wait_for_log("[pi-argonauts] 监听：http://", Duration::from_secs(30));
+        let text = self.wait_for_log("[pi-argonauts] Listening on http://", Duration::from_secs(30));
         let line = text
             .lines()
-            .find(|line| line.contains("[pi-argonauts] 监听：http://"))
+            .find(|line| line.contains("[pi-argonauts] Listening on http://"))
             .expect("监听行已在上面确认存在");
         let after_scheme = line.split("//").nth(1).expect("监听行含协议前缀");
         let host_port = after_scheme.split('/').next().expect("监听行含路径");
@@ -261,16 +261,16 @@ fn unowned_publish_address_only_warns_and_keeps_serving_without_publishing() {
     let mut panel = Panel::start(UNOWNED_ADDRESS);
 
     // 验收 1：诊断输出给出失败告警，类别机器可断言且与其他类别互相区分。
-    let log = panel.wait_for_log("mDNS 状态：", Duration::from_secs(30));
+    let log = panel.wait_for_log("mDNS status: ", Duration::from_secs(30));
     assert!(
-        log.contains("mDNS 状态：error"),
+        log.contains("mDNS status: error"),
         "mDNS 发布失败必须报为 error 类别：\n{log}"
     );
     for other in [
-        "mDNS 状态：disabled",
-        "mDNS 状态：no-address",
-        "mDNS 状态：conflict",
-        "mDNS 状态：published",
+        "mDNS status: disabled",
+        "mDNS status: no-address",
+        "mDNS status: conflict",
+        "mDNS status: published",
     ] {
         assert!(
             !log.contains(other),

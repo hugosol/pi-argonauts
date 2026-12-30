@@ -239,7 +239,7 @@ impl OwnedBackend {
             for line in BufReader::new(stream).lines() {
                 let line = line.unwrap();
                 writeln!(log, "{line}").unwrap();
-                if let Some(url) = line.strip_prefix("[pi-argonauts] 监听：http://") {
+                if let Some(url) = line.strip_prefix("[pi-argonauts] Listening on http://") {
                     let _ = send.send(url.trim_end_matches('/').parse().unwrap());
                 }
             }
@@ -264,7 +264,7 @@ impl Drop for OwnedBackend {
 
 fn check_logs(fixture: &Fixture, secrets: &[&str]) {
     let stdout = fs::read_to_string(fixture.path("stdout.log")).unwrap();
-    assert!(stdout.contains("[pi-argonauts] 监听："));
+    assert!(stdout.contains("[pi-argonauts] Listening on "));
     assert_no_secret(&stdout, secrets);
     assert_no_secret(&fs::read_to_string(fixture.path("stderr.log")).unwrap(), secrets);
 }

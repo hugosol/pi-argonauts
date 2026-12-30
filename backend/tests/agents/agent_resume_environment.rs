@@ -21,7 +21,7 @@ impl Panel {
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
-                if let Some(address) = line.strip_prefix("[pi-argonauts] 监听：http://") {
+                if let Some(address) = line.strip_prefix("[pi-argonauts] Listening on http://") {
                     let _ = tx.send(address.trim_end_matches('/').parse::<SocketAddr>().unwrap().port());
                 }
             }

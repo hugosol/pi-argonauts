@@ -3,12 +3,15 @@ $threshold = 1TB
 
 function Get-ProjectFreeSpace {
     $free = (Get-PSDrive -Name (Get-Location).Drive.Name).Free
-    if ($null -eq $free) { throw "无法读取项目所在盘的可用空间：$PSScriptRoot" }
+    if ($null -eq $free) { throw "Cannot read free space on the drive containing $PSScriptRoot" }
     return $free
 }
 
+$previousEncoding = [Console]::OutputEncoding
 Push-Location -LiteralPath $PSScriptRoot
 try {
+    # PowerShell decodes piped Cargo JSON and server output using the console encoding.
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
     $target = Join-Path $PSScriptRoot 'backend\target'
     $static = Join-Path $PSScriptRoot 'backend\static'
     $running = Get-Process -Name pi-argonauts -ErrorAction SilentlyContinue
@@ -19,7 +22,7 @@ try {
         foreach ($process in $running) {
             if ($process.Path -and ($process.Path.StartsWith("$target\", 'OrdinalIgnoreCase') -or
                                     $process.Path.StartsWith("$activeTarget\", 'OrdinalIgnoreCase'))) {
-                throw "请先关闭当前项目的 pi-argonauts（PID $($process.Id)），再重新运行。"
+                throw "Stop pi-argonauts for this project (PID $($process.Id)) before starting it again."
             }
         }
     }
@@ -27,13 +30,13 @@ try {
     $free = Get-ProjectFreeSpace
     $clean = $free -lt $threshold
     if ($clean) {
-        Write-Host ('项目所在盘可用空间低于 1 TiB，清理 backend\target 和 backend\static。')
+        Write-Host 'Less than 1 TiB free. Cleaning backend\target and backend\static.'
         # Never follow a redirected output directory or clean a shared Cargo target.
         $outputs = foreach ($path in 'backend', $target, $static) {
             if (-not (Test-Path -LiteralPath $path)) { continue }
             $dir = Get-Item -LiteralPath $path -Force
             if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-                throw "拒绝清理链接目录：$path"
+                throw "Refusing to clean a linked directory: $path"
             }
             if ($path -ne 'backend') { $path }
         }
@@ -62,7 +65,7 @@ try {
                     $free = Get-ProjectFreeSpace
                     if ($free -lt $threshold) {
                         $freeGiB = [Math]::Floor($free * 100 / 1GB) / 100
-                        Write-Warning ('构建完成，项目所在盘仍不足 1 TiB，仅剩 {0:N2} GiB。' -f $freeGiB)
+                        Write-Warning ('Build complete. The project drive still has less than 1 TiB free ({0:N2} GiB available).' -f $freeGiB)
                     }
                 }
             }
@@ -70,5 +73,6 @@ try {
     }
     exit $LASTEXITCODE
 } finally {
+    [Console]::OutputEncoding = $previousEncoding
     Pop-Location
 }
