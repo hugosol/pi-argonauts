@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Info, Pencil, RefreshCw, X } from 'lucide-react'
 import { MobileHeader } from '../app/MobileHeader'
 import { MobileSheet } from '../app/MobileSheet'
@@ -16,6 +16,7 @@ type Props = {
   target: SessionTarget
   remove: (item: SessionTarget) => void
   refresh: () => void
+  contextMeter: ReactNode
   failure?: string
   openDraft: () => void
   draftOpen: boolean
@@ -24,11 +25,11 @@ type Props = {
 function Status({ connection, session }: { connection: ConnectionStatus; session?: SessionView }) {
   const online = connection === 'live' && session?.online
   return <span className="mobile-reader-status" data-online={online} data-state={online ? session.state : undefined}>
-    {connection !== 'live' ? '状态未知' : !online ? '离线' : session.state ? STATE_LABELS[session.state] : '同步中'}
+    {connection !== 'live' ? '连接中断' : !online ? '离线' : session.state ? STATE_LABELS[session.state] : '同步中'}
   </span>
 }
 
-export function MobileReaderHeader({ viewer, feed, target, remove, refresh, failure, openDraft, draftOpen }: Props) {
+export function MobileReaderHeader({ viewer, feed, target, remove, contextMeter, refresh, failure, openDraft, draftOpen }: Props) {
   const { sessions, connection } = useSessionFeedSnapshot(feed)
   const selected = findSession(sessions, target)
   const name = selected?.displayName ?? target.displayName
@@ -38,9 +39,12 @@ export function MobileReaderHeader({ viewer, feed, target, remove, refresh, fail
 
   return <>
     <MobileHeader title={name} switcher={{ label: '切换会话', expanded: panel === 'sessions', onClick: () => setPanel('sessions') }}
-      primary={<div className="mobile-reader-state" aria-live="polite">
-        <Status connection={connection} session={selected} />
-        {failure && <span role="alert">刷新失败</span>}
+      primary={<div className="mobile-reader-state">
+        {contextMeter}
+        <div aria-live="polite">
+          <Status connection={connection} session={selected} />
+          {failure && <span role="alert">刷新失败</span>}
+        </div>
       </div>}
       more={<>
         <NierButton variant="quiet" onClick={refresh}><RefreshCw size={17} aria-hidden="true" />刷新</NierButton>

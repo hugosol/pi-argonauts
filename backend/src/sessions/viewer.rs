@@ -1,7 +1,7 @@
 use std::{collections::HashMap, sync::{Arc, Mutex}};
 
 use serde::{Deserialize, Serialize};
-use crate::AppState;
+use crate::{AppState, agent_host::launch::ContextUsage};
 use super::{conversation::{self, Receipt}, observation::{Hub, Observation}};
 
 #[derive(Deserialize)]
@@ -35,6 +35,8 @@ struct Entry {
     harness: Arc<str>,
     session_id: Arc<str>,
     display_name: Arc<str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_usage: Option<ContextUsage>,
     text: Arc<String>,
     draft_version: u64,
     annotations: Arc<Vec<Arc<Note>>>,
@@ -113,6 +115,10 @@ pub struct ViewerSnapshot {
 }
 
 impl ViewerSnapshot {
+    fn position(&self, harness: &str, session_id: &str) -> Option<usize> {
+        self.entries.iter().position(|entry| entry.harness.as_ref() == harness && entry.session_id.as_ref() == session_id)
+    }
+
     fn entry(&self, id: &str) -> Option<&Arc<Entry>> {
         self.entries.iter().find(|entry| entry.id.as_ref() == id)
     }
@@ -130,8 +136,14 @@ pub(crate) enum Response {
     CloseError { close_error: &'static str },
 }
 
+struct ViewerState {
+    current: Arc<ViewerSnapshot>,
+    // Readings outlive both the registration and the open entry, but not the server.
+    usage: HashMap<&'static str, HashMap<String, ContextUsage>>,
+}
+
 pub(crate) struct Viewer {
-    current: Mutex<Arc<ViewerSnapshot>>,
+    state: Mutex<ViewerState>,
     hub: Arc<Hub>,
 }
 
@@ -139,27 +151,64 @@ impl Viewer {
     pub(crate) fn new(hub: Arc<Hub>) -> std::io::Result<Self> {
         let epoch = crate::agent_host::secure_id()?.into();
         Ok(Self {
-            current: Mutex::new(Arc::new(ViewerSnapshot { epoch, revision: 0, entries: Vec::new() })),
+            state: Mutex::new(ViewerState {
+                current: Arc::new(ViewerSnapshot { epoch, revision: 0, entries: Vec::new() }),
+                usage: HashMap::from([("pi", HashMap::new()), ("omp", HashMap::new())]),
+            }),
             hub,
         })
     }
 
     pub(crate) fn snapshot(&self) -> Arc<ViewerSnapshot> {
-        Arc::clone(&self.current.lock().unwrap())
+        Arc::clone(&self.state.lock().unwrap().current)
+    }
+
+    fn publish(&self, current: &mut Arc<ViewerSnapshot>) {
+        Arc::make_mut(current).revision += 1;
+        self.hub.publish(Observation::Viewer(Arc::clone(current)));
     }
 
     fn update(&self, change: impl FnOnce(&mut ViewerSnapshot) -> Result<bool, ()>) -> Result<Arc<ViewerSnapshot>, Arc<ViewerSnapshot>> {
-        let mut current = self.current.lock().unwrap();
-        let snapshot = Arc::make_mut(&mut current);
-        match change(snapshot) {
-            Err(()) => return Err(Arc::clone(&current)),
+        let current = &mut self.state.lock().unwrap().current;
+        match change(Arc::make_mut(current)) {
+            Err(()) => return Err(Arc::clone(current)),
             Ok(false) => {}
-            Ok(true) => {
-                snapshot.revision += 1;
-                self.hub.publish(Observation::Viewer(Arc::clone(&current)));
-            }
+            Ok(true) => self.publish(current),
         }
-        Ok(Arc::clone(&current))
+        Ok(Arc::clone(current))
+    }
+
+    pub(super) fn set_context_usage(&self, harness: &str, session_id: &str, usage: Option<ContextUsage>) {
+        let mut state = self.state.lock().unwrap();
+        let readings = state.usage.get_mut(harness).expect("validated native harness");
+        match usage {
+            Some(value) => match readings.get_mut(session_id) {
+                Some(old) if *old == value => return,
+                Some(old) => *old = value,
+                None => { readings.insert(session_id.to_owned(), value); }
+            },
+            None => if readings.remove(session_id).is_none() { return; },
+        }
+        let Some(index) = state.current.position(harness, session_id) else { return; };
+        let snapshot = Arc::make_mut(&mut state.current);
+        Arc::make_mut(&mut snapshot.entries[index]).context_usage = usage;
+        self.publish(&mut state.current);
+    }
+
+    fn open(&self, harness: String, session_id: String, display_name: String) -> Result<Arc<ViewerSnapshot>, Arc<ViewerSnapshot>> {
+        let mut state = self.state.lock().unwrap();
+        let Some(readings) = state.usage.get(harness.as_str()) else { return Err(Arc::clone(&state.current)); };
+        if session_id.trim().is_empty() { return Err(Arc::clone(&state.current)); }
+        if state.current.position(&harness, &session_id).is_some() { return Ok(Arc::clone(&state.current)); }
+        let context_usage = readings.get(&session_id).copied();
+        let snapshot = Arc::make_mut(&mut state.current);
+        snapshot.entries.insert(0, Arc::new(Entry {
+            id: format!("{}-{}", snapshot.epoch, snapshot.revision + 1).into(),
+            harness: harness.into(), session_id: session_id.into(), display_name: display_name.into(), context_usage,
+            text: Arc::default(), draft_version: 0, annotations: Arc::default(), receipt: None, closing: false,
+        }));
+        self.publish(&mut state.current);
+        Ok(Arc::clone(&state.current))
     }
 
     async fn close(&self, sessions: &super::SessionsState, id: &str) -> Result<Response, Arc<ViewerSnapshot>> {
@@ -217,18 +266,7 @@ impl Viewer {
 pub(crate) async fn execute(state: AppState, command: Command) -> Result<Response, Arc<ViewerSnapshot>> {
     let viewer = &state.viewer;
     let snapshot = match command {
-        Command::Open { harness, session_id, display_name } => viewer.update(|snapshot| {
-            if !matches!(harness.as_str(), "pi" | "omp") || session_id.trim().is_empty() { return Err(()); }
-            if snapshot.entries.iter().any(|entry| entry.harness.as_ref() == harness && entry.session_id.as_ref() == session_id) {
-                return Ok(false);
-            }
-            snapshot.entries.insert(0, Arc::new(Entry {
-                id: format!("{}-{}", snapshot.epoch, snapshot.revision + 1).into(),
-                harness: harness.into(), session_id: session_id.into(), display_name: display_name.into(),
-                text: Arc::default(), draft_version: 0, annotations: Arc::default(), receipt: None, closing: false,
-            }));
-            Ok(true)
-        }),
+        Command::Open { harness, session_id, display_name } => viewer.open(harness, session_id, display_name),
         Command::Remove { id, confirmed } => viewer.update(|snapshot| {
             let position = snapshot.entries.iter().position(|entry| entry.id.as_ref() == id).ok_or(())?;
             let entry = &snapshot.entries[position];

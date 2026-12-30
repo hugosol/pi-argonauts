@@ -1,4 +1,4 @@
-import { memo, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { memo, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { ConversationBody } from '../agents/ConversationBody'
 import { CodeExpansion } from '../agents/ReaderCode'
@@ -26,6 +26,7 @@ type TranscriptProps = QuestionActions & {
   loading: boolean
   failed: boolean
   working: boolean
+  contextMeter: ReactNode
   quote: QuoteText
   loadEarlier: () => void
   onTop?: () => void
@@ -43,7 +44,7 @@ function dismissKeyboard(event: MouseEvent<HTMLDivElement>) {
 }
 
 export const Transcript = memo(function Transcript({
-  page, bookmark, loading, failed, working, quote, loadEarlier, onTop, bottomRequest, annotations, editing, navigate, annotate, finish,
+  page, bookmark, loading, failed, working, contextMeter, quote, loadEarlier, onTop, bottomRequest, annotations, editing, navigate, annotate, finish,
 }: TranscriptProps) {
   const mobile = useIsMobile()
   const expansion = useMemo(() => mobile ? bookmark.expansion ?? {
@@ -235,11 +236,12 @@ export const Transcript = memo(function Transcript({
         <span /><span /><span />
         <span /><span /><span />
       </span>}
-      <NierButton variant="quiet" onClick={() => setSeeking(true)} disabled={loading || !canSeek}>
-        <ChevronUp size={15} aria-hidden="true" />回到上次用户回复
+      {contextMeter}
+      <NierButton variant="quiet" aria-label="回到上次用户回复" onClick={() => setSeeking(true)} disabled={loading || !canSeek}>
+        <ChevronUp size={15} aria-hidden="true" /><span>回到上次用户回复</span>
       </NierButton>
-      <NierButton variant="quiet" onClick={bottom}>
-        回到底部<ChevronDown size={15} aria-hidden="true" />
+      <NierButton variant="quiet" aria-label="回到底部" onClick={bottom}>
+        <span>回到底部</span><ChevronDown size={15} aria-hidden="true" />
       </NierButton>
     </div>}
   </>

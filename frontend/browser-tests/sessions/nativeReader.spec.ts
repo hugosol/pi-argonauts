@@ -114,6 +114,47 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     await activate(button(touch ? page.getByRole('dialog', { name: '更多操作' }) : viewer(page), '刷新'), touch)
   }
 
+  test('native context stays beside navigation or above status through updates and disconnects', async ({page}, info) => {
+    const pi = await join('pi', entry('a', null, '请核对本次修改。'))
+    const usage = async (timestamp: number, tokens: number | null, value = 'awaiting-input') => {
+      const result = await postAsAgent(host, '/api/sessions/events', pi, { kind: 'report', data: {
+        timestamp, value, ready: true, roundSequence: 1,
+        contextUsage: tokens === null ? null : {tokens, contextWindow: 200_000},
+      } })
+      expect(result.status).toBe(200)
+    }
+    await usage(1, 82_431, 'working')
+    await open(page, touch)
+    const row = page.locator(touch ? '.mobile-header' : '.session-reader-navigation')
+    const meter = row.getByRole('button', {name: /^上下文/})
+    await expect(meter).toHaveAccessibleName('上下文 82.4K / 200K 41.2%')
+    const position = (await meter.boundingBox())!
+    if (touch) {
+      expect((await row.boundingBox())!.height).toBe(48)
+      const percent = (await meter.getByText('41.2%').boundingBox())!
+      expect(percent.y + percent.height).toBeLessThanOrEqual((await row.getByText('工作中').boundingBox())!.y)
+    } else {
+      const loader = (await row.getByRole('status', {name: '会话工作中'}).boundingBox())!
+      expect(position.x).toBeGreaterThan(loader.x + loader.width)
+      expect(position.x + position.width).toBeLessThanOrEqual((await button(row, '回到上次用户回复').boundingBox())!.x)
+    }
+    await row.screenshot({ path: info.outputPath('context.png') })
+    await activate(meter, touch)
+    await expect(page.getByRole('tooltip')).toContainText('82,431 / 200,000')
+    await usage(2, null)
+    await expect(meter).toHaveAccessibleName('上下文 --')
+    await expect(page.getByRole('tooltip')).not.toContainText('82,431')
+    await usage(3, 0)
+    await expect(meter).toHaveAccessibleName('上下文 0 / 200K 0.0%')
+    if (!touch) expect((await meter.boundingBox())!.x).toBe(position.x)
+    await retireAgent(host, pi)
+    await expect(meter).toContainText('上次上报')
+    await expect(row).toContainText('离线')
+    await page.reload()
+    await clickMainTab(page, 'viewer', touch)
+    await expect(meter).toHaveAccessibleName(/0\.0%.*上次上报/)
+  })
+
   test('rich answers keep their source, chapter destinations, selections and annotations', async ({page}, info) => {
     const text = [
       '## 使用 Map 缓存用户信息',

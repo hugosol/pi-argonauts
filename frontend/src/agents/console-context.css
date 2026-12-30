@@ -2,29 +2,11 @@
 .console-context[data-level='normal'] { --usage-color: var(--nier-positive); }
 .console-context[data-level='background'] { --usage-color: var(--nier-warning); }
 .console-context[data-level='blocking'] { --usage-color: var(--nier-negative); }
-#panel-console button.console-context-meter {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 2px 8px;
-  width: 100%;
-  min-height: 28px;
-  border: 0;
-  margin: 0;
-  padding: 2px 0;
-  background: transparent;
-  color: var(--nier-muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-}
-.console-context-percent { color: var(--usage-color); font-weight: 600; }
-.console-context-status { display: inline-flex; align-items: center; gap: 4px; }
-.console-context-status[data-compression='background'], .console-context-details [data-tick='background'] { color: var(--nier-warning); }
-.console-context-status:is([data-compression='failed'], [data-compression='blocking']), .console-context-details [data-tick='blocking'] { color: var(--nier-negative); }
-.console-context-track { position: relative; flex: 1 0 52px; height: 7px; border-radius: 4px; background: var(--nier-control); }
-.console-context-fill { display: block; height: 100%; border-radius: inherit; background: var(--usage-color); }
-.console-context-track [data-tick] {
+#panel-console button.context-meter { flex-wrap: wrap; min-height: 28px; }
+.console-context .context-meter-status { display: inline-flex; align-items: center; gap: 4px; }
+.console-context[data-compression='background'] .context-meter-status, .context-meter-details [data-tick='background'] { color: var(--nier-warning); }
+.console-context:is([data-compression='failed'], [data-compression='blocking']) .context-meter-status, .context-meter-details [data-tick='blocking'] { color: var(--nier-negative); }
+.context-meter-track [data-tick] {
   position: absolute;
   top: -5px;
   bottom: -1px;
@@ -33,33 +15,8 @@
   background: var(--nier-warning);
   box-shadow: 0 0 0 1px var(--nier-raised);
 }
-.console-context-track [data-tick='blocking'] { top: -1px; bottom: -5px; background: var(--nier-negative); }
-.console-context-details {
-  position: fixed;
-  z-index: 10;
-  box-sizing: border-box;
-  width: min(344px, 100vw - 16px);
-  max-height: calc(100dvh - 16px);
-  overflow: auto;
-  padding: 12px 16px;
-  background: var(--nier-raised);
-  color: var(--nier-ink);
-  border: var(--nier-control-edge);
-  border-radius: var(--nier-inset-radius);
-  font-size: 14px;
-  line-height: 1.5;
-}
-.console-context-details dl {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 4px 8px;
-  border-top: var(--nier-panel-edge);
-  margin: 8px 0 0;
-  padding-top: 8px;
-}
-.console-context-details dt { color: var(--nier-muted); }
-.console-context-details dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.context-meter-track [data-tick='blocking'] { top: -1px; bottom: -5px; background: var(--nier-negative); }
 :where([data-viewport='mobile']) {
   .console-context { width: 100%; flex-basis: 100%; }
-  #panel-console button.console-context-meter { min-height: 44px; column-gap: 6px; }
+  #panel-console button.context-meter { min-height: 44px; column-gap: 6px; }
 }

@@ -6,6 +6,7 @@ export type ViewerEntry = SessionTarget & {
   id: string
   text: string
   draftVersion: number
+  contextUsage?: { tokens: number; contextWindow: number }
   annotations: Note[]
   receipt?: ResendStatus | 'pending' | null
 }
@@ -40,6 +41,8 @@ function isEntry(value: unknown): value is ViewerEntry {
   return record(value) && typeof value.id === 'string' && (value.harness === 'pi' || value.harness === 'omp') &&
     typeof value.sessionId === 'string' && typeof value.displayName === 'string' && typeof value.text === 'string' &&
     counter(value.draftVersion) && Array.isArray(value.annotations) && value.annotations.every(isNote) &&
+    (value.contextUsage === undefined || (record(value.contextUsage) && counter(value.contextUsage.tokens) &&
+      counter(value.contextUsage.contextWindow) && value.contextUsage.contextWindow > 0)) &&
     (value.receipt == null || value.receipt === 'pending' || value.receipt === 'submitted' ||
       value.receipt === 'unknown' || value.receipt === 'rejected' || value.receipt === 'unavailable')
 }
