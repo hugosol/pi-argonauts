@@ -1,6 +1,8 @@
 {
   "name": "代码实现",
   "harness": "omp",
+  "icon": "heavy-knight",
+  "description": "按规格实现功能，调试程序并审查改动。",
   "bricks": [
     "oh-my-wayfinder",
     "grill-me",

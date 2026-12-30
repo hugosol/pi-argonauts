@@ -2,7 +2,7 @@ import { apiRequest, openApp } from '../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { startServer, writeBrick, writeSuite, type E2EServer } from '../support/support'
+import { installShippedSuite, startServer, writeBrick, writeSuite, type E2EServer } from '../support/support'
 import { clickMainTab, reloadSuiteDefinitions, expectNoHorizontalOverflow } from '../support/ui'
 
 function button(page: Page, name: string) {
@@ -608,6 +608,72 @@ for (const harness of ['pi', 'omp']) {
   })
 }
 
+test('Suite profile survives viewport changes, direct inspection and saving just a new icon', async ({ page }, info) => {
+  server = await startServer()
+  for (const id of ['code-implementation-omp', 'codebase-exploration-omp', 'daily-work-omp', 'modern-web-guidance-omp',
+    'rust-omp', 'ok-use-omp', 'browse-pi', 'codebase-exploration-pi', 'web-access-pi']) installShippedSuite(server, id)
+  await server.restart()
+  await openApp(page, server.baseURL)
+  await clickMainTab(page, 'suite')
+  const rust = button(page, 'Rust-skill · rust-omp')
+  const screenshot = (name: string) => page.screenshot({ animations: 'disabled', path: info.outputPath(`${name}.png`), fullPage: true })
+  await rust.hover()
+  await expectNoHorizontalOverflow(page)
+  await screenshot('roster')
+  await rust.click()
+  const reference = button(page, '查看 Brick rust-skill 详情')
+  await reference.hover()
+  await expect(button(page, 'MCP')).toHaveAccessibleDescription('贡献 1 / 2')
+  await screenshot('orbit')
+  await reference.click()
+  const dialog = page.getByRole('dialog', { name: 'Brick 详情' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  await button(page, '返回 Suite 列表').click()
+  await expect(rust).toBeFocused()
+  await button(page, '创建 Suite').click()
+  await page.getByLabel('Suite ID', { exact: true }).fill('unit-test')
+  await page.getByLabel('Suite 名称', { exact: true }).fill('个人工具')
+  await page.getByLabel('Suite 描述', { exact: true }).fill('排查构建失败')
+  await button(page, '选择 Suite 图标，当前骑士').click()
+  await button(page, '武士').click()
+  await button(page, '下一步').click()
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 320, height: 640 })
+  await expect(page.getByLabel('Suite 描述')).toHaveValue('排查构建失败')
+  await expect(button(page, '选择 Suite 图标，当前武士')).toBeVisible()
+  await button(page, '保存 Suite').click()
+  await expect(button(page, '编辑 Suite')).toBeVisible()
+  await button(page, '编辑 Suite').click()
+  await button(page, '选择 Suite 图标，当前武士').click()
+  const picker = page.getByRole('dialog', { name: '选择 Suite 图标' })
+  const samurai = picker.getByRole('button', { name: '武士' })
+  await expect(samurai).toBeFocused()
+  expect(await samurai.evaluate(element => element.getAnimations({ subtree: true }).length)).toBe(0)
+  await expectNoHorizontalOverflow(page)
+  await screenshot('picker')
+  await button(page, '忍者').click()
+  await button(page, '保存 Suite').click()
+  await expect(button(page, '编辑 Suite')).toBeVisible()
+  const manifest = path.join(path.dirname(server.configPath), 'meta-data', 'suites', 'unit-test', 'suite.json')
+  expect(JSON.parse(fs.readFileSync(manifest, 'utf8'))).toMatchObject({ icon: 'ninja', description: '排查构建失败' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await button(page, '返回 Suite 列表').click()
+  const search = page.getByLabel('搜索 Suite')
+  await search.fill('构建失败')
+  await expect(button(page, '个人工具 · unit-test')).toBeVisible()
+  await expect(rust).toBeHidden()
+  await search.fill('')
+  await expect(rust).toBeVisible()
+  await screenshot('handheld-list')
+  await rust.click()
+  await expect(reference).toBeVisible()
+  await expectNoHorizontalOverflow(page)
+  await screenshot('handheld-status')
+  await button(page, 'MCP').click()
+  await expect(page.getByRole('region', { name: 'MCP', exact: true })).toContainText('actionbook')
+})
+
 test('desktop filters by name, ID and host and retains only compatible open capabilities', async ({ page }) => {
   server = await startServer()
   const paths = ['./first', './second', './third', './fourth', './fifth', './hidden/sixth']
@@ -736,7 +802,7 @@ test('Brick hover surfaces hidden contributions without moving the inspected row
   await page.screenshot({ path: info.outputPath('references-mobile.png'), fullPage: true })
 })
 
-test('dense Suite previews keep five entries per capability and narrow screens can jump to each list', async ({ page }) => {
+test('dense Suite previews keep five entries per capability and mobile opens a category in one tap', async ({ page }) => {
   server = await startServer()
   const names = ['atlas', 'compiler', 'diagnostics-language-server-with-a-long-name', 'formatter', 'review', 'search']
   const directory = writeSuite(server, {
@@ -792,11 +858,8 @@ test('dense Suite previews keep five entries per capability and narrow screens c
   expect(await wingSpan()).toBeCloseTo(openSpan)
   await button(page, '取消编辑').click()
   await page.setViewportSize({ width: 360, height: 640 })
-  await button(page, '定位 Prompt Templates').click()
-  await expect(prompts).toBeFocused()
-  await expect(prompts).toBeInViewport()
   await expectNoHorizontalOverflow(page)
-  await page.keyboard.press('Enter')
+  await prompts.click()
   await expect(page.getByText('./search.md', { exact: true })).toBeVisible()
   await button(page, '收起').click()
   await expect(prompts).toBeFocused()

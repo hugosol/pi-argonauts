@@ -1,6 +1,8 @@
 {
   "name": "taste-skill",
   "harness": "omp",
+  "icon": "onmyoji",
+  "description": "为前端页面搭配字体、布局和交互风格。",
   "bricks": [
     "taste-skill",
     "oh-my-wayfinder",

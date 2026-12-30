@@ -13,8 +13,25 @@
 .brick-order, .brick-order li, .brick-layer { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; min-width: 0; }
 .brick-order { margin: 0; padding: 0 7px; gap: 7px 15px; list-style: none; }
 .brick-order li { max-width: 100%; gap: 4px; }
-.brick-order code { white-space: normal; overflow-wrap: anywhere; }
+.brick-order code { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+.brick-order:not(:has(.brick-actions)) {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); align-items: stretch;
+  & .brick-reference { width: 100%; align-self: stretch; }
+}
+.brick-layer .brick-order { flex: 1 1 18rem; }
+.brick-mini { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; pointer-events: none; }
+.brick-mini :is(img, svg) { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+[data-viewport='mobile'] .brick-order:not(:has(.brick-actions)) {
+  grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0; gap: 6px;
+  & .brick-reference { padding: 7px 12px; min-height: 48px; gap: 4px; }
+  & .brick-frame svg { display: none; }
+  & .brick-frame { inset: 0; border: 1px solid; }
+  & .brick-reference::before { clip-path: none; }
+  & .brick-reference:is(:active, :focus-visible)::before { background: #314f42; }
+}
+[data-viewport='mobile'] :is(.brick-action, .brick-picker button) { min-height: 44px; min-width: 44px; }
 .brick-reference {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   position: relative; isolation: isolate; border: none; color: inherit; background: transparent; padding: 8px 25px;
   min-height: 44px; min-width: 96px; max-width: 100%; font: inherit;
 }
@@ -53,7 +70,7 @@
 .brick-picker { display: flex; gap: 8px 14px; align-items: start; flex-wrap: wrap; text-align: start; }
 .brick-picker input { max-width: 22rem; flex: 1 1 14rem; }
 .brick-picker > div { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; flex: 2 1 16rem; max-height: 9rem; min-height: 44px; overflow: auto; padding: 4px; }
-.brick-picker button { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 5px; max-width: 100%; min-height: 34px; padding: 6px; border: 1px dashed var(--nier-border); }
+.brick-picker button { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 5px; max-width: 100%; min-height: 34px; padding: 6px; border: 1px dashed var(--nier-border); }
 .brick-picker :is(code, small) { color: var(--nier-muted); font-size: 12px; }
 .brick-picker button:is(:hover, :focus-visible), .brick-action:enabled:is(:hover, :focus-visible) { background: var(--nier-ink); color: var(--nier-raised); }
 .brick-picker button:is(:hover, :focus-visible) :is(code, small) { color: inherit; }

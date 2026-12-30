@@ -1,6 +1,8 @@
 {
   "name": "auto-research",
   "harness": "pi",
+  "icon": "berserker",
+  "description": "围绕目标指标反复实验，比较优化方案。",
   "bricks": [
     "pi-web-access",
     "pi-autoresearch",

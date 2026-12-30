@@ -3,6 +3,8 @@ import { apiFetch } from '../security/client'
 export type SuiteType = 'system' | 'common' | 'feature'
 type Definition<Mode extends 'on' | 'only' | undefined> = {
   name: string
+  icon?: string
+  description?: string
   bricks?: string[]
   skills: string[]
   extensions: string[]
@@ -125,6 +127,7 @@ function isDefinition(value: Record<string, unknown>, type: SuiteType, withId = 
   if (harness !== 'omp' && harness !== 'pi') return false
   if (harness === 'pi' && (!isStringArray(prompts) || (type === 'feature' ? codemode !== 'on' && codemode !== 'only' : 'codemode' in value))) return false
   return Object.keys(value).every(key => key === 'name' || key === 'harness' || key === 'skills' || key === 'extensions' || key === 'bricks'
+    || (type === 'feature' && (key === 'icon' || key === 'description') && typeof value[key] === 'string')
     || (withId && (key === 'id' || key === 'suiteType')) || (harness === 'pi' && (key === 'prompts' || key === 'codemode')))
 }
 

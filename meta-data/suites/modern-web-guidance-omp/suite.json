@@ -1,6 +1,8 @@
 {
   "name": "Modern Web Guidance",
   "harness": "omp",
+  "icon": "knight",
+  "description": "选用现代 Web 特性，核对浏览器兼容性。",
   "bricks": [
     "modern-web-guidance",
     "codebase-memory-mcp",

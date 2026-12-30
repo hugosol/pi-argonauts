@@ -718,6 +718,41 @@ async fn suite_ids_are_harness_independent_but_validated_on_reads_and_writes() {
 }
 
 #[tokio::test]
+async fn feature_metadata_survives_composition_edits_and_reload_without_changing_resources() {
+    let root = TempDir::new("Feature metadata");
+    let config = config(&root);
+    write_brick(&root, "shared", json!({
+        "name":"Shared", "harnesses":["pi","omp"], "icon":"staff", "description":"Brick", "skills":["shared"]
+    }), Value::Null);
+    let server = TestServer::start(&config).await;
+    for (id, icon) in [("pi", "samurai"), ("omp", "future-class")] {
+        let path = format!("/api/suites/{id}");
+        let mut value = json!({
+            "name":"Review", "harness":id, "icon":icon, "description":"  代码审查\n<本地>  ", "bricks":["shared"]
+        });
+        if id == "pi" { value["codemode"] = json!("on"); }
+        let created = api(&server, "POST", "/api/suites", Some(definition(id, value.clone(), &Value::Null)), 200).await;
+        let suite = created["suites"].as_array().unwrap().iter().find(|s| s["id"] == id).unwrap();
+        assert_eq!(suite["icon"], icon);
+        assert_eq!(suite["description"], value["description"]);
+        assert_eq!(suite["skills"], json!(["shared"]));
+        let before = get(&server, &path).await;
+        value["description"] = json!("更新场景");
+        let edit = definition(id, value.clone(), &before["files"]["suite.json"]["hash"]);
+        api(&server, "PUT", &path, Some(edit), 200).await;
+        definitions::reload(&server).await;
+        let after = get(&server, &path).await;
+        assert_eq!(after["files"]["suite.json"]["text"], value.to_string());
+        assert_eq!(after["composition"], before["composition"]);
+        assert_eq!(after["effectiveComposition"], before["effectiveComposition"]);
+        let tasks = get(&server, "/api/tasks").await;
+        let option = tasks["options"]["suites"].as_array().unwrap().iter().find(|s| s["id"] == id).unwrap();
+        assert_eq!(option["description"], value["description"]);
+        assert_eq!(option["icon"], icon);
+    }
+}
+
+#[tokio::test]
 async fn suite_rejects_wrong_harness_fields_and_legacy_wire_shape() {
     let root = TempDir::new("strict portable definitions");
     let config = config(&root);
@@ -738,6 +773,8 @@ async fn suite_rejects_wrong_harness_fields_and_legacy_wire_shape() {
         ("omp", "skills", json!([{"kind":"skill", "path":"file"}])), ("pi", "skills", json!([""])),
         ("pi", "skills", json!({"pi":[]})), ("omp", "extensions", json!([42])),
         ("omp", "prompts", json!([])), ("omp", "codemode", json!("on")),
+        ("omp", "description", json!({})), ("pi", "description", Value::Null),
+        ("omp", "icon", Value::Null), ("pi", "icon", json!(["knight"])),
         ("pi", "codemode", json!(null)), ("pi", "codemode", json!("off")), ("pi", "codemode", json!(false)),
         ("pi", "prompts", json!([{}])), ("pi", "lsp", json!([])), ("omp", "dap", json!([])),
         ("omp", "mcp", json!(["central"])), ("omp", "harnesses", json!(["omp"])),

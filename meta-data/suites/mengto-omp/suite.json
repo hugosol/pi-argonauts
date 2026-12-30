@@ -1,6 +1,8 @@
 {
   "name": "MengTo",
   "harness": "omp",
+  "icon": "mage",
+  "description": "从需求出发，设计网页布局和界面组件。",
   "bricks": [
     "mengto",
     "grill-me",

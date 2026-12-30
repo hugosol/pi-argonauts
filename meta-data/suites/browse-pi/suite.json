@@ -1,6 +1,8 @@
 {
   "name": "Browse 浏览器自动化",
   "harness": "pi",
+  "icon": "pegasus-knight",
+  "description": "在已配对的浏览器中填写表单、验证网页流程。",
   "bricks": [
     "browse"
   ],

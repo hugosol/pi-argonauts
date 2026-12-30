@@ -1,11 +1,6 @@
-import type { Suite } from '../controllers/suiteController'
-
-const armor = <g fill="currentColor" stroke="none">
-  <path d="M32-29 97-67 82-27 39-6ZM38 3 80-16 65 17 32 32ZM30 40 58 28 36 60 12 75Z" />
-  <path fill="var(--nier-ground)" d="M43-17 87-54 81-39ZM41 20 69-4 64 7ZM29 52 49 37 44 45Z" opacity=".7" />
-  <path d="M38-41 79-65M43-4 77-21M29 36 56 23" fill="none" stroke="currentColor" strokeWidth="2" />
-  <circle cx="47" cy="-27" r="2" fill="var(--nier-ground)" />
-</g>
+import type { Suite, SuiteType } from '../controllers/suiteController'
+import type { Capability } from './SuiteCapabilities'
+import { SuiteUnit } from './SuiteUnit'
 
 // Matching path commands let the browser interpolate each feather, keeping the roots anchored.
 function PiWings({ folded }: { folded: boolean }) {
@@ -28,47 +23,48 @@ function PiWings({ folded }: { folded: boolean }) {
   return <g className="suite-wings">{wing}<g transform="scale(-1 1)">{wing}</g></g>
 }
 
-const mechanical = <>
-  <circle r="112" strokeDasharray="1 5.28" strokeWidth="4" opacity=".62" />
-  <circle r="104" opacity=".45" />
-  <path d="M-85-60A104 104 0 0 1-24-101M24-101A104 104 0 0 1 85-60M-85 60A104 104 0 0 0-27 100M27 100A104 104 0 0 0 85 60" strokeWidth="4" />
-  {armor}<g transform="scale(-1 1)">{armor}</g>
-  <path d="M0-70 33-35 29 28 0 83-29 28-33-35Z" fill="var(--nier-raised)" strokeWidth="3" />
-  <path d="M0-56 23-29 19 22 0 61-19 22-23-29Z" strokeWidth="2" />
-  <path d="M-14-12H14M-7-12V15M7-12V15" strokeWidth="5" />
-  <path fill="currentColor" d="M0-102 5-90 0-78-5-90ZM0-43 6-30H-6ZM0 46 6 29H-6Z" />
-  <path d="M-33-35-23-29M33-35 23-29M-29 28-19 22M29 28 19 22M0 88V119" strokeWidth="2" />
-</>
+type Props = { host: Suite['harness']; type?: SuiteType; icon?: string; codemodeOnly: boolean }
 
-const light = <>
-  <circle r="109" strokeDasharray="1 7.15" strokeWidth="3" />
-  <path d="M-65-76A100 100 0 0 1 65-76M-95 31A100 100 0 0 0-20 98M95 31A100 100 0 0 1 20 98" strokeWidth="1.6" opacity=".7" />
-  <path d="M0-81 24-42 0-4-24-42Z" strokeWidth="3" />
-  <path d="M-12-46Q-10-50-6-50H12M-4-50Q-4-36-9-32M5-50Q5-34 10-32" strokeWidth="4" />
-  <path d="M0-98V-81M0 20V95" /><circle cy="-101" r="3" /><circle cy="99" r="4" />
-</>
-
-export function SuiteOrbit({ host, codemodeOnly }: { host: Suite['harness']; codemodeOnly: boolean }) {
-  const heavy = host === 'omp'
-  return <>
-    <svg className="suite-orbit" viewBox="0 0 500 400" preserveAspectRatio="none" aria-hidden="true" fill="none" stroke="currentColor">
-      <g transform="translate(250 200) rotate(-13)">
-        <path d="M-246 0H246M0-188V188" strokeDasharray="3 7" opacity=".45" />
-        <ellipse rx="218" ry="161" strokeWidth={heavy ? 1.5 : 1} />
-        {heavy ? <>
-          <ellipse rx="227" ry="170" opacity=".58" />
-          <ellipse rx="208" ry="152" strokeDasharray="1 5" strokeWidth="4" />
-          <ellipse rx="227" ry="170" strokeDasharray="48 86 5 12 5 155" strokeWidth="3" />
-        </> : <ellipse rx="230" ry="172" strokeDasharray="120 36 4 12" />}
-        <ellipse rx="174" ry="86" transform="rotate(39)" opacity=".54" />
-        <g fill="var(--nier-ink)" stroke="var(--nier-raised)" strokeWidth="1.5">
-          <circle className="suite-tracer" r="4.5" />
-          <circle className="suite-tracer" r="3.5" />
-        </g>
+export function SuiteOrbit({ host, type, icon, codemodeOnly }: Props) {
+  return <div className="suite-diagram" aria-hidden="true">
+    <svg className="suite-orbit" viewBox="-200 -246 400 492" preserveAspectRatio="none" fill="none" stroke="currentColor">
+      <ellipse rx="174" ry="219" vectorEffect="non-scaling-stroke" />
+      <ellipse rx="166" ry="209" strokeDasharray="1 7" strokeWidth="1.6" />
+      <path d="M0-223v8M0 215v8M-178 0h8m340 0h8" />
+      <g fill="var(--nier-ink)" stroke="var(--nier-raised)" strokeWidth="1.5">
+        <circle className="suite-tracer" r="4.5" />
+        <circle className="suite-tracer" r="3.5" />
       </g>
     </svg>
-    <svg className="suite-core" viewBox="-120 -120 240 240" aria-hidden="true" fill="none" stroke="currentColor" strokeLinejoin="round">
-      {heavy ? mechanical : <>{light}<PiWings folded={codemodeOnly} /></>}
+    <svg className="suite-halo" viewBox="-106 -106 212 212" fill="none" stroke="currentColor">
+      <circle r="100" strokeDasharray="2 6" />
+      {host === 'pi' ? <PiWings folded={codemodeOnly} /> : <>
+        <path d="M0-76 45-58 87-8 0 55-87-8-45-58ZM-73 11 0 65 73 11M-65 27 0 76 65 27" />
+        <path d="M0-81 5-76 0-71-5-76Z" fill="var(--nier-negative)" stroke="none" />
+      </>}
     </svg>
-  </>
+    <SuiteUnit host={host} type={type} icon={icon} large />
+  </div>
+}
+
+const signals = {
+  skills: <path d="M51-50 55-35 68-30 55-26 51-10 47-26 34-30 47-35ZM66-12 68-6 74-4 68-2 66 4 64-2 58-4 64-6ZM33-55l2 6 6 2-6 2-2 6-2-6-6-2 6-2Z" />,
+  extensions: <g fill="none" stroke="currentColor" strokeWidth="2">
+    <path d="M0-66 59-44V-4Q59 38 0 67Q-59 38-59-4V-44Z" />
+    <path d="M-52-22V-39L-22-50M52-22V-39L22-50M-25 44 0 59 25 44" />
+  </g>,
+  mcp: <path d="M-66 51Q4 7 66-65Q19 9-66 51Z" />,
+  prompts: <g fill="var(--nier-raised)" stroke="currentColor" strokeWidth="2">
+    <path d="M39-40H64Q72-40 72-31H64V-5Q64 2 57 2H33Q26 2 26-7H33V-34Q33-40 39-40Z" />
+    <path d="M33-7H51Q51 2 57 2M64-31V-34Q64-40 68-39M40-29H58M40-22H55M40-15H49" />
+  </g>,
+  lsp: <ellipse cy="31" rx="78" ry="29" fill="none" stroke="currentColor" strokeWidth="2" />,
+  dap: <path d="M0-60l5 8-5 8-5-8ZM-56-22l4 7-4 7-4-7ZM56-22l4 7-4 7-4-7ZM-42 27l3 6-3 6-3-6ZM42 27l3 6-3 6-3-6Z" />,
+}
+
+// Each button owns its signal, so feedback also works without a Brick association.
+export function SuiteSignal({ kind }: { kind: Capability }) {
+  return <svg className="suite-signal" viewBox="-90 -90 180 180" aria-hidden="true" fill="currentColor" stroke="var(--nier-raised)">
+    {signals[kind]}
+  </svg>
 }

@@ -559,7 +559,7 @@ directory = 'meta-data/suites'
 
 | 文件 | 适用宿主 | 内容 |
 | --- | --- | --- |
-| `suite.json` | 两者，必需 | 非空 `name`、`harness`，可选 `bricks` 引用数组及 `skills`、`extensions` 路径数组。仅 Pi 可设 `prompts`，且 Pi 必须指定 `codemode` 为 `on` 或 `only`。路径数组省略时为 `[]`。不写 `id`。 |
+| `suite.json` | 两者，必需 | 非空 `name`、`harness`，可选[描述和角色](#suite-描述和角色)（`description`、`icon`）、`bricks` 引用数组及 `skills`、`extensions` 路径数组。仅 Pi 可设 `prompts`，且 Pi 必须指定 `codemode` 为 `on` 或 `only`。路径数组省略时为 `[]`。不写 `id`。 |
 | `tasks.json` | 两者，可选 | [随包 Task](#随包-task)，可以选择其他 Suite 或不选择 Suite。 |
 | `mcp.json` | 两者，可选 | `{"mcpServers":{"search":{"command":"search-server","args":["--stdio"]}}}` |
 | `lsp.json` | 仅 OMP，可选 | `{"servers":{"rust-analyzer":{"command":"rust-analyzer"}}}` |
@@ -573,6 +573,8 @@ Suite 不提供依赖声明或配置说明。Common 与 Feature 均可引用已�
 {
 	"name": "代码审查",
 	"harness": "omp",
+	"description": "合并前审查代码改动，排查回归风险。",
+	"icon": "archer",
 	"skills": ["${features.brick.skills.wayfinder_skills}/code-review", "./skills"],
 	"extensions": ["./review.ts"]
 }
@@ -591,6 +593,26 @@ Pi Suite 示例：
 ```
 
 基本信息和路径用表单编辑，每行一个路径。三个可选文件分别按原生 JSON 原文编辑。表中的顶层映射以服务或适配器 ID 为键，值必须是对象。其他原生字段保留，不套 `{name,description,config}`，不再从共享目录选择 ID。留空不创建文件，清空已有内容并保存会删除该文件。改动一个包不会改动其他包里的同名配置。
+
+#### Suite 描述和角色
+
+Pi 和 OMP 的 Feature Suite 都可以在编辑时填写描述、点击当前角色选择职业，也可以直接修改 `suite.json` 的两个可选顶层字符串。手动改文件后，在 Suite 页面点 **重新加载定义**。
+
+- `description` 用一两句话说明适合做什么。Suite 列表展示这段描述，也可以按描述搜索。例如，搜索“编译错误”可找到 [Rust-skill](../suites/rust-omp/suite.json)。描述不会作为初始指示发给 Agent。
+- `icon` 填下表中的职业 ID，只改变角色外观，不影响宿主、资源组合或可用性。省略或填写未知 ID 时显示骑士，不根据资源推断职业。编辑其他字段时保留未知 ID。
+
+| 职业 | ID | 职业 | ID |
+| --- | --- | --- | --- |
+| 骑士 | `knight` | 法师 | `mage` |
+| 重甲骑士 | `heavy-knight` | 暗法师 | `dark-mage` |
+| 天马骑士 | `pegasus-knight` | 神官 | `cleric` |
+| 龙骑士 | `wyvern-rider` | 召唤师 | `summoner` |
+| 武士 | `samurai` | 弓箭手 | `archer` |
+| 忍者 | `ninja` | 海盗 | `pirate` |
+| 巫女 | `shrine-maiden` | 狂战士 | `berserker` |
+| 阴阳师 | `onmyoji` | 盗贼 | `thief` |
+
+固定 Suite 不参与职业选择：System 固定显示皇家近卫，Common 固定显示军需官。向不支持这两个字段的旧版分享时，请从包的副本中删除 `description` 和 `icon`。
 
 ### 保存、修复和检查
 

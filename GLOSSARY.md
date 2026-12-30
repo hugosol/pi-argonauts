@@ -82,6 +82,10 @@ _Avoid_: Suite 技能来源, 依赖声明来源, 安装地址
 Suite 引用同一个 Brick 的稳定标识，与 Brick 的显示名称和上游出处无关。Builtin Brick 和 Feature Brick 共用同一套 ID，无需类型前缀；与 Builtin Brick 重号的 Feature Brick 无效，不影响内置定义。
 _Avoid_: Brick 来源, Suite ID, 依赖键
 
+**Suite 描述**:
+面向工具集使用者的场景说明，概括这份 Suite 适合完成什么工作，帮助用户选择工具组合。它不是发给 Agent 的初始指示，也不决定 Suite 提供哪些资源。
+_Avoid_: Brick 描述, Task 初始指示, 资源清单
+
 **Suite 自有资源**:
 由 Suite 直接声明、而非通过 Brick 引入的资源。Suite 作者自行准备这些资源，直接填写路径或命令不构成依赖声明。
 _Avoid_: 私有工具, 独占资源, Brick 副本

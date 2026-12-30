@@ -1,6 +1,8 @@
 {
   "name": "Rust-skill",
   "harness": "omp",
+  "icon": "samurai",
+  "description": "开发 Rust 项目，排查编译错误和运行时问题。",
   "bricks": [
     "rust-skill",
     "grill-me",

@@ -12,7 +12,8 @@ import { BrickCatalog, BrickReferences } from './Bricks'
 import { BrickLinks } from './BrickLinks'
 import { byHost, SuiteCapabilities, type Capability } from './SuiteCapabilities'
 import { createEditor, editPackage, hasChanges, packageChanges, type Editor } from './suiteDraft'
-import { RepairFields, SuiteIdentity } from './SuiteFields'
+import { RepairFields, SuiteIdentity, SuiteProfile } from './SuiteFields'
+import { HostFlag, SuiteUnit } from './SuiteUnit'
 import { SuiteNavigation } from './SuiteNavigation'
 import { SuiteRemoval } from './SuiteRemoval'
 import { announceSuiteChange } from './useSuiteRefresh'
@@ -284,9 +285,10 @@ export function SuitesPanel({ active, onIssueCount }: {
               <header className="suite-heading work-actions">
                 {(!mobile || (!identity && fields)) && <div className="suite-title">
                   {identity || !fields ? <h2>{workspaceTitle}</h2> : <>
+                    {mobile && !(draft && type === 'feature') && <SuiteUnit host={fields.harness} type={type} icon={fields.icon} />}
                     <div>{draft && type === 'feature' ? <input aria-label="Suite 名称" className="suite-input" value={fields.name} required pattern=".*\S.*"
                       onChange={event => setDraft({ ...draft, fields: { ...fields, name: event.target.value } })} /> : !mobile && <h2>{fields.name}</h2>}
-                      <span>{harnessLabels[fields.harness]}</span>
+                      <span className="suite-host"><HostFlag host={fields.harness} />{harnessLabels[fields.harness]}</span>
                     </div>
                     <code>{editor.id}</code>
                   </>}
@@ -301,13 +303,16 @@ export function SuitesPanel({ active, onIssueCount }: {
                 </>}
               </header>
               {feedbackNode}
+              {!identity && fields && (draft && type === 'feature'
+                ? <SuiteProfile editor={editor} onChange={setDraft} />
+                : fields.description && <p className="suite-purpose">{fields.description}</p>)}
               {!identity && <div className="suite-description">{suiteDescriptions[type]}</div>}
               {editor.source?.brickError && <p className="suites-alert" role="alert">
                 {editor.source.composition ? '以下配置未参与组合。' : '已保存的 Suite 无法组合。'}{editor.source.brickError}</p>}
               <BrickLinks key={editor.id} composition={draft ? undefined : composition}>
                 {!identity && fields && <section className="suite-bricks" aria-label="Brick 引用">
                   <h3 className="brick-rule"><span>Bricks</span></h3>
-                  {draft || fields.bricks.length || fixed ? <BrickReferences editor={editor} editing={!!draft} onChange={setDraft} suites={data} fixed={fixed} /> : <span>未引用 Brick</span>}
+                  {draft || fields.bricks.length || fixed ? <BrickReferences mobile={mobile} editor={editor} editing={!!draft} onChange={setDraft} suites={data} fixed={fixed} /> : <span>未引用 Brick</span>}
                 </section>}
                 {combined && <label className="suite-fixed-toggle">
                   <input type="checkbox" checked={fixed} onChange={event => setShowFixed(event.target.checked)} />显示固定资源

@@ -81,7 +81,7 @@ function ReferenceAction({ label, path, disabled, onClick }: { label: string; pa
   </button>
 }
 
-export function BrickReferences({ editor, editing, onChange, suites, fixed }: EditProps & { suites: SuiteList; editing: boolean; fixed: boolean }) {
+export function BrickReferences({ editor, editing, onChange, suites, fixed, mobile }: EditProps & { suites: SuiteList; editing: boolean; fixed: boolean; mobile: boolean }) {
   const links = useBrickLinks()
   const { list, failed, checks } = useBricks(suites)
   const [query, setQuery] = useState('')
@@ -118,7 +118,7 @@ export function BrickReferences({ editor, editing, onChange, suites, fixed }: Ed
         {brick ? <button type="button" className="brick-reference" aria-haspopup="dialog" aria-label={`查看 Brick ${id} 详情`}
           aria-description={warning ?? problem} title={warning ?? (!editing && duplicate ? '已由后续引用接替' : undefined)}
           {...!problem && links.reference(suiteId, id, last)} onClick={() => { links.reset(); setSelected(brick) }}>
-          {plaqueFrame}<code>{id}</code>{warning && <strong className="brick-problem" aria-hidden="true">!</strong>}
+          {plaqueFrame}<span className="brick-mini" aria-hidden="true"><Equipment brick={brick} mobile={mobile} /></span><code>{id}</code>{warning && <strong className="brick-problem" aria-hidden="true">!</strong>}
         </button> : <code>{id}</code>}
         {problem && <span className="brick-problem">{problem}</span>}
         {editable && <span className="brick-actions">
@@ -155,7 +155,7 @@ export function BrickReferences({ editor, editing, onChange, suites, fixed }: Ed
           onKeyDown={event => { if (event.key === 'Enter') event.preventDefault() }} onChange={event => setQuery(event.target.value)} />
         <div>{candidates.length ? candidates.map(brick => <button type="button" key={brick.id} aria-label={`添加 Brick ${brick.id}`}
           title={brick.description} onClick={() => { replace([...bricks, brick.id]); setQuery('') }}>
-          <span aria-hidden="true">＋</span> {brick.name}{brick.name !== brick.id && <code>{brick.id}</code>} <small>{brickTypes[brick.brickType]}</small>
+          <span aria-hidden="true">＋</span><span className="brick-mini" aria-hidden="true"><Equipment brick={brick} mobile={mobile} /></span> {brick.name}{brick.name !== brick.id && <code>{brick.id}</code>} <small>{brickTypes[brick.brickType]}</small>
         </button>) : <span>{needle ? '没有匹配的 Brick。' : '没有可添加的 Brick。'}</span>}</div>
       </div>}
   </>
@@ -165,14 +165,6 @@ const types = ['feature', 'builtin'] as const
 const hosts = ['shared', 'omp', 'pi'] as const
 type Host = typeof hosts[number]
 const hostNames = { shared: '通用', ...harnessLabels }
-const capabilityGlyphs = {
-  skills: 'M2 5Q7 3 12 7Q17 3 22 5V20Q17 18 12 22Q7 18 2 20ZM12 7V22',
-  extensions: 'M4 5L9 2Q12 7 15 2L20 5 23 11 18 12V21H6V12L1 11ZM6 16H18M12 7V14',
-  mcp: 'M2 22L8 16M5 12L12 19M8 13L18 3 23 1 21 6 11 16M2 19L5 22',
-  prompts: 'M5 3H19Q22 3 22 8H18V18Q18 22 14 22H5Q2 22 2 17H6V5Q6 3 9 3M6 17H13Q13 21 15 21M10 8H15M10 12H14',
-  lsp: 'M1 12Q12 -2 23 12Q12 26 1 12ZM16 12A4 4 0 1 1 8 12A4 4 0 1 1 16 12ZM12 1V4M12 20V23',
-  dap: 'M12 1L21 7 20 15 12 23 4 15 3 7ZM3 7H21M8 7L12 22 16 7 12 1Z',
-}
 
 const seal = <svg className="brick-seal" viewBox="-30 -36 60 72" fill="none" stroke="currentColor">
   <path d="M0-32 25-12V12L0 32-25 12V-12ZM0-36V-28M0 28V36M-29 0H-22M22 0H29" />
@@ -223,8 +215,7 @@ function BrickCard({ brick, checks, mobile, onOpen }: {
     {brick.description && <span id={`brick-summary-${brick.id}`} className="brick-description">{brick.description}</span>}
     <span id={`brick-capabilities-${brick.id}`} className="brick-capabilities">
       {kinds.map(kind => {
-        const [name] = capabilities[kind]
-        const icon = capabilityGlyphs[kind]
+        const [name, , icon] = capabilities[kind]
         return <span key={kind} data-kind={kind}>
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true"><path d={icon} /></svg>
           {kind === 'prompts' ? 'Prompts' : name}

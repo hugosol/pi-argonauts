@@ -1,6 +1,8 @@
 {
   "name": "Windows 桌面自动化",
   "harness": "omp",
+  "icon": "archer",
+  "description": "通过截图定位控件，用键鼠操作 Windows 应用。",
   "bricks": ["ok-use"],
   "skills": [],
   "extensions": []

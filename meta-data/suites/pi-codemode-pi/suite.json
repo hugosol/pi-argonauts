@@ -1,6 +1,8 @@
 {
   "name": "codemode",
   "harness": "pi",
+  "icon": "dark-mage",
+  "description": "在 Pi 中仅用 codemode 编排多步工具调用。",
   "skills": [],
   "extensions": [],
   "prompts": [],

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 154 40" fill="#355e87">
+  <defs>
+    <path id="wing" d="M0 0Q5 1 6 6Q11 3 13 10H6ZM7 9L2 7L5 11L9 12ZM9 11H13L12 14H9ZM1 18L4 12L9 15L12 14L13 18Z"/>
+    <path id="pike" d="M0 0L2 7L.5 6V26H-.5V6L-2 7Z"/>
+    <path id="pennant" fill-rule="evenodd" d="M0 0L2.5 2.5L.7 4.3V40H-.7V4.3L-2.5 2.5ZM1 5C12 10 18 1 35 8Q24 8 18 13L32 15Q14 13 1 18ZM5 8L10 11L15 8L10 15Z"/>
+  </defs>
+  <use href="#pennant" x="49"/>
+  <use href="#pennant" transform="translate(113 10) scale(.75)"/>
+  <use href="#pike" transform="translate(12 22) rotate(-10)"/>
+  <use href="#pike" transform="translate(25 17) rotate(-11)"/>
+  <use href="#pike" transform="translate(37 21) rotate(-9)"/>
+  <use href="#pike" transform="translate(80 16) rotate(-12)"/>
+  <use href="#pike" transform="translate(94 10) rotate(-8)"/>
+  <use href="#pike" transform="translate(104 18) rotate(-9)"/>
+  <use href="#pike" transform="translate(133 21) rotate(-12)"/>
+  <g opacity=".72">
+    <use href="#wing" transform="translate(0 31) scale(.5)"/>
+    <use href="#wing" transform="translate(10 29) scale(.61)"/>
+    <use href="#wing" transform="translate(20 26) scale(.78)"/>
+    <use href="#wing" transform="translate(122 25) scale(.83)"/>
+    <use href="#wing" transform="translate(134 28) scale(.67)"/>
+    <use href="#wing" transform="translate(147 31) scale(.5)"/>
+  </g>
+  <use href="#wing" transform="translate(31 24) scale(.9)"/>
+  <use href="#wing" x="44" y="22"/>
+  <use href="#wing" x="58" y="23"/>
+  <use href="#wing" transform="translate(71 20) scale(1.12)"/>
+  <use href="#wing" x="87" y="23"/>
+  <use href="#wing" transform="translate(100 24) scale(.9)"/>
+  <use href="#wing" transform="translate(112 27) scale(.72)"/>
+</svg>

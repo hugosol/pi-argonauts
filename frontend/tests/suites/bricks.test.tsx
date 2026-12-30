@@ -159,10 +159,32 @@ it('shows the saved effective composition separately from the editable Feature a
   expect(JSON.parse(save.mock.calls[0][0].files['suite.json'].text)).toEqual({ ...owned, name: '新版' })
 })
 
+it('searches by purpose and preserves a newer icon while editing just the description', async () => {
+  const profile = { icon: 'future-role', description: '追踪代码调用' }
+  const saved = { ...list, suites: [{ ...suite, ...profile }] }
+  const save = vi.fn((_body: Changes) => saved)
+  openPanel('suite', {
+    '/api/suites': () => saved,
+    '/api/suites/dev': () => ({ id: 'dev', suiteType: 'feature', composition,
+      files: { 'suite.json': { text: JSON.stringify({ ...owned, ...profile }), hash: 'v1' } } }),
+  }, save)
+  const search = await screen.findByRole('searchbox', { name: '搜索 Suite' })
+  fireEvent.change(search, { target: { value: '无匹配' } })
+  expect(screen.queryByRole('button', { name: '开发 · dev' })).toBeNull()
+  fireEvent.change(search, { target: { value: '追踪' } })
+  fireEvent.click(button('开发 · dev'))
+  fireEvent.click(await screen.findByRole('button', { name: '编辑 Suite' }))
+  expect(button('选择 Suite 图标，当前骑士')).toBeVisible()
+  fireEvent.change(screen.getByLabelText('Suite 描述'), { target: { value: '定位调用方' } })
+  fireEvent.click(button('保存 Suite'))
+  await screen.findByText('Suite 已保存。')
+  expect(JSON.parse(save.mock.calls[0][0].files['suite.json'].text)).toEqual({ ...owned, icon: profile.icon, description: '定位调用方' })
+})
+
 it('keeps every saved Skill source in order and edits only the Suite paths', async () => {
   openPanel('suite', routes)
   fireEvent.change(await screen.findByRole('searchbox', { name: '搜索 Suite' }), { target: { value: './skills' } })
-  expect(button('开发 · dev · Skills')).toHaveTextContent('3')
+  expect(button('开发 · dev · Skills')).toBeEnabled()
   fireEvent.click(button('开发 · dev'))
   await screen.findByRole('button', { name: '编辑 Suite' })
   const refs = region('Brick 引用')
@@ -201,7 +223,7 @@ it.each([
       ] } }),
   }, save)
   fireEvent.change(await screen.findByRole('searchbox', { name: '搜索 Suite' }), { target: { value: shared } })
-  expect(button(`窗口 · dev · ${title}`)).toHaveTextContent('3')
+  expect(button(`窗口 · dev · ${title}`)).toBeEnabled()
   fireEvent.click(button('窗口 · dev'))
   const tile = await screen.findByRole('button', { name: title })
   for (const origin of ['desktop', 'play', 'Suite 自有']) expect(tile).toHaveTextContent(origin)
@@ -234,7 +256,7 @@ it.each([
       } } }),
   })
   fireEvent.change(await screen.findByRole('searchbox', { name: '搜索 Suite' }), { target: { value: 'shared' } })
-  expect(button(`开发 · dev · ${title}`)).toHaveTextContent('2')
+  expect(button(`开发 · dev · ${title}`)).toBeEnabled()
   fireEvent.click(button('开发 · dev'))
   const tile = await screen.findByRole('button', { name: title })
   expect(tile).toHaveTextContent('debug')
