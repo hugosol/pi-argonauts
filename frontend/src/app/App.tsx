@@ -51,7 +51,7 @@ const TAB_LABELS: Record<TabKey, string> = {
   agent: 'agent', viewer: 'viewer', suite: 'suite', brick: 'brick', behavior: 'behavior', trigger: 'trigger', config: 'config', security: 'security', login: 'login',
 }
 const TAB_ICONS: Record<TabKey, AppIconName> = {
-  tasks: 'task', files: 'dock', agent: 'agent', viewer: 'viewer', suite: 'suite', brick: 'brick',
+  tasks: 'crossedSwords', files: 'dock', agent: 'agent', viewer: 'viewer', suite: 'suite', brick: 'brick',
   scheduler: 'map', console: 'console', behavior: 'behavior', trigger: 'trigger',
   service: 'service', config: 'config', security: 'security', login: 'login',
 }

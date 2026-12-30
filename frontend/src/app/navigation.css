@@ -109,6 +109,10 @@
   height: 25px;
   flex: none;
 }
+.layout-nav-group:first-child .layout-nav-icon {
+  width: 30px;
+  height: 30px;
+}
 
 .layout-nav-issues {
   position: absolute;
@@ -157,6 +161,11 @@
 }
 
 .app-layout[data-layout='expanded'] {
+  .layout-nav-group:first-child .layout-nav-item {
+    padding-block: 3px;
+    gap: 3px;
+    line-height: 14px;
+  }
   .layout-nav-group:last-child:not(:first-child) {
     border-top: 1px solid var(--nier-line);
     margin-top: 14px;
@@ -227,6 +236,11 @@ html:has(.app-layout[data-drawer]), .app-layout[data-drawer][data-conversation] 
   .layout-nav-item { min-height: 44px; padding: 10px 12px; font-size: 15px; }
   .layout-nav-item:focus-visible { outline-offset: -3px; outline-color: currentColor; }
   .layout-nav-icon { width: 20px; height: 20px; }
+  .layout-nav-group:first-child .layout-nav-icon {
+    width: 24px;
+    height: 24px;
+    margin-inline: -2px;
+  }
 }
 .app-layout[data-drawer='closing'] {
   .layout-nav { animation: drawer-out 160ms ease-in both; }
