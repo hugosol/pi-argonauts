@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { flushSync } from 'react-dom'
+import { inspectTransition } from './catalogTransition'
 import { brickKinds, Equipment } from './Equipment'
 import { harnessLabels, readBricks, type Brick, type BrickList, type SuiteList } from '../controllers/suiteController'
 import { brickCheckLabels, requestEnvironment, type BrickCheck } from '../controllers/environmentController'
@@ -240,14 +240,6 @@ function BrickCard({ brick, checks, mobile, onOpen }: {
       <small>引用 {brick.suites.length}</small>
     </span>
   </button>
-}
-
-function inspectTransition(mobile: boolean, change: () => void) {
-  if (mobile || !document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    change()
-  } else {
-    document.startViewTransition(() => flushSync(change))
-  }
 }
 
 function BrickNavigation({ groups, checks, search, id, scope, mobile, reload, onScope, onSelect, onBack }: {

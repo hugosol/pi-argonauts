@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+/// <reference lib="es2024.promise" />
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { SuitesPanel } from '../../src/suites/SuitesPanel'
 
@@ -46,7 +47,7 @@ function openPanel(active: 'suite' | 'brick', routes: Record<string, () => unkno
     const method = init?.method ?? 'GET'
     let result: unknown
     if (method === 'PUT' && url.startsWith('/api/suites/') && save) result = save(JSON.parse(String(init?.body)))
-    else if (method === 'GET' || (method === 'POST' && (url === '/api/suite-definitions/reload' || /^\/api\/bricks\/[^/]+\/check$/.test(url)))) result = reads[url]?.()
+    else if (method === 'GET' || (method === 'POST' && (url === '/api/suite-definitions/reload' || /^\/api\/bricks\/[^/]+\/check$/.test(url)))) result = await reads[url]?.()
     if (result === undefined) throw new Error(`Unexpected request: ${method} ${url}`)
     return result instanceof Response ? result : Response.json(result)
   }))
@@ -80,6 +81,64 @@ const fixed = [
 ]
 const mixed = { ...list, suites: [...fixed, suite] }
 const resources = { ...extraResources, skills: [], mcpServers: {} }
+
+it('keeps the catalog or the previous Suite usable after a failed inspection', async () => {
+  const first = Promise.withResolvers<Response>()
+  const second = Promise.withResolvers<Response>()
+  openPanel('suite', { ...routes, '/api/suites': () => mixed,
+    '/api/suites/pi-common': vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise),
+  })
+  fireEvent.click(await screen.findByLabelText('显示固定 Suite'))
+  fireEvent.click(button('Pi Common · pi-common'))
+  expect(region('Suite 列表').getByRole('article', { busy: true })).toHaveTextContent('Pi Common')
+  const failure = () => Response.json({ message: '读取失败' }, { status: 500 })
+  first.resolve(failure())
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Pi Common.*读取失败/)
+  fireEvent.click(button('开发 · dev'))
+  const edit = await screen.findByRole('button', { name: '编辑 Suite' })
+  fireEvent.click(button('Pi Common · pi-common'))
+  expect(button('Pi Common · pi-common')).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('heading', { name: '开发' })).toBeVisible()
+  expect(edit).toBeDisabled()
+  second.resolve(failure())
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Pi Common.*读取失败/)
+  expect(button('开发 · dev')).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.click(edit)
+  expect(screen.getByLabelText('Suite 名称')).toHaveValue('开发')
+})
+
+it('ignores late Suite reads after switching again, reselecting the displayed item, or returning', async () => {
+  const stale = Promise.withResolvers<Response>()
+  const cancelled = Promise.withResolvers<Response>()
+  const back = Promise.withResolvers<Response>()
+  const readDev = vi.fn(routes['/api/suites/dev'])
+  openPanel('suite', { '/api/suites': () => mixed, '/api/suites/dev': readDev,
+    '/api/suites/pi-common': vi.fn().mockReturnValueOnce(stale.promise).mockReturnValueOnce(cancelled.promise).mockReturnValueOnce(back.promise),
+    '/api/suites/pi-system': () => ({ id: 'pi-system', suiteType: 'system', composition: resources,
+      files: { 'suite.json': { text: JSON.stringify(system), hash: 'v1' } } }),
+  })
+  fireEvent.click(await screen.findByLabelText('显示固定 Suite'))
+  fireEvent.click(button('开发 · dev'))
+  await screen.findByRole('button', { name: '编辑 Suite' })
+  fireEvent.click(button('开发 · dev'))
+  expect(readDev).toHaveBeenCalledTimes(1)
+  fireEvent.click(button('Pi Common · pi-common'))
+  fireEvent.click(button('Pi System · pi-system'))
+  const heading = await screen.findByRole('heading', { name: 'Pi System' })
+  const response = () => Response.json({ id: 'pi-common', suiteType: 'common', composition: resources,
+    files: { 'suite.json': { text: JSON.stringify(common), hash: 'v1' } } })
+  await act(async () => stale.resolve(response()))
+  expect(heading).toBeVisible()
+  fireEvent.click(button('Pi Common · pi-common'))
+  fireEvent.click(button('Pi System · pi-system'))
+  await act(async () => cancelled.reject(new Error('已取消')))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(heading).toBeVisible()
+  fireEvent.click(button('Pi Common · pi-common'))
+  fireEvent.click(button('返回 Suite 列表'))
+  await act(async () => back.resolve(response()))
+  expect(screen.getByRole('region', { name: 'Suite 列表' })).toBeVisible()
+})
 
 it('keeps fixed Suites out of the default list and shows System conditions without offering file operations', async () => {
   openPanel('suite', { ...routes, '/api/suites': () => mixed, '/api/suites/pi-system': () => ({

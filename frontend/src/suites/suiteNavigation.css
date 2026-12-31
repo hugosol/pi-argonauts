@@ -179,8 +179,24 @@
   .suite-slots button { width: 44px; height: 44px; }
   .suite-slots button:first-child { margin-left: -11px; }
 }
+.suite-plate[aria-busy='true'] .suite-enter {
+  clip-path: none; opacity: 1; background: none; width: 14px; height: 14px;
+  border: 2px solid; border-right-color: transparent; border-radius: 50%;
+}
+@keyframes suite-wait-show { from { opacity: 0; } }
+@keyframes suite-wait { from { rotate: 0deg; } to { rotate: 360deg; } }
 @media (prefers-reduced-motion: no-preference) {
   .suite-plate-main::before { transition: opacity 140ms, scale 140ms ease-out; }
+  .suite-plate[aria-busy='true'] .suite-enter {
+    animation: suite-wait 800ms linear infinite, suite-wait-show 160ms step-end;
+  }
+  #panel-suite .suite-catalog, #panel-suite .suite-workspace[data-reveal='true'] { animation: catalog-reveal 180ms ease-out; }
+  [data-viewport='desktop'] #panel-suite :is(
+    .suite-plate[aria-busy='true'], .suite-catalog:not(:has(.suite-plate[aria-busy='true'])) .suite-plate:focus-within, .suite-title
+  ) .suite-unit { view-transition-name: suite-unit; }
+  [data-viewport='mobile'] #panel-suite .suite-workspace[data-reveal='true'] .suite-title > .suite-unit {
+    animation: catalog-reveal 150ms steps(3);
+  }
 }
 @media (forced-colors: active) {
   .suite-plate { border: 1px solid CanvasText; }
