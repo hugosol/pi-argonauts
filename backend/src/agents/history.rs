@@ -174,6 +174,13 @@ impl History {
         }).await?.map_err(Into::into)
     }
 
+    pub(crate) async fn native_cwd(&self, harness: Arc<str>, session_id: Arc<str>) -> Result<Option<Arc<str>>> {
+        self.db.call_raw(move |db| {
+            db.prepare_cached("SELECT cwd FROM sessions WHERE harness=? AND session_id=? AND cwd IS NOT NULL")?
+                .query_row(params![harness.as_ref(), session_id.as_ref()], |row| row.get(0)).optional()
+        }).await?.map_err(Into::into)
+    }
+
     pub(crate) async fn selection(&self, selector: &RecordSelector) -> Result<Option<HistorySelection>> {
         let RecordSelector { agent_id, harness, session_id } = selector.clone();
         self.db.call_raw(move |db| {

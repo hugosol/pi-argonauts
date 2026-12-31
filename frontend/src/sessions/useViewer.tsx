@@ -5,6 +5,7 @@ import type { ResendStatus, SessionTarget } from '../controllers/agentController
 import type { Annotations, QuestionActions } from './ReaderQuestion'
 import type { SessionFeed } from './sessionFeed'
 import { ViewerItem, type ViewerField } from './viewerItem'
+import { createViewerList, type ViewerSection } from './viewerList'
 import { isViewerSnapshot, type ViewerCommand, type ViewerEntry, type ViewerResult, type ViewerSnapshot } from './viewerState'
 import { CommandIcon } from '../agents/AgentArt'
 
@@ -14,6 +15,7 @@ export function findSession<T extends { harness?: string; sessionId: string }>(s
 
 export type Viewer = {
   sessions: SessionTarget[]
+  sections: ViewerSection[]
   selected: SessionTarget | null
   id: string | undefined
   contextUsage: ViewerEntry['contextUsage']
@@ -61,6 +63,8 @@ function createViewer(feed: SessionFeed) {
   let selected: ViewerItem | undefined
   let notify: (() => void) | undefined
   let view: Viewer
+  const list = createViewerList()
+  let sections: ViewerSection[] = []
 
   const client = { live: () => frame.connection === 'live', post, publish }
   const actions = {
@@ -83,16 +87,25 @@ function createViewer(feed: SessionFeed) {
       return !!item && await item.run('collect') && selected === item
     },
     send() { void selected?.run('send') },
-  } satisfies Omit<Viewer, 'sessions' | 'selected' | 'id' | 'contextUsage' | 'draft' | 'status'>
+  } satisfies Omit<Viewer, 'sessions' | 'sections' | 'selected' | 'id' | 'contextUsage' | 'draft' | 'status'>
 
   function publish() {
-    view = { ...actions, sessions, selected: selected?.target ?? null, id: selected?.entry.id,
+    view = { ...actions, sessions, sections, selected: selected?.target ?? null, id: selected?.entry.id,
       contextUsage: selected?.entry.contextUsage, draft: selected?.draft ?? emptyDraft, status: selected?.status }
     notify?.()
   }
 
-  function apply(snapshot: ViewerSnapshot | undefined) {
-    if (snapshot && server?.epoch === snapshot.epoch && server.revision >= snapshot.revision) return
+  function apply(snapshot: ViewerSnapshot | undefined, registrationsChanged = false) {
+    if (snapshot && server?.epoch === snapshot.epoch && server.revision >= snapshot.revision) {
+      if (registrationsChanged) {
+        const next = list(items, frame.sessions)
+        if (next !== sections) {
+          sections = next
+          publish()
+        }
+      }
+      return
+    }
     if (!snapshot || (server && server.epoch !== snapshot.epoch)) generation++
     server = snapshot
     const entries = snapshot?.entries ?? []
@@ -116,7 +129,9 @@ function createViewer(feed: SessionFeed) {
       items = next
       sessions = items.map(item => item.target)
       selected ??= items[0]
+      registrationsChanged = true
     }
+    if (registrationsChanged) sections = list(items, frame.sessions)
     publish()
   }
 
@@ -163,13 +178,14 @@ function createViewer(feed: SessionFeed) {
     const previous = frame
     frame = feed.getSnapshot()
     const reconnected = previous.connection !== frame.connection
-    if (!reconnected && previous.viewer === frame.viewer) return
+    const registrationsChanged = previous.sessions !== frame.sessions
+    if (!reconnected && previous.viewer === frame.viewer && (!registrationsChanged || !items.length)) return
     if (!client.live()) {
       for (const item of items) item.interrupt()
       publish()
       return
     }
-    apply(frame.viewer)
+    apply(frame.viewer, registrationsChanged)
     if (reconnected) for (const item of items) if (item.dirty) void item.flush('reconnect')
   }
 

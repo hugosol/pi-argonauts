@@ -1,6 +1,7 @@
 import { openApp, signInRelay } from '../support/auth'
 import { chromium, test, expect, type Locator, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import path from 'node:path'
@@ -114,6 +115,49 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     if (touch) await button(page, '更多操作').tap()
     await activate(button(touch ? page.getByRole('dialog', { name: '更多操作' }) : viewer(page), '刷新'), touch)
   }
+
+  test('viewer groups native titles by state and marks only linked worktree Docks', async ({ page }, info) => {
+    const main = path.join(host.cwd, 'project')
+    const linked = path.join(host.cwd, 'review')
+    execFileSync('git', ['init', '-q', '-b', 'main', main])
+    execFileSync('git', ['-C', main, '-c', 'user.name=Viewer', '-c', 'user.email=viewer@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'base'])
+    execFileSync('git', ['-C', main, 'worktree', 'add', '-q', '-b', 'feature/list', linked])
+    await jsonPost(host.baseURL, '/api/docks', { id: 'team/pi-argonauts', path: main, groupId: null })
+    await jsonPost(host.baseURL, '/api/docks', { id: 'team/pi-argonauts-dev1', path: linked, groupId: null })
+    for (const [sessionId, harness, cwd, sessionName, state] of [
+      ['archive', 'pi', linked, '整理历史会话记录', 'offline'],
+      ['running', 'pi', main, '检查默认工作目录的恢复逻辑', 'working'],
+      ['ready', 'omp', linked, '优化 Viewer 会话列表的展示和多工作树切换体验', 'awaiting-input'],
+    ]) {
+      const sessionFile = file(sessionId)
+      fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd }) + '\n' + entry('reply', null, '已整理各个工作树的会话，等待你确认。'))
+      const agent = await registerAgent(host, sessionId, { harness, cwd, sessionName, sessionFile })
+      if (state === 'offline') await retireAgent(host, agent)
+      else await report(agent, state, 1)
+      await jsonPost(host.baseURL, '/api/sessions/viewer', { action: 'open', harness, sessionId, displayName: sessionName })
+    }
+    await openApp(page, host.baseURL)
+    const heading = page.locator(touch ? '.mobile-header' : '.session-reader-heading')
+    await expect(heading.locator('.suite-flag[data-host=omp]')).toBeVisible()
+    if (touch) {
+      await button(page, '切换会话').tap()
+      await button(page, '展开至全屏').tap()
+    }
+    const list = page.getByRole('navigation', { name: '会话列表' })
+    await expect(list.getByRole('region')).toHaveCount(3)
+    const ready = list.getByRole('region', { name: '空闲 / 等待输入' })
+    const running = list.getByRole('region', { name: '工作中' })
+    const offline = list.getByRole('region', { name: '未接入' })
+    await expect(ready.getByText('pi-argonauts-dev1')).toBeVisible()
+    await expect(offline.getByText('pi-argonauts-dev1')).toBeVisible()
+    await expect(list.getByRole('img', { name: '关联工作树' })).toHaveCount(2)
+    await expect(running.getByText('pi-argonauts')).toBeVisible()
+    await expect(running.getByRole('img')).toHaveCount(0)
+    await expect(list).not.toContainText(/OMP|PI ·|feature\/list/)
+    await expect(list.locator('button[aria-current=page]')).toContainText('优化 Viewer 会话列表的展示和多工作树切换体验')
+    await expect.poll(() => list.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath('viewer.png') })
+  })
 
   test('opening and reloading select the first viewer session even when it is offline', async ({page}) => {
     await join('pi', entry('live', null, '在线会话的回答'))

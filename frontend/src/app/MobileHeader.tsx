@@ -13,7 +13,7 @@ type Control = { label: string; onClick: () => void; disabled?: boolean }
 type Props = {
   title: string
   back?: Control
-  switcher?: Control & { expanded: boolean }
+  switcher?: Control & { expanded: boolean; icon?: ReactNode }
   primary?: ReactNode
   more?: ReactNode
 }
@@ -33,7 +33,7 @@ function HeaderContent({ title, back, switcher, primary, more }: Props) {
     <h1 className="mobile-header-title" aria-label={title} title={title}>
       {switcher ? <NierButton variant="quiet" aria-label={switcher.label} aria-description={title}
         disabled={switcher.disabled} aria-expanded={switcher.expanded} aria-haspopup="dialog" onClick={switcher.onClick}>
-        <span>{title}</span><ChevronDown aria-hidden="true" size={16} />
+        {switcher.icon}<span>{title}</span><ChevronDown aria-hidden="true" size={16} />
       </NierButton> : title}
     </h1>
     {primary}

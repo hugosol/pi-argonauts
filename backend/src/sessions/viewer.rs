@@ -44,6 +44,8 @@ struct Entry {
     session_id: Arc<str>,
     display_name: Arc<str>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    history_cwd: Option<Arc<str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     context_usage: Option<ViewerContextUsage>,
     text: Arc<String>,
     draft_version: u64,
@@ -213,16 +215,28 @@ impl Viewer {
         self.publish(current);
     }
 
-    fn open(&self, harness: String, session_id: String, display_name: String) -> Result<Arc<ViewerSnapshot>, Arc<ViewerSnapshot>> {
+    async fn open(
+        &self, history: &crate::agents::history::History, harness: String, session_id: String, display_name: String,
+    ) -> Result<Arc<ViewerSnapshot>, Arc<ViewerSnapshot>> {
+        {
+            let state = self.state.lock().unwrap();
+            if !state.usage.contains_key(harness.as_str()) || session_id.trim().is_empty() {
+                return Err(Arc::clone(&state.current));
+            }
+            if state.current.position(&harness, &session_id).is_some() { return Ok(Arc::clone(&state.current)); }
+        }
+        let harness: Arc<str> = harness.into();
+        let session_id: Arc<str> = session_id.into();
+        // History is only a display hint. Another client may open the session during the lookup.
+        let history_cwd = history.native_cwd(Arc::clone(&harness), Arc::clone(&session_id)).await
+            .unwrap_or_default().filter(|cwd| !cwd.trim().is_empty());
         let mut state = self.state.lock().unwrap();
-        let Some(readings) = state.usage.get(harness.as_str()) else { return Err(Arc::clone(&state.current)); };
-        if session_id.trim().is_empty() { return Err(Arc::clone(&state.current)); }
         if state.current.position(&harness, &session_id).is_some() { return Ok(Arc::clone(&state.current)); }
-        let context_usage = readings.get(&session_id).map(|reading| self.viewer_usage(reading));
+        let context_usage = state.usage[harness.as_ref()].get(session_id.as_ref()).map(|reading| self.viewer_usage(reading));
         let snapshot = Arc::make_mut(&mut state.current);
         snapshot.entries.insert(0, Arc::new(Entry {
             id: format!("{}-{}", snapshot.epoch, snapshot.revision + 1).into(),
-            harness: harness.into(), session_id: session_id.into(), display_name: display_name.into(), context_usage,
+            harness, session_id, display_name: display_name.into(), history_cwd, context_usage,
             text: Arc::default(), draft_version: 0, annotations: Arc::default(), receipt: None, closing: false,
         }));
         self.publish(&mut state.current);
@@ -284,7 +298,7 @@ impl Viewer {
 pub(crate) async fn execute(state: AppState, command: Command) -> Result<Response, Arc<ViewerSnapshot>> {
     let viewer = &state.viewer;
     let snapshot = match command {
-        Command::Open { harness, session_id, display_name } => viewer.open(harness, session_id, display_name),
+        Command::Open { harness, session_id, display_name } => viewer.open(&state.history, harness, session_id, display_name).await,
         Command::Remove { id, confirmed } => viewer.update(|snapshot| {
             let position = snapshot.entries.iter().position(|entry| entry.id.as_ref() == id).ok_or(())?;
             let entry = &snapshot.entries[position];

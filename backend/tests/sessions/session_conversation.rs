@@ -214,6 +214,38 @@ async fn viewer_context_usage_is_per_native_session_until_restart_or_fresh_admis
 }
 
 #[tokio::test]
+async fn viewer_uses_only_the_exact_native_history_cwd_without_a_registration() {
+    let root = TempDir::new("viewer-history-cwd");
+    let config = common::config(root.path());
+    common::seed_history(&config.data_directory, json!({"sessions":[
+        {"harness":"pi","sessionId":"shared","cwd":"C:/pi work","firstRecordedAt":1},
+        {"harness":"omp","sessionId":"shared","cwd":"D:/omp","firstRecordedAt":2},
+        {"harness":"pi","sessionId":"no-cwd","firstRecordedAt":3}
+    ]}));
+    let server = TestServer::start(&config).await;
+    let addr = server.addr();
+    let (mut stream, first) = observe(addr).await;
+    assert_eq!(first["sessions"], json!([]));
+    let (pi, duplicate) = tokio::join!(viewer(addr, open("pi"), 200), viewer(addr, open("pi"), 200));
+    assert_eq!(pi, duplicate);
+    assert_eq!(pi["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(pi["entries"][0]["historyCwd"], "C:/pi work");
+    assert_eq!(stream.next_event("viewer").await.json(), pi);
+    let both = viewer(addr, open("omp"), 200).await;
+    assert_eq!(both["entries"][0]["historyCwd"], "D:/omp");
+    assert_eq!(both["entries"][1], pi["entries"][0]);
+    assert_eq!(stream.next_event("viewer").await.json(), both);
+    assert_eq!(observe(addr).await.1["viewer"], both);
+    for id in ["no-cwd", "not-recorded"] {
+        let mut request = open("pi");
+        request["sessionId"] = json!(id);
+        let opened = viewer(addr, request, 200).await;
+        assert_eq!(opened["entries"][0]["sessionId"], id);
+        assert!(opened["entries"][0].get("historyCwd").is_none());
+    }
+}
+
+#[tokio::test]
 async fn viewer_is_shared_until_restart_and_rejects_stale_edits_after_removal() {
     let root = TempDir::new("viewer-lifetime");
     let config = common::config(root.path());

@@ -5,6 +5,7 @@ import { useReplyHeight } from './useReplyHeight'
 import { MobileComposer } from './MobileComposer'
 import { MobileReaderHeader } from './MobileReaderHeader'
 import { ViewerRemoval } from './ViewerRemoval'
+import { ViewerList } from './ViewerSessionList'
 import { ContextMeter, exactTokens } from '../agents/ContextMeter'
 import { PictureRevision } from '../agents/LocalPicture'
 import { HostFlag } from '../suites/SuiteUnit'
@@ -77,8 +78,8 @@ function ReaderPage({ feed, viewer, target, positions, mobile, collapsed, toggle
         {collapsed ? '展开侧栏' : '收起侧栏'}
       </NierButton>
       <div className="session-reader-heading">
-        <h1>{selected?.displayName ?? target.displayName}</h1>
-        <span>{target.harness}</span>
+        <span role="img" aria-label={target.harness.toUpperCase()} title={target.harness.toUpperCase()}><HostFlag host={target.harness} /></span>
+        <h1 title={selected?.displayName ?? target.displayName}>{selected?.displayName ?? target.displayName}</h1>
         <span className="session-reader-status" aria-live="polite">
           <SessionStatus connection={connection} session={selected} />
         </span>
@@ -94,20 +95,7 @@ function ReaderPage({ feed, viewer, target, positions, mobile, collapsed, toggle
           </svg>
           <h2>会话</h2>
         </header>
-        {viewer.sessions.map(item => {
-          const { harness, sessionId } = item
-          const session = findSession(sessions, item)
-          const name = session?.displayName ?? item.displayName
-          return <div className="session-reader-item" key={JSON.stringify([harness, sessionId])}>
-            <NierButton variant="quiet" data-session-id={sessionId} data-harness={harness}
-              aria-current={item === target ? 'page' : undefined} onClick={() => viewer.select(item)}>
-              <strong title={name}>{name}</strong>
-              <code title={sessionId}><HostFlag host={harness} />{harness.toUpperCase()} · {sessionId.slice(0, 8)}</code>
-              <span className="session-reader-status"><SessionStatus connection={connection} session={session} /></span>
-            </NierButton>
-            <NierButton variant="quiet" aria-label={`移出 ${name}`} title="从 viewer 移出" onClick={() => setRemoving(item)}>×</NierButton>
-          </div>
-        })}
+        <ViewerList viewer={viewer} connection={connection} remove={setRemoving} />
       </nav>}
       <section className="session-reader-conversation" aria-label="所选对话">
         <Conversation key={viewer.id} positions={positions} feed={feed} target={target}

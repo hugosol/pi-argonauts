@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from 'react'
-import { Info, Pencil, RefreshCw, X } from 'lucide-react'
+import { Info, Pencil, RefreshCw } from 'lucide-react'
 import { MobileHeader } from '../app/MobileHeader'
 import { MobileSheet } from '../app/MobileSheet'
 import { HostFlag } from '../suites/SuiteUnit'
 import { NierButton } from '../app/NierButton'
 import type { SessionTarget } from '../controllers/agentController'
 import { STATE_LABELS } from './SessionsPanel'
+import { ViewerList } from './ViewerSessionList'
 import type { ConnectionStatus, SessionFeed, SessionView } from './sessionFeed'
 import { useSessionFeedSnapshot } from './useSessionFeed'
 import { findSession, type Viewer } from './useViewer'
@@ -39,7 +40,8 @@ export function MobileReaderHeader({ viewer, feed, target, remove, contextMeter,
   const close = () => setPanel(null)
 
   return <>
-    <MobileHeader title={name} switcher={{ label: '切换会话', expanded: panel === 'sessions', onClick: () => setPanel('sessions') }}
+    <MobileHeader title={name} switcher={{ label: '切换会话', icon: <HostFlag host={target.harness} />,
+        expanded: panel === 'sessions', onClick: () => setPanel('sessions') }}
       primary={<div className="mobile-reader-state">
         {contextMeter}
         <div aria-live="polite">
@@ -63,22 +65,7 @@ export function MobileReaderHeader({ viewer, feed, target, remove, contextMeter,
         会话列表
       </h2>}>
       <nav id="session-reader-sidebar" aria-label="会话列表">
-        {viewer.sessions.map(item => {
-          const { harness, sessionId } = item
-          const session = findSession(sessions, item)
-          const label = session?.displayName ?? item.displayName
-          return <div className="session-reader-item" key={JSON.stringify([harness, sessionId])}>
-            <NierButton variant="quiet" data-session-id={sessionId} data-harness={harness}
-              aria-current={item === target ? 'page' : undefined} onClick={() => { close(); viewer.select(item) }}>
-              <strong title={label}>{label}</strong>
-              <code title={sessionId}><HostFlag host={harness} />{harness.toUpperCase()} · {sessionId.slice(0, 8)}</code>
-              <Status connection={connection} session={session} />
-            </NierButton>
-            <NierButton variant="quiet" aria-label={`移出 ${label}`} title="从 viewer 移出" onClick={() => remove(item)}>
-              <X size={18} aria-hidden="true" />
-            </NierButton>
-          </div>
-        })}
+        <ViewerList viewer={viewer} connection={connection} remove={remove} close={close} />
       </nav>
     </MobileSheet>}
     {panel === 'details' && <MobileSheet title="会话详情" onClose={close}>

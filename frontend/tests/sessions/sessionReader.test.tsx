@@ -6,11 +6,12 @@ import { createSseSessionFeed } from '../../src/sessions/sseSessionFeed'
 import { FakeSessionEventSource } from '../support/fakeSessionEventSource'
 import { pictureResponse, stubObjectUrls } from '../support/media'
 import { fakeViewer } from '../support/fakeViewer'
+import { dockRegistry } from '../support/dockRegistry'
 import { clickMainTab } from '../support/navigation'
 import { emptyTaskCatalog } from '../support/taskCatalog'
 
 const pi = { agentId: 'group', harness: 'pi', sessionId: 'same', displayName: '甲', cwd: 'D:/work', online: true, state: 'working', roundSequence: 2, deliverable: true }
-const omp = { ...pi, harness: 'omp', displayName: '乙', state: 'awaiting-input' }
+const omp = { ...pi, harness: 'omp' as const, displayName: '乙', state: 'awaiting-input' }
 const shutdown = { phase: 'none', serverTime: 1700000000000, monitoredAgentIds: [] }
 const url = '/api/sessions/conversation'
 const prompt = { id: 'question', role: 'user', text: '# 原文\n  继续', timestamp: '2026-01-03T00:00:00Z' }
@@ -35,6 +36,7 @@ function mountAgent(
       if (!init?.signal?.aborted) imageReads.push(new URL(input, location.origin).searchParams)
       return pictureResponse()
     }
+    if (input === '/api/docks') return Response.json(dockRegistry())
     const response = emptyTaskCatalog(input, init) ?? viewer.fetch(input, init)
     if (response) return response
     if (input.startsWith(url + '?')) {
@@ -128,7 +130,7 @@ it.each([['viewer', 'agent'], ['task', 'task']])('shows %s then %s when another 
   expect(screen.getByRole('tabpanel', { name: destination })).toBeVisible()
 })
 
-it('opens only added sessions, keeps their order and confirms discarding a draft before selecting a neighbor', async () => {
+it('reorders only added sessions by activity but uses join order for the next selection after discarding a draft', async () => {
   const { source, snapshot, removals } = await mount(page)
   await reader().findByText('旧回答')
   change('甲的草稿')
@@ -149,7 +151,7 @@ it('opens only added sessions, keeps their order and confirms discarding a draft
   await reader().findByText('旧回答')
   await act(async () => source.emit('upsert', { session: { ...omp, state: 'working' } }))
   expect(list().getAllByRole('button', { name: /^移出 / }).map(item => item.getAttribute('aria-label')))
-    .toEqual(['移出 丙', '移出 乙', '移出 甲'])
+    .toEqual(['移出 乙', '移出 丙', '移出 甲'])
   expect(selected()).toHaveTextContent('乙')
   const [third, second, first] = snapshot.entries
   fireEvent.click(button('移出 乙'))
@@ -178,7 +180,51 @@ it('opens only added sessions, keeps their order and confirms discarding a draft
   await act(async () => { fireEvent.click(liveView('乙')) })
   await reader().findByText('旧回答')
   expect(draft()).toHaveValue('')
-  expect(selected()).toHaveTextContent('已接入')
+  expect(selected()).toHaveTextContent('工作中')
+})
+
+it('groups by live state without losing draft focus and uses the registered directory before history', async () => {
+  const { source, snapshot } = await mount(page)
+  await reader().findByText('旧回答')
+  const extra = [
+    { ...omp, sessionId: 'idle', displayName: '空闲项', state: 'idle' },
+    { ...omp, sessionId: 'sync', displayName: '同步项', state: undefined },
+    { ...omp, sessionId: 'late', displayName: '刚加入' },
+    omp,
+  ]
+  const entries = extra.map(({ harness, sessionId, displayName }) => ({
+    ...snapshot.entries[0], id: sessionId, harness, sessionId, displayName,
+  }))
+  snapshot.entries[0].historyCwd = 'D:/original'
+  snapshot.entries.unshift(...entries)
+  snapshot.revision++
+  await act(async () => source.emit('snapshot', { sessions: [pi, ...extra], shutdown, viewer: snapshot }))
+  const names = () => list().getAllByRole('button', { name: /^移出 / }).map(row => row.getAttribute('aria-label')!.slice(3))
+  expect(names()).toEqual(['刚加入', '乙', '空闲项', '同步项', '甲'])
+  expect(list().getByText('同步中')).toBeVisible()
+  expect(list().queryByRole('region', { name: '未接入' })).toBeNull()
+  expect(selected()).toHaveTextContent('work')
+  change('不要丢失')
+  draft().focus()
+  const update = async (session: typeof pi) => act(async () => source.emit('upsert', { session }))
+  await update({ ...pi, state: 'awaiting-input' })
+  await update(omp)
+  expect(names()).toEqual(['甲', '刚加入', '乙', '空闲项', '同步项'])
+  expect(list().queryByRole('region', { name: '工作中' })).toBeNull()
+  expect(draft()).toHaveFocus()
+  expect(draft()).toHaveValue('不要丢失')
+  expect(selected()).toHaveTextContent('甲')
+  act(() => source.fail())
+  expect(names()).toEqual(['甲', '刚加入', '乙', '空闲项', '同步项'])
+  expect(list().getByRole('status')).toHaveTextContent('可能已过期')
+  await act(async () => source.emit('snapshot', { sessions: [{ ...pi, online: false, cwd: 'D:/last' }, ...extra], shutdown, viewer: snapshot }))
+  expect(selected()).toHaveTextContent('last')
+  expect(selected()).toHaveTextContent('未接入')
+  await act(async () => source.emit('remove', pi))
+  expect(selected()).toHaveTextContent('original')
+  expect(names()).toEqual(['刚加入', '乙', '空闲项', '同步项', '甲'])
+  await act(async () => source.emit('remove', omp))
+  expect(list().getByText('乙').closest('button')!.textContent).toBe('乙未接入')
 })
 
 it('shows only the selected native context, including zero and a cleared reading, without reloading the conversation', async () => {
@@ -463,7 +509,7 @@ it('reads just the selected Session, preserves repeated input and replaces the e
   expect(input.querySelector('time')).toHaveAttribute('datetime', '2026-01-03T00:00:00.000Z')
   expect(reader().getByRole('article', { name: '助手' }).querySelector('time')).toHaveAttribute('datetime', '2023-11-14T22:13:20.000Z')
   expect(selected()).toHaveTextContent('甲')
-  expect(selected()).toHaveTextContent('已接入')
+  expect(selected()).not.toHaveTextContent('已接入')
   expect(selected()).toHaveTextContent('工作中')
   expect(list().queryByText('乙')).toBeNull()
   fireEvent.click(button('收起侧栏'))
@@ -902,7 +948,7 @@ it('coalesces selected round changes and checks once more after completion, then
   expect(button('发送')).toBeDisabled()
   expect(selected()).toHaveTextContent('未接入')
   await upsert({ ...pi, deliverable: false })
-  expect(selected()).toHaveTextContent('已接入')
+  expect(selected()).toHaveTextContent('工作中')
   expect(reader().getByText('此会话当前不可投递，仍可编辑草稿。')).toBeVisible()
   expect(button('发送')).toBeDisabled()
   fireEvent.keyDown(draft(), { key: 'Enter', ctrlKey: true })
