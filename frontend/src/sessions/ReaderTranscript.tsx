@@ -1,5 +1,5 @@
 import { memo, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
-import { ChevronDown, ChevronUp } from 'lucide-react'
+import { ArrowDownToLine } from 'lucide-react'
 import { ConversationBody } from '../agents/ConversationBody'
 import { CodeExpansion } from '../agents/ReaderCode'
 import { NierButton } from '../app/NierButton'
@@ -8,6 +8,15 @@ import type { SessionConversation, SessionMessage } from '../controllers/agentCo
 import { MessageActions, Outline, SelectionActions, type QuoteText } from './ReaderActions'
 import { MessageNotes, ReaderAnswer, ReaderProse, useQuestionEnds, type Annotations, type Editing, type QuestionActions } from './ReaderQuestion'
 import './reader-transcript.css'
+
+const LATEST_REPLY = '最近用户回复'
+
+function ReplyJumpIcon({ size }: { size: number }) {
+  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round">
+    <path d="M11 17H7l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2M7 8h6M7 12h3M18 21V11l-4 4m4-4 4 4" />
+  </svg>
+}
 
 type Expansion = { blocks: Map<string, boolean>; outlines: Set<string> }
 
@@ -223,11 +232,11 @@ export const Transcript = memo(function Transcript({
     <SelectionActions viewport={viewport} quote={quote} />
     {mobile ? !editing && jumps !== 'none' && <div className="reader-jump-slot">
       <div className="reader-jumps">
-        {canSeek && <NierButton variant="quiet" aria-label="回到上次用户回复" disabled={loading} onClick={() => setSeeking(true)}>
-          <ChevronUp size={20} aria-hidden="true" />
+        {canSeek && <NierButton className="reader-turn" aria-label={LATEST_REPLY} title={LATEST_REPLY} disabled={loading} onClick={() => setSeeking(true)}>
+          <ReplyJumpIcon size={20} />
         </NierButton>}
-        {jumps !== 'turn' && <NierButton variant="quiet" onClick={bottom} aria-label={jumps === 'unread' ? '有新消息，回到底部' : '回到底部'}>
-          {jumps === 'unread' && <span role="status">新消息</span>}<ChevronDown size={20} aria-hidden="true" />
+        {jumps !== 'turn' && <NierButton onClick={bottom} aria-label={jumps === 'unread' ? '有新消息，回到底部' : '回到底部'}>
+          {jumps === 'unread' && <span role="status">新消息</span>}<ArrowDownToLine size={20} aria-hidden="true" />
         </NierButton>}
       </div>
     </div> : <div className="session-reader-navigation">
@@ -237,11 +246,11 @@ export const Transcript = memo(function Transcript({
         <span /><span /><span />
       </span>}
       {contextMeter}
-      <NierButton variant="quiet" aria-label="回到上次用户回复" onClick={() => setSeeking(true)} disabled={loading || !canSeek}>
-        <ChevronUp size={15} aria-hidden="true" /><span>回到上次用户回复</span>
+      <NierButton className="reader-turn" aria-label={LATEST_REPLY} title={LATEST_REPLY} onClick={() => setSeeking(true)} disabled={loading || !canSeek}>
+        <ReplyJumpIcon size={17} /><span>{LATEST_REPLY}</span>
       </NierButton>
-      <NierButton variant="quiet" aria-label="回到底部" onClick={bottom}>
-        <span>回到底部</span><ChevronDown size={15} aria-hidden="true" />
+      <NierButton aria-label="回到底部" title="回到底部" onClick={bottom}>
+        <span>回到底部</span><ArrowDownToLine size={17} aria-hidden="true" />
       </NierButton>
     </div>}
   </>

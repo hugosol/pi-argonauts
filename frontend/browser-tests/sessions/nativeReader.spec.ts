@@ -173,7 +173,7 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
       await expect(meter).toHaveText(/^82\.4K \/ 200K\s*41\.2%$/, { useInnerText: true })
       const loader = (await row.getByRole('status', {name: '会话工作中'}).boundingBox())!
       expect(position.x).toBeGreaterThan(loader.x + loader.width)
-      expect(position.x + position.width).toBeLessThanOrEqual((await button(row, '回到上次用户回复').boundingBox())!.x)
+      expect(position.x + position.width).toBeLessThanOrEqual((await button(row, '最近用户回复').boundingBox())!.x)
     }
     await row.screenshot({ path: info.outputPath('context.png') })
     await activate(meter, touch)
@@ -625,7 +625,7 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
       entry('latest', 'prior', '请逐项说明', 'user') + answers)
     await open(page, touch)
     const scroll = viewer(page).getByRole('region', {name: '对话正文'})
-    const jump = button(page, '回到上次用户回复')
+    const jump = button(page, '最近用户回复')
     const first = scroll.locator('[data-message-id=a0]')
     await expect(scroll.locator('[data-message-id=a40]')).toBeInViewport()
     await expect(first).toHaveCount(0)
@@ -758,7 +758,7 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     const working = touch ? heading.getByText('工作中', {exact:true}) : viewer(page).getByRole('status', {name: '会话工作中'})
     await expect(working).toBeInViewport()
     if (!touch) {
-      await expect(button(page, '回到上次用户回复')).toBeDisabled()
+      await expect(button(page, '最近用户回复')).toBeDisabled()
       const dots = (await working.boundingBox())!
       const input = (await draft.boundingBox())!
       expect(dots.y + dots.height).toBeLessThanOrEqual(input.y)

@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Info, Pencil, RefreshCw, X } from 'lucide-react'
 import { MobileHeader } from '../app/MobileHeader'
 import { MobileSheet } from '../app/MobileSheet'
+import { HostFlag } from '../suites/SuiteUnit'
 import { NierButton } from '../app/NierButton'
 import type { SessionTarget } from '../controllers/agentController'
 import { STATE_LABELS } from './SessionsPanel'
@@ -53,7 +54,14 @@ export function MobileReaderHeader({ viewer, feed, target, remove, contextMeter,
           <Pencil size={17} aria-hidden="true" />{draftOpen ? '收起草稿' : '编辑草稿'}
         </NierButton>}
       </>} />
-    {panel === 'sessions' && <MobileSheet title="会话列表" className="mobile-reader-sheet" storageKey="viewer.sheet-expanded" onClose={close}>
+    {panel === 'sessions' && <MobileSheet title="会话列表" className="mobile-reader-sheet" storageKey="viewer.sheet-expanded" onClose={close}
+      toolbar={<h2>
+        <svg aria-hidden="true" width="30" height="18" viewBox="0 0 15 9" fill="currentColor" shapeRendering="crispEdges">
+          <path d="M0 4h2V3h2V2h2V1h3v1h2v1h2v1h2v1h-2v1h-2v1H9v1H6V7H4V6H2V5H0ZM2 4v1h2v1h2v1h3V6h2V5h2V4h-2V3H9V2H6v1H4v1Z" fillRule="evenodd" />
+          <path d="M7 3h1v1h1v1H8v1H7V5H6V4h1Z" />
+        </svg>
+        会话列表
+      </h2>}>
       <nav id="session-reader-sidebar" aria-label="会话列表">
         {viewer.sessions.map(item => {
           const { harness, sessionId } = item
@@ -63,7 +71,7 @@ export function MobileReaderHeader({ viewer, feed, target, remove, contextMeter,
             <NierButton variant="quiet" data-session-id={sessionId} data-harness={harness}
               aria-current={item === target ? 'page' : undefined} onClick={() => { close(); viewer.select(item) }}>
               <strong title={label}>{label}</strong>
-              <code title={sessionId}>{harness.toUpperCase()} · {sessionId.slice(0, 8)}</code>
+              <code title={sessionId}><HostFlag host={harness} />{harness.toUpperCase()} · {sessionId.slice(0, 8)}</code>
               <Status connection={connection} session={session} />
             </NierButton>
             <NierButton variant="quiet" aria-label={`移出 ${label}`} title="从 viewer 移出" onClick={() => remove(item)}>

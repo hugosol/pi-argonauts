@@ -493,7 +493,7 @@ it.each([true, false])('pages only on demand until it finds the latest user inpu
     return Response.json({ cwd: pi.cwd, messages, hasMore: limit < 160 || (limit === 160 && found) })
   })
   await reader().findByText('旧回答')
-  const jump = () => button('回到上次用户回复')
+  const jump = () => button('最近用户回复')
   expect(limits).toEqual([40])
   await act(async () => { fireEvent.click(jump()) })
   if (found) {

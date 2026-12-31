@@ -7,6 +7,7 @@ import { MobileReaderHeader } from './MobileReaderHeader'
 import { ViewerRemoval } from './ViewerRemoval'
 import { ContextMeter, exactTokens } from '../agents/ContextMeter'
 import { PictureRevision } from '../agents/LocalPicture'
+import { HostFlag } from '../suites/SuiteUnit'
 import { NierButton } from '../app/NierButton'
 import { useIsMobile } from '../app/viewport'
 import {
@@ -86,7 +87,13 @@ function ReaderPage({ feed, viewer, target, positions, mobile, collapsed, toggle
     </header>}
     <div className="session-reader-body">
       {!mobile && !collapsed && <nav id="session-reader-sidebar" className="session-reader-sidebar" aria-label="会话列表">
-        <header><h2>会话</h2></header>
+        <header>
+          <svg width="42" height="24" viewBox="0 0 60 32" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6">
+            <path d="M0 16h9q21-18 42 0h9M9 16q21 18 42 0M14 10q16-13 32 0M14 22q16 13 32 0M30 0v4m0 24v4" />
+            <path d="M30 8l6 8-6 8-6-8Z" /><path d="M30 12l3 4-3 4-3-4Z" fill="currentColor" stroke="none" />
+          </svg>
+          <h2>会话</h2>
+        </header>
         {viewer.sessions.map(item => {
           const { harness, sessionId } = item
           const session = findSession(sessions, item)
@@ -95,7 +102,7 @@ function ReaderPage({ feed, viewer, target, positions, mobile, collapsed, toggle
             <NierButton variant="quiet" data-session-id={sessionId} data-harness={harness}
               aria-current={item === target ? 'page' : undefined} onClick={() => viewer.select(item)}>
               <strong title={name}>{name}</strong>
-              <code title={sessionId}>{harness.toUpperCase()} · {sessionId.slice(0, 8)}</code>
+              <code title={sessionId}><HostFlag host={harness} />{harness.toUpperCase()} · {sessionId.slice(0, 8)}</code>
               <span className="session-reader-status"><SessionStatus connection={connection} session={session} /></span>
             </NierButton>
             <NierButton variant="quiet" aria-label={`移出 ${name}`} title="从 viewer 移出" onClick={() => setRemoving(item)}>×</NierButton>

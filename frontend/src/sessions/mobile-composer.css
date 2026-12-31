@@ -20,7 +20,7 @@
   }
   .mobile-composer .nier-button[data-variant='quiet']:disabled { background: transparent; border-color: transparent; }
   .mobile-composer .nier-button[data-variant='quiet']:enabled { color: var(--reader-teal); }
-  .mobile-composer .nier-button[data-variant='primary'] { border-radius: 10px; padding: 0; }
+  .mobile-composer .nier-button[data-variant='primary'] { padding: 0; }
   .mobile-composer .nier-button[data-variant='primary']:enabled {
     background: var(--reader-teal);
     border-color: var(--reader-teal);
@@ -70,8 +70,8 @@
     font-size: 16px;
     line-height: 24px;
     padding: 9px 44px 9px 10px;
-    border: 1px solid var(--reader-line);
-    border-radius: 10px;
+    border: var(--nier-control-edge);
+    border-radius: var(--nier-control-radius);
     background: color-mix(in srgb, var(--reader-paper) 84%, white);
     overflow-y: auto;
     overscroll-behavior: contain;
