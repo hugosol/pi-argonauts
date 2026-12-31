@@ -39,6 +39,7 @@ type NavigationProps = {
   reload: ReactNode
   notice: ReactNode
   current?: string
+  pending?: string
   workspaceTitle?: string
   active: boolean
   mobile: boolean
@@ -49,7 +50,7 @@ type NavigationProps = {
   onBack: () => void
 }
 
-export function SuiteNavigation({ data, notice, current, workspaceTitle, active, mobile, busy, onCreate, onSelect, onRepair, onBack, reload }: NavigationProps) {
+export function SuiteNavigation({ data, notice, current, pending, workspaceTitle, active, mobile, busy, onCreate, onSelect, onRepair, onBack, reload }: NavigationProps) {
   const [scope, setScope] = useState<Host | 'all'>('all')
   const [query, setQuery] = useState('')
   const [folded, setFolded] = useState({ omp: false, pi: false })
@@ -82,7 +83,7 @@ export function SuiteNavigation({ data, notice, current, workspaceTitle, active,
         {groups.map(({ host, rows, duplicates }) => <section key={host}>
           <h3><HostFlag host={host} />{harnessLabels[host]}</h3>
           {rows.map(({ suite }) => <button key={suite.id} type="button" className="work-option suite-row" disabled={busy}
-            aria-label={`${suite.name} · ${suite.id}`} aria-pressed={current === suite.id} title={suite.id}
+            aria-label={`${suite.name} · ${suite.id}`} aria-pressed={(pending ?? current) === suite.id} aria-busy={pending === suite.id} title={suite.id}
             onClick={() => { close?.(); onSelect(suite) }}>
             <SuiteUnit host={host} type={suite.suiteType} icon={suite.icon} />
             <span>{suite.name}{duplicates.has(suite.name) && <code>{suite.id}</code>}</span>
@@ -104,7 +105,7 @@ export function SuiteNavigation({ data, notice, current, workspaceTitle, active,
   }
 
   const fixedToggle = <label className="suite-fixed-toggle"><input type="checkbox" checked={fixed} onChange={event => setFixed(event.target.checked)} />显示固定 Suite</label>
-  const create = <NierButton variant={mobile ? 'quiet' : 'primary'} disabled={busy} onClick={() => onCreate(scope === 'pi' ? 'pi' : 'omp')} aria-label="创建 Suite">
+  const create = <NierButton variant={mobile ? 'quiet' : 'primary'} disabled={busy || !!pending} onClick={() => onCreate(scope === 'pi' ? 'pi' : 'omp')} aria-label="创建 Suite">
     {mobile ? '创建 Suite' : <><span aria-hidden="true">＋</span>创建</>}
   </NierButton>
   return <section className="suite-catalog" aria-label="Suite 列表">
@@ -128,7 +129,7 @@ export function SuiteNavigation({ data, notice, current, workspaceTitle, active,
       {data.errors.map(error => <div key={error.id}>
         <p><strong>Suite · {error.id}</strong><br />{error.message}</p>
         {data.suites.find(suite => suite.id === error.id)?.suiteType !== 'system' &&
-          <NierButton disabled={busy} onClick={() => onRepair(error.id)}>修复 {error.id}</NierButton>}
+          <NierButton disabled={busy || !!pending} onClick={() => onRepair(error.id)}>修复 {error.id}</NierButton>}
       </div>)}
     </details>}
     <div className="suite-search">
@@ -149,7 +150,7 @@ export function SuiteNavigation({ data, notice, current, workspaceTitle, active,
         <span aria-hidden="true">{folded[host] ? '+' : '−'}</span>
       </button></h2>
       {!folded[host] && <div className="suite-plates">
-        {rows.map(entry => <SuitePlate key={entry.suite.id} {...entry} busy={busy} onSelect={onSelect} />)}
+        {rows.map(entry => <SuitePlate key={entry.suite.id} {...entry} busy={busy} pending={pending === entry.suite.id} onSelect={onSelect} />)}
       </div>}
     </section>)}
   </section>

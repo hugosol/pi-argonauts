@@ -2,8 +2,9 @@
   .brick-sign { animation: shop-swing 620ms ease-out; }
   .brick-slot::after, .brick-etch { transition: opacity 140ms, transform 140ms ease-out; }
   [data-viewport='desktop'] :is(.brick-card:focus, .brick-detail) .brick-insignia { view-transition-name: brick-equipment; }
-  ::view-transition-group(brick-equipment) { animation-duration: 260ms; animation-timing-function: ease-out; }
-  ::view-transition-old(brick-equipment), ::view-transition-new(brick-equipment) { animation-duration: 180ms; }
+  ::view-transition-group(brick-equipment), ::view-transition-group(suite-unit) { animation-duration: 260ms; animation-timing-function: ease-out; }
+  ::view-transition-old(brick-equipment), ::view-transition-new(brick-equipment),
+  ::view-transition-old(suite-unit), ::view-transition-new(suite-unit) { animation-duration: 180ms; }
   .brick-card:is(:hover, :focus-visible, :active) .brick-insignia > *, .brick-detail__nameplate img {
     animation: item-lift 320ms ease-out;
     &[data-equipment='orb'] { animation-name: item-turn; }

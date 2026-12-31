@@ -24,14 +24,14 @@ export function catalogEntries(data: SuiteList, query: string, fixed: boolean) {
   return entries.sort((a, b) => a.suite.name.localeCompare(b.suite.name, 'zh-CN') || a.suite.id.localeCompare(b.suite.id))
 }
 
-type Props = CatalogEntry & { busy: boolean; onSelect: (suite: Suite, kind?: Capability) => void }
+type Props = CatalogEntry & { busy: boolean; pending: boolean; onSelect: (suite: Suite, kind?: Capability) => void }
 
-export function SuitePlate({ suite, slots, busy, onSelect }: Props) {
+export function SuitePlate({ suite, slots, busy, pending, onSelect }: Props) {
   const label = `${suite.name} · ${suite.id}`
   const description = suite.description?.trim() || undefined
   const only = suite.harness === 'pi' && suite.codemode === 'only'
   const hit = slots.find(slot => slot.match)
-  return <article className="suite-plate" data-host={suite.harness}>
+  return <article className="suite-plate" data-host={suite.harness} aria-busy={pending}>
     <button type="button" className="suite-plate-main" aria-label={label} aria-description={description} title={label}
       disabled={busy} onClick={() => onSelect(suite)}>
       <SuiteUnit host={suite.harness} type={suite.suiteType} icon={suite.icon} />
