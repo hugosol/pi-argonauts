@@ -6,7 +6,7 @@ use rusqlite::{Connection, OpenFlags};
 use crate::files::FileStore;
 
 const SCHEMA: &str = include_str!("../database/schema.sql");
-const VERSION: i64 = 11;
+const VERSION: i64 = 12;
 
 fn validate_existing_tables(db: &Connection) -> rusqlite::Result<()> {
     db.prepare("SELECT agents.agent_id, sessions.session_id, sessions.last_connected_at FROM agents, sessions LIMIT 0")?;
@@ -17,7 +17,8 @@ fn validate_existing_tables(db: &Connection) -> rusqlite::Result<()> {
         "SELECT id, name, description, working_directory, start_command, stop_command, \
          url_mode, urls, url_command, url_pattern, use_proxy FROM services LIMIT 0",
     )?;
-    db.prepare("SELECT id, path, source_dock_id, group_name, position FROM docks LIMIT 0")?;
+    db.prepare("SELECT id, name, style, position FROM dock_groups LIMIT 0")?;
+    db.prepare("SELECT id, path, source_dock_id, group_id, position FROM docks LIMIT 0")?;
     Ok(())
 }
 

@@ -111,8 +111,8 @@ else process.exit(97);
       '\n[core.agent.pi-durable]' +
       '\nauth_file = "auth.json"\n')
     const existing = [
-      { id: 'local/main', path: path.join(directory, 'g2-main'), group: 'local' },
-      { id: 'local/branch', path: path.join(directory, 'g2-branch'), sourceDockId: 'local/main' },
+      { id: 'local/main', path: path.join(directory, 'g2-main'), groupId: 'local' },
+      { id: 'local/branch', path: path.join(directory, 'g2-branch'), sourceDockId: 'local/main', groupId: null },
     ]
     for (const entry of existing) fs.mkdirSync(entry.path)
     await server.stop()
@@ -146,7 +146,10 @@ else process.exit(97);
     await page.getByRole('button', { name: 'GitHub 仓库拉取与探索', exact: true }).click()
     await page.getByRole('button', { name: '发起 Map', exact: true }).click()
     await page.getByRole('combobox', { name: '管理者 Task' }).selectOption(manager)
-    await page.getByRole('combobox', { name: '管理者 Dock' }).selectOption('default/bot-playground')
+    const managerDock = page.getByRole('combobox', { name: '管理者 Dock', exact: true })
+    await managerDock.click()
+    await page.getByRole('listbox', { name: '管理者 Dock' }).getByRole('option', { name: /^default\/bot-playground · / }).click()
+    await expect(managerDock).toHaveAttribute('value', 'default/bot-playground')
     const dialog = page.getByRole('dialog')
     await expect(dialog.getByRole('group', { name: '参数 github_url' })).toContainText('未提供，管理者可稍后补交')
     await expect(dialog.getByRole('button', { name: '确认发起' })).toBeEnabled()
@@ -211,7 +214,7 @@ else process.exit(97);
       head_commit: commit, checks: { repository_verified: true, read_back_matches: true } })
     const docks = await apiRequest(page.request, 'GET', endpoint + '/api/docks')
     expect((await docks.json()).docks).toEqual(expect.arrayContaining([
-      ...existing, { id: repository, path: clone.repository_directory },
+      ...existing, { id: repository, path: clone.repository_directory, groupId: null },
     ]))
     const gitCalls: string[][] = fs.readFileSync(trace, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line))
     expect(gitCalls.filter(args => args.includes('clone'))).toEqual([expect.arrayContaining(['--depth=1', remote])])

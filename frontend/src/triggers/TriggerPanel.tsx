@@ -194,10 +194,23 @@ export function TriggerPanel({ active }: { active: boolean }) {
         if (missing) {
           const manager = form.current?.querySelector<HTMLDetailsElement>('.trigger-run-fields details.trigger-disclosure')
           if (manager) manager.open = true
-          const controls = form.current?.querySelectorAll<HTMLSelectElement>('#trigger-dock, .trigger-run-fields details select')
-          if (controls) Array.from(controls).find(control => !control.value)?.focus()
+          const control = manager
+            ? manager.querySelector<HTMLElement>(snapshot.type === 'map' && !snapshot.manager_task_id ? 'select' : 'button[role="combobox"]')
+            : event.currentTarget.querySelector<HTMLElement>('#trigger-dock')
+          control?.focus()
           setFeedback({ kind: 'error', text: manager ? '请选择管理者 Task 和管理者 Dock。' : '请选择 Dock。' })
           return
+        }
+        // Button comboboxes do not participate in native required-field validation.
+        if (snapshot && snapshot.type !== 'task') {
+          const index = snapshot.file_inputs.findIndex(file => !file.dock_id && (snapshot.type === 'script' || file.path))
+          if (index !== -1) {
+            const file = snapshot.file_inputs[index]
+            const key = snapshot.type === 'script' ? index : file.id
+            document.getElementById(`trigger-file-dock-${key}`)?.focus()
+            setFeedback({ kind: 'error', text: `请选择文件 ${file.id} 的 Dock。` })
+            return
+          }
         }
         void updateDocument('save')
       }}>

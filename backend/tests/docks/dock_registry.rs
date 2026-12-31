@@ -203,19 +203,44 @@ async fn register_and_rebind_report_the_owner_of_an_occupied_directory_even_thro
     assert_same_directories(&docks_of(&get_over_tcp(server.addr(), "/api/docks").await), &[project, other]);
 }
 
-async fn assert_group_change(server: &TestServer, method: &str, route: &str, input: Value, expected: &[(&str, Option<&str>)]) {
+const DOCKS: &str = "/api/docks";
+const GROUPS: &str = "/api/docks/groups";
+const GROUP_ORDER: &str = "/api/docks/groups/order";
+const MEMBERSHIP: &str = "/api/docks/group";
+const ORDER: &str = "/api/docks/order";
+
+async fn registry(server: &TestServer) -> Value {
+    let listed = get_over_tcp(server.addr(), DOCKS).await;
+    assert_eq!(listed.status, 200, "{}", listed.body);
+    serde_json::from_str(&listed.body).unwrap()
+}
+
+async fn change(server: &TestServer, method: &str, route: &str, input: Value) -> Value {
     let response = common::request_json_over_tcp(server.addr(), method, route, Some(&input.to_string())).await;
     assert_eq!(response.status, 200, "{input}: {}", response.body);
     let result: Value = serde_json::from_str(&response.body).unwrap();
     assert!(result["creation"]["available"].is_boolean());
+    assert_eq!(registry(server).await, result, "{input}");
+    result
+}
+
+fn assert_members(result: &Value, expected: &[(&str, Option<&str>)]) {
     let entries = result["docks"].as_array().unwrap();
     assert_eq!(entries.len(), expected.len(), "{result}");
     for (entry, &(id, group)) in entries.iter().zip(expected) {
         assert_eq!(entry["id"], id, "{result}");
-        assert_eq!(entry.get("group").map(|value| value.as_str().unwrap()), group, "{result}");
+        assert_eq!(entry.get("groupId"), Some(&json!(group)), "{result}");
+        assert!(entry.get("group").is_none(), "{result}");
     }
-    let listed = get_over_tcp(server.addr(), "/api/docks").await;
-    assert_eq!(serde_json::from_str::<Value>(&listed.body).unwrap(), result);
+}
+
+async fn assert_group_change(server: &TestServer, method: &str, route: &str, input: Value, expected: &[(&str, Option<&str>)]) {
+    assert_members(&change(server, method, route, input).await, expected);
+}
+
+fn group_id<'a>(snapshot: &'a Value, name: &str) -> &'a str {
+    let group = snapshot["groups"].as_array().unwrap().iter().find(|group| group["name"] == name).unwrap();
+    group["id"].as_str().filter(|id| !id.is_empty()).unwrap()
 }
 
 #[tokio::test]
@@ -226,31 +251,184 @@ async fn groups_append_in_user_order_and_only_changed_members_move() {
     common::seed_docks(&config.data_directory, json!([{"id":"loose", "path":dir.path().join("loose")} ]));
     let server = TestServer::start(&config).await;
     let loose = ("loose", None);
-    let a = ("a", Some("release"));
-    let b = ("b", Some("Release"));
-    let c = ("c", Some("release"));
-    let register = |(id, group): (&str, Option<&str>)| json!({"id":id, "path":dir.path().join(id), "group":group});
-    assert_group_change(&server, "POST", "/api/docks", register(a), &[a, loose]).await;
-    assert_group_change(&server, "POST", "/api/docks", register(b), &[a, b, loose]).await;
-    assert_group_change(&server, "POST", "/api/docks", register(c), &[a, c, b, loose]).await;
-
-    let group = "/api/docks/group";
-    assert_group_change(&server, "PUT", group, json!({"id":"a", "group":"release"}), &[a, c, b, loose]).await;
-    let moved = ("a", Some("Release"));
-    assert_group_change(&server, "PUT", group, json!({"id":"a", "group":"Release"}), &[c, b, moved, loose]).await;
-    let new = ("c", Some("new group"));
-    assert_group_change(&server, "PUT", group, json!({"id":"c", "group":"new group"}), &[b, moved, new, loose]).await;
-    assert_group_change(&server, "PUT", group, json!({"id":"a", "group":null}), &[b, new, loose, ("a", None)]).await;
-    assert_group_change(&server, "DELETE", "/api/docks", json!({"id":"b"}), &[new, loose, ("a", None)]).await;
-    assert_group_change(&server, "POST", "/api/docks", json!({"id":"b", "path":dir.path().join("b")}),
-        &[new, loose, ("a", None), ("b", None)]).await;
-    let stored = common::dock_snapshot(&config.data_directory);
-    assert_eq!(stored[0]["group"], "new group");
-    assert!(stored.as_array().unwrap()[1..].iter().all(|entry| entry.get("group").is_none()));
+    let empty = change(&server, "POST", GROUPS, json!({"name":"release"})).await;
+    let lower = group_id(&empty, "release");
+    assert_eq!(empty["groups"], json!([{"id":lower, "name":"release", "style":"diamond"}]));
+    assert_eq!(empty["groupOrder"], json!([lower, null]));
+    assert_members(&empty, &[loose]);
+    let a = ("a", Some(lower));
+    let c = ("c", Some(lower));
+    let register = |id: &str| json!({"id":id, "path":dir.path().join(id), "groupId":lower});
+    assert_group_change(&server, "POST", DOCKS, register("a"), &[a, loose]).await;
+    let other = change(&server, "POST", DOCKS, json!({
+        "id":"b", "path":dir.path().join("b"), "newGroup":{"name":"Release"}
+    })).await;
+    let upper = group_id(&other, "Release");
+    assert_ne!(lower, upper);
+    let b = ("b", Some(upper));
+    assert_members(&other, &[a, b, loose]);
+    assert_group_change(&server, "POST", DOCKS, register("c"), &[a, c, b, loose]).await;
+    let edited = change(&server, "PUT", GROUPS, json!({"id":lower, "name":"Ready", "style":"ring"})).await;
+    assert_eq!(group_id(&edited, "Ready"), lower);
+    assert_eq!(edited["groupOrder"], json!([lower, upper, null]));
+    assert_members(&edited, &[a, c, b, loose]);
+    assert_group_change(&server, "PUT", MEMBERSHIP, json!({"id":"a", "groupId":lower}), &[a, c, b, loose]).await;
+    let moved = ("a", Some(upper));
+    assert_group_change(&server, "PUT", MEMBERSHIP, json!({"id":"a", "groupId":upper}), &[c, b, moved, loose]).await;
+    let inline = change(&server, "PUT", MEMBERSHIP, json!({"id":"c", "newGroup":{"name":"new group"}})).await;
+    let new_id = group_id(&inline, "new group");
+    let new = ("c", Some(new_id));
+    assert_members(&inline, &[b, moved, new, loose]);
+    assert_group_change(&server, "PUT", MEMBERSHIP, json!({"id":"a", "groupId":null}), &[b, new, loose, ("a", None)]).await;
+    assert_group_change(&server, "DELETE", DOCKS, json!({"id":"b"}), &[new, loose, ("a", None)]).await;
+    let result = change(&server, "POST", DOCKS, json!({"id":"b", "path":dir.path().join("b")})).await;
+    assert_members(&result, &[new, loose, ("a", None), ("b", None)]);
+    assert_eq!(result["groupOrder"], json!([lower, upper, new_id, null]));
+    let groups = result["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 3);
+    assert!(groups.contains(&json!({"id":lower, "name":"Ready", "style":"ring"})));
+    assert!(groups.contains(&json!({"id":upper, "name":"Release", "style":"chevron"})));
+    assert!(groups.contains(&json!({"id":new_id, "name":"new group", "style":"diamond"})));
+    assert_eq!(common::dock_snapshot(&config.data_directory), result["docks"]);
     drop(server);
     let restarted = TestServer::start(&config).await;
-    let list = get_over_tcp(restarted.addr(), "/api/docks").await;
-    assert_eq!(serde_json::from_str::<Value>(&list.body).unwrap()["docks"], stored);
+    assert_eq!(registry(&restarted).await, result);
+}
+
+#[tokio::test]
+async fn group_order_includes_empty_groups_and_keeps_the_hidden_ungrouped_slot() {
+    let dir = TempDir::new("dock group order");
+    let config = common::config(dir.path());
+    let server = TestServer::start(&config).await;
+    let first = change(&server, "POST", GROUPS, json!({"name":"First"})).await;
+    let second = change(&server, "POST", GROUPS, json!({"name":"Second"})).await;
+    let empty = change(&server, "POST", GROUPS, json!({"name":"Empty"})).await;
+    let left = group_id(&first, "First");
+    let right = group_id(&second, "Second");
+    let spare = group_id(&empty, "Empty");
+    let a = ("a", Some(left));
+    let b = ("b", Some(left));
+    let c = ("c", Some(right));
+    let loose = ("loose", None);
+    for (id, group) in [a, b, c, loose] {
+        let path = dir.path().join(id);
+        fs::create_dir(&path).unwrap();
+        change(&server, "POST", DOCKS, json!({"id":id, "path":path, "groupId":group})).await;
+    }
+    change(&server, "PUT", ORDER, json!({"ids":["b","a","c","loose"]})).await;
+    for (order, members) in [
+        (json!([null, left, right, spare]), [loose, b, a, c]),
+        (json!([spare, right, left, null]), [c, b, a, loose]),
+        (json!([right, null, spare, left]), [c, loose, b, a]),
+    ] {
+        let result = change(&server, "PUT", GROUP_ORDER, json!({"groupOrder":order})).await;
+        assert_eq!(result["groupOrder"], order);
+        assert_members(&result, &members);
+        assert_eq!(common::dock_snapshot(&config.data_directory), result["docks"]);
+    }
+    let hidden = change(&server, "PUT", MEMBERSHIP, json!({"id":"loose", "groupId":spare})).await;
+    assert_members(&hidden, &[c, ("loose", Some(spare)), b, a]);
+    assert_eq!(hidden["groupOrder"], json!([right, null, spare, left]));
+    drop(server);
+    let server = TestServer::start(&config).await;
+    assert_eq!(registry(&server).await, hidden);
+    let restored = change(&server, "PUT", MEMBERSHIP, json!({"id":"loose", "groupId":null})).await;
+    assert_members(&restored, &[c, loose, b, a]);
+    let db = common::runtime_connection(&config.data_directory);
+    db.execute_batch(
+        "CREATE TRIGGER block_delete BEFORE DELETE ON dock_groups
+         WHEN (SELECT group_id FROM docks WHERE id = 'c') IS NULL
+         BEGIN SELECT RAISE(FAIL, 'interrupted group deletion'); END;",
+    ).unwrap();
+    let input = json!({"id":right}).to_string();
+    let blocked = common::request_json_over_tcp(server.addr(), "DELETE", GROUPS, Some(&input)).await;
+    assert_rejected(&blocked, 500, "registry-write-failed");
+    assert_eq!(registry(&server).await, restored);
+    assert_eq!(common::dock_snapshot(&config.data_directory), restored["docks"]);
+    db.execute_batch("DROP TRIGGER block_delete").unwrap();
+    let deleted = change(&server, "DELETE", GROUPS, json!({"id":right})).await;
+    assert_eq!(deleted["groupOrder"], json!([null, spare, left]));
+    assert_members(&deleted, &[loose, ("c", None), b, a]);
+    let rebound = change(&server, "PUT", DOCKS, json!({"id":"b", "path":dir.path()})).await;
+    assert_eq!(rebound["groupOrder"], deleted["groupOrder"]);
+    assert_eq!(rebound["groups"], deleted["groups"]);
+    assert_members(&rebound, &[loose, ("c", None), b, a]);
+    assert!(common::same_path(Path::new(rebound["docks"][2]["path"].as_str().unwrap()), dir.path()));
+}
+
+#[tokio::test]
+async fn automatic_styles_fill_unused_choices_before_cycling_and_allow_manual_reuse() {
+    let dir = TempDir::new("dock group styles");
+    let server = TestServer::start(&common::config(dir.path())).await;
+    let styles = ["diamond", "chevron", "ring", "corners", "checker", "diamond", "chevron"];
+    for (index, style) in styles.into_iter().enumerate() {
+        let name = format!("Group {index}");
+        let result = change(&server, "POST", GROUPS, json!({"name":name})).await;
+        let group = result["groups"].as_array().unwrap().iter().find(|g| g["name"] == name).unwrap();
+        assert_eq!(group["style"], style);
+        assert_members(&result, &[]);
+    }
+    let before = registry(&server).await;
+    let result = change(&server, "POST", GROUPS, json!({"name":"Manual", "style":"chevron"})).await;
+    let groups = result["groups"].as_array().unwrap();
+    assert!(groups.iter().any(|g| g["name"] == "Manual" && g["style"] == "chevron"));
+    for group in before["groups"].as_array().unwrap() {
+        assert!(groups.contains(group));
+    }
+}
+
+#[tokio::test]
+async fn stale_group_ids_and_invalid_mutations_cannot_change_the_registry_or_create_directories() {
+    let dir = TempDir::new("dock stale group");
+    let mut config = common::config(dir.path());
+    config.docks.create_parent_directory = Some(dir.path().to_path_buf());
+    let server = TestServer::start(&config).await;
+    let path = dir.path().join("registered");
+    fs::create_dir(&path).unwrap();
+    let original = change(&server, "POST", DOCKS, json!({"id":"one", "path":path, "newGroup":{"name":"Team"}})).await;
+    let stale = group_id(&original, "Team");
+    let target = change(&server, "POST", GROUPS, json!({"name":"Empty"})).await;
+    let empty = group_id(&target, "Empty");
+    // Another connection deletes the target and recreates its name before the old form is submitted.
+    let deleted = change(&server, "DELETE", GROUPS, json!({"id":stale})).await;
+    assert_members(&deleted, &[("one", None)]);
+    let before = change(&server, "POST", GROUPS, json!({"name":"Team"})).await;
+    let team = group_id(&before, "Team");
+    assert_ne!(stale, team);
+    assert_eq!(before["groupOrder"], json!([empty, team, null]));
+    for (method, route, input, status, code) in [
+        ("POST", DOCKS, json!({"id":"extra", "path":dir.path(), "groupId":stale}), 404, "group-not-found"),
+        ("POST", "/api/docks/create", json!({"id":"extra", "name":"unused", "groupId":stale}), 404, "group-not-found"),
+        ("PUT", MEMBERSHIP, json!({"id":"one", "groupId":stale}), 404, "group-not-found"),
+        ("PUT", ORDER, json!({"ids":["one"], "move":{"id":"one", "groupId":stale}}), 404, "group-not-found"),
+        ("PUT", GROUPS, json!({"id":stale, "name":"Replaced", "style":"ring"}), 404, "group-not-found"),
+        ("DELETE", GROUPS, json!({"id":stale}), 404, "group-not-found"),
+        ("DELETE", GROUPS, json!({"id":null}), 400, "invalid-request"),
+        ("POST", DOCKS, json!({"id":"extra", "path":dir.path(), "group":"Team"}), 400, "invalid-request"),
+        ("POST", DOCKS, json!({"id":"extra", "path":dir.path(), "groupId":null, "newGroup":{"name":"New"}}), 400, "invalid-request"),
+        ("POST", DOCKS, json!({"id":"extra", "path":dir.path(), "newGroup":{"name":" "}}), 400, "group-invalid"),
+        ("POST", DOCKS, json!({"id":"extra", "path":dir.path(), "newGroup":{"name":"Team"}}), 409, "group-duplicate"),
+        ("POST", GROUPS, json!({"name":"Team"}), 409, "group-duplicate"),
+        ("POST", GROUPS, json!({"name":"Team "}), 400, "group-invalid"),
+        ("POST", GROUPS, json!({"name":"Other", "style":"custom"}), 400, "group-style-invalid"),
+        ("PUT", GROUPS, json!({"id":empty, "name":"Team", "style":"ring"}), 409, "group-duplicate"),
+        ("PUT", GROUPS, json!({"id":empty, "name":"Other", "style":"custom"}), 400, "group-style-invalid"),
+    ] {
+        let response = common::request_json_over_tcp(server.addr(), method, route, Some(&input.to_string())).await;
+        assert_rejected(&response, status, code);
+        assert_eq!(registry(&server).await, before, "{method} {route}: {input}");
+    }
+    for invalid in [
+        json!([empty, team]), json!([empty, null]), json!([empty, null, null]),
+        json!([empty, empty, null]), json!([empty, stale, null]), json!([empty, null, team, stale]),
+    ] {
+        let input = json!({"groupOrder":invalid}).to_string();
+        let response = common::request_json_over_tcp(server.addr(), "PUT", GROUP_ORDER, Some(&input)).await;
+        assert_rejected(&response, 409, "invalid-dock-order");
+        assert_eq!(registry(&server).await, before, "{input}");
+    }
+    assert!(!dir.path().join("unused").exists());
+    assert_eq!(common::dock_snapshot(&config.data_directory), before["docks"]);
 }
 
 #[tokio::test]
@@ -258,69 +436,76 @@ async fn order_moves_one_member_and_rejects_split_groups_without_partial_writes(
     let dir = TempDir::new("dock atomic group moves");
     let config = common::config(dir.path());
     let server = TestServer::start(&config).await;
-    let a = ("a", Some("A"));
-    let b = ("b", Some("A"));
-    let c = ("c", Some("C"));
+    let first = change(&server, "POST", GROUPS, json!({"name":"A"})).await;
+    let second = change(&server, "POST", GROUPS, json!({"name":"C"})).await;
+    let left = group_id(&first, "A");
+    let right = group_id(&second, "C");
+    let a = ("a", Some(left));
+    let b = ("b", Some(left));
+    let c = ("c", Some(right));
     let d = ("d", None);
     for (id, group) in [a, b, c, d] {
         let path = dir.path().join(id);
         fs::create_dir(&path).unwrap();
-        let response = post_json_over_tcp(server.addr(), "/api/docks", &json!({"id":id, "path":path, "group":group}).to_string()).await;
-        assert_eq!(response.status, 200, "{}", response.body);
+        change(&server, "POST", DOCKS, json!({"id":id, "path":path, "groupId":group})).await;
     }
-    let before = common::dock_snapshot(&config.data_directory);
-    let order = "/api/docks/order";
-    let group = "/api/docks/group";
+    let before = registry(&server).await;
     let ids = ["a", "b", "c", "d"];
     for (route, input, status, code) in [
-        (group, json!({"id":"a"}), 400, "invalid-request"),
-        (group, json!({"id":"a", "group":1}), 400, "invalid-request"),
-        (group, json!({"id":"a", "group":""}), 400, "group-invalid"),
-        (group, json!({"id":"a", "group":" leading"}), 400, "group-invalid"),
-        (group, json!({"id":"unknown", "group":null}), 404, "not-registered"),
-        (order, json!({"ids":["a","c","b","d"]}), 409, "invalid-dock-order"),
-        (order, json!({"ids":["a","b","d","c"]}), 409, "invalid-dock-order"),
-        (order, json!({"ids":ids, "move":{"id":"a", "group":"C"}}), 409, "invalid-dock-order"),
-        (order, json!({"ids":ids, "move":{"id":"a", "group":null}}), 409, "invalid-dock-order"),
-        (order, json!({"ids":["a","c","c","d"], "move":{"id":"a", "group":"C"}}), 409, "invalid-dock-order"),
-        (order, json!({"ids":ids, "move":{"id":"unknown", "group":"C"}}), 404, "not-registered"),
-        (order, json!({"ids":ids, "move":{"id":"b", "group":"trailing "}}), 400, "group-invalid"),
-        (order, json!({"ids":ids, "move":{"id":"b"}}), 400, "invalid-request"),
-        (order, json!({"ids":ids, "move":null}), 400, "invalid-request"),
-        (order, json!({"ids":ids, "move":[{"id":"b", "group":"C"}, {"id":"c", "group":"A"}]}), 400, "invalid-request"),
+        (MEMBERSHIP, json!({"id":"a"}), 400, "invalid-request"),
+        (MEMBERSHIP, json!({"id":"a", "groupId":1}), 400, "invalid-request"),
+        (MEMBERSHIP, json!({"id":"a", "group":"C"}), 400, "invalid-request"),
+        (MEMBERSHIP, json!({"id":"a", "groupId":right, "newGroup":{"name":"New"}}), 400, "invalid-request"),
+        (MEMBERSHIP, json!({"id":"a", "newGroup":{"name":""}}), 400, "group-invalid"),
+        (MEMBERSHIP, json!({"id":"a", "newGroup":{"name":" leading"}}), 400, "group-invalid"),
+        (MEMBERSHIP, json!({"id":"unknown", "groupId":null}), 404, "not-registered"),
+        (ORDER, json!({"ids":["a","c","b","d"]}), 409, "invalid-dock-order"),
+        (ORDER, json!({"ids":["a","b","d","c"]}), 409, "invalid-dock-order"),
+        (ORDER, json!({"ids":["c","a","b","d"]}), 409, "invalid-dock-order"),
+        (ORDER, json!({"ids":ids, "move":{"id":"a", "groupId":right}}), 409, "invalid-dock-order"),
+        (ORDER, json!({"ids":ids, "move":{"id":"a", "groupId":null}}), 409, "invalid-dock-order"),
+        (ORDER, json!({"ids":["a","c","c","d"], "move":{"id":"a", "groupId":right}}), 409, "invalid-dock-order"),
+        (ORDER, json!({"ids":ids, "move":{"id":"unknown", "groupId":right}}), 404, "not-registered"),
+        (ORDER, json!({"ids":ids, "move":{"id":"b", "groupId":"C"}}), 404, "group-not-found"),
+        (ORDER, json!({"ids":ids, "move":{"id":"b", "group":"C"}}), 400, "invalid-request"),
+        (ORDER, json!({"ids":ids, "move":{"id":"b", "newGroup":{"name":"Other"}}}), 400, "invalid-request"),
+        (ORDER, json!({"ids":ids, "move":{"id":"b"}}), 400, "invalid-request"),
+        (ORDER, json!({"ids":ids, "move":null}), 400, "invalid-request"),
+        (ORDER, json!({"ids":ids, "move":[{"id":"b", "groupId":right}, {"id":"c", "groupId":left}]}), 400, "invalid-request"),
     ] {
         let response = common::request_json_over_tcp(server.addr(), "PUT", route, Some(&input.to_string())).await;
         assert_rejected(&response, status, code);
-        assert_eq!(common::dock_snapshot(&config.data_directory), before, "{input}");
+        assert_eq!(registry(&server).await, before, "{input}");
+        assert_eq!(common::dock_snapshot(&config.data_directory), before["docks"], "{input}");
     }
-    let rejected = json!({"id":"extra", "path":dir.path(), "group":" "});
-    assert_rejected(&post_json_over_tcp(server.addr(), "/api/docks", &rejected.to_string()).await, 400, "group-invalid");
-    assert_eq!(common::dock_snapshot(&config.data_directory), before);
 
-    assert_group_change(&server, "PUT", order, json!({"ids":["c","b","a","d"]}), &[c, b, a, d]).await;
-    let movement = json!({"ids":["a","c","b","d"], "move":{"id":"a", "group":"C"}});
-    assert_group_change(&server, "PUT", order, movement, &[("a", Some("C")), c, b, d]).await;
-    let ungroup = json!({"ids":["b","c","a","d"], "move":{"id":"a", "group":null}});
-    assert_group_change(&server, "PUT", order, ungroup, &[b, c, ("a", None), d]).await;
+    assert_group_change(&server, "PUT", ORDER, json!({"ids":["b","a","c","d"]}), &[b, a, c, d]).await;
+    let movement = json!({"ids":["b","c","a","d"], "move":{"id":"a", "groupId":right}});
+    assert_group_change(&server, "PUT", ORDER, movement, &[b, c, ("a", Some(right)), d]).await;
+    let back = json!({"ids":["a","b","c","d"], "move":{"id":"a", "groupId":left}});
+    assert_group_change(&server, "PUT", ORDER, back, &[a, b, c, d]).await;
+    let ungroup = json!({"ids":["b","c","a","d"], "move":{"id":"a", "groupId":null}});
+    assert_group_change(&server, "PUT", ORDER, ungroup, &[b, c, ("a", None), d]).await;
 }
 
 #[tokio::test]
 async fn reorder_rolls_back_after_multiple_writes_and_skips_unchanged_docks() {
     let dir = TempDir::new("dock transactional reorder");
     let config = common::config(dir.path());
+    let db = common::runtime_connection(&config.data_directory);
+    db.execute_batch("INSERT INTO dock_groups VALUES ('A', 'Alpha', 'diamond', 0), ('B', 'Beta', 'ring', 1)").unwrap();
     let before = json!([
-        {"id":"a", "path":dir.path().join("a"), "group":"A"},
-        {"id":"b", "path":dir.path().join("b"), "group":"B", "sourceDockId":"a"},
-        {"id":"fixed", "path":dir.path().join("fixed")},
+        {"id":"a", "path":dir.path().join("a"), "groupId":"A"},
+        {"id":"b", "path":dir.path().join("b"), "groupId":"B", "sourceDockId":"a"},
+        {"id":"fixed", "path":dir.path().join("fixed"), "groupId":null},
     ]);
     common::seed_docks(&config.data_directory, before.clone());
     let server = TestServer::start(&config).await;
-    let db = common::runtime_connection(&config.data_directory);
     // 两项都已移动后才失败。RAISE(FAIL) 本身不会回滚已写入的行。
     db.execute_batch(
         "CREATE TRIGGER fail_reorder AFTER UPDATE OF position ON docks
          WHEN (SELECT position FROM docks WHERE id = 'a') = 1
-          AND (SELECT position FROM docks WHERE id = 'b') = 0
+          AND (SELECT group_id FROM docks WHERE id = 'b') = 'A'
          BEGIN SELECT RAISE(FAIL, 'interrupted reorder'); END;
          CREATE TRIGGER protect_update BEFORE UPDATE ON docks WHEN OLD.id = 'fixed'
          BEGIN SELECT RAISE(ABORT, 'updated unchanged dock'); END;
@@ -329,7 +514,7 @@ async fn reorder_rolls_back_after_multiple_writes_and_skips_unchanged_docks() {
          CREATE TRIGGER protect_insert BEFORE INSERT ON docks WHEN NEW.id = 'fixed'
          BEGIN SELECT RAISE(ABORT, 'replaced unchanged dock'); END;",
     ).unwrap();
-    let order = json!({"ids":["b","a","fixed"], "move":{"id":"a", "group":"B"}});
+    let order = json!({"ids":["b","a","fixed"], "move":{"id":"b", "groupId":"A"}});
     let response = common::request_json_over_tcp(
         server.addr(), "PUT", "/api/docks/order", Some(&order.to_string()),
     ).await;
@@ -340,11 +525,11 @@ async fn reorder_rolls_back_after_multiple_writes_and_skips_unchanged_docks() {
 
     db.execute_batch("DROP TRIGGER fail_reorder").unwrap();
     assert_group_change(&server, "PUT", "/api/docks/order", order, &[
-        ("b", Some("B")), ("a", Some("B")), ("fixed", None),
+        ("b", Some("A")), ("a", Some("A")), ("fixed", None),
     ]).await;
     let stored = common::dock_snapshot(&config.data_directory);
-    assert_eq!(stored[0], before[1]);
-    assert_eq!(stored[1], json!({"id":"a", "path":dir.path().join("a"), "group":"B"}));
+    assert_eq!(stored[0], json!({"id":"b", "path":dir.path().join("b"), "groupId":"A", "sourceDockId":"a"}));
+    assert_eq!(stored[1], before[0]);
     assert_eq!(stored[2], before[2]);
 }
 
@@ -575,14 +760,20 @@ async fn two_callers_share_the_registry_and_it_survives_a_real_process_restart()
         first.addr(), "/api/docks", &json!({"id":"second", "path":other}).to_string(),
     ).await;
     assert_same_directories(&docks_of(&added), &[dock.clone(), other.clone()]);
-    let order = json!({"ids":["second", dock], "move":{"id":"second", "group":"shared"}}).to_string();
+    let created = post_json_over_tcp(first.addr(), GROUPS, &json!({"name":"shared"}).to_string()).await;
+    assert_eq!(created.status, 200, "{}", created.body);
+    let snapshot: Value = serde_json::from_str(&created.body).unwrap();
+    let shared = group_id(&snapshot, "shared");
+    let order = json!({"ids":["second", dock], "move":{"id":"second", "groupId":shared}}).to_string();
     let reordered = common::request_json_over_tcp(first.addr(), "PUT", "/api/docks/order", Some(&order)).await;
     assert!((200..300).contains(&reordered.status), "{}", reordered.body);
     let result: Value = serde_json::from_str(&reordered.body).unwrap();
     let previous: Value = serde_json::from_str(&added.body).unwrap();
     assert_eq!(result["creation"], previous["creation"]);
     assert_eq!(result["docks"][0]["id"], "second");
-    assert_eq!(result["docks"][0]["group"], "shared");
+    assert_eq!(result["docks"][0]["groupId"], shared);
+    assert_eq!(result["groupOrder"], json!([shared, null]));
+    assert_eq!(result["groups"], snapshot["groups"]);
     assert_eq!(result["docks"][1]["id"], json!(dock));
     let expected = [other, dock.clone()];
     for _ in 0..2 {
@@ -632,10 +823,14 @@ async fn assert_registry_error_across_restart(dir: &TempDir, code: &str, assert_
 #[tokio::test]
 async fn corrupt_registry_is_reported_and_never_overwritten() {
     let dir = TempDir::new("dock corrupt registry");
-    let corrupt = json!([{"id":"broken", "path":dir.path(), "group":""}]);
+    let db = common::runtime_connection(dir.path());
+    db.execute_batch("INSERT INTO dock_groups VALUES ('broken-group', '', 'diamond', 0)").unwrap();
+    let corrupt = json!([{"id":"broken", "path":dir.path(), "groupId":"broken-group"}]);
     common::seed_docks(dir.path(), corrupt.clone());
     assert_registry_error_across_restart(&dir, "registry-corrupt", || {
         assert_eq!(common::dock_snapshot(dir.path()), corrupt);
+        let name: String = db.query_row("SELECT name FROM dock_groups WHERE id = 'broken-group'", [], |row| row.get(0)).unwrap();
+        assert_eq!(name, "");
     }).await;
 }
 
@@ -648,7 +843,7 @@ async fn unreadable_registry_is_reported_and_never_overwritten() {
     db.execute_batch(
         "ALTER TABLE docks RENAME TO saved_docks;
          CREATE VIEW docks AS
-         SELECT id, path, source_dock_id, group_name, abs(-9223372036854775808) AS position
+         SELECT id, path, source_dock_id, group_id, abs(-9223372036854775808) AS position
          FROM saved_docks;",
     ).unwrap();
     assert_registry_error_across_restart(&dir, "registry-unreadable", || {
@@ -682,12 +877,16 @@ async fn write_failure_is_reported_and_keeps_the_previous_registry() {
     let response = post_json_over_tcp(
         panel.addr(),
         "/api/docks",
-        &json!({ "id": second, "path": second }).to_string(),
+        &json!({ "id": second, "path": second, "newGroup": {"name":"Partial"} }).to_string(),
     )
     .await;
     assert_rejected(&response, 500, "registry-write-failed");
     assert_eq!(common::dock_snapshot(dir.path()), before);
-    let listed = docks_of(&get_over_tcp(panel.addr(), "/api/docks").await);
+    let current = get_over_tcp(panel.addr(), DOCKS).await;
+    let snapshot: Value = serde_json::from_str(&current.body).unwrap();
+    assert_eq!(snapshot["groups"], json!([]));
+    assert_eq!(snapshot["groupOrder"], json!([null]));
+    let listed = docks_of(&current);
     assert_same_directories(&listed, &[first.clone()]);
     drop(panel);
 

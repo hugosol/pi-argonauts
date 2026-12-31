@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
+import { dockRegistry } from '../support/dockRegistry'
 import App from '../../src/app/App'
 import { clickMainTab } from '../support/navigation'
 import type { ScriptOutputObservation } from '../../src/controllers/agentController'
@@ -38,7 +39,7 @@ function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promi
       options: { harnesses: ['pi-durable'], models: ['fixture/model'], thinking: { 'pi-durable': { 'fixture/model': ['medium'] } }, skills: [], suites: [] },
     })
     if (url === '/api/scheduler/behaviors') return Response.json({ behaviors: [] })
-    if (url === '/api/docks') return Response.json({ docks: [{ id: 'dock', path: 'C:\\owned' }] })
+    if (url === '/api/docks') return Response.json(dockRegistry([{ id: 'dock', path: 'C:\\owned' }]))
     if (url === '/api/agents/preview') return Response.json({ agentNo: 'a7f3c2', name: 'Agent · a7f3c2', dock: 'C:\\owned',
       taskId: 'preset', harness: 'pi-durable', taskName: 'Preset', dockName: 'dock' })
     if (url === base && !init?.method) return Response.json({ agents: [] })
@@ -273,7 +274,7 @@ it('console:history_retro opens a manual launch for the chosen conversation with
       { ...beta, purpose: 'manager', dockId: 'source', conversationId: 37 },
       { ...alpha, agentId: 'chat', name: 'Chat', status: 'released', dockId: 'dock' },
     ])
-    if (url === '/api/docks') return Response.json({ docks: [{ id: 'dock', path: 'C:\\owned' }, { id: 'source', path: 'C:\\source' }] })
+    if (url === '/api/docks') return Response.json(dockRegistry([{ id: 'dock', path: 'C:\\owned' }, { id: 'source', path: 'C:\\source' }]))
     if (url === '/api/tasks') return Response.json({ tasks: [alternateTask, retroTask], options: retroOptions })
     if (url === '/api/agents/preview') {
       const { taskId, dock, harness } = JSON.parse(String(init?.body))

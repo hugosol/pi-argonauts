@@ -2,6 +2,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
+import { dockRegistry } from '../support/dockRegistry'
 import { NativeConfirmationQueue } from '../../src/agents/NativeConfirmationQueue'
 import type { ConsoleAgent, ConsoleDelegation } from '../../src/controllers/agentController'
 
@@ -33,7 +34,7 @@ function openReview() {
       tasks: [{ id: 'manager', name: '评审管理者', taskType: 'manager', harness: 'pi-durable', model: 'local', thinking: 'off', skill: null, prompt: '' }],
       options: { harnesses: ['pi-durable'], models: ['local'], thinking: { 'pi-durable': { local: ['off'] } }, skills: [], suites: [] },
     })
-    if (url === '/api/docks') return Response.json({ docks: [{ id: 'work', path: 'C:\\work' }, { id: 'docs', path: 'C:\\docs' }] })
+    if (url === '/api/docks') return Response.json(dockRegistry([{ id: 'work', path: 'C:\\work' }, { id: 'docs', path: 'C:\\docs' }]))
     if (url === '/api/scheduler/maps/review.json') return Response.json(map)
     if (url === '/api/scheduler/maps/review.json/inputs') return Response.json({ ...rules, revision: { file: original.mapFile, original: JSON.stringify(map) } })
     if (url.endsWith('/commit')) {
@@ -88,7 +89,7 @@ it('locks both Task actions, checks a lost automatic decision once and keeps Ent
     if (url === '/api/tasks') return Response.json({ tasks: [task], options: {
       harnesses: ['pi'], models: ['default'], thinking: { pi: { default: [] } }, skills: [], suites: [],
     } })
-    if (url === '/api/docks') return Response.json({ docks: [{ id: 'work', path: 'C:/work' }] })
+    if (url === '/api/docks') return Response.json(dockRegistry([{ id: 'work', path: 'C:/work' }]))
     const { pathname, searchParams } = new URL(url, window.location.href)
     if (init?.method === 'POST') {
       const { selection, confirmationId } = JSON.parse(String(init.body))

@@ -145,11 +145,19 @@ async fn creation_refuses_missing_configuration_invalid_names_existing_target_an
     let server = TestServer::start(&config).await;
 
     for group in ["", " whitespace", "trailing\t"] {
-        let input = json!({"id":"bad-group", "name":"unused", "group":group});
+        let input = json!({"id":"bad-group", "name":"unused", "newGroup":{"name":group}});
         let response = post_json_over_tcp(server.addr(), "/api/docks/create", &input.to_string()).await;
         assert_rejected(&response, 400, "group-invalid");
         assert!(!parent.join("unused").exists());
         assert_eq!(common::dock_snapshot(&config.data_directory), json!([]));
+    }
+    for input in [
+        json!({"id":"bad-request", "name":"unused", "group":"old"}),
+        json!({"id":"bad-request", "name":"unused", "groupId":null, "newGroup":{"name":"conflict"}}),
+        json!({"id":"bad-request", "name":"unused", "newGroup":{"name":"invalid", "style":null}}),
+    ] {
+        let response = post_json_over_tcp(server.addr(), "/api/docks/create", &input.to_string()).await;
+        assert_rejected(&response, 400, "invalid-request");
     }
     for name in ["", "a/b", "a\\b", "..", "CON", "trailing."] {
         let response = post_json_over_tcp(
@@ -247,7 +255,7 @@ async fn registration_failure_keeps_created_directory_and_git_initialization() {
     let response = post_json_over_tcp(
         server.addr(),
         "/api/docks/create",
-        &json!({ "id": "created-dock", "name": "kept-project" }).to_string(),
+        &json!({ "id": "created-dock", "name": "kept-project", "newGroup": {"name":"Team"} }).to_string(),
     )
     .await;
 
@@ -260,6 +268,11 @@ async fn registration_failure_keeps_created_directory_and_git_initialization() {
         "失败说明必须给出完整保留路径：{message}"
     );
     assert_eq!(common::dock_snapshot(&config.data_directory), json!([]));
+    let listed = get_over_tcp(server.addr(), "/api/docks").await;
+    assert_eq!(listed.status, 200, "{}", listed.body);
+    let registry: Value = serde_json::from_str(&listed.body).unwrap();
+    assert_eq!(registry["groups"], json!([]));
+    assert_eq!(registry["groupOrder"], json!([null]));
     assert!(created.is_dir(), "登记失败不能撤销已经创建的目录");
     assert!(
         created.join(".git").is_dir(),
@@ -272,14 +285,22 @@ async fn created_dock_joins_the_end_of_its_group_before_ungrouped_docks() {
     let dir = TempDir::new("dock grouped creation");
     let config = config_with_creation(dir.path(), Some(dir.path()));
     let server = TestServer::start(&config).await;
-    for (id, group) in [("first", Some("Team")), ("other", Some("Other")), ("last", None)] {
+    let first = json!({"id":"first", "name":"first", "newGroup":{"name":"Team", "style":"corners"}});
+    let response = post_json_over_tcp(server.addr(), "/api/docks/create", &first.to_string()).await;
+    assert_eq!(response.status, 200, "{}", response.body);
+    let initial: Value = serde_json::from_str(&response.body).unwrap();
+    let team = initial["groups"][0]["id"].as_str().unwrap();
+    assert_eq!(initial["groups"], json!([{"id":team, "name":"Team", "style":"corners"}]));
+    assert_eq!(initial["docks"][0]["groupId"], team);
+    for id in ["other", "last"] {
         let path = dir.path().join(id);
         fs::create_dir(&path).unwrap();
-        let input = json!({"id":id, "path":path, "group":group});
+        let mut input = json!({"id":id, "path":path});
+        if id == "other" { input["newGroup"] = json!({"name":"Other"}); }
         let response = post_json_over_tcp(server.addr(), "/api/docks", &input.to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
     }
-    let input = json!({"id":"created", "name":"new-project", "group":"Team"});
+    let input = json!({"id":"created", "name":"new-project", "groupId":team});
     let response = post_json_over_tcp(server.addr(), "/api/docks/create", &input.to_string()).await;
     let paths = docks_of(&response);
     let expected = ["first", "new-project", "other", "last"].map(|name| dir.path().join(name));
@@ -288,7 +309,10 @@ async fn created_dock_joins_the_end_of_its_group_before_ungrouped_docks() {
         assert!(common::same_path(actual, &expected), "{actual:?} != {expected:?}");
     }
     let body: Value = serde_json::from_str(&response.body).unwrap();
-    assert_eq!(body["docks"][1]["group"], "Team");
+    assert_eq!(body["docks"][1]["groupId"], team);
+    assert_eq!(body["groupOrder"], json!([team, body["docks"][2]["groupId"], null]));
+    let listed = get_over_tcp(server.addr(), "/api/docks").await;
+    assert_eq!(serde_json::from_str::<Value>(&listed.body).unwrap(), body);
     assert_eq!(common::dock_snapshot(&config.data_directory), body["docks"]);
 }
 

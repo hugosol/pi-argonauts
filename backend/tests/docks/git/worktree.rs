@@ -136,30 +136,50 @@ async fn worktrees_inherit_the_current_group_once_and_source_changes_keep_their_
     let dir = TempDir::new("dock worktree groups");
     let main = repository(&dir);
     let server = TestServer::start(&config(&dir, Some(dir.path()))).await;
-    change(&server, "POST", DOCKS, json!({"id":"main", "path":main, "group":"Team"})).await;
+    let first_group = change(&server, "POST", DOCKS, json!({"id":"main", "path":main, "newGroup":{"name":"Team"}})).await;
+    let team = first_group["groups"][0]["id"].as_str().unwrap();
     change(&server, "POST", WORKTREE, json!({"id":"main", "branch":"first"})).await;
     let list = change(&server, "POST", WORKTREE, json!({"id":"main", "branch":"second"})).await;
     let first = dir.path().join("main-first");
     let second = dir.path().join("main-second");
     assert_bindings(&list, &[("main", &main), ("main-second", &second), ("main-first", &first)]);
-    assert!(list["docks"].as_array().unwrap().iter().all(|dock| dock["group"] == "Team"));
+    assert!(list["docks"].as_array().unwrap().iter().all(|dock| dock["groupId"] == team));
 
-    change(&server, "PUT", "/api/docks/group", json!({"id":"main", "group":"Next"})).await;
+    let moved = change(&server, "PUT", "/api/docks/group", json!({"id":"main", "newGroup":{"name":"Next"}})).await;
+    let next = moved["groupOrder"][1].as_str().unwrap();
+    assert_ne!(team, next);
     let list = change(&server, "POST", WORKTREE, json!({"id":"main", "branch":"third"})).await;
     let third = dir.path().join("main-third");
     let expected: [(&str, &Path); 4] = [("main-second", &second), ("main-first", &first), ("main", &main), ("main-third", &third)];
     assert_bindings(&list, &expected);
-    assert_eq!(list["docks"][0]["group"], "Team");
-    assert_eq!(list["docks"][1]["group"], "Team");
+    assert_eq!(list["docks"][0]["groupId"], team);
+    assert_eq!(list["docks"][1]["groupId"], team);
     assert_eq!(list["docks"][1]["sourceDockId"], "main");
-    assert_eq!(list["docks"][3]["group"], "Next");
+    assert_eq!(list["docks"][3]["groupId"], next);
     for source in [Some("main-first"), None] {
         let input = json!({"id":"main-third", "sourceDockId":source});
         let list = change(&server, "PUT", SOURCE, input).await;
         assert_bindings(&list, &expected);
-        assert_eq!(list["docks"][3]["group"], "Next");
+        assert_eq!(list["docks"][3]["groupId"], next);
         assert_eq!(list["docks"][3]["sourceDockId"], json!(source));
     }
+
+    let loose = dir.path().join("loose");
+    fs::create_dir(&loose).unwrap();
+    change(&server, "POST", DOCKS, json!({"id":"loose", "path":loose})).await;
+    fs::write(first.join("local.txt"), "untracked").unwrap();
+    let before = git_stdout(&main, &["worktree", "list", "--porcelain"]);
+    let deleted = change(&server, "DELETE", "/api/docks/groups", json!({"id":team})).await;
+    assert_eq!(deleted["groupOrder"], json!([next, null]));
+    assert_bindings(&deleted, &[
+        ("main", &main), ("main-third", &third), ("loose", &loose), ("main-second", &second), ("main-first", &first),
+    ]);
+    for dock in &deleted["docks"].as_array().unwrap()[3..] {
+        assert_eq!(dock.get("groupId"), Some(&Value::Null));
+        assert_eq!(dock["sourceDockId"], "main");
+    }
+    assert_eq!(fs::read_to_string(first.join("local.txt")).unwrap(), "untracked");
+    assert_eq!(git_stdout(&main, &["worktree", "list", "--porcelain"]), before);
 }
 
 #[tokio::test]

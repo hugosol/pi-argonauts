@@ -8,18 +8,21 @@
 pub mod browse;
 pub mod create;
 pub mod git;
+mod groups;
+pub use groups::{DockGroup, GroupTarget, NewGroup, Registry};
+pub(crate) use groups::GroupChange;
 mod occupancy;
 mod store;
 pub mod watch;
 pub(crate) mod worktree;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use std::fs;
 use std::io;
 use std::path::Path;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 /// 本机 Dock 绑定。来源只按 ID 引用，取消来源登记不删除这条引用。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -28,34 +31,15 @@ pub struct RegisteredDock {
     pub path: String,
     #[serde(rename = "sourceDockId", skip_serializing_if = "Option::is_none")]
     pub source_dock_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub group: Option<String>,
+    #[serde(rename = "groupId")]
+    pub group_id: Option<String>,
 }
 
 enum Placement {
-    Group(Option<String>),
+    Group(Option<GroupTarget>),
     AfterSource(RegisteredDock),
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct GroupChange {
-    id: String,
-    #[serde(deserialize_with = "Option::<String>::deserialize")]
-    group: Option<String>,
-}
-
-impl GroupChange {
-    fn apply(self, docks: &mut [RegisteredDock]) -> Result<Option<usize>, DockError> {
-        check_group(self.group.as_deref())?;
-        let index = docks.iter().position(|dock| dock.id == self.id).ok_or(DockError::NotRegistered)?;
-        if docks[index].group == self.group { return Ok(None); }
-        docks[index].group = self.group;
-        Ok(Some(index))
-    }
-}
-
-/// 一次 Dock 登记请求的明确失败类别。
 #[derive(Debug)]
 pub enum DockError {
     IdRequired,
@@ -73,6 +57,9 @@ pub enum DockError {
     DirectoryRegistered(String),
     InvalidOrder,
     InvalidGroup,
+    MissingGroup,
+    InvalidStyle,
+    DuplicateGroup,
     SourceCycle,
     /// 要取消的目录不在登记列表中。
     NotRegistered,
@@ -98,6 +85,9 @@ impl DockError {
             Self::DirectoryRegistered(_) => "directory-already-registered",
             Self::InvalidOrder => "invalid-dock-order",
             Self::InvalidGroup => "group-invalid",
+            Self::MissingGroup => "group-not-found",
+            Self::DuplicateGroup => "group-duplicate",
+            Self::InvalidStyle => "group-style-invalid",
             Self::SourceCycle => "worktree-source-cycle",
             Self::NotRegistered => "not-registered",
             Self::Unreadable(_) => "registry-unreadable",
@@ -117,8 +107,11 @@ impl DockError {
             Self::Inaccessible(error) => format!("无法访问该路径：{error}"),
             Self::AlreadyRegistered(id) => format!("该 Dock ID 已登记：{id}。如需更换本机目录请使用重新绑定。"),
             Self::DirectoryRegistered(id) => format!("该目录已登记为 Dock：{id}。"),
-            Self::InvalidOrder => "排序必须包含当前全部 Dock，每个 Dock 只能出现一次。同组 Dock 必须相邻，未分组的 Dock 排在最后。".to_string(),
+            Self::InvalidOrder => "排序与当前 Dock 或分组不一致，请刷新后重试。".to_string(),
             Self::InvalidGroup => "分组名称不能为空或包含首尾空白。".to_string(),
+            Self::MissingGroup => "Dock 分组已不存在，请刷新后重新选择。".into(),
+            Self::DuplicateGroup => "此 Dock 分组名称已存在。".into(),
+            Self::InvalidStyle => "请选择有效的 Dock 分组纹样。".into(),
             Self::SourceCycle => "来源 Dock 不能直接或间接指向自身。".to_string(),
             Self::NotRegistered => "该 Dock ID 未在本机登记绑定。".to_string(),
             Self::Unreadable(error) => {
@@ -146,72 +139,41 @@ impl Docks {
     }
 
     /// 登记一个真实存在的服务器目录；成功返回登记后的完整列表。
-    pub async fn register(&self, id: &str, input: &str, group: Option<String>) -> Result<Vec<RegisteredDock>, DockError> {
-        check_group(group.as_deref())?;
+    pub async fn register(&self, id: &str, input: &str, group: Option<GroupTarget>) -> Result<Registry, DockError> {
+
         let _guard = self.bindings.lock().await;
         self.insert(checked_id(id)?, input, Placement::Group(group)).await
     }
 
-    async fn insert(&self, id: String, input: &str, placement: Placement) -> Result<Vec<RegisteredDock>, DockError> {
+    async fn insert(&self, id: String, input: &str, placement: Placement) -> Result<Registry, DockError> {
         let path = canonical_candidate(input)?;
-        self.change(move |db, docks| {
-            check_available(docks, &id, &path)?;
-            let (index, source_dock_id, group) = match placement {
+        self.change(move |db, registry| {
+            check_available(&registry.docks, &id, &path)?;
+            let (index, source_dock_id, group_id) = match placement {
+                Placement::Group(group) => {
+                    let group = registry.target(db, group)?;
+                    (registry.group_end(group.as_deref()), None, group)
+                }
                 Placement::AfterSource(source) => {
-                    let index = checked_source_index(docks, &id, &source)?;
-                    (index + 1, Some(source.id), docks[index].group.clone())
+                    let index = checked_source_index(&registry.docks, &id, &source)?;
+                    (index + 1, Some(source.id), registry.docks[index].group_id.clone())
                 }
-                Placement::Group(group) => (group_end(docks, group.as_deref()), None, group),
             };
-            let dock = RegisteredDock { id, path, source_dock_id, group };
-            if index < docks.len() { store::make_room(db, index)?; }
-            store::insert(db, &dock, index)?;
-            docks.insert(index, dock);
-            Ok(())
-        }).await
-    }
-
-    pub(crate) async fn set_group(&self, change: GroupChange) -> Result<Vec<RegisteredDock>, DockError> {
-        self.change(move |db, docks| {
-            if let Some(from) = change.apply(docks)? {
-                let dock = docks.remove(from);
-                let to = group_end(docks, dock.group.as_deref());
-                docks.insert(to, dock);
-                for position in from.min(to)..=from.max(to) {
-                    store::place(db, &docks[position], position)?;
-                }
-            }
-            Ok(())
-        }).await
-    }
-
-    pub(crate) async fn reorder(&self, ids: Vec<String>, movement: Option<GroupChange>) -> Result<Vec<RegisteredDock>, DockError> {
-        self.change(move |db, docks| {
-            if ids.len() != docks.len() { return Err(DockError::InvalidOrder); }
-            let mut positions: HashMap<_, _> = ids.into_iter().enumerate().map(|(to, id)| (id, (to, 0))).collect();
-            for (from, dock) in docks.iter().enumerate() {
-                let (_, original) = positions.get_mut(&dock.id).ok_or(DockError::InvalidOrder)?;
-                *original = from;
-            }
-            let regrouped = movement.map(|change| change.apply(docks)).transpose()?.flatten();
-            docks.sort_unstable_by_key(|dock| positions[&dock.id].0);
-            if !valid_group_order(docks) { return Err(DockError::InvalidOrder); }
-            for dock in docks.iter() {
-                let (to, from) = positions[&dock.id];
-                if from != to || regrouped == Some(from) {
-                    store::place(db, dock, to)?;
-                }
-            }
+            let position = registry.local_position(index, group_id.as_deref());
+            let dock = RegisteredDock { id, path, source_dock_id, group_id };
+            store::insert(db, &dock, position)?;
+            registry.docks.insert(index, dock);
             Ok(())
         }).await
     }
 
     /// Rebind an existing immutable ID without creating a directory.
-    pub async fn rebind(&self, id: &str, input: &str) -> Result<Vec<RegisteredDock>, DockError> {
+    pub async fn rebind(&self, id: &str, input: &str) -> Result<Registry, DockError> {
         let id = checked_id(id)?;
         let _guard = self.bindings.lock().await;
         let candidate = canonical_candidate(input)?;
-        self.change(move |db, docks| {
+        self.change(move |db, registry| {
+            let docks = &mut registry.docks;
             let index = docks.iter().position(|entry| entry.id == id).ok_or(DockError::NotRegistered)?;
             check_directory(docks, &id, &candidate)?;
             if docks[index].path != candidate {
@@ -228,43 +190,20 @@ impl Docks {
     }
 
     /// 取消一个登记；不检查目录是否仍然存在，也不删除任何目录或文件。
-    pub async fn unregister(&self, input: &str) -> Result<Vec<RegisteredDock>, DockError> {
+    pub async fn unregister(&self, input: &str) -> Result<Registry, DockError> {
         let _guard = self.bindings.lock().await;
         let id = input.trim();
         if id.is_empty() { return Err(DockError::Required); }
         self.remove(id.to_owned()).await
     }
 
-    async fn remove(&self, id: String) -> Result<Vec<RegisteredDock>, DockError> {
-        self.change(move |db, docks| {
-            let index = docks.iter().position(|dock| dock.id == id).ok_or(DockError::NotRegistered)?;
-            docks.remove(index);
-            store::remove(db, &id, index, docks.len())
+    async fn remove(&self, id: String) -> Result<Registry, DockError> {
+        self.change(move |db, registry| {
+            let index = registry.docks.iter().position(|dock| dock.id == id).ok_or(DockError::NotRegistered)?;
+            let dock = registry.docks.remove(index);
+            store::remove(db, &dock, registry.local_position(index, dock.group_id.as_deref()))
         }).await
     }
-}
-
-fn check_group(group: Option<&str>) -> Result<(), DockError> {
-    if !crate::tasks::valid_group(group) { return Err(DockError::InvalidGroup); }
-    Ok(())
-}
-
-fn group_end(docks: &[RegisteredDock], group: Option<&str>) -> usize {
-    let Some(name) = group else { return docks.len(); };
-    match docks.iter().rposition(|dock| dock.group.as_deref() == Some(name)) {
-        Some(index) => index + 1,
-        None => docks.partition_point(|dock| dock.group.is_some()),
-    }
-}
-
-fn valid_group_order(docks: &[RegisteredDock]) -> bool {
-    let mut seen = HashSet::new();
-    let mut groups = docks.chunk_by(|a, b| a.group == b.group);
-    while let Some(entries) = groups.next() {
-        let Some(name) = entries[0].group.as_deref() else { return groups.next().is_none(); };
-        if !seen.insert(name) { return false; }
-    }
-    true
 }
 
 fn check_directory(docks: &[RegisteredDock], id: &str, path: &str) -> Result<(), DockError> {
@@ -318,18 +257,12 @@ fn validate(docks: &[RegisteredDock]) -> Result<(), DockError> {
         if entry.source_dock_id.as_deref().is_some_and(|id| id.is_empty() || id != id.trim()) {
             return Err(DockError::Corrupt("来源 Dock ID 无效".to_string()));
         }
-        if !crate::tasks::valid_group(entry.group.as_deref()) {
-            return Err(DockError::Corrupt("Dock 分组名称无效".to_string()));
-        }
         if !seen.insert(&entry.id) {
             return Err(DockError::Corrupt("登记项包含重复 Dock ID".to_string()));
         }
         if !paths.insert(path_key(&entry.path)) {
             return Err(DockError::Corrupt("同一目录不能登记为多个 Dock".to_string()));
         }
-    }
-    if !valid_group_order(docks) {
-        return Err(DockError::Corrupt("同组 Dock 必须相邻，未分组的 Dock 必须排在最后".to_string()));
     }
     Ok(())
 }
@@ -488,12 +421,12 @@ pub(crate) enum CreationError {
     Registration { path: String, error: DockError },
 }
 
-pub(crate) async fn create_dock(state: &crate::AppState, id: String, name: String, group: Option<String>) -> Result<Vec<RegisteredDock>, CreationError> {
+pub(crate) async fn create_dock(state: &crate::AppState, id: String, name: String, group: Option<GroupTarget>) -> Result<Registry, CreationError> {
     let id = checked_id(&id).map_err(CreationError::Registry)?;
-    check_group(group.as_deref()).map_err(CreationError::Registry)?;
     let _guard = state.docks.bindings.lock().await;
-    let docks = state.docks.list().await.map_err(CreationError::Registry)?;
-    if docks.iter().any(|dock| dock.id == id) { return Err(CreationError::Registry(DockError::AlreadyRegistered(id))); }
+    let snapshot = state.docks.snapshot().await.map_err(CreationError::Registry)?;
+    snapshot.check_target(&group).map_err(CreationError::Registry)?;
+    if snapshot.docks.iter().any(|dock| dock.id == id) { return Err(CreationError::Registry(DockError::AlreadyRegistered(id))); }
     let parent = state.create_parent_directory.clone().map_err(CreationError::NotConfigured)?;
     let timeout = state.git_timeout;
     let sync_state = state.sync_state.clone();
@@ -502,24 +435,24 @@ pub(crate) async fn create_dock(state: &crate::AppState, id: String, name: Strin
     let path = display_path(&created);
     let docks = state.docks.insert(id, &path, Placement::Group(group)).await.map_err(|error| CreationError::Registration { path, error })?;
     drop(_guard);
-    state.dock_watch.reconcile(&docks).await;
+    state.dock_watch.reconcile(&docks.docks).await;
     Ok(docks)
 }
 
-pub(crate) async fn register_dock(state: &crate::AppState, id: &str, path: &str, group: Option<String>) -> Result<Vec<RegisteredDock>, DockError> {
+pub(crate) async fn register_dock(state: &crate::AppState, id: &str, path: &str, group: Option<GroupTarget>) -> Result<Registry, DockError> {
     let docks = state.docks.register(id, path, group).await?;
-    state.dock_watch.reconcile(&docks).await;
+    state.dock_watch.reconcile(&docks.docks).await;
     Ok(docks)
 }
 
-pub(crate) async fn rebind_dock(state: &crate::AppState, id: &str, path: &str) -> Result<Vec<RegisteredDock>, DockError> {
+pub(crate) async fn rebind_dock(state: &crate::AppState, id: &str, path: &str) -> Result<Registry, DockError> {
     let docks = state.docks.rebind(id, path).await?;
-    state.dock_watch.reconcile(&docks).await;
+    state.dock_watch.reconcile(&docks.docks).await;
     Ok(docks)
 }
 
-pub(crate) async fn unregister_dock(state: &crate::AppState, id: &str) -> Result<Vec<RegisteredDock>, DockError> {
+pub(crate) async fn unregister_dock(state: &crate::AppState, id: &str) -> Result<Registry, DockError> {
     let docks = state.docks.unregister(id).await?;
-    state.dock_watch.reconcile(&docks).await;
+    state.dock_watch.reconcile(&docks.docks).await;
     Ok(docks)
 }

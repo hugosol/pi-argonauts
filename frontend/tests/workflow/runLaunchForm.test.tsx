@@ -1,10 +1,12 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
+import { dockRegistry } from '../support/dockRegistry'
 import type { DelegationReview } from '../../src/agents/DelegationReview'
 import type { WorkflowMap } from '../../src/controllers/schedulerController'
 import type { Task, TaskOptions } from '../../src/controllers/taskController'
 import { RunLaunchForm } from '../../src/workflow/launch/RunLaunchForm'
+import { pickLaunchOption } from '../support/agentLaunch'
 
 const options = { harnesses: ['omp', 'pi', 'pi-durable'], models: ['default'], thinking: {}, skills: [], suites: [] }
 const tasks: Task[] = (['omp', 'pi', 'pi-durable'] as const).flatMap(harness =>
@@ -13,11 +15,17 @@ const tasks: Task[] = (['omp', 'pi', 'pi-durable'] as const).flatMap(harness =>
     model: 'default', thinking: 'default', skill: null, prompt: '',
   }))).concat([{ id: 'pi-durable-manager-2', name: 'pi-durable manager 2', harness: 'pi-durable', taskType: 'manager',
     model: 'default', thinking: 'default', skill: null, prompt: '' }])
-const docks = [
-  { id: 'test/work', path: 'C:/work', group: 'Zulu' },
-  { id: 'test/files', path: 'E:\\files', group: 'Alpha' },
+const registry = dockRegistry([
+  { id: 'test/work', path: 'C:/work', groupId: 'g2' },
+  { id: 'test/files', path: 'E:\\files', groupId: 'g1' },
   { id: 'test/other', path: 'D:/other/' },
-]
+], {
+  groups: [
+    { id: 'g1', name: 'Alpha', style: 'diamond' },
+    { id: 'g2', name: 'Zulu', style: 'ring' },
+  ],
+  groupOrder: ['g2', 'g1', null],
+})
 const file = 'example.json'
 const map: WorkflowMap = {
   title: '仓库探索', description: '', nodes: {}, default_manager_task_id: 'pi-durable-manager', default_dock: 'test/work',
@@ -44,7 +52,13 @@ function serve(current = map, rejected?: { code: string; message: string; issues
   vi.stubGlobal('fetch', async (request: RequestInfo | URL, init?: RequestInit) => {
     const url = String(request)
     if (url === '/api/tasks') return Response.json({ tasks, options: { ...options, cutover } })
-    if (url === '/api/docks') return Response.json({ docks })
+    if (url === '/api/docks') return Response.json(registry)
+    if (url === '/api/docks/overview?offset=0') return Response.json({
+      docks: registry.docks.map(({ path }) => ({ path, repository: false, conflict: false })),
+    })
+    if (url === '/api/docks/entries?dock=E%3A%5Cfiles&path=') return Response.json({
+      dock: 'E:\\files', path: '', entries: [{ kind: 'file', name: 'notes.txt', path: 'notes.txt' }],
+    })
     if (url === `/api/scheduler/maps/${file}/inputs`) {
       const { variables, inputs, default_manager_task_id, default_dock } = current
       return Response.json({ variables, inputs, default_manager_task_id, default_dock, revision: { file, original: JSON.stringify(current) } })
@@ -102,12 +116,32 @@ it('submits text, explicit empty text and selected files once without supplying 
   expect(screen.getByRole('group', { name: '参数 omit' })).toHaveTextContent('未提供')
   await user.click(button('选择文件 source'))
   const browse = screen.getByRole('combobox', { name: '浏览 Dock' })
-  for (const select of [dock(), browse]) {
-    expect(within(select).getAllByRole('group').map(group => group.getAttribute('label'))).toEqual(['组：Zulu', '组：Alpha', '未分组'])
-    expect(select).toHaveValue('test/work')
+  expect(browse).toHaveFocus()
+  await user.keyboard('{Enter}{Escape}')
+  expect(browse).toHaveFocus()
+  await user.keyboard('{Escape}')
+  expect(button('选择文件 source')).toHaveFocus()
+  expect(textbox('本次要求')).toHaveValue('  **梳理 CLI 入口**\n\n只读检查。  ')
+  await user.keyboard('{Enter}')
+  const reopened = screen.getByRole('combobox', { name: '浏览 Dock' })
+  for (const picker of [dock(), reopened]) {
+    expect(picker).toHaveValue('test/work')
+    await user.click(picker)
+    const list = within(screen.getByRole('listbox'))
+    expect(list.getAllByRole('group').map(group => group.getAttribute('aria-label'))).toEqual(['组：Zulu', '组：Alpha', '未分组'])
+    expect(list.getByRole('option', { selected: true })).toHaveAccessibleName('test/work · C:/work')
+    await user.keyboard('{Escape}')
+    expect(picker).toHaveFocus()
   }
+  await pickLaunchOption(user, reopened, 'test/files')
+  expect(await screen.findByRole('button', { name: 'notes.txt' })).toBeVisible()
+  expect(reopened).toHaveValue('test/files')
+  expect(dock()).toHaveValue('test/work')
+  await pickLaunchOption(user, reopened, 'test/work')
   await user.click(await screen.findByRole('button', { name: 'docs/' }))
+  expect(screen.getByText('C:/work/docs')).toHaveFocus()
   await user.click(await screen.findByRole('button', { name: 'brief.txt' }))
+  expect(button('选择文件 source')).toHaveFocus()
   expect(textbox('文件输入 source')).toHaveValue('C:/work/docs/brief.txt')
   await user.click(button('确认发起'))
   await waitFor(() => expect(window.location.hash).toBe('#workflow/github-run'))
@@ -135,7 +169,7 @@ it('previews a direct launch name and keeps the quick title across Task, Dock an
   expect(title).toHaveValue('审查 CLI')
   expect(calls).toEqual([])
   await user.selectOptions(manager(), 'pi-durable-manager-2')
-  await user.selectOptions(dock(), 'test/other')
+  await pickLaunchOption(user, dock(), 'test/other')
   await user.click(button('刷新选项'))
   await ready()
   expect(textbox('快捷标题')).toHaveValue('审查 CLI')
@@ -158,7 +192,7 @@ it('fills loaded Map defaults without replacing selections or refilling cleared 
   expect(manager()).toHaveValue('pi-durable-manager')
   expect(dock()).toHaveValue('test/work')
   await user.selectOptions(manager(), 'pi-durable-manager-2')
-  await user.selectOptions(dock(), '')
+  await pickLaunchOption(user, dock(), '')
   rerender(<RunLaunchForm {...props} active={false} />)
   current.default_dock = 'test/other'
   rerender(<RunLaunchForm {...props} />)
@@ -187,7 +221,7 @@ it('fixes displayed file defaults before changing manager Dock and restores an e
   await user.click(button('使用默认值 target'))
   const config = textbox('文件输入 config')
   expect(config).toHaveValue('C:/work/config/main.json')
-  await user.selectOptions(dock(), 'test/other')
+  await pickLaunchOption(user, dock(), 'test/other')
   await user.click(button('刷新选项'))
   await ready()
   expect(config).toHaveValue('C:/work/config/main.json')
@@ -204,6 +238,26 @@ it('fixes displayed file defaults before changing manager Dock and restores an e
   } }, { url: commit, body: { approved: true } }])
 })
 
+it('keeps an unavailable default Dock invalid before submit, without applying it to a different manager location', async () => {
+  const user = userEvent.setup()
+  const current = { ...map, default_dock: 'retired/work' }
+  const calls = serve(current)
+  render(<RunLaunchForm {...props} map={current} />)
+  await ready()
+  expect(dock()).toHaveValue('retired/work')
+  expect(dock()).toHaveTextContent('retired/work（不可用）')
+  expect(dock()).toBeInvalid()
+  await user.click(dock())
+  expect(screen.queryByRole('option', { name: /retired/ })).toBeNull()
+  await user.keyboard('{Escape}')
+  expect(dock()).toHaveFocus()
+  expect(dock()).toBeInvalid()
+  await pickLaunchOption(user, dock(), 'test/work')
+  expect(dock()).toBeValid()
+  expect(dock()).toHaveValue('test/work')
+  expect(calls).toEqual([])
+})
+
 it('allows missing required public inputs but locates every invalid execution option and relative file', async () => {
   const user = userEvent.setup()
   const current = { ...map, variables: map.variables.map(({ id }) => ({ id })) }
@@ -211,7 +265,7 @@ it('allows missing required public inputs but locates every invalid execution op
   render(<RunLaunchForm {...props} map={current} />)
   await ready()
   await user.selectOptions(manager(), '')
-  await user.selectOptions(dock(), '')
+  await pickLaunchOption(user, dock(), '')
   await user.type(textbox('文件输入 config'), 'relative.json')
   await user.click(button('确认发起'))
   expect(manager()).toHaveFocus()
@@ -223,7 +277,7 @@ it('allows missing required public inputs but locates every invalid execution op
   expect(textbox('文件输入 config')).toHaveFocus()
   expect(calls).toEqual([])
   await user.selectOptions(manager(), 'pi-durable-manager')
-  await user.selectOptions(dock(), 'test/work')
+  await pickLaunchOption(user, dock(), 'test/work')
   await user.clear(textbox('文件输入 config'))
   await user.type(textbox('文件输入 config'), 'D:/outside/custom.json')
   for (const id of ['target', 'brief']) expect(screen.getByRole('group', { name: `参数 ${id}` })).toHaveTextContent('未提供，管理者可稍后补交')
@@ -328,7 +382,7 @@ it('keeps chief input edits in memory across dismissal and approves only the fin
   expect(textbox('文本输入 target')).toHaveValue('chief 的仓库')
   expect(textbox('文件输入 brief')).toHaveValue('E:/files/brief.md')
   await user.selectOptions(manager(), 'pi-durable-manager')
-  await user.selectOptions(dock(), 'test/work')
+  await pickLaunchOption(user, dock(), 'test/work')
   await user.clear(textbox('文本输入 target'))
   await user.type(textbox('本次要求'), '，添加摘要')
   fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }))

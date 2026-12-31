@@ -2,6 +2,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { dockRegistry } from '../support/dockRegistry'
 
 import App from '../../src/app/App'
 import { clickMainTab } from '../support/navigation'
@@ -31,7 +32,7 @@ type Fixture = {
 function standardHandler(fixture: Fixture) {
   return (url: URL): Response | undefined => {
     if (url.pathname === '/api/docks') {
-      return jsonResponse(200, { docks: [{ id: 'test/dock', path: DOCK }] })
+      return jsonResponse(200, dockRegistry([{ id: 'test/dock', path: DOCK }]))
     }
     if (url.pathname === '/api/docks/overview') {
       return jsonResponse(200, {
@@ -150,7 +151,7 @@ describe('Dock 列表分批加载', () => {
 
   function mockBatches(total: number, ...responses: (Response | Promise<Response>)[]) {
     const calls = mockFetch(url => {
-      if (url.pathname === '/api/docks') return jsonResponse(200, { docks: registrations.slice(0, total) })
+      if (url.pathname === '/api/docks') return jsonResponse(200, dockRegistry(registrations.slice(0, total)))
       if (url.pathname === '/api/docks/overview') return responses.shift()
     })
     return () => calls.filter(url => url.pathname === '/api/docks/overview').map(url => url.search)
@@ -195,11 +196,16 @@ describe('Dock 列表分批加载', () => {
     const search = screen.getByRole('searchbox', { name: '查找 Dock' })
     await user.type(search, 'dock-10')
     expect(visibleIds()).toEqual(['test/dock-10'])
+    expect(heading).toHaveTextContent('已加载 8 / 9 · 匹配 1')
     await user.clear(search)
     await user.type(search, 'folder-9')
     expect(visibleIds()).toEqual([])
+    expect(heading).toHaveTextContent('已加载 8 / 9 · 匹配 0')
+    expect(screen.queryByText(/没有匹配的目录/)).toBeNull()
     await act(async () => last.resolve(jsonResponse(200, { docks: [summaries[8]] })))
     expect(visibleIds()).toEqual(['test/dock-9'])
+    expect(heading).toHaveTextContent('1 / 9')
+    expect(heading).not.toHaveTextContent('匹配 0')
     expect(badges()).toEqual(['9'])
     await user.clear(search)
     expect(visibleIds()).toEqual(registrations.slice(0, 9).map(dock => dock.id))
@@ -235,6 +241,11 @@ describe('Dock 列表分批加载', () => {
     expect(badges()).toEqual(['1', '2', '3', '4', '5', '6', '7', '8'])
     expect(screen.getByRole('button', { name: '排序 test/dock-17' })).toBeDisabled()
     expect(screen.queryByRole('button', { name: /重试/ })).toBeNull()
+    const heading = screen.getByRole('heading', { name: /已登记的目录/ })
+    expect(heading).toHaveTextContent('已显示 8 / 17')
+    await user.type(screen.getByRole('searchbox'), 'folder-16')
+    expect(heading).toHaveTextContent('已显示 8 / 17 · 匹配 1')
+    expect(visibleIds()).toEqual(['test/dock-16'])
     expect(offsets()).toEqual(['?offset=0', '?offset=8'])
   })
 
@@ -271,7 +282,9 @@ describe('Dock 列表分批加载', () => {
     const replies = [first.promise, jsonResponse(503, { code: 'unavailable', message: '临时故障' }),
       jsonResponse(200, { docks: [{ ...summaries[0], pendingCount: 13 }] })]
     const calls = mockFetch(url => {
-      if (url.pathname === '/api/docks') return jsonResponse(200, { docks: registrations.slice(0, 2), creation: { available: true } })
+      if (url.pathname === '/api/docks') return jsonResponse(200, dockRegistry(registrations.slice(0, 2), {
+        creation: { available: true, parentDirectory: 'C:/work' },
+      }))
       if (url.pathname !== '/api/docks/overview') return
       const path = url.searchParams.get('dock')
       if (path === DOCK) return replies.shift()
@@ -298,6 +311,48 @@ describe('Dock 列表分批加载', () => {
     expect(calls.filter(url => url.pathname === '/api/docks')).toHaveLength(1)
     expect(calls.filter(url => url.pathname === '/api/docks/overview').map(url => url.searchParams.get('dock')))
       .toEqual([null, DOCK, second, DOCK, DOCK])
+  })
+
+  it('关联工作树局部读取失败撤下旧状态，恢复时不把取消登记焦点交给删除 Worktree', async () => {
+    const user = userEvent.setup()
+    const linked = { ...summaries[0], linkedWorktree: true, branch: 'review', sourceDockId: 'origin',
+      sourceCandidates: [{ id: 'origin', branch: 'main' }], merge: { kind: 'synced', branch: 'main' } }
+    const offset = mockBatches(1, jsonResponse(200, { docks: [linked] }),
+      jsonResponse(503, { code: 'unavailable', message: '临时断开' }),
+      jsonResponse(200, { docks: [{ ...linked, branch: null, pendingCount: 2 }] }),
+      jsonResponse(200, { docks: [{ ...linked, path: 'D:/wrong-root' }] }),
+      jsonResponse(200, { docks: [linked] }))
+    render(<App dockWatchFeed={watchFeed()} />)
+    await clickMainTab(user, 'dock')
+    const source = await screen.findByRole('button', { name: '来源：origin · main' })
+    const open = screen.getByRole('button', { name: '浏览 ' + DOCK })
+    const stream = FakeDockEventSource.instances.at(-1)!
+    emit(stream, 'snapshot', liveSnapshot())
+    const refresh = (generation: number) => emit(stream, 'refresh', { dock: DOCK, at: generation, generation })
+    source.focus()
+    refresh(1)
+    await screen.findByLabelText('待提交状态不可用：临时断开')
+    expect(open).toHaveFocus()
+    expect(open).toHaveAccessibleDescription('状态不可用')
+    expect(screen.queryByText(/已同步|review/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /Worktree|来源：/ })).toBeNull()
+    const unregister = screen.getByRole('button', { name: '取消登记 ' + DOCK })
+    unregister.focus()
+    refresh(2)
+    await screen.findByText('已同步')
+    expect(open).toHaveFocus()
+    expect(open).toHaveAccessibleDescription('Worktree · HEAD（已分离）')
+    expect(screen.getByRole('button', { name: '删除 Worktree ' + DOCK })).toBeEnabled()
+    expect(badges()).toEqual(['2'])
+    refresh(3)
+    const warning = await screen.findByText('状态不可用')
+    await user.click(warning)
+    expect(screen.queryByText(/已同步|review/)).toBeNull()
+    refresh(4)
+    await screen.findByText('已同步')
+    expect(open).toHaveFocus()
+    expect(open).toHaveAccessibleDescription('Worktree · review')
+    expect(offset()).toEqual(['?offset=0', ...Array(4).fill('?' + new URLSearchParams({ dock: DOCK }))])
   })
 
   it('离开列表后迟到的单项答复不能覆盖重新进入时读到的状态', async () => {

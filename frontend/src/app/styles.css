@@ -283,7 +283,7 @@ h1 {
   white-space: nowrap;
 }
 
-/* 待提交角标：只显示后端确认的项数；读取失败用紧凑警告图标，不伪装成 0。 */
+/* 待提交角标只显示后端确认的项数。 */
 .dock-badge {
   flex: none;
   min-width: 1.75rem;
@@ -302,12 +302,6 @@ h1 {
   border-color: var(--nier-warning);
   background: var(--nier-surface);
   color: var(--nier-warning);
-}
-
-.dock-badge--error {
-  border-color: var(--nier-negative);
-  background: var(--nier-surface);
-  color: var(--nier-negative);
 }
 
 .dock-form__input:focus-visible,

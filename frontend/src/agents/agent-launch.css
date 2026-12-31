@@ -151,9 +151,9 @@
 .agent-handoff__row label { display: grid; min-width: 0; flex: 1 1 8rem; gap: 4px; }
 .agent-handoff__row > label:nth-child(2) { flex: 3 1 16rem; }
 .agent-handoff__row [role='group'] { flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; }
-.agent-handoff__row ul { max-height: 25dvh; overflow: auto; padding-inline-start: 20px; }
-.agent-handoff__row button:not(.nier-button) {
-  min-height: 40px;
+.agent-handoff__row ul { max-height: 25dvh; overflow: auto; }
+.agent-handoff__row button:not(.nier-button, .launch-picker) {
+  min-height: 44px;
   max-width: 100%;
   border: var(--nier-control-edge);
   border-radius: var(--nier-control-radius);

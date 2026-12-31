@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { dockRegistry } from '../../support/dockRegistry'
 
 import App from '../../../src/app/App'
 import { clickMainTab } from '../../support/navigation'
@@ -142,7 +143,7 @@ function standardHandler(
 ): Handler {
   return (url, init) => {
     if (url.pathname === '/api/docks') {
-      return jsonResponse(200, { docks: [{ id: 'test/dock', path: DOCK }] })
+      return jsonResponse(200, dockRegistry([{ id: 'test/dock', path: DOCK }]))
     }
     if (url.pathname === '/api/docks/overview') {
       return jsonResponse(200, overview(status()))

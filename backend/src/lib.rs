@@ -440,6 +440,13 @@ pub fn try_prepared_app(
         .route("/api/docks/create", post(controllers::docks_controller::create_dock))
         .route("/api/docks/order", axum::routing::put(controllers::docks_controller::reorder_docks))
         .route("/api/docks/group", axum::routing::put(controllers::docks_controller::set_dock_group))
+        .route(
+            "/api/docks/groups",
+            post(controllers::docks_controller::create_group)
+                .put(controllers::docks_controller::edit_group)
+                .delete(controllers::docks_controller::delete_group),
+        )
+        .route("/api/docks/groups/order", axum::routing::put(controllers::docks_controller::order_groups))
         .route("/api/docks/worktree", post(controllers::docks_controller::create_worktree).delete(controllers::docks_controller::delete_worktree))
         .route("/api/docks/worktree/source", axum::routing::put(controllers::docks_controller::set_worktree_source))
         .route("/api/task-backgrounds", get(controllers::tasks_controller::list_backgrounds))

@@ -142,14 +142,14 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 
 ## 升级并保留数据
 
-旧版用户请先移除 `config.toml` 的 `[mdns]` 配置段，把 `core.server.listen_addr` 改为整数 `core.server.port`，例如 `18787`。不再允许外部 IP 直连。用启动链接登录，在「安全」中为原有自动化脚本签发独立 API Token，调用主界面业务接口时发送 `Authorization: Bearer <凭据>`。API Token 不随浏览器退出而失效，停用脚本时请单独撤销。升级包不覆盖用户脚本；如使用随附的登记 Dock 脚本，请同步更新安装包中的 `meta-data/scripts/register-dock.ts`，按配套说明为该端口配置专用凭据。
+旧版用户请先移除 `config.toml` 的 `[mdns]` 配置段，把 `core.server.listen_addr` 改为整数 `core.server.port`，例如 `18787`。不再允许外部 IP 直连。用启动链接登录，在「安全」中为原有自动化脚本签发独立 API Token，调用主界面业务接口时发送 `Authorization: Bearer <凭据>`。API Token 不随浏览器退出而失效，停用脚本时请单独撤销。如使用内置登记流程，请从同版完整包单独更新 `meta-data/scripts/register-dock.ts`，保留本机定制，按同包 `meta-data/docs/usage.md` 的说明为该端口配置专用凭据。
 
 **已有安装只使用 `pi-argonauts-<版本>-windows-x64-update.zip`。** 安装包包含初始定义，直接覆盖会替换你的 `meta-data/`。
 
 1. 结束旧编排并处理待审批委派。停止服务和其他写入进程。备份安装目录及另行配置的定义目录和运行数据目录。按[自定义终端宿主](#自定义终端宿主)将对内置宿主的修改另存到独立文件。旧版工作流的会话和执行状态请用备份的旧版本查阅，新版不恢复这些状态。
 2. 如果原来的 Suite 包含 `setup.toml` 或 `setup.md`，或要换用新版随附 Brick，先按下文[离线迁移依赖声明](#离线迁移依赖声明)。再将升级包解压到安装目录，覆盖同名产品文件。升级包不含 `config.toml`、`meta-data/` 和 `.data/`。保留本机设置，不要用备份覆盖新版 `pi-argonauts.toml` 或根目录的 `setup.toml`。
-3. 核对 `core.roots.data` 和 `tasks.metadata_file` 指向原来的数据库目录和 Task 选项目录文件。服务只打开结构版本 11 的 `pi-argonauts.db`。**找不到原库时不要启动**，否则可能新建空库。
-4. 检查 `meta-data/triggers.json` 的启用状态和[发起快照](../meta-data/docs/usage.md#后端启动-trigger)。服务启动时会执行启用的启动规则。
+3. 核对 `core.roots.data` 和 `tasks.metadata_file` 指向原来的数据库目录和 Task 选项目录文件。服务只打开结构版本 12 的 `pi-argonauts.db`。**找不到原库时不要启动**，否则可能新建空库。
+4. 检查 `meta-data/triggers.json` 的启用状态和发起快照，参照同版完整安装包内 `meta-data/docs/usage.md` 的「后端启动 Trigger」。服务启动时会执行启用的启动规则。
 5. 启动 `pi-argonauts.exe`，核对 **Config**、Task、Dock 和 Agent 历史。在 **Suite** 中显示固定 Suite，核对两份 Common 中的引用和扩展。按 Brick 核对声明来源、原有赋值和新增的待填项。填好后重启，再在本机检查依赖。重启需要使用新版扩展的 Pi 和 OMP 进程。需要回退时先停服，另存升级后新增的数据，再从备份恢复程序、配置、定义和运行数据。
 
 ### 离线迁移依赖声明

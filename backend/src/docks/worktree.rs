@@ -1,4 +1,4 @@
-use super::{DockError, RegisteredDock, check_available, contains_path, create, display_path, git, occupancy, same_path};
+use super::{DockError, Registry, check_available, contains_path, create, display_path, git, occupancy, same_path};
 use crate::AppState;
 
 pub(crate) enum Action {
@@ -17,7 +17,7 @@ pub(crate) enum Error {
     TaskFailed,
 }
 
-pub(crate) async fn apply(state: &AppState, id: String, action: Action) -> Result<Vec<RegisteredDock>, Error> {
+pub(crate) async fn apply(state: &AppState, id: String, action: Action) -> Result<Registry, Error> {
     let state = state.clone();
     // 请求断开后仍须持有绑定资格，完成 Git 操作后的登记与监听更新。
     tokio::spawn(async move {
@@ -72,7 +72,8 @@ pub(crate) async fn apply(state: &AppState, id: String, action: Action) -> Resul
                     }
                     Ok(docks)
                 }).await.map_err(|_| Error::TaskFailed)??;
-                state.docks.change(move |db, entries| {
+                state.docks.change(move |db, registry| {
+                    let entries = &mut registry.docks;
                     let dock = &docks[index];
                     if let Some(i) = source {
                         super::checked_source_index(entries, &dock.id, &docks[i])?;
@@ -97,7 +98,7 @@ pub(crate) async fn apply(state: &AppState, id: String, action: Action) -> Resul
             }
         };
         drop(guard);
-        state.dock_watch.reconcile(&updated).await;
+        state.dock_watch.reconcile(&updated.docks).await;
         Ok(updated)
     }).await.map_err(|_| Error::TaskFailed)?
 }

@@ -1,6 +1,7 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { dockRegistry } from '../support/dockRegistry'
 
 import App from '../../src/app/App'
 import { clickMainTab } from '../support/navigation'
@@ -21,7 +22,7 @@ type RecordedCall = { url: string; method: string; body: string | null }
 /** 记录 Task 请求并按用例给定的答复返回。 */
 function mockTaskFetch(
   reply: (url: string, method: string, body: string | null) => Promise<Response> | Response,
-  loadDocks: () => Promise<Response> | Response = () => jsonResponse(200, { docks: [] }),
+  loadDocks: () => Promise<Response> | Response = () => jsonResponse(200, dockRegistry()),
   loadBehaviors: () => Promise<Response> | Response = () => jsonResponse(200, { behaviors: [] }),
 ) {
   const calls: RecordedCall[] = []
@@ -464,7 +465,7 @@ async function openTaskLaunch(
 ) {
   const tasks = [{ ...TASK, ...preference }, SECOND_TASK]
   const tasksReply = jsonResponse(200, { tasks, options: OPTIONS })
-  const docksReply = jsonResponse(200, { docks: REGISTERED_DOCKS })
+  const docksReply = jsonResponse(200, dockRegistry(REGISTERED_DOCKS))
   let settle!: (response: Response) => void
   const pending = new Promise<Response>(resolve => { settle = resolve })
   let listLoaded = false
@@ -748,6 +749,57 @@ describe('Task tab：读取与展示', () => {
     expect(screen.getByRole('button', { name: '发起 Agent：审查' })).toBeEnabled()
   })
 
+  it('默认 Dock 按登记顺序跳过空组，概览未返回也能取消、键盘改选并保存 ID', async () => {
+    const user = userEvent.setup()
+    const original = { ...TASK, defaultDock: 'test/alpha' }
+    const [alpha, beta, gamma] = REGISTERED_DOCKS
+    const registry = dockRegistry([{ ...alpha, groupId: 'z' }, gamma, { ...beta, groupId: 'a' }], {
+      groups: [
+        { id: 'a', name: 'Alpha', style: 'diamond' },
+        { id: 'empty', name: 'Empty', style: 'corners' },
+        { id: 'z', name: 'Zulu', style: 'ring' },
+      ],
+      groupOrder: ['z', 'empty', null, 'a'],
+    })
+    let finish!: (response: Response) => void
+    const overview = new Promise<Response>(resolve => { finish = resolve })
+    const { calls } = mockTaskFetch((url, method, body) => {
+      if (url === '/api/tasks') return jsonResponse(200, { tasks: [original], options: OPTIONS })
+      if (url === '/api/docks/overview?offset=0') return overview
+      if (url === '/api/tasks/tpl-review' && method === 'PUT') {
+        return jsonResponse(200, { tasks: [{ id: TASK.id, ...JSON.parse(body!) }], options: OPTIONS })
+      }
+      throw new Error('Unexpected request: ' + url)
+    }, () => jsonResponse(200, registry))
+    render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
+    await user.click(await screen.findByTestId('task-edit'))
+    const editor = within(await screen.findByRole('dialog', { name: '编辑 Task' }))
+    const picker = editor.getByRole('combobox', { name: '默认 Dock' })
+    await user.type(editor.getByTestId('task-name'), '（修订）')
+    picker.focus()
+    await user.keyboard('{Enter}{ArrowDown}')
+    const list = within(screen.getByRole('listbox'))
+    expect(list.getAllByRole('group').map(group => group.getAttribute('aria-label'))).toEqual(['组：Zulu', '未分组', '组：Alpha'])
+    expect(list.getByRole('option', { selected: true })).toHaveAttribute('data-value', 'test/alpha')
+    const next = list.getByRole('option', { name: 'test/gamma · C:\\work\\gamma' })
+    expect(picker).toHaveAttribute('aria-activedescendant', next.id)
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(picker).toHaveFocus()
+    expect(picker).toHaveValue('test/alpha')
+    expect(calls.some(call => call.url === '/api/docks/overview?offset=0')).toBe(true)
+    await user.keyboard('{Enter}{ArrowDown}{Enter}')
+    expect(picker).toHaveFocus()
+    expect(picker).toHaveValue('test/gamma')
+    expect(calls.some(call => call.method === 'PUT')).toBe(false)
+    await act(async () => finish(jsonResponse(503, { message: '概览暂不可用' })))
+    await user.click(editor.getByTestId('save-task'))
+    expect(await screen.findByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
+    expect(JSON.parse(calls.find(call => call.method === 'PUT')?.body ?? 'null')).toMatchObject({
+      name: '审查（修订）', defaultDock: 'test/gamma',
+    })
+  })
+
   it('编辑其他字段时保留未登记的默认 Dock', async () => {
     const user = userEvent.setup()
     const original = { ...TASK, defaultDock: 'test/retired' }
@@ -757,16 +809,21 @@ describe('Task tab：读取与展示', () => {
         return jsonResponse(200, { tasks: [{ id: TASK.id, ...JSON.parse(body!) }], options: OPTIONS })
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
-    }, () => jsonResponse(200, { docks: REGISTERED_DOCKS }))
+    }, () => jsonResponse(200, dockRegistry(REGISTERED_DOCKS)))
 
     render(<App />)
     await clickMainTab(user, 'task')
     await user.click(await screen.findByTestId('task-edit'))
     const dialog = screen.getByTestId('task-dialog')
-    const select = within(dialog).getByRole('combobox', { name: '默认 Dock' })
-    await within(select).findByRole('option', { name: /test\/alpha/ })
-    expect(within(select).queryByRole('group')).not.toBeInTheDocument()
-    expect(select).toHaveValue('test/retired')
+    const picker = within(dialog).getByRole('combobox', { name: '默认 Dock' })
+    await vi.waitFor(() => expect(picker).toHaveTextContent('test/retired（未登记）'))
+    await user.click(picker)
+    const list = within(await screen.findByRole('listbox'))
+    expect(list.getAllByRole('group').map(group => group.getAttribute('aria-label'))).toEqual(['全部 Dock'])
+    expect(list.getByRole('option', { name: 'test/alpha · C:\\work\\alpha' })).toBeVisible()
+    expect(list.queryByRole('option', { name: /test\/retired/ })).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(picker).toHaveValue('test/retired')
     await user.type(within(dialog).getByTestId('task-name'), '（修订）')
     await user.click(within(dialog).getByTestId('save-task'))
 
@@ -794,7 +851,7 @@ describe('Task tab：读取与展示', () => {
         })
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
-    }, () => jsonResponse(200, { docks: REGISTERED_DOCKS }))
+    }, () => jsonResponse(200, dockRegistry(REGISTERED_DOCKS)))
 
     render(<App />)
 

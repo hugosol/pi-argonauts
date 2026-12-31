@@ -202,7 +202,7 @@ async fn default_and_delivered_launches_leave_old_native_tree_unchanged() {
         let task = save(&panel).await;
         assert!(root.path().join("meta-data/tasks.json").is_file());
         assert!(!root.path().join(".data/docks.json").exists());
-        assert_eq!(common::dock_snapshot(&root.path().join(".data")), json!([{"id":dock,"path":dock}]));
+        assert_eq!(common::dock_snapshot(&root.path().join(".data")), json!([{"id":dock,"path":dock,"groupId":null}]));
         // P25/S4: legacy main + nested sidecar bytes and directory inventory are
         // independent literals, not files produced by the implementation.
         let native = root.path().join(".data/bot-sessions");
@@ -304,7 +304,7 @@ async fn default_and_explicit_task_locations_survive_two_restarts_without_legacy
             );
             assert_eq!(
                 body(get_over_tcp(restarted.addr, "/api/docks").await)["docks"],
-                json!([{"id":dock,"path": dock}])
+                json!([{"id":dock,"path":dock,"groupId":null}])
             );
             assert_eq!(fs::read(&session).unwrap(), b"NEW SESSION\0\n");
         }
@@ -356,7 +356,7 @@ async fn missing_database_starts_empty_without_importing_or_restoring_history() 
         // Inspect the fresh database before the first UI request persists a login.
         let db = rusqlite::Connection::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-        assert_eq!(version, 11);
+        assert_eq!(version, 12);
         let settings: i64 = db.query_row("SELECT count(*) FROM settings", [], |row| row.get(0)).unwrap();
         assert_eq!(settings, 0);
         let history = body(get_over_tcp(panel.addr, "/api/agents/history").await);
@@ -450,7 +450,10 @@ fn startup_rejects_damaged_or_incompatible_database_without_replacing_it() {
     assert!(diagnostic.contains("数据库结构版本 1"), "{diagnostic}");
     for damage in [
         "DROP INDEX sessions_by_agent; ALTER TABLE sessions DROP COLUMN last_connected_at",
+        "DROP TABLE dock_groups",
+        "ALTER TABLE dock_groups DROP COLUMN style",
         "DROP TABLE docks",
+        "ALTER TABLE docks DROP COLUMN group_id",
         "ALTER TABLE docks DROP COLUMN position",
         "DROP TABLE settings",
         "DROP TABLE services",
@@ -465,7 +468,7 @@ fn startup_rejects_damaged_or_incompatible_database_without_replacing_it() {
         rusqlite::Connection::open(&database).unwrap().execute_batch(damage).unwrap();
         rejected();
     }
-    for version in [2, 3, 4, 5, 6, 7, 8, 9, 10, 12] {
+    for version in [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13] {
         rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", version).unwrap();
         let diagnostic = rejected();
         assert!(diagnostic.contains(&format!("数据库结构版本 {version}")), "{diagnostic}");
@@ -778,7 +781,7 @@ async fn only_the_configured_dock_registry_is_read() {
     let panel = Panel::start(root.path(), &herdr);
     assert_eq!(
         body(get_over_tcp(panel.addr, "/api/docks").await)["docks"],
-        json!([{"id":"target-dock","path": new_dock}])
+        json!([{"id":"target-dock","path":new_dock,"groupId":null}])
     );
     assert!(root.path().join("docks.json").is_file(), "the old registration is user data, even when the target differs");
     assert_eq!(

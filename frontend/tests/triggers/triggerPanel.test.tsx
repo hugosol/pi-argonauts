@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { dockRegistry } from '../support/dockRegistry'
 import { TriggerPanel } from '../../src/triggers/TriggerPanel'
+import { pickLaunchOption } from '../support/agentLaunch'
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status })
 const item = (index: number, definition: unknown, error: string | null = null) => ({ index, definition, error })
@@ -39,7 +41,8 @@ function mockReads(triggers: () => Response | Promise<Response>, overrides: Reco
       thinking: { omp: { default: [] }, 'pi-durable': { default: [], 'durable-model': ['high'] } }, skills: [], suites: [] } }),
     '/api/scheduler/maps': () => json({ files: ['plan.json'], titles: { 'plan.json': 'Submission flow' } }),
     '/api/scheduler/maps/plan.json': () => json({ title: 'Submission flow', description: '', nodes: {}, variables: [{ id: 'document' }], inputs: { brief: { variable: 'document', mode: 'file', required: true } } }),
-    '/api/docks': () => json({ docks: [{ id: 'work', path: 'C:/work' }, { id: 'materials', path: 'C:/materials' }] }),
+    '/api/docks/overview?offset=0': () => json({ message: '概览暂不可用' }, 503),
+    '/api/docks': () => json(dockRegistry([{ id: 'work', path: 'C:/work' }, { id: 'materials', path: 'C:/materials' }])),
     ...overrides,
   }
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
@@ -377,7 +380,10 @@ describe('Trigger panel', () => {
   it('saves a Script snapshot with separate input and per-file Dock bindings', async () => {
     const save = vi.fn(saved)
     mockReads(() => json({ revision: 'original', items: [] }), {
-      '/api/docks': () => json({ docks: [{ id: 'work', path: 'C:/work', group: '未分组' }, { id: 'materials', path: 'C:/materials' }] }),
+      '/api/docks': () => json(dockRegistry(
+        [{ id: 'materials', path: 'C:/materials' }, { id: 'work', path: 'C:/work', groupId: 'named' }],
+        { groups: [{ id: 'named', name: '未分组', style: 'chevron' }], groupOrder: [null, 'named'] },
+      )),
     }, { '/api/triggers/save': save })
     const user = userEvent.setup()
     render(<TriggerPanel active />)
@@ -386,17 +392,29 @@ describe('Trigger panel', () => {
     await user.click(button('Script'))
     await user.selectOptions(await screen.findByLabelText('Behavior'), 'audit')
     expect(screen.queryByRole('button', { name: '仅启动' })).not.toBeInTheDocument()
-    await user.selectOptions(screen.getByLabelText('Dock'), 'work')
+    async function chooseDock(label: string, value: string) {
+      const picker = screen.getByRole('combobox', { name: label })
+      await user.click(picker)
+      const list = within(screen.getByRole('listbox'))
+      expect(list.getAllByRole('group').map(group => group.getAttribute('aria-label'))).toEqual(['未分组', '组：未分组'])
+      expect(within(list.getByRole('group', { name: '组：未分组' })).getByRole('option', { name: 'work' })).toBeVisible()
+      expect(within(list.getByRole('group', { name: '未分组' })).getByRole('option', { name: 'materials' })).toBeVisible()
+      await user.click(list.getByRole('option', { name: value }))
+      expect(picker).toHaveValue(value)
+    }
+    await chooseDock('Dock', 'work')
     await user.type(screen.getByLabelText('初始输入'), '  audit  ')
     await user.click(button('添加文件'))
     await user.type(screen.getByLabelText('名称'), 'brief')
-    for (const label of ['Dock', '文件 Dock']) {
-      const select = within(screen.getByLabelText(label))
-      expect(select.getByRole('option', { name: 'work' }).closest('optgroup')).toHaveAttribute('label', '组：未分组')
-      expect(select.getByRole('option', { name: 'materials' }).closest('optgroup')).toHaveAttribute('label', '未分组')
-    }
-    await user.selectOptions(screen.getByLabelText('文件 Dock'), 'materials')
     await user.type(screen.getByLabelText('相对路径'), 'docs/brief.md')
+    const fileDock = screen.getByRole('combobox', { name: '文件 Dock' })
+    await pickLaunchOption(user, fileDock, '')
+    await user.click(button('保存规则'))
+    expect(screen.getByRole('alert')).toHaveTextContent('请选择文件 brief 的 Dock')
+    expect(fileDock).toHaveFocus()
+    expect(screen.getByLabelText('相对路径')).toHaveValue('docs/brief.md')
+    expect(save).not.toHaveBeenCalled()
+    await chooseDock('文件 Dock', 'materials')
     await user.click(button('保存规则'))
     await screen.findByText('规则已保存并生效。')
     expect(save).toHaveBeenCalledWith({ revision: 'original', definition: { id: expect.any(String), enabled: false, condition: startup,
@@ -415,6 +433,12 @@ describe('Trigger panel', () => {
     mockReads(() => json({ revision: 'original', items: [item(0, rule)] }), {
       '/api/scheduler/behaviors': () => json({ behaviors: [behavior('plan', 'Rebound Map', { map_file: 'next.json' })] }),
       '/api/scheduler/maps': () => json({ files: ['plan.json', 'next.json'] }),
+      '/api/docks/entries?dock=C%3A%2Fmaterials&path=': () => json({ dock: 'C:/materials', path: '', entries: [
+        { kind: 'directory', name: 'docs', path: 'docs' },
+      ] }),
+      '/api/docks/entries?dock=C%3A%2Fmaterials&path=docs': () => json({ dock: 'C:/materials', path: 'docs', entries: [
+        { kind: 'file', name: 'report.txt', path: 'docs/report.txt' },
+      ] }),
       '/api/scheduler/maps/plan.json': () => json({ title: 'Original Map', description: '', nodes: {}, variables: [{ id: 'note' }, { id: 'document' }],
         default_dock: 'materials', default_manager_task_id: 'different', inputs: {
           brief: { variable: 'note', mode: 'file', required: true }, new: { variable: 'document', mode: 'file', required: true },
@@ -438,14 +462,88 @@ describe('Trigger panel', () => {
     await user.type(path, 'missing.txt')
     await user.click(button('保存规则'))
     expect(await screen.findByRole('alert')).toHaveTextContent('文件输入 new 不可读')
+    const fileDock = screen.getByLabelText('文件 new 的 Dock')
+    expect(fileDock).toHaveValue('work')
+    await pickLaunchOption(user, fileDock, 'materials')
     expect(path).toHaveValue('missing.txt')
-    await user.clear(path)
-    await user.type(path, 'report.txt')
+    await user.click(button('选择文件 new'))
+    expect(button('取消选择')).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(button('选择文件 new')).toHaveFocus()
+    expect(path).toHaveValue('missing.txt')
+    await user.keyboard('{Enter}')
+    await user.click(await screen.findByRole('button', { name: 'docs/' }))
+    await user.click(await screen.findByRole('button', { name: 'report.txt' }))
+    expect(button('选择文件 new')).toHaveFocus()
+    expect(path).toHaveValue('docs/report.txt')
+    expect(screen.getByLabelText('管理者 Dock')).toHaveValue('work')
     await user.click(button('保存规则'))
     expect(await screen.findByText('original brief')).toBeVisible()
     expect(save).toHaveBeenLastCalledWith({ revision: 'original', index: 0, definition: { ...rule, action: call('plan', {
-      ...plan, input: 'original brief', parameters: {}, file_inputs: [brief, { id: 'new', dock_id: 'work', path: 'report.txt' }],
+      ...plan, input: 'original brief', parameters: {}, file_inputs: [brief, { id: 'new', dock_id: 'materials', path: 'docs/report.txt' }],
     }) } })
+  })
+
+  it('returns to the specific Script file missing a Dock without changing its siblings', async () => {
+    const save = vi.fn(saved)
+    const files = [
+      { id: 'notes', dock_id: 'work', path: 'notes.txt' },
+      { id: 'report', dock_id: 'materials', path: 'report.txt' },
+    ]
+    const rule = definition('script-files', call('audit', { ...audit, file_inputs: files }))
+    mockReads(() => json({ revision: 'original', items: [item(0, rule)] }), {}, { '/api/triggers/save': save })
+    const user = userEvent.setup()
+    render(<TriggerPanel active />)
+    await edit(user, 'script-files')
+    const [notes, report] = await screen.findAllByRole('combobox', { name: '文件 Dock' })
+    await pickLaunchOption(user, report, '')
+    await user.click(button('保存规则'))
+    expect(screen.getByRole('alert')).toHaveTextContent('请选择文件 report 的 Dock')
+    expect(report).toHaveFocus()
+    expect(notes).toHaveValue('work')
+    expect(save).not.toHaveBeenCalled()
+    await pickLaunchOption(user, report, 'materials')
+    await user.click(button('保存规则'))
+    await screen.findByText('规则已保存并生效。')
+    expect(save).toHaveBeenCalledExactlyOnceWith({ revision: 'original', index: 0, definition: rule })
+  })
+
+  it('focuses missing Map fields in order and validates only file bindings with a path', async () => {
+    const save = vi.fn(saved)
+    mockReads(() => json({ revision: 'original', items: [] }), {}, { '/api/triggers/save': save })
+    const user = userEvent.setup()
+    render(<TriggerPanel active />)
+    await user.click(await screen.findByRole('button', { name: '新增 Trigger' }))
+    await user.click(button('Map'))
+    await user.selectOptions(await screen.findByLabelText('Behavior'), 'plan')
+    const manager = await screen.findByLabelText('管理者 Task')
+    const dock = screen.getByLabelText('管理者 Dock')
+    const fileDock = screen.getByLabelText('文件 brief 的 Dock')
+    const path = screen.getByLabelText('文件输入 brief（必需）')
+    await user.type(path, 'docs/report.txt')
+    await user.click(button('保存规则'))
+    expect(manager).toHaveFocus()
+    await user.selectOptions(manager, 'manager')
+    await user.click(screen.getByText('高级配置'))
+    expect(dock).not.toBeVisible()
+    await user.click(button('保存规则'))
+    expect(dock).toBeVisible()
+    expect(dock).toHaveFocus()
+    await pickLaunchOption(user, dock, 'work')
+    expect(dock).toBeVisible()
+    expect(dock).toHaveFocus()
+    await user.click(button('保存规则'))
+    expect(screen.getByRole('alert')).toHaveTextContent('请选择文件 brief 的 Dock')
+    expect(fileDock).toHaveFocus()
+    expect(path).toHaveValue('docs/report.txt')
+    expect(save).not.toHaveBeenCalled()
+    await user.clear(path)
+    expect(fileDock).toHaveAttribute('aria-required', 'false')
+    await user.click(button('保存规则'))
+    await screen.findByText('规则已保存并生效。')
+    expect(save).toHaveBeenCalledExactlyOnceWith({ revision: 'original', definition: {
+      id: expect.any(String), enabled: false, condition: startup, action: call('plan', plan),
+    } })
   })
 
   it('prefills a newly selected Map from its defaults and saves the chosen manager Dock', async () => {
@@ -465,7 +563,7 @@ describe('Trigger panel', () => {
     await user.click(screen.getByText('高级配置'))
     expect(screen.getByLabelText('管理者 Task')).toHaveValue('manager')
     expect(dock).toHaveValue('materials')
-    await user.selectOptions(dock, 'work')
+    await pickLaunchOption(user, dock, 'work')
     await user.click(button('保存规则'))
     await screen.findByText('规则已保存并生效。')
     expect(save).toHaveBeenCalledWith({ revision: 'original', definition: {
@@ -688,7 +786,7 @@ describe('Trigger panel', () => {
     expect(button('保存规则')).toBeDisabled()
     await user.click(button('Task'))
     await user.selectOptions(await screen.findByLabelText('Behavior'), 'chief')
-    await user.selectOptions(screen.getByLabelText('Dock'), 'work')
+    await pickLaunchOption(user, screen.getByLabelText('Dock'), 'work')
     await user.click(screen.getByText('高级配置'))
     expect(screen.getByLabelText('Task 固定指示')).toHaveValue('TASK FIXED PROMPT')
     for (const label of ['Suite', '初始 Skill', 'Herdr Workspace']) expect(screen.queryByLabelText(label)).not.toBeInTheDocument()

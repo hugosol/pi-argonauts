@@ -712,6 +712,8 @@ async fn history_reads_are_independent_of_herdr_without_persistent_enrichment() 
             assert_eq!(fs::read(root.path().join("options.toml")).unwrap(), catalog_bytes);
             assert!(!root.path().join("tasks.json").exists());
             assert_eq!(common::dock_snapshot(&data_directory), json!([]));
+            let groups: i64 = db.query_row("SELECT count(*) FROM dock_groups", [], |row| row.get(0)).unwrap();
+            assert_eq!(groups, 0);
         }
         drop(panel);
     }

@@ -78,12 +78,19 @@ INSERT INTO common_suites (harness, files) VALUES
     ('pi', json_object('suite.json', '{"name":"Pi Common","harness":"pi","bricks":["pi-model-cost"],"skills":[],"extensions":[],"prompts":[]}')),
     ('omp', json_object('suite.json', '{"name":"OMP Common","harness":"omp","bricks":["omp-model-cost"],"skills":[],"extensions":[]}'));
 
+CREATE TABLE dock_groups (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    style TEXT NOT NULL,
+    position INTEGER NOT NULL
+) STRICT;
+
 CREATE TABLE docks (
     id TEXT PRIMARY KEY,
     path TEXT NOT NULL,
     source_dock_id TEXT,
-    group_name TEXT,
+    group_id TEXT REFERENCES dock_groups(id),
     position INTEGER NOT NULL
 ) STRICT;
 
-PRAGMA user_version = 11;
+PRAGMA user_version = 12;

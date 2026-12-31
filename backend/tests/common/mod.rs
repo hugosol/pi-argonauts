@@ -93,8 +93,9 @@ pub fn seed_docks(dir: &Path, docks: serde_json::Value) {
     let tx = db.transaction().unwrap();
     tx.execute("DELETE FROM docks", []).unwrap();
     tx.execute(
-        "INSERT INTO docks (id, path, source_dock_id, group_name, position)
-         SELECT value ->> 'id', value ->> 'path', value ->> 'sourceDockId', value ->> 'group', key
+        "INSERT INTO docks (id, path, source_dock_id, group_id, position)
+         SELECT value ->> 'id', value ->> 'path', value ->> 'sourceDockId', value ->> 'groupId',
+                row_number() OVER (PARTITION BY value ->> 'groupId' ORDER BY key) - 1
          FROM json_each(?1)",
         [docks.to_string()],
     ).unwrap();
@@ -105,9 +106,15 @@ pub fn dock_snapshot(dir: &Path) -> serde_json::Value {
     let db = rusqlite::Connection::open_with_flags(
         dir.join("pi-argonauts.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     ).unwrap();
-    let mut statement = db.prepare("SELECT id, path, source_dock_id, group_name FROM docks ORDER BY position").unwrap();
+    let mut statement = db.prepare(
+        "SELECT d.id, d.path, d.source_dock_id, d.group_id
+         FROM docks d LEFT JOIN dock_groups g ON g.id = d.group_id
+         ORDER BY coalesce(g.position, (SELECT CAST(value AS INTEGER) FROM settings
+                                        WHERE key = 'dockUngroupedPosition')) NULLS LAST,
+                  d.group_id IS NOT NULL, d.position",
+    ).unwrap();
     let rows = statement.query_map([], |row| Ok(pi_argonauts::docks::RegisteredDock {
-        id: row.get(0)?, path: row.get(1)?, source_dock_id: row.get(2)?, group: row.get(3)?,
+        id: row.get(0)?, path: row.get(1)?, source_dock_id: row.get(2)?, group_id: row.get(3)?,
     })).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
     serde_json::to_value(rows).unwrap()
 }

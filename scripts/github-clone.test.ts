@@ -103,18 +103,38 @@ console.log(JSON.stringify(await register({
   serviceUrl, executionId,
   inputs: [{ id: "cloned_repository", path: process.cwd() + "/success.json" }],
   outputRule: [{ id: "registered_dock" }],
-  async host(operation, { path }) {
-    if (operation !== "read_json") throw new Error("unexpected material");
-    return Bun.file(path).json();
+  async host(operation, args) {
+    if (operation === "read_json") return Bun.file(args.path).json();
+    if (operation !== "material") throw new Error("unexpected material");
+    const path = process.cwd() + "/registered.json";
+    await Bun.write(path, JSON.stringify(args.document));
+    return { id: args.id, path };
   },
 })));
 `);
   const calls: string[] = [];
   const marker = "api_owned-test-only";
-  const server = createHttpServer((req, res) => {
+  const binding = { id: "local/success", path: join(root, "success") };
+  const main = { id: "local/main", path: join(root, "main"), groupId: "one" };
+  const branch = { id: "local/branch", path: join(root, "branch"), sourceDockId: main.id, groupId: null };
+  const snapshot = {
+    creation: { available: false, reason: "not configured" },
+    groups: [{ id: "empty", name: "Empty", style: "checker" }, { id: "one", name: "Local", style: "diamond" }],
+    groupOrder: ["one", null, "empty"], docks: [main, branch],
+  };
+  let response: unknown;
+  let post = "";
+  const server = createHttpServer(async (req, res) => {
     calls.push(req.method + " " + req.url + " " + (req.headers.authorization === "Bearer " + marker));
     if (calls.length === 1) res.writeHead(307, { location: "/not-a-dock" }).end();
-    else res.writeHead(401).end(req.headers.authorization);
+    else if (response === undefined) res.writeHead(401).end(req.headers.authorization);
+    else {
+      if (req.method === "POST") {
+        for await (const chunk of req) post += chunk;
+        response = { ...snapshot, docks: [main, branch, { ...binding, groupId: null }] };
+      }
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(response));
+    }
   });
   const port = await listenLocal(server);
   try {
@@ -127,14 +147,37 @@ console.log(JSON.stringify(await register({
       const [exit, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
       expect(exit).toBe(0);
       expect((out + err).includes(marker)).toBe(false);
-      return JSON.parse(out).failure;
+      return JSON.parse(out);
     }
-    expect((await run(base + "@127.0.0.1:" + port)).code).toBe("invalid-service-url");
-    expect((await run(base, true)).code).toBe("dock-token-unavailable");
-    expect((await run(base)).stage).toBe("preflight");
+    expect((await run(base + "@127.0.0.1:" + port)).failure.code).toBe("invalid-service-url");
+    expect((await run(base, true)).failure.code).toBe("dock-token-unavailable");
+    expect((await run(base)).failure.stage).toBe("preflight");
     expect(calls).toEqual(["GET /api/docks true"]);
-    expect(await run(base)).toMatchObject({ stage: "preflight", details: { status: 401 } });
+    expect((await run(base)).failure).toMatchObject({ stage: "preflight", details: { status: 401 } });
     expect(calls).toEqual(["GET /api/docks true", "GET /api/docks true"]);
+
+    for (const invalid of [
+      { docks: [{ ...main, group: "Local" }] },
+      { docks: [{ id: main.id, path: main.path }] },
+      { docks: [{ ...main, groupId: "missing" }] },
+      { docks: [branch, main] },
+      { groupOrder: ["one", null] },
+      { groupOrder: ["one", null, null] },
+      { groups: [{ ...snapshot.groups[0], style: "unknown" }, snapshot.groups[1]] },
+    ]) {
+      response = { ...snapshot, ...invalid };
+      expect(await run(base), JSON.stringify(invalid)).toMatchObject({
+        status: "failure", failure: { stage: "preflight", code: "invalid-dock-response", effects: { registration: "not_attempted" } },
+      });
+      expect(calls.splice(2)).toEqual(["GET /api/docks true"]);
+    }
+    response = snapshot;
+    expect(await run(base)).toEqual({ status: "success", outputs: [{ id: "registered_dock", path: root + "/registered.json" }] });
+    expect(calls.slice(2)).toEqual(["GET /api/docks true", "POST /api/docks true", "GET /api/docks true"]);
+    expect(JSON.parse(post)).toEqual(binding);
+    const material = await Bun.file(join(root, "registered.json")).json();
+    expect(material.binding).toEqual(binding);
+    expect(material).toMatchObject({ dock_id: binding.id, service_url: base, checks: { post_status: 200, read_back_matches: true } });
   } finally {
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));

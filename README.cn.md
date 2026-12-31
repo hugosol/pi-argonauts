@@ -94,7 +94,7 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 另装支持原生 TypeScript 的 Node.js。安装包已含 pi-durable 及其 npm 依赖。终端会话需另装 Pi 或 OMP，接入扩展由安装包提供。运行 OMP 和脚本型 Behavior 也需要 Bun。运行时支持下限见 [pi-argonauts.toml](./pi-argonauts.toml) 的 `toolchain.node.minimum_version` 和 `toolchain.bun.version`。服务启动时若 Node.js 低于下限，会警告并继续尝试运行。发起 OMP 和运行脚本型 Behavior 时不检查 Bun 版本。Direct 不依赖 Herdr，App 需要 `herdr-app` 和 `hc`，TUI 需要 `herdr`。Git 操作需要安装 Git。
 
-先结束工作并处理待审批委派。停服后，备份安装目录、定义和运行数据，离线迁移 [Suite 依赖声明](./docs/GETTING-STARTED.md#离线迁移依赖声明)。新版不恢复旧版编排状态，也不读取 Suite 目录中的配置声明和说明。只用 `pi-argonauts-<版本>-windows-x64-update.zip` 更新产品文件，保留 `config.toml`、`meta-data/` 和 `.data/`。详见[升级并保留数据](./docs/GETTING-STARTED.md#升级并保留数据)。
+先结束工作并处理待审批委派。停服后，备份安装目录、定义和运行数据，离线迁移 [Suite 依赖声明](./docs/GETTING-STARTED.md#离线迁移依赖声明)。新版不恢复旧版编排状态，也不读取 Suite 目录中的配置声明和说明。只用 `pi-argonauts-<版本>-windows-x64-update.zip` 更新产品文件，保留 `config.toml`、`meta-data/` 和 `.data/`。如使用内置登记 Dock 脚本，需从同版完整包单独更新。详见[升级并保留数据](./docs/GETTING-STARTED.md#升级并保留数据)。
 
 ### 在 Windows 上编译
 

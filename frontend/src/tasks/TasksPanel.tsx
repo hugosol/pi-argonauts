@@ -756,14 +756,9 @@ function TaskEditor({ dialog, options, groups, onClose, onSaved }: {
               {error?.field === 'group' ? failure : newGroup !== null && <p className="task-hint" id="task-group-hint">区分大小写，不能有首尾空白。</p>}
             </div>
             <div className="task-field">
-              <label className="dock-form__label" htmlFor="task-default-dock">默认 Dock</label>
-              <select id="task-default-dock" data-testid="task-default-dock" className="dock-form__input dock-form__select"
-                value={draft.defaultDock ?? ''} disabled={saving} title={dock ? `${dock.id} · ${dock.path}` : draft.defaultDock ?? '未配置'}
-                onChange={event => setDraft(current => ({ ...current, defaultDock: event.target.value || null }))}>
-                <option value="">未配置</option>
-                {draft.defaultDock && !dock && <option value={draft.defaultDock}>{draft.defaultDock}{docks !== null ? '（未登记）' : ''}</option>}
-                <DockOptions docks={docks} showPath />
-              </select>
+              <DockOptions id="task-default-dock" label="默认 Dock" docks={docks} showPath empty="未配置" missing="（未登记）"
+                value={draft.defaultDock ?? ''} disabled={saving} title={dock ? dock.id + ' · ' + dock.path : draft.defaultDock ?? '未配置'}
+                onChange={value => setDraft(current => ({ ...current, defaultDock: value || null }))} />
               {docks === null ? dockError ? <p className="dock-error" role="alert">{dockError}</p> : <p className="task-hint" role="status">正在读取已登记 Dock……</p>
                 : <p className="task-hint">{draft.defaultDock && !dock ? `「${draft.defaultDock}」未登记，保存时仍会保留。` : '发起时预选，可临时更改。'}</p>}
             </div>

@@ -87,18 +87,51 @@ async function dockClient({ serviceUrl, executionId }: Context) {
 function validName(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.trim() === value;
 }
-function docks(document: unknown): Binding[] {
-  if (!object(document) || !Array.isArray(document.docks)) reject("invalid-dock-response", "Dock 响应缺少 docks 数组。");
+const styles = ["diamond", "chevron", "ring", "corners", "checker"];
+function dockBinding(document: unknown, id: string): Binding | undefined {
+  if (!exact(document, ["creation", "groups", "groupOrder", "docks"]) || !Array.isArray(document.groups) ||
+      !Array.isArray(document.groupOrder) || !Array.isArray(document.docks)) {
+    reject("invalid-dock-response", "Dock 响应缺少完整登记快照。");
+  }
+  const { creation } = document;
+  if (!object(creation) || !(
+    (creation.available === true && exact(creation, ["available", "parentDirectory"]) && typeof creation.parentDirectory === "string") ||
+    (creation.available === false && exact(creation, ["available", "reason"]) && typeof creation.reason === "string")
+  )) reject("invalid-dock-response", "Dock 响应包含无效的创建能力。");
+
+  const groups = new Set<string>();
+  const names = new Set<string>();
+  for (const group of document.groups) {
+    if (!exact(group, ["id", "name", "style"]) || !validName(group.id) || groups.has(group.id) ||
+        !validName(group.name) || names.has(group.name) || typeof group.style !== "string" || !styles.includes(group.style)) {
+      reject("invalid-dock-response", "Dock 响应包含无效或重复分组。");
+    }
+    groups.add(group.id);
+    names.add(group.name);
+  }
+  const ranks = new Map<string | null, number>();
+  for (const groupId of document.groupOrder) {
+    if (ranks.has(groupId) || (groupId !== null && !groups.has(groupId))) reject("invalid-dock-response", "Dock 响应包含无效的分组顺序。");
+    ranks.set(groupId, ranks.size);
+  }
+  if (ranks.size !== groups.size + 1) reject("invalid-dock-response", "Dock 响应的分组顺序不完整。");
+
   const seen = new Set<string>();
+  let previous = -1;
+  let binding: Binding | undefined;
   for (const item of document.docks) {
-    if (!object(item) || Object.keys(item).some(key => key !== "id" && key !== "path" && key !== "sourceDockId" && key !== "group") ||
+    if (!object(item) || Object.keys(item).some(key => key !== "id" && key !== "path" && key !== "sourceDockId" && key !== "groupId") ||
         !validName(item.id) || typeof item.path !== "string" || !isAbsolute(item.path) || seen.has(item.id) ||
-        ("sourceDockId" in item && !validName(item.sourceDockId)) || ("group" in item && !validName(item.group))) {
+        ("sourceDockId" in item && !validName(item.sourceDockId)) || (item.groupId !== null && !validName(item.groupId))) {
       reject("invalid-dock-response", "Dock 响应包含无效或重复登记项。");
     }
+    const rank = ranks.get(item.groupId);
+    if (rank === undefined || rank < previous) reject("invalid-dock-response", "Dock 登记项的归属与分组顺序不一致。");
+    previous = rank;
     seen.add(item.id);
+    if (item.id === id) binding = { id, path: item.path };
   }
-  return document.docks;
+  return binding;
 }
 
 export default async function registerDock(context: Context) {
@@ -144,17 +177,17 @@ export default async function registerDock(context: Context) {
     if (!samePath(top, path) || origin !== input.ssh_url || head !== input.head_commit || shallow !== "true") reject("repository-verification-failed", "实际 Git 根目录、origin、HEAD 或浅仓库事实与 G1 材料不符。");
     await checkDirectory();
     stage = "preflight";
-    if (docks((await request("GET")).document).some(dock => dock.id === dockId)) reject("dock-already-registered", "Dock ID 已登记；不复用、覆盖、改绑或生成替代 ID。");
+    if (dockBinding((await request("GET")).document, dockId)) reject("dock-already-registered", "Dock ID 已登记；不复用、覆盖、改绑或生成替代 ID。");
     await checkDirectory();
     stage = "register";
     postAttempted = true;
     effects.registration = "unknown";
     const posted = await request("POST", { id: dockId, path });
-    effects.registration = "succeeded";
-    const returned = docks(posted.document).find(dock => dock.id === dockId);
+    const returned = dockBinding(posted.document, dockId);
     if (!returned || !samePath(returned.path, path)) reject("registration-response-mismatch", "登记响应未包含预期绑定；不重投或回滚。");
+    effects.registration = "succeeded";
     stage = "read_back";
-    const readBack = docks((await request("GET")).document).find(dock => dock.id === dockId);
+    const readBack = dockBinding((await request("GET")).document, dockId);
     effects.observation = readBack ? "registered" : "not_registered";
     if (readBack) effects.binding = readBack;
     if (!readBack || !samePath(readBack.path, path)) reject("dock-readback-mismatch", "登记后的公开读回与预期绑定不一致。");
@@ -172,7 +205,7 @@ export default async function registerDock(context: Context) {
   } catch (error) {
     if (postAttempted && request && effects.observation === "not_attempted") {
       try {
-        const found = docks((await request("GET")).document).find(dock => dock.id === dockId);
+        const found = dockBinding((await request("GET")).document, dockId!);
         effects.observation = found ? "registered" : "not_registered";
         if (found) effects.binding = found;
         effects.expected_binding_matches = !!found && !!path && samePath(found.path, path);

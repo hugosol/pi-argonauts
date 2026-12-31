@@ -74,11 +74,8 @@ export function MapRulesEditor({ file, onClose, onSaved, draftState }: {
         {manager && !catalog.tasks.some(task => task.id === manager) && <option value={manager} disabled>{manager}（不可用）</option>}
         <GroupOptions items={catalog.tasks} groupOf={task => task.group}>{task => <option key={task.id} value={task.id}>{task.name}</option>}</GroupOptions>
       </select></label>
-      <label>默认发起 Dock<select value={dock} onChange={event => setText({ ...text, dock: event.target.value })}>
-        <option value="">无默认发起 Dock</option>
-        {dock && !catalog.docks.some(item => item.id === dock) && <option value={dock} disabled>{dock}（不可用）</option>}
-        <DockOptions docks={catalog.docks} showPath />
-      </select></label>
+      <DockOptions label="默认发起 Dock" value={dock} empty="无默认发起 Dock" docks={catalog.docks} showPath
+        onChange={value => setText({ ...text, dock: value })} />
     </fieldset>
     {catalog.error && <p role="alert">{catalog.error}</p>}
     {fields.map(({ name, label, help, example }) => <fieldset key={name} className="scheduler-rule-fieldset" disabled={!revision || busy}>

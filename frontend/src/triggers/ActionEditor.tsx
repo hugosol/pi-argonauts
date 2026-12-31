@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { DockOptions } from '../app/DockOptions'
 import { NierButton } from '../app/NierButton'
 import { GroupOptions } from '../app/entityGroups'
@@ -17,13 +17,10 @@ const behaviorTypes = BEHAVIOR_TARGETS.map(({ kind, name }) => ({ value: kind, l
 
 type Fields<T> = { value: T; metadata: TriggerMetadata; onChange: (value: T) => void; busy: boolean }
 
-function FileDock({ label, value, metadata, onChange }: Omit<Fields<string>, 'busy'> & { label: string }) {
-  const docks = metadata.docks ?? []
-  return <label>{label}<select value={value} required onChange={event => onChange(event.target.value)}>
-    <option value="">请选择已登记 Dock</option>
-    {value && !docks.some(dock => dock.id === value) && <option value={value} disabled>{value}（不可用）</option>}
-    <DockOptions docks={docks} />
-  </select></label>
+function FileDock({ id, label, value, metadata, onChange, required = true }: Omit<Fields<string>, 'busy'> & { id: string; label: string; required?: boolean }) {
+  return <div className="trigger-editor-field">
+    <DockOptions id={id} label={label} value={value} required={required} onChange={onChange} docks={metadata.docks} disabled={!metadata.docks} />
+  </div>
 }
 
 function TaskFields({ value, metadata, onChange, busy }: Fields<TaskSnapshot>) {
@@ -90,11 +87,17 @@ function MapFields({ value, metadata, onChange, busy }: Fields<MapSnapshot>) {
     }, (error: Error) => { if (!abort.signal.aborted) setMap(error) })
     return () => abort.abort()
   }, [map_file])
+  const advanced = useRef<HTMLDetailsElement>(null)
+  const tasks = [...metadata.tasks.values()].filter(task => task.taskType === 'manager' && task.harness === 'pi-durable')
+  const docks = metadata.docks ?? []
+  const incomplete = !tasks.some(task => task.id === value.manager_task_id) || !docks.some(d => d.id === value.dock_id)
+  useLayoutEffect(() => {
+    // Reveal missing settings without collapsing the focused field when the last one is filled.
+    if (advanced.current && incomplete) advanced.current.open = true
+  }, [map, incomplete])
   if (!map) return <p role="status">正在读取 Map 输入要求……</p>
   if (map instanceof Error) return <p className="dock-error" role="alert">{map.message}</p>
 
-  const tasks = [...metadata.tasks.values()].filter(task => task.taskType === 'manager' && task.harness === 'pi-durable')
-  const docks = metadata.docks ?? []
   const input = { dock: value.dock_id, managerTaskId: value.manager_task_id, userInput: value.input, parameters: value.parameters }
   function change(patch: Partial<RunPreflightInput>) {
     onChange({ ...value, dock_id: patch.dock ?? input.dock, manager_task_id: patch.managerTaskId ?? input.managerTaskId,
@@ -106,14 +109,16 @@ function MapFields({ value, metadata, onChange, busy }: Fields<MapSnapshot>) {
     const next = { id, dock_id: value.dock_id, path: '', ...file, ...patch }
     onChange({ ...value, file_inputs: file ? value.file_inputs.map(f => f === file ? next : f) : [...value.file_inputs, next] })
   }
-  const incomplete = !tasks.some(task => task.id === input.managerTaskId) || !docks.some(d => d.id === input.dock)
   return <div className="trigger-run-fields">
     <RunLaunchFields declarations={declarations} input={input} onChange={change} busy={busy} prefix="trigger" requirements={map.description ?? ''} />
     {declarations.some(d => d.mode === 'file') && <RunFileFields declarations={declarations} disabled={busy} prefix="trigger" docks={docks}
       dockFor={id => value.file_inputs.find(f => f.id === id)?.dock_id ?? value.dock_id}
       pathFor={id => value.file_inputs.find(f => f.id === id)?.path ?? ''} onPath={(id, path) => setFile(id, { path })}
-      renderDock={id => <FileDock label={`文件 ${id} 的 Dock`} value={value.file_inputs.find(f => f.id === id)?.dock_id ?? value.dock_id}
-        metadata={metadata} onChange={dock_id => setFile(id, { dock_id })} />} />}
+      renderDock={id => {
+        const file = value.file_inputs.find(f => f.id === id)
+        return <FileDock id={`trigger-file-dock-${id}`} label={`文件 ${id} 的 Dock`} value={file?.dock_id ?? value.dock_id} required={!!file?.path}
+          metadata={metadata} onChange={dock_id => setFile(id, { dock_id })} />
+      }} />}
     {Object.entries(value.parameters ?? {}).map(([id, text]) => !declarations.some(d => d.mode === 'text' && d.id === id) &&
       <div key={id}>当前 Map 未使用的文本输入 {id}：{text || '（空文本）'}
         <NierButton variant="danger" onClick={() => {
@@ -126,7 +131,7 @@ function MapFields({ value, metadata, onChange, busy }: Fields<MapSnapshot>) {
       <div key={file.id}>当前 Map 未使用的文件输入 {file.id} · {file.dock_id} · <code>{file.path}</code>
         <NierButton variant="danger" onClick={() => onChange({ ...value, file_inputs: value.file_inputs.filter(f => f !== file) })}>移除 {file.id}</NierButton>
       </div>)}
-    <details className="trigger-disclosure" open={incomplete}>
+    <details ref={advanced} className="trigger-disclosure">
       <summary>高级配置<small>管理者 Task 与 Dock</small></summary>
       <div className="trigger-fields-row"><LaunchEnvironment input={input} tasks={tasks} docks={docks} busy={busy} onChange={change} /></div>
     </details>
@@ -147,7 +152,7 @@ function ScriptFields({ value, metadata, onChange, busy }: Fields<Extract<Snapsh
         }
         return <div className="trigger-fields-row" key={index}>
           <label>名称<input value={file.id} required onChange={event => edit({ id: event.target.value })} /></label>
-          <FileDock label="文件 Dock" value={file.dock_id} metadata={metadata} onChange={dock_id => edit({ dock_id })} />
+          <FileDock id={`trigger-file-dock-${index}`} label="文件 Dock" value={file.dock_id} metadata={metadata} onChange={dock_id => edit({ dock_id })} />
           <label>相对路径<input value={file.path} required onChange={event => edit({ path: event.target.value })} /></label>
           <NierButton variant="danger" onClick={() => onChange({ ...value, file_inputs: files.filter(f => f !== file) })}>移除此文件</NierButton>
         </div>

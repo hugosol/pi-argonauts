@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
 import { clickMainTab } from '../support/navigation'
-import type { DockRegistration } from '../../src/controllers/dockController'
+import { dockRegistry } from '../support/dockRegistry'
+import { fetchDocks, type DockRegistration } from '../../src/controllers/dockController'
 import { emptyTaskCatalog } from '../support/taskCatalog'
 
 /** 一个只提供客户端真正用到的成员的 JSON 答复。 */
@@ -48,7 +49,7 @@ function mockDockFetch(
     if (!response.ok) return response
     const list = await response.json()
     docks = list.docks
-    return jsonResponse(response.status, list)
+    return Response.json(list, { status: response.status })
   })
   vi.stubGlobal('fetch', fetchMock)
   return { calls, fetchMock }
@@ -58,13 +59,169 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('分组保存失败保留原组和编辑框，移走最后一个成员后恢复平铺', async () => {
+describe('Dock 登记快照', () => {
+  const group = { id: 'g1', name: '项目', style: 'ring' } as const
+  const empty = { id: 'g2', name: '空组', style: 'corners' } as const
+  const free = { id: 'free', path: 'C:/free', groupId: null }
+  const member = { id: 'work', path: 'C:/work', groupId: 'g1' }
+  const snapshot = dockRegistry([free, member], {
+    groups: [group, empty], groupOrder: [null, 'g2', 'g1'],
+  })
+
+  it('未分组在前时仍按 ID 识别成员并保留空组位置', async () => {
+    mockDockFetch(() => jsonResponse(200, snapshot))
+    expect(await fetchDocks()).toMatchObject({
+      kind: 'ok', groups: expect.arrayContaining([group, empty]), groupOrder: [null, 'g2', 'g1'],
+      docks: [free, { ...member, group }],
+    })
+  })
+
+  it.each<[string, object]>([
+    ['缺少创建状态', { creation: undefined }],
+    ['缺少组清单', { groups: undefined }],
+    ['纹样未知', { groups: [group, { ...empty, style: 'unknown' }] }],
+    ['遗漏空组', { groupOrder: [null, 'g1'] }],
+    ['重复空组', { groupOrder: [null, 'g2', 'g2', 'g1'] }],
+    ['遗漏未分组位置', { groupOrder: ['g2', 'g1'] }],
+    ['重复未分组位置', { groupOrder: [null, 'g2', null, 'g1'] }],
+    ['归属缺失', { docks: [{ id: free.id, path: free.path }, member] }],
+    ['旧组名字段', { docks: [free, { ...member, group: '项目' }] }],
+    ['归属未知', { docks: [free, { ...member, groupId: 'missing' }] }],
+    ['重复登记 ID', { docks: [free, { ...member, id: free.id }] }],
+    ['成员与组序不符', { docks: [member, free] }],
+  ])('%s 时不接受成功响应', async (_, invalid) => {
+    mockDockFetch(() => jsonResponse(200, { ...snapshot, ...invalid }))
+    expect(await fetchDocks()).toEqual({ kind: 'unreachable' })
+  })
+})
+
+it('新建分组回执不可用时保留自动纹样，核对同名组后不重复创建', async () => {
+  const user = userEvent.setup()
+  const created = { id: 'current', name: '文献', style: 'diamond' } as const
+  let saved = false
+  const { calls } = mockDockFetch((url, method) => {
+    if (url === '/api/docks' && method === 'GET') return jsonResponse(200, dockRegistry([], { groups: saved ? [created] : [] }))
+    if (url === '/api/docks/groups' && method === 'POST') {
+      saved = true
+      return jsonResponse(200, { groups: [created] })
+    }
+    throw Error(url)
+  })
+  render(<App />)
+  await clickMainTab(user, 'dock')
+  await screen.findByTestId('dock-empty')
+  await user.click(screen.getByRole('button', { name: '新建分组' }))
+  const dialog = within(screen.getByRole('dialog', { name: '新建分组' }))
+  const draft = dialog.getByLabelText('分组名称')
+  await user.type(draft, '文献{Enter}')
+  expect(await dialog.findByText(/已有同名分组：「文献」，纹样 1/)).toBeVisible()
+  expect(dialog.getByRole('alert')).toHaveTextContent('无法确认')
+  expect(dialog.getByLabelText('纹样 1')).toBeChecked()
+  expect(dialog.getByRole('button', { name: '保存分组' })).toBeDisabled()
+  await user.type(draft, '{Enter}二')
+  expect(dialog.getByRole('button', { name: '保存分组' })).toBeEnabled()
+  expect(dialog.getByLabelText('纹样 2')).toBeChecked()
+  await user.click(dialog.getByRole('button', { name: '取消' }))
+  expect(screen.getByRole('button', { name: '文献 更多操作' })).toBeVisible()
+  expect(calls.filter(call => call.method === 'POST')).toHaveLength(1)
+})
+
+it('编辑回执丢失后只按原 ID 对照名称和纹样，只有不同的草稿才能再次提交', async () => {
+  const user = userEvent.setup()
+  const original = { id: 'original', name: '书目', style: 'diamond' } as const
+  const updated = { ...original, name: '文献', style: 'ring' } as const
+  const latest = deferredReply()
+  let reads = 0
+  const { calls } = mockDockFetch((url, method) => {
+    if (url === '/api/docks' && method === 'GET') return ++reads === 1
+      ? jsonResponse(200, dockRegistry([], { groups: [original] })) : latest.promise
+    if (url === '/api/docks/groups' && method === 'PUT') return Promise.reject(Error('connection reset'))
+    throw Error(url)
+  })
+  render(<App />)
+  await clickMainTab(user, 'dock')
+  await user.click(await screen.findByRole('button', { name: '书目 更多操作' }))
+  await user.click(screen.getByRole('button', { name: '编辑分组' }))
+  const dialog = within(screen.getByRole('dialog', { name: '编辑分组' }))
+  const input = dialog.getByLabelText('分组名称')
+  const save = dialog.getByRole('button', { name: '保存分组' })
+  await user.clear(input)
+  await user.type(input, updated.name)
+  await user.click(dialog.getByLabelText('纹样 3'))
+  await user.click(save)
+  expect(await dialog.findByRole('alert')).toHaveTextContent('正在刷新分组')
+  expect(save).toBeDisabled()
+  await user.type(input, '二{Enter}')
+  latest.settle(jsonResponse(200, dockRegistry([], { groups: [{ ...original, id: 'another' }, updated] })))
+  expect(await dialog.findByText(/当前分组：「文献」，纹样 3/)).toBeVisible()
+  expect(input).toHaveFocus()
+  expect(save).toBeEnabled()
+  await user.keyboard('{Backspace}')
+  expect(save).toBeDisabled()
+  await user.click(dialog.getByLabelText('纹样 4'))
+  expect(save).toBeEnabled()
+  expect(calls.filter(call => call.method === 'PUT').map(call => JSON.parse(call.body!))).toEqual([updated])
+})
+
+it('改组遇到失效目标和读取失败时保留纹样，重试读取不重复移动且不抢输入焦点', async () => {
   const user = userEvent.setup()
   const dock = { id: 'alpha', path: 'C:/alpha' }
-  mockDockFetch((url, method, body) => {
-    if (url === '/api/docks' && method === 'GET') return jsonResponse(200, { docks: [{ ...dock, group: '原组' }] })
+  const registry = (id: string) => dockRegistry([dock], { groups: [{ id, name: '调研', style: 'ring' }] })
+  const retry = deferredReply()
+  let reads = 0
+  const { calls } = mockDockFetch((url, method) => {
+    if (url === '/api/docks' && method === 'GET') {
+      reads++
+      if (reads === 1) return jsonResponse(200, registry('old'))
+      if (reads === 2) return jsonResponse(503, { code: 'read-failed', message: '登记库暂时不可用' })
+      return retry.promise
+    }
     if (url === '/api/docks/group' && method === 'PUT') {
-      if (JSON.parse(body!).group === null) return jsonResponse(200, { docks: [dock] })
+      return jsonResponse(404, { code: 'group-not-found', message: '分组已不存在' })
+    }
+    return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
+  })
+  render(<App />)
+  await clickMainTab(user, 'dock')
+  await user.click(await screen.findByRole('button', { name: 'group：alpha（未分组）' }))
+  const dialog = within(screen.getByRole('dialog', { name: '调整分组' }))
+  const choices = dialog.getByLabelText('选择分组')
+  const draft = dialog.getByLabelText('新组名')
+  await user.type(draft, '新组')
+  await user.click(dialog.getByLabelText('纹样 4'))
+  await user.selectOptions(choices, 'old')
+  const reload = await dialog.findByRole('button', { name: '重新读取分组' })
+  expect(dialog.getByRole('alert')).toHaveTextContent('登记库暂时不可用')
+  expect(choices).toBeDisabled()
+  await user.click(reload)
+  await user.type(draft, '草稿{Enter}')
+  expect(dialog.getByRole('button', { name: '创建并移入' })).toBeDisabled()
+  expect(dialog.getByRole('alert')).toHaveTextContent('正在刷新分组')
+  retry.settle(jsonResponse(200, registry('replacement')))
+  expect(await dialog.findByText('组：调研', { selector: 'option[value="replacement"]' })).toBeInTheDocument()
+  expect(choices).toBeEnabled()
+  expect(choices).toHaveValue('')
+  expect(draft).toHaveFocus()
+  expect(draft).toHaveValue('新组草稿')
+  expect(dialog.getByLabelText('纹样 4')).toBeChecked()
+  expect(calls.filter(call => call.method === 'PUT').map(call => JSON.parse(call.body!))).toEqual([
+    { id: 'alpha', groupId: 'old' },
+  ])
+})
+
+it('分组保存失败保留原组和编辑框，移走最后一个成员后保留空组', async () => {
+  const user = userEvent.setup()
+  const dock = { id: 'alpha', path: 'C:/alpha' }
+  const groups = [{ id: 'g1', name: '原组', style: 'checker' } as const]
+  let groupId: string | null = 'g1'
+  const registry = () => dockRegistry([{ ...dock, groupId }], { groups })
+  const { calls } = mockDockFetch((url, method, body) => {
+    if (url === '/api/docks' && method === 'GET') return jsonResponse(200, registry())
+    if (url === '/api/docks/group' && method === 'PUT') {
+      if (JSON.parse(body!).groupId === null) {
+        groupId = null
+        return jsonResponse(200, registry())
+      }
       return jsonResponse(409, { code: 'write-failed', message: '无法保存登记列表' })
     }
     return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
@@ -72,14 +229,23 @@ it('分组保存失败保留原组和编辑框，移走最后一个成员后恢�
   render(<App />)
   await clickMainTab(user, 'dock')
   await user.click(await screen.findByRole('button', { name: 'group：alpha（原组）' }))
-  const dialog = within(screen.getByRole('dialog', { name: 'alpha · group' }))
+  const dialog = within(screen.getByRole('dialog', { name: '调整分组' }))
   await user.type(dialog.getByLabelText('新组名'), '新组')
-  await user.click(dialog.getByRole('button', { name: '保存新组名' }))
+  await user.click(dialog.getByLabelText('纹样 4'))
+  await user.click(dialog.getByRole('button', { name: '创建并移入' }))
   expect(await dialog.findByRole('alert')).toHaveTextContent('无法保存登记列表')
-  expect(dialog.getByLabelText('选择分组')).toHaveValue('原组')
+  expect(dialog.getByLabelText('选择分组')).toHaveDisplayValue('组：原组')
+  expect(dialog.getByLabelText('新组名')).toHaveValue('新组')
+  expect(dialog.getByLabelText('纹样 4')).toBeChecked()
   await user.selectOptions(dialog.getByLabelText('选择分组'), '')
   expect(await screen.findByRole('button', { name: 'group：alpha（未分组）' })).toBeEnabled()
-  expect(within(screen.getByTestId('dock-list')).queryByRole('button', { expanded: true })).toBeNull()
+  const list = within(screen.getByTestId('dock-list'))
+  expect(list.getByRole('button', { name: /组：原组\s*0/ })).toBeVisible()
+  expect(list.getByRole('button', { name: /未分组\s*1/ })).toBeVisible()
+  expect(calls.filter(call => call.method === 'PUT').map(call => JSON.parse(call.body!))).toEqual([
+    { id: 'alpha', newGroup: { name: '新组', style: 'corners' } },
+    { id: 'alpha', groupId: null },
+  ])
   expect(screen.getByRole('button', { name: `浏览 ${dock.path}` })).toBeVisible()
 })
 
@@ -93,14 +259,22 @@ describe('Dock 列表：关联工作树的来源与合入状态', () => {
 
   it('选择来源保留登记的分组顺序，只列出同仓库的候选项', async () => {
     const user = userEvent.setup()
-    const docks = [
-      { id: 'other/base', path: 'D:/other', group: 'Z' },
-      { id: 'elsewhere', path: 'D:/elsewhere', group: '隐藏' },
-      { id: 'team/base', path: 'D:/base', group: 'A' },
+    const registry = dockRegistry([
       { id: 'team/detached', path: 'D:/detached' },
       target,
-    ]
-    mockDockFetch(() => jsonResponse(200, { docks }), ({ path }) => path === target.path ? {
+      { id: 'other/base', path: 'D:/other', groupId: 'g3' },
+      { id: 'elsewhere', path: 'D:/elsewhere', groupId: 'g2' },
+      { id: 'team/base', path: 'D:/base', groupId: 'g1' },
+    ], {
+      groups: [
+        { id: 'g1', name: 'A', style: 'diamond' },
+        { id: 'g2', name: '隐藏', style: 'ring' },
+        { id: 'g3', name: 'Z', style: 'chevron' },
+        { id: 'g4', name: '空组', style: 'checker' },
+      ],
+      groupOrder: [null, 'g3', 'g4', 'g2', 'g1'],
+    })
+    mockDockFetch(() => jsonResponse(200, registry), ({ path }) => path === target.path ? {
       path, repository: true, linkedWorktree: true, branch: 'feature', conflict: false,
       sourceCandidates: sources, merge: { kind: 'unset' },
     } : { path, repository: false, conflict: false })
@@ -108,20 +282,21 @@ describe('Dock 列表：关联工作树的来源与合入状态', () => {
     await clickMainTab(user, 'dock')
     await user.click(await screen.findByRole('button', { name: '设置来源 Dock' }))
     const dialog = within(screen.getByRole('dialog', { name: '选择来源 Dock' }))
-    expect(dialog.getAllByRole('radio').map(input => input.getAttribute('value'))).toEqual(['other/base', 'team/base', 'team/detached'])
+    expect(dialog.getAllByRole('radio').map(input => input.getAttribute('value'))).toEqual(['team/detached', 'other/base', 'team/base'])
     expect(dialog.getByText('组：Z').parentElement).toHaveTextContent('other/base')
     expect(dialog.getByText('组：A').parentElement).toHaveTextContent('team/base')
     expect(dialog.getByText('未分组').parentElement).toHaveTextContent('team/detached')
     expect(dialog.queryByText('组：隐藏')).toBeNull()
+    expect(dialog.queryByText('组：空组')).toBeNull()
   })
 
   it('键盘打开来源选择，按完整 ID 区分同名 Dock，改选与清除后刷新合入状态', async () => {
     const user = userEvent.setup()
     const { calls } = mockDockFetch((url, method, body) => {
-      if (url === '/api/docks' && method === 'GET') return jsonResponse(200, { docks: [target] })
+      if (url === '/api/docks' && method === 'GET') return jsonResponse(200, dockRegistry([target]))
       if (url === '/api/docks/worktree/source' && method === 'PUT') {
         const { sourceDockId } = JSON.parse(body!)
-        return jsonResponse(200, { docks: [sourceDockId ? { ...target, sourceDockId } : target] })
+        return jsonResponse(200, dockRegistry([sourceDockId ? { ...target, sourceDockId } : target]))
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
     }, ({ path, sourceDockId }) => ({
@@ -177,7 +352,7 @@ describe('Dock 列表：关联工作树的来源与合入状态', () => {
       remoteCheckedAt: null, remoteChecking: false, remoteCheckError: null,
     }
     mockDockFetch((url, method) => {
-      if (url === '/api/docks' && method === 'GET') return jsonResponse(200, { docks })
+      if (url === '/api/docks' && method === 'GET') return jsonResponse(200, dockRegistry(docks))
       return jsonResponse(409, { code: 'registry-write-failed', message: '无法写入登记列表。' })
     }, ({ path, sourceDockId }) => sourceDockId ? {
       path, repository: true, conflict: false, linkedWorktree: true, sourceDockId, sourceCandidates: sources,
@@ -205,9 +380,9 @@ describe('文件列表：Dock 登记', () => {
     const user = userEvent.setup()
     const { calls } = mockDockFetch((url, method) => {
       if (url === '/api/docks' && method === 'GET') {
-        return jsonResponse(200, {
-          docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }, { id: 'test/beta', path: 'D:\\projects\\local-checkout' }],
-        })
+        return jsonResponse(200, dockRegistry([
+          { id: 'test/alpha', path: 'C:\\work\\alpha' }, { id: 'test/beta', path: 'D:\\projects\\local-checkout' },
+        ]))
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
     })
@@ -235,9 +410,9 @@ describe('文件列表：Dock 登记', () => {
     const user = userEvent.setup()
     mockDockFetch((url, method) => {
       if (url === '/api/docks' && method === 'GET') {
-        return jsonResponse(200, {
-          docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }, { id: 'other/alpha', path: 'D:\\projects\\alpha' }],
-        })
+        return jsonResponse(200, dockRegistry([
+          { id: 'test/alpha', path: 'C:\\work\\alpha' }, { id: 'other/alpha', path: 'D:\\projects\\alpha' },
+        ]))
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
     })
@@ -260,13 +435,9 @@ describe('文件列表：Dock 登记', () => {
     const user = userEvent.setup()
     mockDockFetch((url, method) => {
       if (url === '/api/docks' && method === 'GET') {
-        return jsonResponse(200, {
-          docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }],
-          creation: {
-            available: true,
-            parentDirectory: 'E:\\Developer\\bot-playground',
-          },
-        })
+        return jsonResponse(200, dockRegistry([{ id: 'test/alpha', path: 'C:\\work\\alpha' }], {
+          creation: { available: true, parentDirectory: 'E:\\Developer\\bot-playground' },
+        }))
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
     })
@@ -303,10 +474,7 @@ describe('文件列表：Dock 登记', () => {
     const user = userEvent.setup()
     mockDockFetch((url, method) => {
       if (url === '/api/docks' && method === 'GET') {
-        return jsonResponse(200, {
-          docks: [],
-          creation: { available: false },
-        })
+        return jsonResponse(200, dockRegistry([], { creation: { available: false } }))
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
     })
@@ -327,13 +495,9 @@ describe('文件列表：Dock 登记', () => {
     const reply = deferredReply()
     const { calls } = mockDockFetch((url, method) => {
       if (url === '/api/docks' && method === 'GET') {
-        return jsonResponse(200, {
-          docks: [],
-          creation: {
-            available: true,
-            parentDirectory: 'E:\\Developer\\bot-playground',
-          },
-        })
+        return jsonResponse(200, dockRegistry([], {
+          creation: { available: true, parentDirectory: 'E:\\Developer\\bot-playground' },
+        }))
       }
       if (url === '/api/docks/create' && method === 'POST') {
         return reply.promise
@@ -354,13 +518,9 @@ describe('文件列表：Dock 登记', () => {
     expect(screen.getByTestId('create-dock')).toBeDisabled()
 
     reply.settle(
-      jsonResponse(200, {
-        docks: [{ id: 'test/new-project', path: 'E:\\Developer\\bot-playground\\new-project' }],
-        creation: {
-          available: true,
-          parentDirectory: 'E:\\Developer\\bot-playground',
-        },
-      }),
+      jsonResponse(200, dockRegistry([{ id: 'test/new-project', path: 'E:\\Developer\\bot-playground\\new-project' }], {
+        creation: { available: true, parentDirectory: 'E:\\Developer\\bot-playground' },
+      })),
     )
 
     const feedback = await screen.findByTestId('dock-feedback')
@@ -383,13 +543,9 @@ describe('文件列表：Dock 登记', () => {
     const keptPath = 'E:\\Developer\\bot-playground\\kept-project'
     mockDockFetch((url, method) => {
       if (url === '/api/docks' && method === 'GET') {
-        return jsonResponse(200, {
-          docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }],
-          creation: {
-            available: true,
-            parentDirectory: 'E:\\Developer\\bot-playground',
-          },
-        })
+        return jsonResponse(200, dockRegistry([{ id: 'test/alpha', path: 'C:\\work\\alpha' }], {
+          creation: { available: true, parentDirectory: 'E:\\Developer\\bot-playground' },
+        }))
       }
       if (url === '/api/docks/create' && method === 'POST') {
         return jsonResponse(500, {
@@ -425,7 +581,7 @@ describe('文件列表：Dock 登记', () => {
     const reply = deferredReply()
     const { calls } = mockDockFetch((url, method) => {
       if (url === '/api/docks' && method === 'GET') {
-        return jsonResponse(200, { docks: [] })
+        return jsonResponse(200, dockRegistry())
       }
       if (url === '/api/docks' && method === 'POST') {
         return reply.promise
@@ -447,7 +603,7 @@ describe('文件列表：Dock 登记', () => {
     expect(screen.getByTestId('register-dock')).toBeDisabled()
 
     reply.settle(
-      jsonResponse(200, { docks: [{ id: 'test/new-project', path: 'E:\\work\\new-project' }] }),
+      jsonResponse(200, dockRegistry([{ id: 'test/new-project', path: 'E:\\work\\new-project' }])),
     )
 
     const feedback = await screen.findByTestId('dock-feedback')
@@ -462,11 +618,57 @@ describe('文件列表：Dock 登记', () => {
     expect(JSON.parse(post!.body!)).toEqual({ id: 'test/new-project', path: 'E:\\work\\new-project' })
   })
 
+  it.each([
+    { name: '已有空组', target: { groupId: 'g1' }, groupId: 'g1' },
+    { name: '新组', target: { newGroup: { name: '新组' } }, groupId: 'g2' },
+    { name: '手选重复纹样', target: { newGroup: { name: '手选重复纹样', style: 'ring' } }, groupId: 'g2' },
+  ])('登记到$name 时区分已有 ID 与原位建组', async ({ name, target, groupId }) => {
+    const user = userEvent.setup()
+    const dock = { id: 'project', path: 'C:/project' }
+    const existing = { id: 'g1', name: '已有空组', style: 'ring' } as const
+    const created = { id: 'g2', name, style: name === '手选重复纹样' ? 'ring' : 'diamond' } as const
+    let registry = dockRegistry([], { groups: [existing] })
+    const { calls } = mockDockFetch((url, method) => {
+      if (url === '/api/docks' && method === 'POST') {
+        registry = dockRegistry([{ ...dock, groupId }], {
+          groups: groupId === 'g1' ? [existing] : [existing, created],
+        })
+        return jsonResponse(200, registry)
+      }
+      if (url === '/api/docks' && method === 'GET') return jsonResponse(200, registry)
+      return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
+    })
+
+    render(<App />)
+    await clickMainTab(user, 'dock')
+    expect(await screen.findByRole('button', { name: /组：已有空组\s*0/ })).toBeVisible()
+    expect(screen.queryByTestId('dock-empty')).toBeNull()
+    await user.click(screen.getByTestId('register-open'))
+    await user.type(screen.getByTestId('dock-id'), dock.id)
+    await user.type(screen.getByLabelText('服务器目录路径'), dock.path)
+    await user.type(screen.getByLabelText('分组（可选）'), name)
+    if (name === '手选重复纹样') {
+      await user.click(screen.getByLabelText('纹样 3'))
+      await user.clear(screen.getByLabelText('分组（可选）'))
+      await user.type(screen.getByLabelText('分组（可选）'), '已有空组')
+      expect(screen.queryByRole('radio')).toBeNull()
+      await user.clear(screen.getByLabelText('分组（可选）'))
+      await user.type(screen.getByLabelText('分组（可选）'), name)
+      expect(screen.getByLabelText('纹样 3')).toBeChecked()
+    }
+    await user.click(screen.getByTestId('register-dock'))
+
+    expect(await screen.findByRole('button', { name: `group：project（${name}）` })).toBeEnabled()
+    expect(calls.filter(call => call.method === 'POST').map(call => JSON.parse(call.body!))).toEqual([
+      { ...dock, ...target },
+    ])
+  })
+
   it('非法路径被后端拒绝时显示明确失败，不显示成功也不改动列表', async () => {
     const user = userEvent.setup()
     mockDockFetch((url, method) => {
       if (url === '/api/docks' && method === 'GET') {
-        return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
+        return jsonResponse(200, dockRegistry([{ id: 'test/alpha', path: 'C:\\work\\alpha' }]))
       }
       if (url === '/api/docks' && method === 'POST') {
         return jsonResponse(400, {
@@ -499,7 +701,7 @@ describe('文件列表：Dock 登记', () => {
     const user = userEvent.setup()
     mockDockFetch((url, method) => {
       if (url === '/api/docks' && method === 'GET') {
-        return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
+        return jsonResponse(200, dockRegistry([{ id: 'test/alpha', path: 'C:\\work\\alpha' }]))
       }
       if (url === '/api/docks' && method === 'POST') {
         return jsonResponse(500, {
@@ -552,19 +754,14 @@ describe('文件列表：Dock 登记', () => {
 
   it('取消登记只移除登记项，并明确目录与文件未删除', async () => {
     const user = userEvent.setup()
+    const docks = [{ id: 'test/alpha', path: 'C:\\work\\alpha' }, { id: 'test/beta', path: 'D:\\projects\\beta' }]
     const { calls } = mockDockFetch((url, method, body) => {
       if (url === '/api/docks' && method === 'GET') {
-        return jsonResponse(200, {
-          docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }, { id: 'test/beta', path: 'D:\\projects\\beta' }],
-        })
+        return jsonResponse(200, dockRegistry(docks))
       }
       if (url === '/api/docks' && method === 'DELETE') {
         const id = JSON.parse(body!).id as string
-        return jsonResponse(200, {
-          docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }, { id: 'test/beta', path: 'D:\\projects\\beta' }].filter(
-            (entry) => entry.id !== id,
-          ),
-        })
+        return jsonResponse(200, dockRegistry(docks.filter(entry => entry.id !== id)))
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
     })
@@ -597,14 +794,23 @@ describe('文件列表：Dock 登记', () => {
     expect(JSON.parse(remove!.body!)).toEqual({ id: 'test/alpha' })
   })
 
-  it('请求没有响应时给出未确认反馈，不冒充成功或失败', async () => {
+  it.each([
+    { failure: '请求没有响应', reply: () => Promise.reject(new Error('connection reset')) },
+    {
+      failure: '成功响应遗漏未分组位置',
+      reply: () => jsonResponse(200, {
+        ...dockRegistry([{ id: 'test/new-project', path: 'E:\\work\\new-project' }]),
+        groupOrder: [],
+      }),
+    },
+  ])('$failure 时给出未确认反馈，不冒充成功或失败', async ({ reply }) => {
     const user = userEvent.setup()
     mockDockFetch((url, method) => {
       if (url === '/api/docks' && method === 'GET') {
-        return jsonResponse(200, { docks: [] })
+        return jsonResponse(200, dockRegistry())
       }
       if (url === '/api/docks' && method === 'POST') {
-        return Promise.reject(new Error('connection reset'))
+        return reply()
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
     })
@@ -638,7 +844,7 @@ describe('文件列表：Dock 登记', () => {
       if (url === '/api/docks' && method === 'GET') {
         const docks = reads[Math.min(read, reads.length - 1)]
         read += 1
-        return jsonResponse(200, { docks })
+        return jsonResponse(200, dockRegistry(docks))
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
     })
