@@ -293,7 +293,7 @@ test('first launch stays in Config until Node is repaired, then starts with unse
   }
 })
 
-test('a failed login and mode check leaves navigation and business feeds offline', async ({ page }) => {
+test('login and first snapshot each stop after five retries and reconnect independently', async ({ page }, info) => {
   const server = await startServer()
   try {
     const paths: string[] = []
@@ -301,15 +301,29 @@ test('a failed login and mode check leaves navigation and business feeds offline
       const pathname = new URL(request.url()).pathname
       if (pathname.startsWith('/api/')) paths.push(pathname)
     })
-    await page.route(`${server.baseURL}/api/security/me`, route => route.abort(), { times: 1 })
+    await page.clock.install()
+    const login = '/api/security/me'
+    const events = '/api/sessions/events'
+    for (const path of [login, events]) {
+      await page.route(server.baseURL + path, route => route.abort(), { times: 6 })
+    }
     await openApp(page, server.baseURL)
-    await expect(page.getByRole('heading', { name: '登录 Pi-Argonauts' })).toBeVisible()
-    await expect(page.getByRole('alert')).toContainText('无法确认登录状态')
-    await expect(page.getByRole('tab')).toHaveCount(0)
-    expect(paths).toEqual(['/api/security/me'])
-    await page.reload()
-    await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible()
-    await expect.poll(() => paths).toContain('/api/sessions/events')
+    const reconnect = page.getByRole('button', { name: '重新连接' })
+    for (const stage of [login, events]) {
+      for (let retry = 1; retry <= 5; retry++) {
+        await expect(page.getByRole('status')).toContainText(`${retry}/5`)
+        await page.clock.fastForward(2000)
+      }
+      await expect(reconnect).toBeVisible()
+      await page.clock.fastForward(10000)
+      await expect(page.getByRole('tab')).toHaveCount(0)
+      expect(paths).toEqual(stage === login ? Array(6).fill(login) : [...Array(7).fill(login), ...Array(6).fill(events)])
+      if (stage === events) await page.screenshot({ path: info.outputPath('startup-reconnect.png') })
+      await reconnect.click()
+    }
+    await expect(page.getByRole('tabpanel', { name: 'task', exact: true })).toBeVisible()
+    expect(paths.filter(path => path === login)).toHaveLength(7)
+    expect(paths.filter(path => path === events)).toHaveLength(7)
   } finally {
     await server.cleanup()
   }

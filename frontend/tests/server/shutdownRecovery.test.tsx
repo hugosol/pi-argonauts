@@ -69,6 +69,7 @@ function recordingFetch(reply: (url: string) => Promise<Response> | Response) {
     const catalog = emptyTaskCatalog(input, init)
     if (catalog) return catalog
     if (url === '/api/services' && !init?.method) return Response.json({ services: [] })
+    if (url === '/api/services/events' && !init?.method) return new Response(null, { status: 204 })
     calls.push(url)
     return reply(url)
   })

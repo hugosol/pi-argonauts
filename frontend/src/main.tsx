@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 
+import { StartupStatus } from './app/StartupStatus'
 import { bindViewport } from './app/viewport'
 import { observeLogin } from './security/login'
 import './app/styles.css'
@@ -30,7 +31,7 @@ function migrateConsoleStorage() {
 
 bindViewport()
 const page = createRoot(root)
-const loading = <main className="panel"><p role="status">正在确认登录状态……</p></main>
+const loading = <StartupStatus progress={{ kind: 'checking' }} message="正在加载主界面……" />
 observeLogin(state => {
   if (state.kind === 'ready') {
     migrateConsoleStorage()
@@ -39,7 +40,11 @@ observeLogin(state => {
     </Suspense>)
     return
   }
-  page.render(state.kind === 'checking' ? loading : <main className="panel login-page">
+  if (state.kind !== 'out') {
+    page.render(<StartupStatus progress={state} message="正在确认登录状态……" />)
+    return
+  }
+  page.render(<main className="panel login-page">
     <section className="nier-sheet">
       <h1>登录 Pi-Argonauts</h1>
       {state.message && <p className="inspector-note" role="alert">{state.message}</p>}

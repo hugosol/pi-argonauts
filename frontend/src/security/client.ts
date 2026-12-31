@@ -36,7 +36,7 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     referrerPolicy: 'same-origin', referrer: `${location.origin}/`,
   })
   // An old request can finish after an exchange in this or another tab.
-  if (response.status === 401 && token && token === getToken()) {
+  if (response.status === 401 && !init?.signal?.aborted && token && token === getToken()) {
     setToken(null)
     window.dispatchEvent(new Event('argo-unauthorized'))
   }
