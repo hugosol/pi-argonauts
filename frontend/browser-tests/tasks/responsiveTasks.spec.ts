@@ -28,6 +28,9 @@ for (const profile of [
     })
     const dialog = page.getByTestId('task-dialog')
     const action = async (id: string) => {
+      if (id === 'task-edit' && profile.name === 'mobile-viewport') {
+        await page.getByTestId('task-item').getByRole('button', { name: /^更多操作：/ }).click()
+      }
       const control = page.getByTestId(id)
       await control.scrollIntoViewIfNeeded()
       await control.click()

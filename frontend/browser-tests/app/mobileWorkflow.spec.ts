@@ -321,7 +321,10 @@ for (const profile of PROFILES) {
       // 编辑：带回已保存值，保存后独立客户端读到新字面值。
       await switchToTaskList(page, profile.hasTouch)
       const row = page.getByTestId('task-item')
-      await activate(row.getByTestId('task-edit'), profile.hasTouch)
+      const management = profile.isMobile ? page.getByRole('dialog', { name: 'Task 操作' }) : row
+      const more = row.getByRole('button', { name: /^更多操作：/ })
+      if (profile.isMobile) await more.tap()
+      await activate(management.getByTestId('task-edit'), profile.hasTouch)
       const editDialog = page.getByTestId('task-dialog')
       await expect(editDialog).toBeVisible()
       await expectDialogInsideViewport(editDialog)
@@ -342,7 +345,8 @@ for (const profile of PROFILES) {
       expect(taskFields(afterEdit.tasks[0])).toEqual(EDITED)
 
       // 删除：页面与独立客户端都不再提供该 Task。
-      await activate(row.getByTestId('task-delete'), profile.hasTouch)
+      if (profile.isMobile) await more.tap()
+      await activate(management.getByTestId('task-delete'), profile.hasTouch)
       await expectDialogInsideViewport(page.getByTestId('task-delete-dialog'))
       await activate(page.getByTestId('task-delete-confirm'), profile.hasTouch)
       await expect(page.getByTestId('task-empty')).toBeVisible()

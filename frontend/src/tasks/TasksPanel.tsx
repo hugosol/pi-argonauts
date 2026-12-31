@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import { TaskCard } from './TaskCard'
+import { flushSync } from 'react-dom'
+import { Ellipsis, SlidersHorizontal } from 'lucide-react'
+import { HandheldTaskBack, HandheldTaskCard, TaskCard } from './TaskCard'
 import { BackgroundLibrary } from './BackgroundLibrary'
 import { CardAppearance } from './CardAppearance'
 import { TaskChapters } from './TaskChapters'
@@ -11,6 +13,7 @@ import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompati
 import { AgentLaunchDialog } from '../agents/AgentLaunchDialog'
 import type { ConsoleAgent } from '../controllers/agentController'
 import { MobileHeader } from '../app/MobileHeader'
+import { MobileSheet } from '../app/MobileSheet'
 import { observeVisualViewport, useIsMobile } from '../app/viewport'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
@@ -95,6 +98,16 @@ function suiteLabel(task: Pick<Task, 'suite'>, options: TaskOptions): string {
 }
 
 /** 新增 Task 的初始表单：harness 必须有固定选择，其余使用默认值。 */
+function TaskSummary({ task, options }: { task: Task; options: TaskOptions }) {
+  const harness = task.harness === 'pi-durable' ? task.harness : task.harness === 'omp' ? 'OMP' : 'Pi'
+  const model = task.model === 'default' ? '默认模型' : task.model
+  const thinking = task.thinking === 'default' ? '默认思考级别' : `思考：${task.thinking}`
+  return <>
+    <p>{harness} · {model} · {thinking}</p>
+    <p>{task.suite == null ? '不选 Suite' : `Suite：${suiteLabel(task, options)}`}</p>
+  </>
+}
+
 function emptyDraft(harness: TaskInput['harness']): TaskInput {
   return {
     name: '',
@@ -145,6 +158,8 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   const [loading, setLoading] = useState(false)
   const [listFailure, setListFailure] = useState<string | null>(null)
   const { toast, setToast: setFeedback } = useToast(active, 'task-feedback')
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [actionsId, setActionsId] = useState<string | null>(null)
   const [cutoverOpen, setCutoverOpen] = useState(false)
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [saving, setSaving] = useState(false)
@@ -229,7 +244,16 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     element.scrollIntoView?.({ block: 'nearest' })
   }, [active, data, detailId, behaviors])
 
+  useEffect(() => {
+    if (!active || !mobile) {
+      setFiltersOpen(false)
+      setActionsId(null)
+    }
+  }, [active, mobile])
+
   function discardDraft() {
+    setActionsId(null)
+    setFiltersOpen(false)
     editorRequest.current += 1
     editorTrigger.current = null
     setFeedback(null)
@@ -384,10 +408,50 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     新增 Task
   </NierButton>
 
+  const views = (
+    <div className="task-views" role="group" aria-label="Task 视图">
+      <NierButton title="卡片视图" aria-label="切换到卡片视图" aria-pressed={cards} onClick={() => {
+        setDetailId(null)
+        setView('cards')
+      }}>
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="currentColor">
+          <path d="M2 2h6v6H2zM10 2h6v6h-6zM2 10h6v6H2zM10 10h6v6h-6z" />
+        </svg>
+      </NierButton>
+      <NierButton title="列表视图" aria-label="切换到列表视图" aria-pressed={!cards} onClick={() => setView('list')}>
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" stroke="currentColor" strokeWidth="1.7">
+          <path d="M1 4h2m2 0h12M1 9h2m2 0h12M1 14h2m2 0h12" />
+        </svg>
+      </NierButton>
+    </div>
+  )
+  const filters = data && <>
+    <select aria-label="Harness" value={harnessFilter} onChange={event => setHarnessFilter(event.target.value)}>
+      <option value="all">全部 Harness</option>
+      {data.options.harnesses.map(harness => <option key={harness} value={harness}>{data.options.labels?.harnesses?.[harness] ?? harness}</option>)}
+    </select>
+    <VisibilityFilter entity="Task" matched={visibleTasks.length} total={data.tasks.length}
+      visibleOnly={visibleOnly} onVisibilityChange={setVisibleOnly}
+      hasOtherFilters={query !== '' || harnessFilter !== 'all'}
+      clearOtherFilters={() => { setQuery(''); setHarnessFilter('all') }} />
+
+  </>
+  const filterCount = Number(harnessFilter !== 'all') + Number(visibleOnly)
+  const selected = mobile && actionsId ? visibleTasks.find(task => task.id === actionsId) : undefined
+
+  function launchBlock(task: Task) {
+    if (task.taskType === 'manager') return '流程管理者由 Map 发起。'
+    if (task.taskType === 'chief') return '请从 Console 发起需求分流者。'
+    if (behaviors === null) return behaviorFailure ? '关联 Behavior 读取失败，无法确认可见性。' : '正在读取关联 Behavior。'
+    if (!isTaskVisible(behaviorsByTask.get(task.id))) return '关联的 Behavior 均不可见。'
+    return null
+  }
+
+  const blocked = selected && launchBlock(selected)
   return (
     <BackgroundLibrary active={active}>
     <section className="tasks workbench" data-testid="tasks" aria-label={mobile ? 'Task' : undefined} aria-labelledby={mobile ? undefined : 'tasks-title'}>
-      {mobile && <MobileHeader title="Task" more={<>{createButton}{cutoverButton}</>} />}
+      {mobile && <MobileHeader title="Task" primary={views} more={<>{createButton}{cutoverButton}</>} />}
       <header className="task-toolbar">
         {!mobile && <h1 id="tasks-title"><NierTitleText>Task</NierTitleText></h1>}
         {data !== null && <div className="task-filters">
@@ -397,37 +461,42 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
             </svg>
             <input type="search" aria-label="搜索 Task" value={query} onChange={event => setQuery(event.target.value)}
               placeholder="搜索 Task" title="按名称、模型或 Suite 搜索" />
+            {mobile && <span role="status" className="task-count">{visibleTasks.length} / {data.tasks.length}</span>}
           </label>
-          <select aria-label="Harness" value={harnessFilter} onChange={event => setHarnessFilter(event.target.value)}>
-            <option value="all">全部 Harness</option>
-            {data.options.harnesses.map(harness => <option key={harness} value={harness}>{data.options.labels?.harnesses?.[harness] ?? harness}</option>)}
-          </select>
-          <VisibilityFilter entity="Task" matched={visibleTasks.length} total={data.tasks.length}
-            visibleOnly={visibleOnly} onVisibilityChange={setVisibleOnly}
-            hasOtherFilters={query !== '' || harnessFilter !== 'all'}
-            clearOtherFilters={() => { setQuery(''); setHarnessFilter('all') }} />
+          {mobile ? <>
+            <NierButton className="task-filter-trigger" aria-haspopup="dialog" aria-expanded={filtersOpen}
+              onClick={() => setFiltersOpen(true)}>
+              <SlidersHorizontal size={16} aria-hidden="true" />筛选{filterCount > 0 && <span>{filterCount}</span>}
+            </NierButton>
+            {filtersOpen && <MobileSheet title="筛选 Task" className="task-filter-sheet" onClose={() => setFiltersOpen(false)}>
+              {filters}
+            </MobileSheet>}
+          </> : filters}
         </div>}
-        <div className="work-actions">
-          {!mobile && cutoverButton}
-          <div className="task-views" role="group" aria-label="Task 视图">
-            <NierButton title="卡片视图" aria-label="切换到卡片视图" aria-pressed={cards} onClick={() => {
-              setDetailId(null)
-              setView('cards')
-            }}>
-              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="currentColor">
-                <path d="M2 2h6v6H2zM10 2h6v6h-6zM2 10h6v6H2zM10 10h6v6h-6z" />
-              </svg>
-            </NierButton>
-            <NierButton title="列表视图" aria-label="切换到列表视图" aria-pressed={!cards} onClick={() => setView('list')}>
-              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" stroke="currentColor" strokeWidth="1.7">
-                <path d="M1 4h2m2 0h12M1 9h2m2 0h12M1 14h2m2 0h12" />
-              </svg>
-            </NierButton>
-          </div>
-          {!mobile && createButton}
-        </div>
+        {!mobile && <div className="work-actions">{cutoverButton}{views}{createButton}</div>}
         {mobile && cutover?.enabled && <p className="task-cutover-status" role="status">{cutoverLabel}</p>}
       </header>
+
+      {selected && data && <MobileSheet title="Task 操作" className="task-actions-sheet" onClose={() => setActionsId(null)}>
+        <HandheldTaskBack task={selected}>
+          <h2>{selected.name}</h2>
+          <TaskSummary task={selected} options={data.options} />
+          <p>默认 Dock：{selected.defaultDock ?? '未设置'}</p>
+        </HandheldTaskBack>
+        <div className="task-sheet-actions">
+          {blocked ? <p>不可发起：{blocked}</p> : <NierButton variant="primary" disabled={busy}
+            onClick={() => { setActionsId(null); setLaunchTaskId(selected.id) }}>发起 Agent</NierButton>}
+          <GroupButton label="调整分组" name={selected.name} group={selected.group} names={groups} disabled={busy}
+            onSave={async group => { await changeGroup(selected, group); setActionsId(null) }} />
+          <NierButton data-testid="task-edit" disabled={busy} onClick={() => {
+            // Restore the sheet trigger before the editor captures its return focus.
+            flushSync(() => setActionsId(null))
+            openEdit(selected)
+          }}>编辑 Task</NierButton>
+          <NierButton data-testid="task-delete" variant="danger" disabled={busy}
+            onClick={() => { setActionsId(null); setDeleteTarget(selected) }}>删除 Task</NierButton>
+        </div>
+      </MobileSheet>}
 
       {cutoverError && <p className="dock-feedback" data-kind="error" role="alert">Cutover 异常：{cutoverError}</p>}
       {cutoverOpen && data && <CutoverDialog options={data.options} onUpdate={setData} onClose={() => setCutoverOpen(false)} />}
@@ -462,9 +531,12 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
             {visibleTasks.length === 0 && (!visibleOnly || behaviors !== null) && <p className="tasks__empty">没有匹配的 Task。试试其他关键词，或清除筛选。</p>}
             <TaskChapters all={data.tasks} items={visibleTasks} cards={cards}>{task => {
               const linked = behaviorsByTask.get(task.id)
-              const canLaunch = behaviors !== null && task.taskType === 'normal' && isTaskVisible(linked)
+              const canLaunch = !launchBlock(task)
               const launch = () => setLaunchTaskId(task.id)
-              const actions = <>
+              const more = () => setActionsId(task.id)
+              if (cards && mobile) return <HandheldTaskCard key={task.id} task={task} onMore={more}
+                onLaunch={canLaunch && !busy ? launch : undefined} />
+              const actions = !mobile && <>
                 <GroupButton name={task.name} group={task.group} names={groups} disabled={busy} onSave={group => changeGroup(task, group)} />
                 <NierButton className="task-item__edit" data-testid="task-edit" title="编辑" aria-label="编辑"
                   disabled={busy} onClick={() => openEdit(task)}>
@@ -483,6 +555,17 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                 onLaunch={canLaunch && !busy ? launch : undefined}>{actions}</TaskCard>
 
               const { issue } = suiteCompatibility(task, data.options)
+              const unique = linked?.length === 1 ? linked[0] : null
+              const label = behaviorFailure ? 'Behavior 读取失败' : behaviors === null ? '正在读取 Behavior…' : linked && linked.length > 1 ? '关联冲突' : unique ? unique.name : '无关联 Behavior'
+              const create = canLaunch && !linked?.length
+              const action = unique ? `打开 Behavior：${unique.name}` : label
+              const behaviorButton = <NierButton className="task-item__behavior" data-testid="task-linked-behavior"
+                title={create ? '为此 Task 创建 Behavior' : action} aria-label={action}
+                disabled={busy || !onNavigate || (!unique && !create)}
+                onClick={() => {
+                  discardDraft()
+                  onNavigate?.(unique ? { kind: 'behavior', id: unique.id } : createBehaviorLaunch('task', task.id))
+                }}><EntityLinkLabel kind="behavior" name={label} /></NierButton>
               return <li
                 key={task.id}
                 className="task-item"
@@ -503,29 +586,26 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                     />
                     <p className="task-item__meta"><span className="task-item__harness">{task.harness}</span><span>{task.taskType === 'manager' ? '流程管理者' : task.taskType === 'chief' ? '需求分流者' : '普通 Task'}</span></p>
                   </div>
-                  <div className="task-item__model"><span className="task-item__label">模型 / 思考</span><p>{modelLabel(task)}</p><small>思考：{thinkingLabel(task)}</small></div>
-                  <div className="task-item__suite"><span className="task-item__label">Suite</span><p>{suiteLabel(task, data.options)}</p></div>
-                  <div className="work-actions task-item__actions">
-                    {(() => {
-                      const unique = linked?.length === 1 ? linked[0] : null
-                      const label = behaviorFailure ? 'Behavior 读取失败' : behaviors === null ? '正在读取 Behavior…' : linked && linked.length > 1 ? '关联冲突' : unique ? unique.name : '无关联 Behavior'
-                      const create = canLaunch && !linked?.length
-                      const action = unique ? `打开 Behavior：${unique.name}` : label
-                      return <NierButton className="task-item__behavior" data-testid="task-linked-behavior" title={create ? '为此 Task 创建 Behavior' : action} aria-label={action}
-                        disabled={busy || !onNavigate || (!unique && !create)}
-                        onClick={() => {
-                          discardDraft()
-                          onNavigate?.(unique ? { kind: 'behavior', id: unique.id } : createBehaviorLaunch('task', task.id))
-                        }}><EntityLinkLabel kind="behavior" name={label} /></NierButton>
-                    })()}
-                    {canLaunch && <NierButton className="task-item__launch" data-testid="task-launch-agent"
-                      disabled={busy} onClick={launch}>发起 Agent</NierButton>}
-                    {actions}
+                  {mobile ? <div className="task-comparison">
+                    <TaskSummary task={task} options={data.options} />
+                  </div> : <>
+                    <div className="task-item__model"><span className="task-item__label">模型 / 思考</span><p>{modelLabel(task)}</p><small>思考：{thinkingLabel(task)}</small></div>
+                    <div className="task-item__suite"><span className="task-item__label">Suite</span><p>{suiteLabel(task, data.options)}</p></div>
+                  </>}
+                  <div className={mobile ? 'task-item__actions' : 'work-actions task-item__actions'}>
+                    {!mobile && behaviorButton}
+                    {canLaunch ? <NierButton className="task-item__launch" data-testid="task-launch-agent"
+                      disabled={busy} onClick={launch}>{mobile ? '发起' : '发起 Agent'}</NierButton>
+                      : mobile && <span className="task-unavailable">不可发起</span>}
+                    {mobile ? <NierButton variant="quiet" aria-haspopup="dialog" aria-label={`更多操作：${task.name}`} onClick={more}>
+                      <Ellipsis size={20} aria-hidden="true" />
+                    </NierButton> : actions}
                   </div>
                 </div>
                 {issue && <p className="dock-error" role="alert">{issue}</p>}
                 <details className="task-item__details" ref={detailId === task.id ? targetDetail : undefined}>
                   <summary>查看配置与提示词<span aria-hidden="true" /></summary>
+                  {mobile && behaviorButton}
                 <dl className="task-item__fields">
                   <div><dt>Task 类型</dt><dd>{task.taskType}</dd></div>
                   <div><dt>Suite</dt><dd className="task-item__reference">{suiteLabel(task, data.options)}</dd></div>

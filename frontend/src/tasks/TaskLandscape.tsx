@@ -13,7 +13,7 @@ export function isLandscape(id: string): id is Scene {
   return landscapes.some(([key]) => key === id)
 }
 
-function terrain(task?: Subject | null): Scene | undefined {
+export function terrain(task?: Subject | null): Scene | undefined {
   if (!task) return
   const chosen = task.cardStyle?.front
   if (chosen && chosen !== 'default') return isLandscape(chosen) ? chosen : undefined

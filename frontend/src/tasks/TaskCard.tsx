@@ -4,8 +4,10 @@
 import { useState, type ReactNode } from 'react'
 import type { Task } from '../controllers/taskController'
 import { BackgroundArt, useBackgrounds } from './BackgroundLibrary'
-import { TaskLandscape, isLandscape } from './TaskLandscape'
+import { TaskLandscape, isLandscape, terrain } from './TaskLandscape'
+import { TaskScenery } from './TaskScenery'
 import './task-card.css'
+import './handheld-task-card.css'
 
 type FaceProps = {
   task: Pick<Task, 'id' | 'name' | 'cardStyle'>
@@ -47,20 +49,33 @@ function observeCard(card: HTMLElement | null) {
   }
 }
 
-function CardFace({ task, model, thinking, face, children, disabled }: FaceProps & { children?: ReactNode; disabled?: boolean }) {
+function CardSurface({ task, face, children, disabled, handheld }: Pick<FaceProps, 'task' | 'face'> & {
+  children?: ReactNode; disabled?: boolean; handheld?: boolean
+}) {
   const { backgrounds } = useBackgrounds()
   const selected = task.cardStyle?.[face] ?? 'default'
   const custom = backgrounds.get(selected)
   const scene = isLandscape(selected) ? selected : undefined
-  const automatic = face === 'front' && !custom && !scene
+  let art: ReactNode
+  if (custom) art = <BackgroundArt css={custom.css} />
+  else if (face === 'front' || scene) {
+    const landscape = scene ?? terrain(selected === 'default' ? task : { id: task.id })
+    art = handheld ? landscape && <TaskScenery scene={landscape} />
+      : <TaskLandscape scene={landscape} className="task-card__scene" />
+  }
   return <div className={`task-card__${face}`} data-style={custom?.id ?? scene ?? 'default'}
     data-foreground={custom?.foreground} data-unavailable={disabled || undefined}>
-    {custom ? <BackgroundArt css={custom.css} /> : (automatic || scene) &&
-      <TaskLandscape task={selected === 'default' ? task : { id: task.id }} scene={scene} className="task-card__scene" />}
+    {art}
     {face === 'front' ? <>
       <h2>{task.name || 'Task'}</h2>
       {disabled && <span className="task-card__status">不可发起</span>}
-    </> : <>
+    </> : children}
+  </div>
+}
+
+function CardFace({ task, model, thinking, face, children, disabled }: FaceProps & { children?: ReactNode; disabled?: boolean }) {
+  return <CardSurface task={task} face={face} disabled={disabled}>
+    {face === 'back' && <>
       <strong aria-hidden="true">{task.name || 'Task'}</strong>
       <div className="task-card__info">
         <div>{model}</div>
@@ -68,6 +83,27 @@ function CardFace({ task, model, thinking, face, children, disabled }: FaceProps
       </div>
       <div className="task-card__actions">{children}</div>
     </>}
+  </CardSurface>
+}
+
+export function HandheldTaskCard({ task, onLaunch, onMore }: {
+  task: Task; onLaunch?: () => void; onMore: () => void
+}) {
+  return <li ref={observeCard} className="task-card task-card--handheld" data-testid="task-item" data-task-id={task.id}>
+    <CardSurface handheld task={task} face="front" disabled={!onLaunch} />
+    <button type="button" className="task-card__main" data-testid={onLaunch ? 'task-launch-agent' : undefined}
+      aria-label={onLaunch ? `发起 Agent：${task.name}` : `查看 Task：${task.name}`} aria-haspopup="dialog" onClick={onLaunch ?? onMore} />
+    <button type="button" className="task-card__more" aria-label={`更多操作：${task.name}`} aria-haspopup="dialog" onClick={onMore}>
+      <svg aria-hidden="true" width="16" height="4" viewBox="0 0 16 4" fill="currentColor">
+        <path d="M0 0h4v4H0zM6 0h4v4H6zM12 0h4v4h-4z" />
+      </svg>
+    </button>
+  </li>
+}
+
+export function HandheldTaskBack({ task, children }: { task: Task; children: ReactNode }) {
+  return <div ref={observeCard} className="task-card task-card--handheld">
+    <CardSurface handheld task={task} face="back">{children}</CardSurface>
   </div>
 }
 

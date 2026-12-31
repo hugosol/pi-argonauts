@@ -12,7 +12,7 @@
   --task-card-motion: paused;
   --task-card-front-motion: var(--task-card-motion);
 }
-.task-cards .task-card::after {
+.task-cards .task-card:not(.task-card--handheld)::after {
   content: ''; position: absolute; inset: -5px; pointer-events: none;
   border: 2px solid var(--nier-ink);
   mask: linear-gradient(to right, black 12px, transparent 12px calc(100% - 12px), black 0),
@@ -24,7 +24,7 @@
   .task-card[data-playing] { --task-card-motion: running; }
   .task-card__content { transition: transform 180ms ease-out; }
 }
-.task-card__launch, .task-card__flip {
+.task-card__launch, .task-card__flip, .task-card__main, .task-card__more {
   position: absolute; padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer;
 }
 .task-card__launch { inset: 0; border-radius: var(--nier-inset-radius); }
@@ -46,7 +46,7 @@
 .task-card__scene { opacity: .85; mask-image: linear-gradient(155deg, transparent 16%, black 69%); }
 .task-card__back .task-card__scene { opacity: .32; }
 .task-card [data-unavailable] { background: var(--nier-surface); }
-.task-card [data-unavailable] :is(.task-card__scene, .task-card__art) { opacity: .4; --task-card-motion: paused; }
+.task-card [data-unavailable] :is(.task-card__scene, .task-card__scenery, .task-card__art) { opacity: .4; --task-card-motion: paused; }
 .task-card__front { padding: 14px 15px; }
 .task-card__front h2 {
   position: relative; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
@@ -70,7 +70,7 @@
 .task-card__info > div:first-child { font-weight: 600; }
 .task-card [data-foreground='light'] { --card-plate: rgb(19 18 17 / 75%); --card-color: white; background: #34332f; }
 .task-card [data-foreground='dark'] { --card-plate: rgb(250 247 235 / 84%); --card-color: #25241e; }
-.task-card [data-foreground] :is(h2, strong, .task-card__info, .task-card__status) {
+.task-card [data-foreground] :is(h2, p, strong, .task-card__info, .task-card__status) {
   background: var(--card-plate); color: var(--card-color); border-radius: 5px; padding: 1px 5px;
 }
 .task-card__actions { display: flex; justify-content: space-between; gap: 2px; border-top: var(--nier-panel-edge); padding-top: 4px; }
@@ -84,7 +84,7 @@
 .tasks .task-card .task-card__actions button:enabled[data-variant='danger']:is(:hover, :focus-visible) { background: var(--nier-negative); }
 .tasks .task-card .task-card__actions button:focus-visible, .tasks .task-card__flip:focus-visible { outline: 2px solid var(--nier-info); outline-offset: 1px; }
 @media (hover: hover) {
-  .task-cards .task-card:hover { --task-card-highlight: 1; --task-card-turn: 180deg; --task-card-front-motion: paused; --task-card-back-motion: var(--task-card-motion); }
+  .task-cards .task-card:not(.task-card--handheld):hover { --task-card-highlight: 1; --task-card-turn: 180deg; --task-card-front-motion: paused; --task-card-back-motion: var(--task-card-motion); }
 }
 .task-card:has(.task-card__actions :focus-visible, .task-card__flip[aria-pressed='true']) {
   --task-card-turn: 180deg; --task-card-front-motion: paused; --task-card-back-motion: var(--task-card-motion);
@@ -92,12 +92,11 @@
 @media (hover: none), (any-pointer: coarse) {
   .task-card__back { padding: 6px 5px; }
   .task-card__flip { display: grid; }
-  .task-cards .task-card__front { padding: 12px 39px 12px 11px; }
+  .task-card__content .task-card__front { padding: 12px 39px 12px 11px; }
   .task-cards .task-card__back strong { max-width: calc(100% - 35px); }
   .tasks .task-card .task-card__actions button:is(.entity-group-button, .nier-button) { height: 44px; min-width: 44px; }
 }
 @media (max-width: 440px) {
-  .task-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 148px), 1fr)); gap: 12px; }
-  .task-card__front h2 { font-size: 17px; }
+  .task-card--preview .task-card__front h2 { font-size: 17px; }
 }
-@media (forced-colors: active) { .task-card__art, .task-card__scene { display: none; } }
+@media (forced-colors: active) { .task-card__art, .task-card__scene, .task-card__scenery { display: none; } }
