@@ -8,10 +8,29 @@
   color: var(--nier-ink);
 }
 .agent-views .agent-title {
+  font-family: Georgia, serif;
+  font-weight: 400;
+  text-shadow: none;
   display: flex;
   align-items: center;
   gap: 12px;
   margin: 18px var(--directory-gutter) 12px;
+}
+.entry-title {
+  position: relative;
+  padding-inline-start: 26px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: "Segoe UI", DengXian, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-weight: 400;
+  letter-spacing: .025em;
+}
+.entry-title .title-flourish {
+  position: absolute;
+  inset-inline-start: 0;
+  top: calc(.5lh - 9px);
+  color: var(--nier-border);
+  pointer-events: none;
 }
 .chronicle-mark { flex: none; color: var(--nier-muted); }
 .chronicle-paper { transform-origin: center; }

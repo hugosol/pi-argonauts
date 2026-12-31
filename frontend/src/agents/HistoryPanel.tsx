@@ -7,7 +7,7 @@ import type { SessionFeed, SessionView } from '../sessions/sessionFeed'
 import { useSessionFeedSnapshot } from '../sessions/useSessionFeed'
 import { findSession, ViewButton, type ViewActions } from '../sessions/useViewer'
 import { HostFlag } from '../suites/SuiteUnit'
-import { CommandIcon } from './AgentArt'
+import { CommandIcon, TitleFlourish } from './AgentArt'
 import { AgentLaunchDialog } from './AgentLaunchDialog'
 import { HistoryMemo } from './HistoryMemo'
 import { HistoryPagination, HistoryToolbar } from './HistoryToolbar'
@@ -90,7 +90,9 @@ function HistoryRecord({ agent, record, compact, registered, view, launch }: Rec
   return <li className="history-record" aria-label={displayName}>
     <div className="history-record__summary">
       <div className="history-record__title">
-        <strong className={compact ? 'history-name' : undefined}>{displayName}</strong>
+        <strong className={compact ? 'entry-title history-name' : 'entry-title'}>
+          <TitleFlourish chapter={compact && agentId !== undefined} />{displayName}
+        </strong>
         {current && <span className="history-presence" data-state={state}>
           {!current.online ? '已离线' : state ? STATE_LABELS[state] : '状态同步中'}
         </span>}
@@ -143,11 +145,12 @@ function HistoryChapter({ agent, full, displaced, onEdit, onClose, ...actions }:
   const preview = !full && records.length > PREVIEW_SIZE
   const visible = preview && !showAll ? records.slice(0, PREVIEW_SIZE) : records
 
+  const heading = !compact && <span className="entry-title history-name"><TitleFlourish chapter />{title}</span>
   return <article className="history-chapter" aria-label={title} data-compact={compact}>
     {!compact && <header className="history-chapter__header">
       <h3>{multiple ? <NierButton variant="quiet" aria-expanded={!closed} onClick={() => setCollapsed(!closed)}>
-        <Chevron size={18} aria-hidden="true" /><span className="history-name">{title}</span>
-      </NierButton> : <span className="history-name">{title}</span>}</h3>
+        {heading}<Chevron size={18} aria-hidden="true" />
+      </NierButton> : heading}</h3>
       {!displaced && <span>{records.length} 条会话</span>}
       <ConnectionTime entry={agent} />
     </header>}

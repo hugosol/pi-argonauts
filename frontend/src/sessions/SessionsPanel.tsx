@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { ChevronDown, CircleDashed, Hourglass, Mail, MessageSquareWarning, Moon } from 'lucide-react'
 
+import { TitleFlourish } from '../agents/AgentArt'
 import { NierButton } from '../app/NierButton'
 import { useIsMobile } from '../app/viewport'
 import { focusSession } from '../controllers/agentController'
@@ -104,8 +105,7 @@ function SessionRow({ session, view, mobile, collapsed, waiting, monitoring, loc
         <NierButton variant="quiet" className="session-toggle" data-testid="session-details-toggle"
           aria-label={`会话详情：${displayName}`} aria-expanded={expanded} aria-controls={expanded ? detailsId : undefined}
           onClick={() => setExpanded(!expanded)}>
-          {mobile && harness && <HostFlag host={harness} />}
-          <strong data-testid="session-name">{displayName}</strong>
+          <strong className="entry-title" data-testid="session-name"><TitleFlourish />{displayName}</strong>
           <span className="session-chevron"><ChevronDown size={18} aria-hidden="true" /></span>
         </NierButton>
         {sharedTitle && mark}
@@ -116,7 +116,7 @@ function SessionRow({ session, view, mobile, collapsed, waiting, monitoring, loc
       </div>}
       <div className="session-context">
         <span className="session-host" data-testid="session-harness">
-          {!mobile && harness && <HostFlag host={harness} />}{harness ?? '未知'}
+          {harness && <HostFlag host={harness} />}{harness ?? '未知'}
         </span>
         <span title={cwd}>{mobile ? dockDisplayName(cwd) : cwd}</span>
         {!mobile && model?.trim() && <span>{model}</span>}

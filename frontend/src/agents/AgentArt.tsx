@@ -13,6 +13,16 @@ export function ChronicleMark() {
   </svg>
 }
 
+export function TitleFlourish({ chapter = false }: { chapter?: boolean }) {
+  return <svg className="title-flourish" aria-hidden="true" width="20" height="18" viewBox="0 0 20 18"
+    fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
+    <path d={chapter
+      ? 'M1 9H5.5A3.5 3.5 0 0 1 10 5.7C12 0 19 2 19 6.5C19 10.5 13.5 10 13.5 7.5Q13.5 6 15.3 6.5'
+      : 'M1 9H10C15 9 13.5 2.5 9.5 5.5'} />
+    <path d="M5 12H16C20 12 19 17.5 15.5 15.5" />
+  </svg>
+}
+
 const strokes = {
   view: <><path d="M1 12H4Q12 4 20 12H23M4 12Q12 20 20 12M6 7Q12 3 18 7M6 17Q12 21 18 17" /><path className="view-pupil" d="M12 9L15 12L12 15L9 12Z" /></>,
   resume: <path d="M4 4V20M9 4L21 12L9 20Z" />,

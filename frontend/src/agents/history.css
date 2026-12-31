@@ -83,7 +83,6 @@
 .history-memo > .nier-button { color: var(--nier-muted); }
 .history-memo p[role='alert'] { margin: 6px 0; font-size: 13px; color: var(--nier-muted); }
 
-/* The date rule spans the sheet. Short, separate leader lines attach members to a chapter. */
 .agent-history {
   --history-ink: var(--nier-description);
   --history-indent: 34px;
@@ -123,7 +122,13 @@
   gap: 2px 12px;
 }
 .history-chapter__header, .history-record__meta, .history-registration { font-size: 13px; color: var(--nier-muted); }
-.history-chapter__header h3, .history-name { margin: 0; font-size: 17px; font-weight: 650; color: var(--nier-ink); }
+.history-chapter__header h3 { margin: 0; min-width: 0; }
+.history-chapter .history-name {
+  display: block;
+  font-family: Georgia, KaiTi, STKaiti, "Kaiti SC", serif;
+  font-size: 18px;
+  color: var(--nier-ink);
+}
 .history-chapter__header h3 .nier-button {
   font: inherit;
   text-align: left;
@@ -165,22 +170,12 @@
   grid-template-columns: minmax(0, 1fr) 390px;
   gap: 8px 18px;
   align-items: center;
-  position: relative;
   padding-block: 11px;
 }
 .history-chapter[data-compact='true'] .history-record { padding-block: 3px; }
 .history-chapter[data-compact='false'] .history-record { margin-left: var(--history-indent); }
-.history-chapter[data-compact='false'] .history-record::before {
-  content: '';
-  position: absolute;
-  top: 23px;
-  right: calc(100% + 8px);
-  width: 15px;
-  border-top: 1px solid var(--nier-line);
-}
 .history-record + .history-record { border-top: var(--history-soft-edge); }
 .history-record__title { font-size: 16px; }
-.history-record__title strong:not(.history-name) { font-weight: 600; }
 .history-presence { font-size: 13px; color: var(--nier-muted); }
 .history-presence[data-state='awaiting-input'] { color: var(--nier-warning); font-weight: 600; }
 .history-presence[data-state='working'] { color: var(--nier-info); }
@@ -222,12 +217,11 @@
   .agent-history { --history-indent: 14px; --history-gutter: 10px; }
   .history-chapter__header { gap: 2px 10px; }
   .history-chapter__header h3 { flex-basis: 100%; }
-  .history-chapter__header h3, .history-name { font-size: 16px; }
+  .history-chapter .history-name { font-size: 17px; }
   .history-chapter__header h3 .nier-button, .history-chapter .history-memo > .nier-button,
   .history-chapter .history-more, .history-record .history-disclosure { min-height: 44px; }
   .history-chapter .history-memo__text { flex-basis: 100%; margin-top: 6px; }
   .history-record { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-  .history-chapter[data-compact='false'] .history-record::before { right: calc(100% + 5px); width: 8px; }
   .history-record__meta { column-gap: 7px; }
   .history-record__meta .history-time { flex: 1; }
   .history-record .history-disclosure { padding-inline: 2px; }

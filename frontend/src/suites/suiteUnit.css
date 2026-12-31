@@ -4,8 +4,8 @@
   vertical-align: middle;
 }
 .suite-flag {
-  color: #884f45;
-  &[data-host='pi'] { color: #4d647f; }
+  color: #937e6d;
+  &[data-host='pi'] { color: #788181; }
 }
 .suite-unit {
   width: 48px;

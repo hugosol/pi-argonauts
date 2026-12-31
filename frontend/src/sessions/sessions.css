@@ -61,8 +61,6 @@
   flex: 1;
 }
 .session-title:has(.session-terminal, .session-locate) .session-toggle { flex: 0 1 auto; }
-.session-toggle strong { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
-.session-row[data-waiting] .session-toggle strong { font-weight: 700; color: color-mix(in srgb, var(--nier-ink) 80%, black); }
 .session-row[data-keepalive='offline'] .session-toggle { color: var(--nier-muted); }
 /* The name and the far-edge chevron form one target. Leave the control's containing block on the overview. */
 .session-title .session-toggle:enabled:active { transform: none; background: var(--nier-control); }
@@ -160,7 +158,6 @@
   .session-title, .session-tab { grid-column: 1 / -1; flex-wrap: wrap; gap: 0 6px; }
   .session-title { padding-right: 44px; }
   .session-title .session-toggle[data-variant] { min-width: 44px; min-height: 44px; font-size: 15px; }
-  .session-toggle .suite-flag { width: 15px; height: 18px; }
   .session-chevron { top: 0; transform: none; }
   .session-tab { margin-bottom: 4px; }
   .session-locate.nier-button[data-variant] { min-height: 44px; font-size: 13px; order: 1; }
