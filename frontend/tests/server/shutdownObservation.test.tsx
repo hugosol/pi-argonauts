@@ -61,6 +61,7 @@ describe('会话观察流中的自动关机', () => {
       sessions: [wireSession('a', '会话甲')],
       shutdown: { phase: 'none', monitoredAgentIds: [], serverTime },
     }))
+    await user.click(screen.getByTestId('session-details-toggle'))
     await user.click(screen.getByTestId('monitor-button'))
     act(() => {
       source.emit('upsert', { session: wireSession('a', '会话甲', { state: 'awaiting-input' }) })

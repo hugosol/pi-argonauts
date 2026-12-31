@@ -31,8 +31,8 @@ test('browser presents authoritative busy rejection and only runs again on a fre
   })
   await openApp(page, server.baseURL)
   await clickMainTab(page, 'agent')
-  await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-  const row = page.getByRole('row').filter({ hasText: 'Concurrent Agent' })
+  await page.getByRole('tab', { name: 'Agent 历史' }).click()
+  const row = page.getByRole('article').filter({ hasText: 'Concurrent Agent' })
   const firstRequest = fetchApi(`${server.baseURL}/api/agents/resume`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agentId: connection.agentId, sessionId: 'concurrent-browser', harness: 'pi' }),
   })

@@ -71,8 +71,8 @@ describe('断线降级与重连', () => {
 
     // 保留最后快照：卡片一张不少、状态照旧。
     expect(screen.getAllByTestId('session-card')).toHaveLength(2)
-    const group = screen.getByTestId('waiting-group')
-    expect(within(group).getByTestId('session-name')).toHaveTextContent('等待输入')
+    expect(screen.getByTestId('waiting-group-heading')).toHaveTextContent('等待用户输入')
+    expect(screen.getAllByTestId('session-name')[0]).toHaveTextContent('等待输入')
 
     // 恢复实况后降级文案消失，快照照旧。
     await push(sessions, 'live')
@@ -100,8 +100,8 @@ describe('断线降级与重连', () => {
     // 重连后同样没有确认按钮：等待者与等待组照常，只是没有任何轮次结束提示。
     expect(screen.queryByTestId('waiting-group-dismiss')).toBeNull()
     expect(screen.queryByRole('button', { name: '知道了' })).toBeNull()
-    const group = screen.getByTestId('waiting-group')
-    expect(within(group).getByTestId('session-name')).toHaveTextContent('会话 A')
-    expect(within(group).getByTestId('session-card')).toHaveAttribute('data-state', 'awaiting-input')
+    expect(screen.getByTestId('waiting-group-heading')).toBeVisible()
+    expect(screen.getByTestId('session-name')).toHaveTextContent('会话 A')
+    expect(screen.getByTestId('session-card')).toHaveAttribute('data-state', 'awaiting-input')
   })
 })

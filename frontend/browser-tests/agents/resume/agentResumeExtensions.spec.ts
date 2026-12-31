@@ -46,8 +46,8 @@ for (const harness of ['pi', 'omp']) {
     const before = server.herdrCalls().length
     await openApp(page, server.baseURL)
     await clickMainTab(page, 'agent')
-    await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-    const row = page.getByRole('row').filter({ hasText: `Filter ${harness}` })
+    await page.getByRole('tab', { name: 'Agent 历史' }).click()
+    const row = page.getByRole('article').filter({ hasText: `Filter ${harness}` })
     const response = page.waitForResponse(r => r.url().endsWith('/api/agents/resume') && r.request().method() === 'POST')
     await row.getByRole('button', { name: 'Resume', exact: true }).click()
     const restored = await (await response).json()

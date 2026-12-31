@@ -403,7 +403,7 @@ export default function App({
         data-testid="panel-agent"
         hidden={tab !== 'agent'}
       >
-        {page(tab === 'agent', <AgentPanel feed={sessionFeed} {...view} historyAgentId={historyAgentId ?? undefined} onCloseHistoryLink={() => { window.location.hash = '' }} />)}
+        {page(tab === 'agent', <AgentPanel active={tab === 'agent'} feed={sessionFeed} {...view} historyAgentId={historyAgentId ?? undefined} onCloseHistoryLink={() => { window.location.hash = '' }} />)}
       </div>
 
       {hasViewer && <div id="panel-viewer" role="tabpanel" aria-labelledby="tab-viewer" className="tabpanel" hidden={tab !== 'viewer'}>

@@ -31,8 +31,9 @@ test('AH06 AH11 AH12 接入可投递性与轮次来自公开快照和增量，�
     expect((await stream).headers()['content-type']).toContain('text/event-stream')
     const observer = page.getByTestId('session-card').filter({ hasText: '仅上报' })
     const card = page.getByTestId('session-card').filter({ hasText: '接收方' })
-    await expect(observer.getByRole('img', { name: '在线' })).toBeVisible()
+    await expect(observer).toHaveAttribute('data-keepalive', 'online')
     await expect(observer.getByText('不可投递', { exact: true })).toBeVisible()
+    await card.getByTestId('session-details-toggle').click()
     await expect(card.getByText('可投递', { exact: true })).toBeVisible()
     await expect(card.getByText('空闲', { exact: true })).toBeVisible()
     await report('state', 'working', 1)
@@ -43,6 +44,7 @@ test('AH06 AH11 AH12 接入可投递性与轮次来自公开快照和增量，�
     await report('heartbeat', 'awaiting-input', 2)
     await expect(card.getByText('2', { exact: true })).toBeVisible()
     await report('heartbeat', 'awaiting-input', 2)
+    await observer.getByTestId('session-details-toggle').click()
     await expect(observer.getByText('0', { exact: true })).toBeVisible()
     // Observe a later SSE event before judging the duplicate heartbeat.
     const update = await postAsAgent(server, '/api/sessions/events', online, {
@@ -51,7 +53,7 @@ test('AH06 AH11 AH12 接入可投递性与轮次来自公开快照和增量，�
     expect(update.status).toBe(200)
     await expect(observer.getByText('工作中', { exact: true })).toBeVisible()
     await expect(observer.getByText('不可投递', { exact: true })).toBeVisible()
-    await expect(observer.getByRole('img', { name: '在线' })).toBeVisible()
+    await expect(observer).toHaveAttribute('data-keepalive', 'online')
     await expect(card.getByText('2', { exact: true })).toBeVisible()
     await expect(card.getByText('等待用户输入', { exact: true })).toBeVisible()
     await expect(card.getByRole('textbox')).toHaveCount(0)

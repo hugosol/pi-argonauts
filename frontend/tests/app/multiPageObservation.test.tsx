@@ -118,6 +118,9 @@ describe('多页面经由各自的观察连接收敛', () => {
     expect(within(pageA.container).getAllByTestId('session-card')).toHaveLength(2)
     expect(within(pageB.container).getAllByTestId('session-card')).toHaveLength(2)
 
+    await user.click(card(pageA, '会话甲').getByTestId('session-details-toggle'))
+    await user.click(card(pageB, '会话甲').getByTestId('session-details-toggle'))
+    await user.click(card(pageB, '会话乙').getByTestId('session-details-toggle'))
     // 一页设置监听：明确目标值到达服务端；回执只回到这一页。
     await user.click(card(pageA, '会话甲').getByTestId('monitor-button'))
     expect(calls).toHaveLength(1)

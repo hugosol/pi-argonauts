@@ -86,6 +86,8 @@ function toSessionView(value: unknown): SessionView | null {
     ...(typeof record.hostControlWarning === 'string' ? { hostControlWarning: record.hostControlWarning } : {}),
     ...(typeof record.deliverable === 'boolean' ? { deliverable: record.deliverable } : {}),
     ...(record.canClose === true ? { canClose: true } : {}),
+    ...(typeof record.herdrTabTitle === 'string' && record.herdrTabTitle.trim() ? { herdrTabTitle: record.herdrTabTitle } : {}),
+    ...(typeof record.focusId === 'string' && record.focusId ? { focusId: record.focusId } : {}),
     ...(typeof record.roundSequence === 'number' && Number.isSafeInteger(record.roundSequence) && record.roundSequence >= 0
       ? { roundSequence: record.roundSequence } : {}),
     ...(typeof record.business === 'boolean' ? { business: record.business } : {}),

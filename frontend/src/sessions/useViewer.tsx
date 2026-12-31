@@ -6,6 +6,7 @@ import type { Annotations, QuestionActions } from './ReaderQuestion'
 import type { SessionFeed } from './sessionFeed'
 import { ViewerItem, type ViewerField } from './viewerItem'
 import { isViewerSnapshot, type ViewerCommand, type ViewerEntry, type ViewerResult, type ViewerSnapshot } from './viewerState'
+import { CommandIcon } from '../agents/AgentArt'
 
 export function findSession<T extends { harness?: string; sessionId: string }>(sessions: T[], target: SessionTarget) {
   return sessions.find(item => item.harness === target.harness && item.sessionId === target.sessionId)
@@ -212,5 +213,8 @@ export const LaunchView = createContext<ViewActions | null>(null)
 
 export function ViewButton({ view, target }: { view: ViewActions; target: SessionTarget }) {
   const viewed = !!findSession(view.sessions, target)
-  return <NierButton aria-pressed={viewed} variant={viewed ? 'primary' : 'secondary'} onClick={() => view.onView(target)}>view</NierButton>
+  return <NierButton className="agent-view-button" aria-label="view" aria-pressed={viewed}
+    title={viewed ? '已加入 viewer，点击查看' : '加入 viewer 并查看'} onClick={() => view.onView(target)}>
+    <CommandIcon action="view" /><span>view</span>
+  </NierButton>
 }

@@ -28,8 +28,8 @@ for (const kind of ['pi', 'omp'] as const) {
     await retireAgent(server, await register.json())
     await openApp(page, server.baseURL)
     await clickMainTab(page, 'agent')
-    await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-    const row = page.getByRole('row').filter({ hasText: 'Structured timeout' })
+    await page.getByRole('tab', { name: 'Agent 历史' }).click()
+    const row = page.getByRole('article').filter({ hasText: 'Structured timeout' })
     const response = page.waitForResponse(r => r.url().endsWith('/api/agents/resume') && r.request().method() === 'POST')
     await row.getByRole('button', { name: 'Resume', exact: true }).click()
     const reply = await response
@@ -83,10 +83,15 @@ for (const kind of ['pi', 'omp'] as const) {
     server.setHerdrBehavior({ native_session: { agent: kind, source: `herdr:${kind}`, kind: 'path', value: native } })
     await openApp(page, server.baseURL)
     await clickMainTab(page, 'agent')
-    await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-    // Names deliberately collide; the independently seeded first-recorded
-    // timestamp identifies the public row without requiring IDs to be displayed.
-    const row = page.getByRole('row').filter({ has: page.locator(`time[datetime="${kind === 'pi' ? '1970-01-01T00:00:00.123Z' : '1970-01-01T00:00:00.456Z'}"]`) })
+    await page.getByRole('tab', { name: 'Agent 历史' }).click()
+    // Names deliberately collide and Resume updates the connection time. Use the native ID in details.
+    const revealIdentities = async () => {
+      const details = page.getByRole('button', { name: '会话详情' })
+      await expect(details).toHaveCount(3)
+      for (const button of await details.all()) await button.click()
+    }
+    await revealIdentities()
+    const row = page.getByRole('article').filter({ has: page.getByText(selected, { exact: true }) })
     const restoredResponse = page.waitForResponse(r => r.url().endsWith('/api/agents/resume') && r.request().method() === 'POST')
     await row.getByRole('button', { name: 'Resume', exact: true }).click()
     const restoredReply = await restoredResponse
@@ -123,7 +128,8 @@ for (const kind of ['pi', 'omp'] as const) {
     const sameOrigin = new URL(page.url()).origin === server.baseURL
     await openApp(page, server.baseURL)
     await clickMainTab(page, 'agent')
-    if (!sameOrigin) await page.getByRole('button', { name: '查看 Agent 历史' }).click()
+    if (!sameOrigin) await page.getByRole('tab', { name: 'Agent 历史' }).click()
+    await revealIdentities()
     const failedResponse = page.waitForResponse(r => r.url().endsWith('/api/agents/resume') && r.request().method() === 'POST')
     await row.getByRole('button', { name: 'Resume', exact: true }).click()
     const pageFailure = await failedResponse

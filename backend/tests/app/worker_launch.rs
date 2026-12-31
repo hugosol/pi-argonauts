@@ -518,6 +518,12 @@ async fn direct_accepts_the_supervised_omp_process_but_not_its_tool() {
     let receipt = root.join("dock/pi.json");
     assert!(common::wait_until(Duration::from_secs(8), || receipt.exists()).await, "Direct did not launch the owned Pi CLI");
     let pi_view = stage(&panel, &pi_launch, "succeeded").await;
+    let current = snapshot(&panel).await;
+    let rows = current["sessions"].as_array().unwrap();
+    assert!(rows.iter().any(|row| row["sessionId"] == "owned-pi"));
+    for row in rows {
+        assert!(row.get("herdrTabTitle").is_none() && row.get("focusId").is_none());
+    }
     panel.finish();
     assert_eq!(pi_view["stage"], "succeeded", "{pi_view}");
     let pi: Value = serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();

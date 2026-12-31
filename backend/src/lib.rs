@@ -385,6 +385,7 @@ pub fn try_prepared_app(
         // 历史与备注沿用主界面读写边界；不使用扩展上报的本机来源限制。
         .route("/api/sessions/conversation", get(controllers::sessions_controller::conversation).post(controllers::sessions_controller::reply))
         .route("/api/sessions/viewer", post(controllers::sessions_controller::viewer))
+        .route("/api/sessions/focus", post(controllers::sessions_controller::focus))
         .route("/api/conversation-images", get(controllers::conversation_images_controller::read))
         .route("/api/agents/history", get(controllers::agents_controller::get_history))
         .route("/api/agents/history/memo", axum::routing::put(controllers::agents_controller::put_memo))

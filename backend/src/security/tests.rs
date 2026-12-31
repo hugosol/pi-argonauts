@@ -61,6 +61,7 @@ async fn fixture(temporary: bool) -> (Arc<Access>, Router) {
     let access = Access::new(credentials, remote, 18787, temporary);
     let app = Router::new()
         .route(CONFIG, get(|| async { "config" }))
+        .route("/api/sessions/focus", axum::routing::post(|| async { StatusCode::ACCEPTED }))
         .route("/api/model-login", get(|| async { "status" }).post(|_: Extension<LocalBrowser>| async { StatusCode::ACCEPTED }))
         .route(
             "/api/sessions/events",
@@ -109,6 +110,8 @@ async fn anonymous_and_foreign_requests_cannot_read_or_control() {
             .unwrap()
             .contains("frame-ancestors 'none'")
     );
+    let focus = "/api/sessions/focus";
+    assert_eq!(send(&app, request("POST", focus, HOST, ""), None).await.status(), 401);
     let blocked = send(&app, request("GET", CONFIG, HOST, ""), None).await;
     assert_eq!(blocked.status(), 401);
     assert_eq!(blocked.headers()[header::CACHE_CONTROL], "no-store");
@@ -121,6 +124,7 @@ async fn anonymous_and_foreign_requests_cannot_read_or_control() {
             .status(),
         200
     );
+    assert_eq!(send(&app, request("POST", focus, HOST, &token), None).await.status(), 202);
     for (name, value) in [
         ("Origin", "null"),
         ("Origin", "http://127.0.0.1:3000"),

@@ -451,6 +451,8 @@ test('modified behavior drafts confirm behavior selection, return, tab and Servi
       await expect(menu).toBeFocused()
       await expect(page.getByLabel('Behavior 内容 JSON', { exact: true })).toHaveValue(raw)
       await page.setViewportSize(desktop)
+      // The closing mobile drawer also contains a visible Console tab.
+      await expect(menu).toHaveCount(0)
       await expect(page.getByRole('tab', { name: 'console', exact: true })).toBeVisible()
       await expect(page.getByLabel('Behavior 内容 JSON', { exact: true })).toHaveValue(raw)
       expect(page.url()).toBe(url)
@@ -492,7 +494,7 @@ test('modified behavior drafts confirm behavior selection, return, tab and Servi
     else if (action === 'keyboard-tab') await expect(page.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
     else if (action === 'hash') {
       await expect(page.getByTestId('tab-agent')).toHaveAttribute('aria-selected', 'true')
-      await expect(page.getByRole('table', { name: 'Agent 历史目录' })).toContainText('导航目标会话')
+      await expect(page.getByRole('group', { name: 'Agent 历史目录' })).toContainText('导航目标会话')
     }
     else if (action === 'service') await expect(page.getByTestId('panel-service')).toBeVisible()
     else await expect(page.getByRole('region', { name: '共享 Behavior 列表', exact: true })).toBeVisible()
@@ -521,7 +523,7 @@ test('modified behavior drafts confirm behavior selection, return, tab and Servi
   await acceptedReload
   // The accepted history link remains in the URL while viewing the Behavior draft.
   await expect(page.getByTestId('tab-agent')).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByRole('table', { name: 'Agent 历史目录' })).toContainText('导航目标会话')
+  await expect(page.getByRole('group', { name: 'Agent 历史目录' })).toContainText('导航目标会话')
   expect(inventory(root)).toEqual(before)
 })
 

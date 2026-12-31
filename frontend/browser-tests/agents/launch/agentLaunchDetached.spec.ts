@@ -198,7 +198,9 @@ test('AH07 AH13 同一 Task 仅启动保留环境和登记，启动并发送才�
   expect(callsOfKind('connect_input')[1].input).toBe('第一条消息草稿')
   await clickMainTab(page, 'agent')
   for (const record of records) {
-    await expect(page.getByTestId('session-card').filter({ hasText: record.sessionId })).toContainText('可投递')
+    const sessionRow = page.locator(`[data-testid="session-card"][data-session-id="${record.sessionId}"]`)
+    await sessionRow.getByTestId('session-details-toggle').click()
+    await expect(sessionRow.getByText('可投递', { exact: true })).toBeVisible()
   }
 })
 

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
 import { saveAgentMemo, type HistoryDirectory } from '../controllers/agentController'
 
@@ -12,12 +12,37 @@ type MemoProps = {
 type CloseEditor = (savedMemo?: string) => void
 
 export function HistoryMemo({ onEdit, onClose, ...props }: MemoProps & { onEdit: () => void; onClose?: CloseEditor }) {
+  const memo = props.directory === 'agent' && !props.memo?.trim() ? undefined : props.memo
   return <div className="history-memo">
     {onClose ? <MemoEditor {...props} onClose={onClose} /> : <>
-      {props.memo !== undefined && <p className="history-memo__text">{props.memo}</p>}
-      <NierButton variant="quiet" onClick={onEdit}>{props.memo === undefined ? '新增备注' : '编辑备注'}</NierButton>
+      {memo !== undefined && (props.directory === 'agent' ? <AgentMemoText text={memo} /> : <p className="history-memo__text">{memo}</p>)}
+      <NierButton variant="quiet" onClick={onEdit}>{memo === undefined ? '新增备注' : '编辑备注'}</NierButton>
     </>}
   </div>
+}
+
+function AgentMemoText({ text }: { text: string }) {
+  const body = useRef<HTMLParagraphElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [long, setLong] = useState(false)
+  useLayoutEffect(() => {
+    const element = body.current!
+    if (/\n[^\n]*\n/.test(text)) {
+      setLong(true)
+      return
+    }
+    const measure = () => setLong(element.scrollHeight > Math.ceil(2 * parseFloat(getComputedStyle(element).lineHeight)))
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [text])
+  return <>
+    <p ref={body} className="history-memo__text" data-expanded={expanded}>{text}</p>
+    {long && <NierButton variant="quiet" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      {expanded ? '收起全文' : '展开全文'}
+    </NierButton>}
+  </>
 }
 
 function MemoEditor({ directory, agentId, title, memo, onClose }: MemoProps & { onClose: CloseEditor }) {

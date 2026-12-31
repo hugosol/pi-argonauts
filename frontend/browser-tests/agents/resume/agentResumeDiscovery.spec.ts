@@ -19,8 +19,8 @@ async function post(endpoint: string, body: unknown) {
 async function resumeOnPage(page: Page, name: string) {
   await openApp(page, server!.baseURL)
   await clickMainTab(page, 'agent')
-  await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-  const row = page.getByRole('row').filter({ hasText: name })
+  await page.getByRole('tab', { name: 'Agent 历史' }).click()
+  const row = page.getByRole('article').filter({ hasText: name })
   const response = page.waitForResponse(r => r.url().endsWith('/api/agents/resume') && r.request().method() === 'POST')
   await row.getByRole('button', { name: 'Resume', exact: true }).click()
   return { row, response: await response }
@@ -188,8 +188,8 @@ test('history reads and page ignore Workspace changes without persistent enrichm
     await openApp(page, server.baseURL)
     await clickMainTab(page, 'agent')
     const history = page.getByRole('region', { name: 'Agent 历史' })
-    if (!await history.isVisible()) await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-    const entry = history.getByRole('row').filter({ hasText: 'Read only legacy' })
+    if (!await history.isVisible()) await page.getByRole('tab', { name: 'Agent 历史' }).click()
+    const entry = history.getByRole('article').filter({ hasText: 'Read only legacy' })
     await expect(entry).toBeVisible()
     await expect(entry.locator('[data-label="Workspace"]')).toHaveCount(0)
     await expect(entry).not.toContainText('w-stable')

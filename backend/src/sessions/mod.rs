@@ -153,6 +153,12 @@ pub struct SessionView {
     /// 当前原生会话身份，来自扩展上报的 `sessionId`。
     pub session_id: String,
     pub display_name: String,
+    /// 创建本次运行实例时的 Herdr Tab 标题，不随原生会话改名。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub herdr_tab_title: Option<Arc<str>>,
+    /// 仅供定位当前在线登记。切换会话或重新登记后旧值失效。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus_id: Option<Arc<str>>,
     /// 最近一次确认的原生名称，未命名时省略。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_name: Option<String>,
@@ -209,14 +215,23 @@ struct SessionRow {
     stamp: AgentStamp,
 }
 
+#[derive(Clone, Copy)]
+enum NativeControl<'a> { Close, Focus(&'a str) }
+
+pub(crate) enum ControlError { Offline, Unavailable, Unverified, Changed, Host(HostError) }
+
 impl SessionRow {
     fn is_native(&self, harness: &str, session_id: &str) -> bool {
         self.session_id == session_id && self.harness == harness
     }
 
-    fn close_target(&self) -> Option<(&AgentInstance, u32)> {
+    fn target(&self, control: NativeControl<'_>) -> Option<(&AgentInstance, u32)> {
         let instance = self.registration.controllable()?;
-        instance.supports_close().then_some((instance, self.pid?))
+        let supported = match control {
+            NativeControl::Close => instance.supports_close(),
+            NativeControl::Focus(id) => self.registration.focus_id()?.as_ref() == id,
+        };
+        supported.then_some((instance, self.pid?))
     }
 
     /// 从当前行取出浏览器可见视图。
@@ -231,13 +246,15 @@ impl SessionRow {
             business: self.business,
             session_id: self.session_id.clone(),
             session_name: self.session_name.clone(),
+            herdr_tab_title: self.registration.herdr_tab_title.clone(),
+            focus_id: if online { self.registration.focus_id().cloned() } else { None },
             display_name: crate::agents::history::display_name(&self.session_id, self.session_name.as_deref(), self.launch_title.as_deref()).to_owned(),
             harness: self.harness.clone(),
             cwd: self.cwd.clone(),
             model: self.model.clone(),
             online,
             deliverable: online && self.input_port.is_some(),
-            can_close: self.close_target().is_some(),
+            can_close: self.target(NativeControl::Close).is_some(),
             initial_input_warning: self.initial_input_warning.clone(),
             host_control_warning: self.host_control_warning,
             round_sequence: status.round_sequence,
@@ -408,10 +425,9 @@ impl SessionsState {
                 expired.push(generation);
                 continue;
             }
-            let could_close = row.close_target().is_some();
-            row.registration.discard_ended_target();
+            let controls_changed = row.registration.discard_ended_target();
             let online = policy.is_online(row.last_seen, now);
-            if row.online == online && could_close == row.close_target().is_some() {
+            if row.online == online && !controls_changed {
                 continue;
             }
             row.online = online;
@@ -445,33 +461,49 @@ impl SessionsState {
 
     
 
-    async fn close_native(&self, harness: &str, session_id: &str) -> Result<(), &'static str> {
+    async fn control_native(&self, harness: &str, session_id: &str, control: NativeControl<'_>) -> Result<(), ControlError> {
         let (instance, stamp, cwd, pid, session_file) = {
             let inner = self.inner.lock().await;
             let row = inner.rows.values().find(|row| row.is_native(harness, session_id))
                 .filter(|row| self.policy.is_online(row.last_seen, self.now()))
-                .ok_or("该会话已离线或已切换，未发送关闭命令。")?;
-            let (instance, pid) = row.close_target().ok_or("该会话尚未确认托管，或当前托管方式不支持关闭。")?;
+                .ok_or(ControlError::Offline)?;
+            let (instance, pid) = row.target(control).ok_or(ControlError::Unavailable)?;
             (instance.clone(), row.stamp, row.cwd.clone(), pid, row.session_file.clone())
         };
         instance.verify(OwnerEvidence {
             kind: harness, cwd: &cwd, pid, id: session_id, file: session_file.as_deref(),
-        }).await.map_err(|_| "无法核实该会话的原生身份或进程归属，未发送关闭命令。")?;
+        }).await.map_err(|_| ControlError::Unverified)?;
         // Verification can outlive the admission. The worker also checks revocation before writing.
         {
             let inner = self.inner.lock().await;
             inner.rows.get(&stamp.generation).filter(|row| {
                 row.stamp == stamp && row.cwd == cwd && row.session_file == session_file
-                    && self.policy.is_online(row.last_seen, self.now()) && row.close_target().is_some()
-            }).ok_or("核验期间会话已变化或离线，未发送关闭命令。")?;
+                    && self.policy.is_online(row.last_seen, self.now()) && row.target(control).is_some()
+            }).ok_or(ControlError::Changed)?;
         }
-        instance.close().await.map_err(|error| match error {
-            HostError::Unsupported(_) => "当前托管方式不支持关闭该会话。",
-            HostError::NativeSessionMismatch => "会话已切换或进程已结束，未发送关闭命令。",
-            HostError::NotStarted(_) => "无法连接托管服务，未发送关闭命令。",
-            HostError::CommandFailed { .. } => "托管服务拒绝关闭该会话，请检查终端。",
-            HostError::Timeout(_) => "关闭请求超时，无法确认会话是否已关闭，请检查终端。",
-            _ => "无法确认会话是否已关闭，请检查终端。",
+        match control {
+            NativeControl::Close => instance.close().await,
+            NativeControl::Focus(_) => instance.focus().await,
+        }.map_err(ControlError::Host)
+    }
+
+    pub(crate) async fn focus_native(&self, harness: &str, session_id: &str, focus_id: &str) -> Result<(), ControlError> {
+        self.control_native(harness, session_id, NativeControl::Focus(focus_id)).await
+    }
+
+    async fn close_native(&self, harness: &str, session_id: &str) -> Result<(), &'static str> {
+        use ControlError::*;
+        self.control_native(harness, session_id, NativeControl::Close).await.map_err(|error| match error {
+            Offline => "该会话已离线或已切换，未发送关闭命令。",
+            Unavailable => "该会话尚未确认托管，或当前托管方式不支持关闭。",
+            Unverified => "无法核实该会话的原生身份或进程归属，未发送关闭命令。",
+            Changed => "核验期间会话已变化或离线，未发送关闭命令。",
+            Host(HostError::Unsupported(_)) => "当前托管方式不支持关闭该会话。",
+            Host(HostError::NativeSessionMismatch) => "会话已切换或进程已结束，未发送关闭命令。",
+            Host(HostError::NotStarted(_)) => "无法连接托管服务，未发送关闭命令。",
+            Host(HostError::CommandFailed { .. }) => "托管服务拒绝关闭该会话，请检查终端。",
+            Host(HostError::Timeout(_)) => "关闭请求超时，无法确认会话是否已关闭，请检查终端。",
+            Host(_) => "无法确认会话是否已关闭，请检查终端。",
         })
     }
 

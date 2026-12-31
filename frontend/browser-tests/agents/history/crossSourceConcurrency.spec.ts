@@ -204,8 +204,8 @@ for (const harness of ['pi', 'omp'] as const) {
 async function displayedNames(page: Page, names: string[]) {
   await openApp(page, server!.baseURL)
   await clickMainTab(page, 'agent')
-  await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-  const rows = page.locator('.history-table tbody tr td:first-child')
+  await page.getByRole('tab', { name: 'Agent 历史' }).click()
+  const rows = page.locator('.history-chapter .history-name')
   await expect(rows).toHaveCount(names.length)
   expect((await rows.allTextContents()).sort()).toEqual([...names].sort())
 }

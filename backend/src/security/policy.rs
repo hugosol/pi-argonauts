@@ -203,6 +203,7 @@ async fn admit(State(access): State<Arc<Access>>, mut request: Request, next: Ne
                 | "/api/docks/check-remote"
                 | "/api/agents"
                 | "/api/agents/resume"
+                | "/api/sessions/focus"
                 | "/api/workflow/launches/{id}/commit"
         );
     let _slot = if expensive {

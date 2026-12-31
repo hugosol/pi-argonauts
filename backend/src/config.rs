@@ -210,7 +210,7 @@ fn merge_local(main: &mut toml::Table, local: toml::Table, parent: &str, keys: &
 }
 
 const DIRECT_ENTRY: &str = "agent-host/direct/index.mts";
-const APP_ENTRY: &str = "agent-host/herdr-app/index.mts";
+pub(crate) const APP_ENTRY: &str = "agent-host/herdr-app/index.mts";
 const HOST_COMMANDS: [&str; 3] = ["executable", "app_executable", "core_executable"];
 pub(crate) const TUI_ENTRY: &str = "agent-host/herdr-tui/index.mts";
 

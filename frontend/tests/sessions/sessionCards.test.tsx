@@ -22,6 +22,7 @@ async function showSessions(sessions: SessionView[]) {
   const user = userEvent.setup()
   render(<App sessionFeed={feedOf(sessions)} />)
   await clickMainTab(user, 'agent')
+  return user
 }
 
 /** 在线、会话工作中、各展示字段齐全的常规会话。 */
@@ -36,9 +37,9 @@ const WORKING: SessionView = {
   state: 'working',
 }
 
-describe('会话列表（卡片流）', () => {
+describe('当前会话名册', () => {
   it('AH06 AH11 AH12 同组在线状态不代表可投递，轮次与工作状态分别展示', async () => {
-    await showSessions([
+    const user = await showSessions([
       { ...WORKING, displayName: '上报中', deliverable: false, roundSequence: 7 },
       { ...WORKING, sessionId: 'ready', displayName: '刚接入', state: 'idle', deliverable: true, roundSequence: 0 },
       { ...WORKING, sessionId: 'gone', displayName: '过期', online: false, state: 'awaiting-input', deliverable: false, roundSequence: 3 },
@@ -49,7 +50,10 @@ describe('会话列表（卡片流）', () => {
       ['过期', '离线', '不可投递', '等待用户输入', '3'],
     ]) {
       const card = within(screen.getByText(name).closest('article')!)
-      expect(card.getByRole('img', { name: online })).toBeVisible()
+      expect(card.queryByTestId('offline-tag') !== null).toBe(online === '离线')
+      if (delivery === '不可投递') expect(card.getByText('不可投递')).toBeVisible()
+      expect(card.queryByText('轮次')).toBeNull()
+      await user.click(card.getByTestId('session-details-toggle'))
       expect(card.getByText(delivery)).toBeVisible()
       expect(card.getByText(state)).toBeVisible()
       expect(card.getByText('轮次').nextElementSibling).toHaveTextContent(rounds)
@@ -57,16 +61,43 @@ describe('会话列表（卡片流）', () => {
       expect(card.queryByRole('button', { name: /发送/ })).toBeNull()
     }
   })
-  it('每个会话一张卡，展示 keepAlive 灯、会话名、会话状态、cwd 与 model', async () => {
-    await showSessions([WORKING])
+  it('桌面常驻名称、状态、目录和模型，展开后可读完整身份', async () => {
+    const user = await showSessions([WORKING])
 
     const card = screen.getByTestId('session-card')
-    expect(within(card).getByTestId('keepalive-dot')).toHaveAttribute('aria-label', '在线')
+    expect(within(card).getByText(WORKING.cwd)).toBeVisible()
+    expect(within(card).getByText('claude-sonnet-4-5')).toBeVisible()
+    expect(within(card).queryByText(WORKING.sessionId)).toBeNull()
+    await user.click(within(card).getByRole('button', { name: /会话详情/ }))
+    expect(within(card).getByText(WORKING.sessionId)).toBeVisible()
     expect(within(card).getByTestId('session-name')).toHaveTextContent('会话桥契约梳理')
     expect(within(card).getByTestId('session-state')).toHaveTextContent('工作中')
     expect(within(card).getByTestId('session-cwd')).toHaveTextContent('E:\\Developer\\myhub\\pi-argonauts')
     expect(within(card).getByTestId('session-model')).toHaveTextContent('claude-sonnet-4-5')
 
+  })
+
+  it('无法核实定位目标时只展示已知的 Herdr Tab 标题；同名只显示一次，Direct 不借用名称', async () => {
+    await showSessions([
+      { ...WORKING, herdrTabTitle: WORKING.displayName },
+      { ...WORKING, sessionId: 'offline', displayName: '离线会话', online: false, herdrTabTitle: '原始标题', focusId: 'old' },
+      { ...WORKING, sessionId: 'direct', displayName: '直接接入' },
+    ])
+    const [shared, direct, offline] = screen.getAllByTestId('session-card')
+    expect(within(shared).getAllByText(WORKING.displayName)).toHaveLength(1)
+    expect(within(shared).getByRole('img', { name: 'Herdr Tab' })).toBeVisible()
+    expect(within(offline).getByText('原始标题')).toBeVisible()
+    expect(within(direct).queryByRole('img', { name: 'Herdr Tab' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /定位.*Herdr/ })).toBeNull()
+  })
+
+  it('等待不等于可投递，初始输入和宿主控制错误不藏在详情里', async () => {
+    await showSessions([{ ...WORKING, state: 'awaiting-input', deliverable: false,
+      initialInputWarning: '初始输入未确认', hostControlWarning: '无法控制宿主' }])
+    expect(screen.getByTestId('session-details-toggle')).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByText('不可投递')).toBeVisible()
+    expect(screen.getByText('初始输入未确认')).toBeVisible()
+    expect(screen.getByText('无法控制宿主')).toBeVisible()
   })
 
   it('名称旁常驻显示 pi、omp 或未知，不根据名字或模型猜测且离线仍显示', async () => {
@@ -92,11 +123,12 @@ describe('会话列表（卡片流）', () => {
 
   it('model 缺省或为空时隐藏该字段', async () => {
     const missing: SessionView = { ...WORKING, model: undefined }
-    const empty: SessionView = { ...WORKING, agentId: 'bbbbbbbb-1111-2222-3333-444455556666', model: '' }
+    const empty: SessionView = { ...WORKING, sessionId: 'empty', agentId: 'bbbbbbbb-1111-2222-3333-444455556666', model: '' }
 
-    await showSessions([missing, empty])
+    const user = await showSessions([missing, empty])
 
     for (const card of screen.getAllByTestId('session-card')) {
+      await user.click(within(card).getByTestId('session-details-toggle'))
       expect(within(card).queryByTestId('session-model')).toBeNull()
     }
   })
@@ -105,6 +137,7 @@ describe('会话列表（卡片流）', () => {
     const offlineWaiting: SessionView = {
       ...WORKING,
       agentId: '8b2d4e60-1f33-4a5c-9d77-0e6a1b3c5544',
+      sessionId: 'offline',
       online: false,
       state: 'awaiting-input',
     }
@@ -113,13 +146,11 @@ describe('会话列表（卡片流）', () => {
 
     const [online, offline] = screen.getAllByTestId('session-card')
     expect(online).toHaveAttribute('data-keepalive', 'online')
-    expect(within(online).getByTestId('keepalive-dot')).toHaveAttribute('aria-label', '在线')
     expect(within(online).queryByTestId('offline-tag')).toBeNull()
 
     // keepAlive 是独立一步：离线只加标记，不改写 会话状态。
     expect(offline).toHaveAttribute('data-keepalive', 'offline')
     expect(offline).toHaveAttribute('data-state', 'awaiting-input')
-    expect(within(offline).getByTestId('keepalive-dot')).toHaveAttribute('aria-label', '离线')
     expect(within(offline).getByTestId('offline-tag')).toHaveTextContent('已离线')
     expect(within(offline).getByTestId('session-state')).toHaveTextContent('等待用户输入')
   })
@@ -145,13 +176,13 @@ describe('会话列表（卡片流）', () => {
   it('工作中、等待用户输入、离线三种会话同时在场时，会话状态、keepAlive、会话名与身份字段仍可查看', async () => {
     const waiting: SessionView = {
       ...WORKING,
-      agentId: 'waiting-1',
+      agentId: 'waiting-1', sessionId: 'waiting-1',
       displayName: '等待会话',
       state: 'awaiting-input',
     }
-    const offline: SessionView = { ...WORKING, agentId: 'offline-1', displayName: '离线会话', online: false }
+    const offline: SessionView = { ...WORKING, agentId: 'offline-1', sessionId: 'offline-1', displayName: '离线会话', online: false }
 
-    await showSessions([WORKING, waiting, offline])
+    const user = await showSessions([WORKING, waiting, offline])
 
     const cards = screen.getAllByTestId('session-card')
     // 展示顺序：等待置顶 → 工作中 → 离线沉底。
@@ -168,14 +199,10 @@ describe('会话列表（卡片流）', () => {
       '工作中',
       '工作中',
     ])
-    expect(cards.map((card) => within(card).getByTestId('keepalive-dot').getAttribute('aria-label'))).toEqual([
-      '在线',
-      '在线',
-      '离线',
-    ])
     expect(within(cards[2]).getByTestId('offline-tag')).toHaveTextContent('已离线')
 
-    // 会话身份与其他普通字段一张都不少。
+    // 多条会话可以同时展开。
+    for (const card of cards) await user.click(within(card).getByTestId('session-details-toggle'))
     for (const card of cards) {
       expect(within(card).getByTestId('session-cwd')).toBeVisible()
       expect(within(card).getByTestId('session-model')).toBeVisible()
@@ -192,7 +219,7 @@ describe('会话列表（卡片流）', () => {
     expect(screen.queryAllByTestId('session-card')).toHaveLength(0)
   })
 
-  it('数据源推送新快照时卡片流随之更新', async () => {
+  it('数据源推送新快照时名册随之更新，连接中断不冒充空目录', async () => {
     let snapshot: SessionFeedSnapshot = { historyRevision: 0, sessions: [], connection: 'live', shutdown: NO_SHUTDOWN }
     const listeners = new Set<() => void>()
     const feed: SessionFeed = {
@@ -215,21 +242,22 @@ describe('会话列表（卡片流）', () => {
 
     snapshot = { historyRevision: 0, sessions: [], connection: 'interrupted', shutdown: NO_SHUTDOWN }
     await act(async () => listeners.forEach((notify) => notify()))
-    expect(screen.getByTestId('sessions-empty')).toBeVisible()
+    expect(screen.queryByTestId('sessions-empty')).toBeNull()
+    expect(screen.getByTestId('connection-banner')).toBeVisible()
     expect(screen.queryAllByTestId('session-card')).toHaveLength(0)
   })
 
   it('离线登记的最后上报状态被标为「最后上报」，不当作当前事实', async () => {
     const offlineWaiting: SessionView = {
       ...WORKING,
-      agentId: 'offline-waiting',
+      agentId: 'offline-waiting', sessionId: 'offline-waiting',
       displayName: '离线等待会话',
       online: false,
       state: 'awaiting-input',
     }
     const offlineWorking: SessionView = {
       ...WORKING,
-      agentId: 'offline-working',
+      agentId: 'offline-working', sessionId: 'offline-working',
       displayName: '离线工作会话',
       online: false,
       state: 'working',
@@ -261,14 +289,14 @@ describe('会话列表（卡片流）', () => {
     }
     const offlineWorking: SessionView = {
       ...WORKING,
-      agentId: 'offline-working',
+      agentId: 'offline-working', sessionId: 'offline-working',
       displayName: '离线工作会话',
       online: false,
       state: 'working',
     }
     const offlineWaiting: SessionView = {
       ...WORKING,
-      agentId: 'offline-waiting',
+      agentId: 'offline-waiting', sessionId: 'offline-waiting',
       displayName: '离线等待会话',
       online: false,
       state: 'awaiting-input',

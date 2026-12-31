@@ -258,7 +258,7 @@ describe('断线保留最后会话与已有安排（P44）', () => {
     expect(page(0).getByTestId('connection-banner')).toHaveTextContent('可能已经过期')
     expect(page(0).getAllByTestId('session-card')).toHaveLength(2)
     expect(page(0).queryByTestId('sessions-empty')).toBeNull()
-    expect(page(0).getByTestId('waiting-group')).toBeVisible()
+    expect(page(0).getByTestId('waiting-group-heading')).toBeVisible()
 
     // 也不是「会话离线」：keepAlive 与最后上报状态都照旧。
     for (const card of page(0).getAllByTestId('session-card')) {

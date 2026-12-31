@@ -9,6 +9,53 @@ import { historyAgent, historySnapshot, seedHistory } from '../../support/histor
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 
+test('a moved session keeps its open details through a viewer visit, resizing and chapter search', async ({ page }, info) => {
+  const host = server = await startServer()
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const names = ['整理接口说明', '核对工作目录', '检查会话恢复', '准备发起选项', '检查用户输入']
+  const connections = []
+  for (const [i, sessionName] of names.entries()) {
+    const sessionId = `chapter-${i}`
+    const sessionFile = path.join(host.cwd, `${sessionId}.jsonl`)
+    fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd: host.cwd }) + '\n')
+    const connection = await registerAgent(host, sessionId, {
+      cwd: host.cwd, harness: 'pi', sessionName, sessionFile,
+      ...(i ? { forkSources: [{ kind: 'fork', sessionId, parentSessionId: 'chapter-0' }] } : {}),
+    })
+    connections.push(connection)
+    expect((await postAsAgent(host, '/api/sessions/events', connection, {
+      kind: 'state', data: { value: i === 0 ? 'working' : 'idle' },
+    })).ok).toBe(true)
+  }
+  await openApp(page, host.baseURL)
+  await clickMainTab(page, 'agent')
+  const first = page.getByTestId('session-card').filter({ hasText: names[0] })
+  await first.getByTestId('session-details-toggle').click()
+  expect((await postAsAgent(host, '/api/sessions/events', connections[0], {
+    kind: 'state', data: { value: 'awaiting-input' },
+  })).ok).toBe(true)
+  await expect(first.getByText('等待用户输入', { exact: true })).toBeVisible()
+  await expect(first.getByTestId('session-native-id')).toBeVisible()
+  await page.screenshot({ path: info.outputPath('roster.png') })
+  await first.getByRole('button', { name: 'view' }).click()
+  await expect(page.getByRole('tabpanel', { name: 'viewer' })).toBeVisible()
+  await clickMainTab(page, 'agent')
+  await expect(first.getByTestId('session-native-id')).toBeVisible()
+  await page.getByRole('tab', { name: 'Agent 历史' }).click()
+  const chapter = page.getByRole('article')
+  await expect(chapter.getByRole('listitem')).toHaveCount(3)
+  await page.screenshot({ path: info.outputPath('chapter.png') })
+  await page.getByRole('searchbox', { name: '搜索历史' }).fill(names[0])
+  await expect(chapter.getByText(names[0], { exact: true })).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.getByRole('searchbox')).toHaveValue(names[0])
+  await page.screenshot({ path: info.outputPath('chapter-phone.png') })
+  await page.getByRole('tab', { name: '当前会话' }).click()
+  await expect(first.getByTestId('session-native-id')).toBeVisible()
+  await expect(first.getByRole('button', { name: 'view' })).toHaveAttribute('aria-pressed', 'true')
+  await page.screenshot({ path: info.outputPath('roster-phone.png') })
+})
+
 test('heartbeat renames and clears a fork in current and open history without renaming its sibling', async ({ page }) => {
   const host = server = await startServer()
   const rootId = 'live-name-root'
@@ -30,9 +77,9 @@ test('heartbeat renames and clears a fork in current and open history without re
   await expect(cards).toHaveText(['Original name', 'New branch'])
   await rename(fork, 'Current name')
   await expect(cards).toHaveText(['Original name', 'Current name'])
-  await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-  const row = page.getByRole('table', { name: 'Agent 历史目录' }).locator('tbody tr')
-  const title = row.getByRole('cell').first()
+  await page.getByRole('tab', { name: 'Agent 历史' }).click()
+  const row = page.getByRole('group', { name: 'Agent 历史目录' }).getByRole('article')
+  const title = row.locator('.history-name')
   const records = row.getByRole('listitem').locator('strong')
   await expect(title).toHaveText('Current name')
   await expect(records).toHaveCount(2)
@@ -48,7 +95,7 @@ test('heartbeat renames and clears a fork in current and open history without re
   await expect(title).toHaveText('Renamed again')
   await expect(records.filter({ hasText: 'Renamed again' })).toBeVisible()
   await expect(row.getByRole('textbox')).toHaveValue('Unsent memo')
-  await page.getByRole('button', { name: '查看当前会话' }).click()
+  await page.getByRole('tab', { name: '当前会话' }).click()
   await expect(cards).toHaveText(['Older renamed', 'Renamed again'])
 })
 
@@ -100,10 +147,10 @@ test('session-identity-fork-groups: P12 P13 P14 P47 groups, separate ungrouped r
 
   await openApp(page, host.baseURL)
   await clickMainTab(page, 'agent')
-  await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-  const table = page.getByRole('table', { name: 'Agent 历史目录' })
-  const row = table.getByRole('row').filter({ has: page.getByRole('cell', { name: 'Edited branch', exact: true }) })
-  await expect(table.getByRole('row')).toHaveCount(5)
+  await page.getByRole('tab', { name: 'Agent 历史' }).click()
+  const table = page.getByRole('group', { name: 'Agent 历史目录' })
+  const row = table.getByRole('article', { name: 'Edited branch', exact: true })
+  await expect(table.getByRole('article')).toHaveCount(4)
   for (const record of [main, fork]) {
     const item = row.getByRole('listitem').filter({ hasText: record.sessionName })
     await expect(item.getByText(record.cwd, { exact: true })).toBeVisible()
@@ -113,9 +160,9 @@ test('session-identity-fork-groups: P12 P13 P14 P47 groups, separate ungrouped r
     await expect(file).toBeVisible()
   }
   for (const name of ['unresolved-one', 'unresolved-two']) {
-    const standalone = table.getByRole('row').filter({ has: page.getByText(name, { exact: true }) })
+    const standalone = table.getByRole('article').filter({ has: page.getByText(name, { exact: true }) })
     await expect(standalone.getByRole('listitem')).toHaveCount(1)
-    await expect(standalone.locator('[data-label="名称"]')).toHaveText(name)
+    await expect(standalone.locator('.history-name')).toHaveText(name)
     await expect(standalone.getByRole('button', { name: '新增备注' })).toHaveCount(0)
   }
 
@@ -146,15 +193,15 @@ test('the saved Agent title survives different native names and memo edits', asy
   const before = historySnapshot(host)
   await openApp(page, host.baseURL)
   await clickMainTab(page, 'agent')
-  await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-  const table = page.getByRole('table', { name: 'Agent 历史目录' })
-  const row = table.getByRole('row').filter({ has: page.getByRole('cell', { name: agent.title, exact: true }) })
-  await expect(row.locator('[data-label="名称"]')).toHaveText(agent.title)
+  await page.getByRole('tab', { name: 'Agent 历史' }).click()
+  const table = page.getByRole('group', { name: 'Agent 历史目录' })
+  const row = table.getByRole('article', { name: agent.title, exact: true })
+  await expect(row.locator('.history-name')).toHaveText(agent.title)
   await expect(row.locator('[data-label="Workspace"]')).toHaveCount(0)
   await expect(row.getByRole('listitem')).toHaveCount(2)
   const group = (await (await apiRequest(page.request, 'GET', host.baseURL + '/api/agents/history')).json()).sessions[0]
   expect(['omp', 'pi']).toContain(group.harness)
-  await expect(row.locator('[data-label="harness 类型"]')).toHaveText(group.harness)
+  await expect(row.locator('.history-harness')).toHaveText(group.records.map((record: { harness: string }) => record.harness.toUpperCase()))
   for (const key of ['cwd', 'sourceTaskId', 'launchOptions', 'nameFromDock']) expect(group).not.toHaveProperty(key)
   expect(group.records).toEqual(expect.arrayContaining([
     expect.objectContaining({ sessionId: 'native-a', harness: 'omp', sourceTaskId: 'first-task', cwd: 'C:/branch/a' }),
@@ -171,7 +218,7 @@ test('the saved Agent title survives different native names and memo edits', asy
   await clickMainTab(page, 'agent')
   for (const width of [1440, 768, 390]) {
     await page.setViewportSize({ width, height: 900 })
-    await expect(row.locator('[data-label="名称"]')).toHaveText(agent.title)
+    await expect(row.locator('.history-name')).toHaveText(agent.title)
     await expect(row.locator('[data-label="Workspace"]')).toHaveCount(0)
     await page.screenshot({ path: info.outputPath(`unified-agent-metadata-${width}.png`), fullPage: true })
   }
@@ -202,9 +249,10 @@ test('ordinary same-Agent sessions retain independent cards and Resume availabil
   await openApp(page, host.baseURL)
   await clickMainTab(page, 'agent')
   await expect(page.getByTestId('session-card')).toHaveCount(2)
+  for (const toggle of await page.getByTestId('session-details-toggle').all()) await toggle.click()
   await expect(page.getByTestId('session-native-id')).toHaveText(['scope-root', 'scope-fork'])
-  await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-  const row = page.getByRole('table', { name: 'Agent 历史目录' }).getByRole('row').filter({ has: page.getByText('Scope root', { exact: true }) })
+  await page.getByRole('tab', { name: 'Agent 历史' }).click()
+  const row = page.getByRole('group', { name: 'Agent 历史目录' }).getByRole('article').filter({ has: page.getByText('Scope root', { exact: true }) })
   const resume = (name: string) => row.getByRole('listitem').filter({ has: page.getByText(name, { exact: true }) }).getByRole('button', { name: 'Resume' })
   await expect(resume('Scope root')).toBeDisabled()
   await expect(resume('Scope fork')).toBeDisabled()

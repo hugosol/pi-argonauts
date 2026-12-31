@@ -303,8 +303,9 @@ async fn register_native(
             None => crate::agent_host::launch::InstanceRegistration::attached(native.pid.and_then(|pid| {
                 let std::collections::hash_map::Entry::Occupied(entry) = inner.retired_targets.entry(pid) else { return None; };
                 let candidate = entry.get();
-                if candidate.kind != native.harness || state.sessions.policy.is_expired(candidate.released_at, now) { return None; }
-                Some(entry.remove().target)
+                if candidate.kind != native.harness || candidate.target.ended()
+                    || state.sessions.policy.is_expired(candidate.released_at, now) { return None; }
+                Some(entry.remove().target as std::sync::Arc<dyn crate::agent_host::host::LaunchProof>)
             })),
         };
         if let Some(snapshot) = &snapshot { registration.observe(snapshot); }
@@ -374,9 +375,7 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
             if let StatusUpdate::Report(snapshot) = &mut update {
                 state.viewer.set_context_usage(&row.harness, &row.session_id, snapshot.context_usage.take());
             }
-            let could_close = row.close_target().is_some();
             changed |= row.registration.report(update);
-            changed |= could_close != row.close_target().is_some();
         }
         Change::Session(SessionData { session_id, native, extra }) => {
             if !extra.is_empty() { return Err(SessionEventError::InvalidNativeSession); }
@@ -395,6 +394,7 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
                 changed |= row.initial_input_warning.take().is_some();
                 changed |= row.input_port.take().is_some();
                 changed |= row.registration.instance().status() != Default::default();
+                changed |= row.registration.herdr_tab_title.is_some();
                 if row.registration.controllable().is_some() {
                     row.host_control_warning = Some("会话进程已变化，原终端的定位和关闭已不可用。请手动检查终端。");
                     changed = true;

@@ -33,8 +33,8 @@ function feedOf(sessions: SessionView[], shutdown: ShutdownView = NO_SHUTDOWN) {
     },
     getSnapshot: () => snapshot,
   }
-  const push = async (next: ShutdownView) => {
-    snapshot = { ...snapshot, shutdown: next }
+  const push = async (next: ShutdownView, sessions = snapshot.sessions) => {
+    snapshot = { ...snapshot, shutdown: next, sessions }
     await act(async () => listeners.forEach((notify) => notify()))
   }
   return { feed, push }
@@ -134,6 +134,7 @@ describe('完成后关机监听的选择与撤销', () => {
     const { user, push } = await showSessions([WORKING])
 
     // 提交选中；回执被拖住，观察流先给出更晚的事实：倒计时已经开始，监听集合被消耗为空。
+    await user.click(screen.getByTestId('session-details-toggle'))
     await user.click(monitorButton('工作中会话').getByTestId('monitor-button'))
     await push(shutdownWith([], 'counting-down'))
     expect(screen.queryByTestId('monitor-button')).toBeNull()
@@ -160,6 +161,7 @@ describe('完成后关机监听的选择与撤销', () => {
     )
     const { user } = await showSessions([WORKING])
 
+    await user.click(screen.getByTestId('session-details-toggle'))
     await user.click(screen.getByTestId('monitor-button'))
 
     // 观察流还没给出新集合：按钮不得按回执变色。
@@ -175,6 +177,7 @@ describe('完成后关机监听的选择与撤销', () => {
     const calls = recordingFetch(() => select.promise)
     const { user, push } = await showSessions([WORKING])
 
+    await user.click(screen.getByTestId('session-details-toggle'))
     const button = monitorButton('工作中会话').getByTestId('monitor-button')
     expect(button).toHaveAttribute('data-selected', 'false')
 
@@ -252,7 +255,7 @@ describe('完成后关机监听的选择与撤销', () => {
   })
 
   it('只有在线工作中的未监听会话才有新增入口；监听不改动会话状态与身份信息', async () => {
-    await showSessions([
+    const { user } = await showSessions([
       WORKING,
       WAITING,
       { ...WORKING, agentId: 'sess-3', sessionId: 'native-3', displayName: '空闲会话', state: 'idle' },
@@ -260,7 +263,9 @@ describe('完成后关机监听的选择与撤销', () => {
       { ...WORKING, agentId: 'sess-5', sessionId: 'native-5', displayName: '状态未知会话', state: undefined },
     ])
 
-    expect(monitorButton('工作中会话').queryByTestId('monitor-button')).not.toBeNull()
+    expect(screen.queryByTestId('monitor-button')).toBeNull()
+    for (const toggle of screen.getAllByTestId('session-details-toggle')) await user.click(toggle)
+    expect(monitorButton('工作中会话').getByRole('button', { name: '完成后关机' })).toBeVisible()
     for (const name of ['等待会话', '空闲会话', '离线会话', '状态未知会话']) {
       expect(monitorButton(name).queryByTestId('monitor-button')).toBeNull()
     }
@@ -268,7 +273,7 @@ describe('完成后关机监听的选择与撤销', () => {
     // 会话状态与身份信息照旧可查看（监听控件不替换它们）。
     const working = monitorButton('工作中会话')
     expect(working.getByTestId('session-state')).toHaveTextContent('工作中')
-    expect(working.getByTestId('keepalive-dot')).toHaveAttribute('aria-label', '在线')
+    expect(working.queryByTestId('offline-tag')).toBeNull()
     expect(working.getByTestId('session-cwd')).toHaveTextContent('E:\\Developer\\myhub\\pi-argonauts')
     expect(working.getByTestId('session-name')).toHaveTextContent('工作中会话')
   })
@@ -313,7 +318,8 @@ describe('完成后关机监听的选择与撤销', () => {
   })
 
   it('观察流推送新的权威集合时，按钮的选中态跟着它走', async () => {
-    const { push } = await showSessions([WORKING])
+    const { push, user } = await showSessions([WORKING])
+    await user.click(screen.getByTestId('session-details-toggle'))
     expect(monitorButton('工作中会话').getByTestId('monitor-button')).toHaveAttribute(
       'data-selected',
       'false',
@@ -331,8 +337,34 @@ describe('完成后关机监听的选择与撤销', () => {
     expect(screen.queryByTestId('monitoring-bar')).toBeNull()
   })
 
+  it('收起详情只隐藏新增入口，已监听的会话跨组仍可撤销；其他会话离线不算已等待', async () => {
+    const { user, push } = await showSessions([WORKING, WAITING])
+    const details = monitorButton('工作中会话').getByTestId('session-details-toggle')
+    expect(screen.queryByTestId('monitor-button')).toBeNull()
+    await user.click(details)
+    expect(screen.getByRole('button', { name: '完成后关机' })).toBeVisible()
+    const selected = shutdownWith(['sess-1', 'sess-2'])
+    await push(selected)
+    await user.click(details)
+    const finished: SessionView = { ...WORKING, state: 'awaiting-input' }
+    await push(selected, [finished, { ...WAITING, online: false }])
+    expect(details).toHaveAttribute('aria-expanded', 'false')
+    const row = monitorButton('工作中会话')
+    expect(row.getByRole('button', { name: '撤销监听' })).toBeVisible()
+    expect(row.getByTestId('monitor-note')).toHaveTextContent('正在等待其他被监听会话')
+    expect(monitorButton('等待会话').queryByTestId('monitor-note')).toBeNull()
+    await push(selected, [finished, WAITING])
+    expect(row.getByTestId('monitor-note')).toHaveTextContent('所有被监听会话都已等待用户输入')
+    expect(screen.queryByTestId('shutdown-countdown')).toBeNull()
+    await user.click(details)
+    await push(shutdownWith([], 'executing'), [WORKING])
+    expect(screen.queryByTestId('monitor-button')).toBeNull()
+    expect(screen.queryByTestId('monitoring-bar')).toBeNull()
+  })
+
   it('倒计时期间界面不提供新增监听入口，也不显示权威空集合之外的任何选中态', async () => {
-    await showSessions([WORKING, WAITING], shutdownWith([], 'counting-down'))
+    const { user } = await showSessions([WORKING, WAITING], shutdownWith([], 'counting-down'))
+    await user.click(monitorButton('工作中会话').getByTestId('session-details-toggle'))
 
     expect(screen.queryAllByTestId('monitor-button')).toHaveLength(0)
     expect(screen.queryByTestId('monitoring-bar')).toBeNull()
@@ -471,6 +503,7 @@ describe('监听命令的未确认与明确拒绝', () => {
     render(<App sessionFeed={feed} />)
 
     clickMainTab(fireEvent, 'agent')
+    fireEvent.click(screen.getByTestId('session-details-toggle'))
     expect(screen.getByTestId('monitor-button')).toBeVisible()
     fireEvent.click(screen.getByTestId('monitor-button'))
     await act(async () => {
@@ -500,6 +533,7 @@ describe('监听命令的未确认与明确拒绝', () => {
     )
     const { user } = await showSessions([WORKING])
 
+    await user.click(screen.getByTestId('session-details-toggle'))
     await user.click(screen.getByTestId('monitor-button'))
 
     const status = screen.getByTestId('monitor-status')
@@ -515,6 +549,7 @@ describe('监听命令的未确认与明确拒绝', () => {
     )
     const { user } = await showSessions([WORKING])
 
+    await user.click(screen.getByTestId('session-details-toggle'))
     await user.click(screen.getByTestId('monitor-button'))
 
     const status = screen.getByTestId('monitor-status')
@@ -530,6 +565,7 @@ describe('监听命令的未确认与明确拒绝', () => {
     )
     const { user } = await showSessions([WORKING])
 
+    await user.click(screen.getByTestId('session-details-toggle'))
     await user.click(screen.getByTestId('monitor-button'))
 
     const status = screen.getByTestId('monitor-status')
@@ -547,6 +583,7 @@ describe('监听命令的未确认与明确拒绝', () => {
     // 倒计时尚未被前端观察到（例如刚发起）：按钮仍可见，但提交会被后端拒绝。
     const { user } = await showSessions([WORKING])
 
+    await user.click(screen.getByTestId('session-details-toggle'))
     await user.click(screen.getByTestId('monitor-button'))
 
     const status = screen.getByTestId('monitor-status')

@@ -66,8 +66,8 @@ async function prepare(harness: 'omp' | 'pi', policy: Policy): Promise<Scenario>
 async function openHistory(page: Page, scenario: Scenario) {
   await openApp(page, server!.baseURL)
   await clickMainTab(page, 'agent')
-  await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-  return page.getByRole('row').filter({ hasText: scenario.name })
+  await page.getByRole('tab', { name: 'Agent 历史' }).click()
+  return page.getByRole('article').filter({ hasText: scenario.name })
 }
 async function clickResume(page: Page, row: Locator) {
   const response = page.waitForResponse(r => r.url().endsWith('/api/agents/resume') && r.request().method() === 'POST')

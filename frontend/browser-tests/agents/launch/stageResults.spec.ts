@@ -124,7 +124,7 @@ for (const entry of ['manual', 'trigger']) {
           expect(result.agentId).toBeTruthy()
           expect(sessions).toMatchObject([{ sessionId, agentId: result.agentId, online: true, deliverable: scenario !== 'unavailable' }])
           expect(history.sessions).toMatchObject([{ agentId: result.agentId, records: [{ sessionId }] }])
-          await expect(card).toContainText(sessionId)
+          await expect(card).toHaveAttribute('data-session-id', sessionId)
           await expect(card.getByRole('button', { name: 'view', exact: true })).toHaveAttribute(
             'aria-pressed', String(entry === 'manual' && !input),
           )
@@ -142,8 +142,10 @@ for (const entry of ['manual', 'trigger']) {
         }
         await page.screenshot({ path: info.outputPath('current.png'), fullPage: true })
         if (admitted) {
-          await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-          const row = page.getByRole('row').filter({ hasText: sessionId })
+          await page.getByRole('tab', { name: 'Agent 历史' }).click()
+          const row = page.getByRole('region', { name: 'Agent 历史' }).getByRole('article')
+          await row.getByRole('button', { name: '会话详情' }).click()
+          await expect(row.getByText(sessionId, { exact: true }).last()).toBeVisible()
           await expect(row.getByRole('button', { name: 'Resume' })).toBeDisabled()
           await expect(row.getByRole('button', { name: 'Retro' })).toBeEnabled()
           await row.getByRole('button', { name: 'Rerun' }).click()

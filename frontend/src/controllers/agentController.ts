@@ -836,6 +836,13 @@ export type SessionMessage = ConversationContent & {
 }
 export type SessionConversation = { messages: SessionMessage[]; hasMore: boolean; cwd: string }
 
+export async function focusSession({ harness, sessionId, focusId }: SessionIdentity & { focusId: string }): Promise<void> {
+  const result = await request('/api/sessions/focus', jsonInit('POST', { harness, sessionId, focusId }),
+    (body): body is { focused: true } => typeof body === 'object' && body !== null && 'focused' in body && body.focused === true)
+  if (result.kind === 'rejected') throw new Error(result.message)
+  if (result.kind !== 'ok') throw new Error('未能确认定位结果，请检查服务主机上的 Herdr。')
+}
+
 const conversationUrl = '/api/sessions/conversation'
 
 export function isEmbeddedImage(src: unknown): src is string {

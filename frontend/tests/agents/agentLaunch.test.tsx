@@ -661,7 +661,7 @@ function mockHistoryLaunch(history: Partial<NativeSessionRecord>, getTasks: () =
 async function openHistoryRerun(user: UserEvent) {
   render(<App />)
   await clickMainTab(user, 'agent')
-  await user.click(screen.getByRole('button', { name: '查看 Agent 历史' }))
+  await user.click(screen.getByRole('tab', { name: 'Agent 历史' }))
   await user.click(await screen.findByRole('button', { name: 'Rerun' }))
   return within(await screen.findByRole('dialog'))
 }
@@ -993,7 +993,7 @@ it('历史 Retro 使用所选 Pi 记录发起，成功后打开新的 OMP 会话
   const { calls } = mockHistoryLaunch({ harness: 'pi', cwd: PREVIEW.dock }, () => [{ ...TASK, id: 'task-retro' }])
   render(<App />)
   await clickMainTab(user, 'agent')
-  await user.click(screen.getByRole('button', { name: '查看 Agent 历史' }))
+  await user.click(screen.getByRole('tab', { name: 'Agent 历史' }))
   await user.click(await screen.findByRole('button', { name: 'Retro' }))
   const submit = screen.getByTestId('agent-launch-submit')
   await vi.waitFor(() => expect(submit).toBeEnabled())
@@ -1257,7 +1257,7 @@ it.each([false, true])('关闭后的 OMP 发起不抢占后发的 Pi 会话，�
   await user.click(within(first).getByTestId('agent-launch-close'))
   if (alreadyOpen) {
     await clickMainTab(user, 'agent')
-    await user.click(screen.getByRole('button', { name: '查看 Agent 历史' }))
+    await user.click(screen.getByRole('tab', { name: 'Agent 历史' }))
     await user.click(await screen.findByRole('button', { name: 'view' }))
     await expectViewerSession('omp')
   }

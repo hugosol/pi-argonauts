@@ -202,9 +202,8 @@ describe('重连首帧覆盖过期视图并保留增量语义（P29、P46）', (
     expect(page(0).queryByTestId('shutdown-countdown')).toBeNull()
     expect(page(0).queryByTestId('shutdown-stale')).toBeNull()
     expect(page(0).getByTestId('shutdown-result')).toHaveAttribute('data-outcome', 'cancelled')
-    expect(
-      within(page(0).getByTestId('waiting-group')).getByTestId('session-name'),
-    ).toHaveTextContent('会话 sess-a')
+    expect(page(0).getByTestId('waiting-group-heading')).toBeInTheDocument()
+    expect(page(0).getAllByTestId('session-name')[0]).toHaveTextContent('会话 sess-a')
 
     // 首帧之后仍是既有的会话增量语义：upsert 就地更新那一行，不需要再来一帧快照。
     act(() => {
@@ -376,6 +375,7 @@ describe('未确认与明确拒绝互不混淆（P47）', () => {
     })
 
     clickMainTab(fireEvent, 'agent', page(0))
+    fireEvent.click(page(0).getByTestId('session-details-toggle'))
     expect(page(0).getByTestId('monitor-button')).toBeVisible()
     fireEvent.click(page(0).getByTestId('monitor-button'))
     await flush()

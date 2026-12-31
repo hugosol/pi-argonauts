@@ -52,6 +52,34 @@ pub(crate) async fn reply(State(state): State<AppState>, Json(request): Json<Rep
     Json(serde_json::json!({"status": status})).into_response()
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Focus {
+    harness: String,
+    session_id: String,
+    focus_id: String,
+}
+
+pub(crate) async fn focus(
+    State(state): State<AppState>, request: Result<Json<Focus>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    use crate::{agent_host::HostError, sessions::ControlError::*};
+    let Ok(Json(request)) = request else {
+        return super::rejected(StatusCode::BAD_REQUEST, "invalid-focus", "请指定当前会话和对应的定位标识。");
+    };
+    let result = state.sessions.focus_native(&request.harness, &request.session_id, &request.focus_id).await;
+    let (status, code, message) = match result {
+        Ok(()) => return Json(serde_json::json!({"focused":true})).into_response(),
+        Err(Offline) => (StatusCode::CONFLICT, "session-offline", "会话已离线或已切换，未发送定位命令。"),
+        Err(Unavailable) => (StatusCode::CONFLICT, "focus-unavailable", "登记已变化或当前会话没有可定位的 Herdr Tab。"),
+        Err(Unverified) => (StatusCode::CONFLICT, "focus-unverified", "无法核实该会话的原生身份或进程归属，未发送定位命令。"),
+        Err(Changed | Host(HostError::NativeSessionMismatch)) => (StatusCode::CONFLICT, "session-changed", "核验期间会话已变化或离线，未发送定位命令。"),
+        Err(Host(HostError::CommandFailed { .. })) => (StatusCode::BAD_GATEWAY, "focus-refused", "Herdr 无法确认目标或定位结果，请检查服务主机上的终端。"),
+        Err(Host(_)) => (StatusCode::BAD_GATEWAY, "focus-unconfirmed", "无法确认定位结果，请检查服务主机上的 Herdr。"),
+    };
+    super::rejected(status, code, message)
+}
+
 pub(crate) async fn viewer(
     State(state): State<AppState>, request: Result<Json<viewer::Command>, axum::extract::rejection::JsonRejection>,
 ) -> Response {

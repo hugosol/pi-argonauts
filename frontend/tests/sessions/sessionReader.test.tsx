@@ -479,7 +479,7 @@ it('reads just the selected Session, preserves repeated input and replaces the e
   expect(reads).toEqual([`${url}?harness=pi&sessionId=same&limit=40`, `${url}?harness=pi&sessionId=same&limit=80&from=question`, `${url}?harness=pi&sessionId=same&limit=80&from=prior`])
   expect(window.location.href).toBe(before)
   clickMainTab(fireEvent, 'agent')
-  expect(screen.getByRole('heading', { name: '当前会话' })).toBeVisible()
+  expect(screen.getByRole('tab', { name: '当前会话', selected: true })).toBeVisible()
 })
 
 it.each([true, false])('pages only on demand until it finds the latest user input or runs out of history (user: %s)', async found => {
