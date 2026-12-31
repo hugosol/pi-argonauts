@@ -3,25 +3,12 @@
  */
 import { useState, type ReactNode } from 'react'
 import type { Task } from '../controllers/taskController'
+import { BackgroundArt, useBackgrounds } from './BackgroundLibrary'
+import { TaskLandscape, isLandscape } from './TaskLandscape'
 import './task-card.css'
-import './card-styles/default.css'
-import './card-styles/starfield.css'
-import './card-styles/lights.css'
-
-export const cardStyles = [
-  { id: 'default', label: '默认' },
-  { id: 'starfield', label: '星空' },
-  { id: 'lights', label: '浮光' },
-] as const
-
-export const defaultCardStyle = {
-  front: 'default',
-  back: 'lights',
-} as const satisfies Record<'front' | 'back', typeof cardStyles[number]['id']>
-const unavailableCardStyle = { front: undefined, back: defaultCardStyle.back }
 
 type FaceProps = {
-  task: Pick<Task, 'name' | 'cardStyle'>
+  task: Pick<Task, 'id' | 'name' | 'cardStyle'>
   model: string
   thinking: string
   face: 'front' | 'back'
@@ -61,12 +48,19 @@ function observeCard(card: HTMLElement | null) {
 }
 
 function CardFace({ task, model, thinking, face, children, disabled }: FaceProps & { children?: ReactNode; disabled?: boolean }) {
-  const style = disabled
-    ? unavailableCardStyle[face]
-    : cardStyles.find(option => option.id === task.cardStyle?.[face])?.id ?? defaultCardStyle[face]
-  return <div className={`task-card__${face}`} data-style={style}>
-    {style && style !== 'default' && <div className="task-card__art" aria-hidden="true"><span /></div>}
-    {face === 'front' ? <h2>{task.name || 'Task'}</h2> : <>
+  const { backgrounds } = useBackgrounds()
+  const selected = task.cardStyle?.[face] ?? 'default'
+  const custom = backgrounds.get(selected)
+  const scene = isLandscape(selected) ? selected : undefined
+  const automatic = face === 'front' && !custom && !scene
+  return <div className={`task-card__${face}`} data-style={custom?.id ?? scene ?? 'default'}
+    data-foreground={custom?.foreground} data-unavailable={disabled || undefined}>
+    {custom ? <BackgroundArt css={custom.css} /> : (automatic || scene) &&
+      <TaskLandscape task={selected === 'default' ? task : { id: task.id }} scene={scene} className="task-card__scene" />}
+    {face === 'front' ? <>
+      <h2>{task.name || 'Task'}</h2>
+      {disabled && <span className="task-card__status">不可发起</span>}
+    </> : <>
       <strong aria-hidden="true">{task.name || 'Task'}</strong>
       <div className="task-card__info">
         <div>{model}</div>

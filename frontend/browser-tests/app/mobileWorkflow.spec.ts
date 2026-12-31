@@ -193,8 +193,7 @@ async function addTaskThroughUi(
     await prompt.pressSequentially(line)
   }
   await expect(prompt).toHaveValue(literal.prompt)
-
-
+  await scrollToDialogAction(dialog, page.getByTestId('save-task'))
   await saveTask(page, touch)
   await expect(page.getByTestId('task-dialog')).toHaveCount(0)
   await expect(page.getByTestId('task-item')).toHaveCount(1)

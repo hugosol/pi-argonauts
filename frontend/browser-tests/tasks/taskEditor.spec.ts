@@ -21,40 +21,39 @@ async function save(body: unknown, id?: string) {
 }
 
 // S1/S2; P1–P6/P12/P14/P16/P18. The literals below are independent of UI rendering.
-// Violation: navigation writes early, loses fields, mislabels fixed/optional choices, or saves a different summary.
-test('三步新增和编辑保留完整草稿，摘要与公开持久结果一致，删除不关闭既有 Agent', async ({ page }) => {
+// Violation: editing writes early, loses fields or mislabels fixed/optional choices.
+test('单页新增和编辑保留完整草稿，选项与公开持久结果一致，删除不关闭既有 Agent', async ({ page }) => {
   server = await startServer({ herdr: {} })
   await openApp(page, server.baseURL)
   await clickMainTab(page, 'task')
   await page.getByTestId('task-create-open').click()
-  await expect(page.getByTestId('task-step')).toHaveText('1 / 3 · Task 预设')
-  await expect(page.getByTestId('save-task')).toHaveCount(0)
+  const editor = page.getByTestId('task-dialog')
+  await expect(editor.getByTestId('save-task')).toBeVisible()
+  await expect(editor.getByTestId('task-suite')).toBeVisible()
+  await expect(editor.getByTestId('task-group')).toHaveValue('')
   await page.getByTestId('task-name').fill(PRESET.name)
   await page.getByTestId('task-model').selectOption('gpt-6.1-sol')
   await page.getByTestId('task-thinking').selectOption('high')
   await page.getByTestId('task-skill').selectOption('code-review')
   await page.getByTestId('task-prompt').fill(PRESET.prompt)
   await expectDraftAfterDoubleEscape(page.getByTestId('task-prompt'), PRESET.prompt)
-  await page.getByTestId('task-next').click()
-  await expect(page.getByTestId('task-step')).toHaveText('2 / 3 · Suite 选择')
+  await expect(editor.getByText(/System 和 Common 自动应用/)).toBeVisible()
   await expect(page.getByTestId('task-fixed-extensions')).toHaveCount(0)
   await expect(page.getByTestId('task-suite')).toHaveValue('')
   await expect(page.getByRole('checkbox')).toHaveCount(0)
-  await page.getByTestId('task-back').click()
   await expect(page.getByTestId('task-name')).toHaveValue('发布巡检')
   await expect(page.getByTestId('task-harness')).toHaveValue('omp')
   await expect(page.getByTestId('task-model')).toHaveValue('gpt-6.1-sol')
   await expect(page.getByTestId('task-thinking')).toHaveValue('high')
   await expect(page.getByTestId('task-skill')).toHaveValue('code-review')
   await expect(page.getByTestId('task-prompt')).toHaveValue(PRESET.prompt)
-  await page.getByTestId('task-next').click()
-  await page.getByTestId('task-next').click()
-  await expect(page.getByTestId('task-step')).toHaveText('3 / 3 · 确认保存')
-  const summary = page.getByTestId('task-summary')
-  for (const [id, value] of Object.entries({
-    name: '发布巡检', harness: 'oh-my-pi', model: 'GPT-6.1-Sol', thinking: 'high',
-    skill: '/code-review', prompt: PRESET.prompt, fixed: 'System 和 Common 自动应用',
-  })) await expect(summary.getByTestId(`summary-${id}`)).toHaveText(value)
+  for (const [id, label] of Object.entries({
+    harness: 'oh-my-pi', model: 'GPT-6.1-Sol', thinking: 'high', skill: '/code-review', suite: '不选 Suite',
+  })) {
+    const choice = editor.getByTestId(`task-${id}`)
+    await expect(choice).toBeVisible()
+    await expect(choice.locator('option:checked')).toHaveText(label)
+  }
   expect((await server.getTasks()).tasks).toEqual([])
   await page.getByTestId('save-task').click()
   await expect(page.getByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
@@ -92,7 +91,8 @@ test('三步新增和编辑保留完整草稿，摘要与公开持久结果一�
   const tabs = server.herdrTabs()
 
   await page.getByTestId('task-edit').click()
-  await expect(page.getByTestId('task-step')).toHaveText('1 / 3 · Task 预设')
+  await expect(editor.getByTestId('task-name')).toHaveValue(PRESET.name)
+  await expect(editor.getByTestId('task-suite')).toHaveValue('')
   await page.getByTestId('task-name').fill('编辑后的巡检')
   await page.getByTestId('task-harness').selectOption('pi')
   await page.getByTestId('task-model').selectOption('deepseek-flash')
@@ -100,13 +100,9 @@ test('三步新增和编辑保留完整草稿，摘要与公开持久结果一�
   await page.getByTestId('task-skill').selectOption('teach')
   await page.getByTestId('task-prompt').fill('编辑首行\n编辑次行')
   await expectDraftAfterDoubleEscape(page.getByTestId('task-prompt'), '编辑首行\n编辑次行')
-  await page.getByTestId('task-next').click()
   await expect(page.getByRole('checkbox')).toHaveCount(0)
-  await page.getByTestId('task-next').click()
-  await page.getByTestId('task-back').click()
   expect((await server.getTasks()).tasks).toEqual([saved])
-  await page.getByTestId('task-next').click()
-  await expect(summary.getByTestId('summary-prompt')).toHaveText('编辑首行\n编辑次行')
+  await expect(editor.getByTestId('task-prompt')).toHaveValue('编辑首行\n编辑次行')
   await page.getByTestId('save-task').click()
   await expect(page.getByTestId('task-dialog')).toHaveCount(0)
   expect((await server.getTasks()).tasks).toEqual([{
@@ -130,27 +126,18 @@ test('切换 Harness 不提供旧扩展编辑，新 Task 明确不选 Suite', as
   await page.getByTestId('task-name').fill('零选样例')
   await page.getByTestId('task-model').selectOption('gpt-6.1-sol')
   await page.getByTestId('task-thinking').selectOption('max')
-  await page.getByTestId('task-next').click()
-  await page.getByTestId('task-back').click()
   await page.getByTestId('task-harness').selectOption('pi')
   await expect(page.getByTestId('task-model')).toHaveValue('default')
   await expect(page.getByTestId('task-thinking')).toHaveValue('default')
-  await page.getByTestId('task-next').click()
   await expect(page.getByRole('checkbox')).toHaveCount(0)
-  await page.getByTestId('task-back').click()
   await page.getByTestId('task-harness').selectOption('omp')
   await expect(page.getByTestId('task-model')).toHaveValue('default')
   await expect(page.getByTestId('task-thinking')).toHaveValue('default')
-  await page.getByTestId('task-next').click()
-  await page.getByTestId('task-next').click()
-  await expect(page.getByTestId('summary-suite')).toHaveText('不选 Suite')
+  await expect(page.getByTestId('task-suite').locator('option:checked')).toHaveText('不选 Suite')
   await page.getByTestId('save-task').click()
   await expect(page.getByTestId('task-dialog')).toHaveCount(0)
   expect((await server.getTasks()).tasks[0]).toMatchObject({ name: '零选样例', model: 'default', thinking: 'default', skill: null, prompt: '' })
 })
-
-// S1/S2/S3; P25/P26. Violation: editor reuses cached labels, or save trusts stale eligibility.
-
 
 // S1/S2/S3; P4/P19/P20. Read-only storage rejects the actual replacement.
 // Violation: optimistic success or destructive replacement would lose the old literal after restart.
@@ -164,8 +151,6 @@ test('真实磁盘写入故障明确失败且重读和重启保留旧 Task 与�
   await page.getByTestId('task-edit').click()
   await page.getByTestId('task-name').fill('不应保存的名字')
   await page.getByTestId('task-prompt').fill('失败首行\n失败次行')
-  await page.getByTestId('task-next').click()
-  await page.getByTestId('task-next').click()
   expect((await server.getTasks()).tasks).toEqual([saved])
   const originalMode = fs.statSync(server.storageFile).mode
   fs.chmodSync(server.storageFile, 0o444)
@@ -176,8 +161,6 @@ test('真实磁盘写入故障明确失败且重读和重启保留旧 Task 与�
     await expect(page.getByTestId('task-dialog')).toBeVisible()
     expect((await server.getTasks()).tasks).toEqual([saved])
   } finally { fs.chmodSync(server.storageFile, originalMode) }
-  await page.getByTestId('task-back').click()
-  await page.getByTestId('task-back').click()
   await expect(page.getByTestId('task-name')).toHaveValue('不应保存的名字')
   await expect(page.getByTestId('task-prompt')).toHaveValue('失败首行\n失败次行')
   await page.getByTestId('task-cancel').click()
@@ -187,6 +170,5 @@ test('真实磁盘写入故障明确失败且重读和重启保留旧 Task 与�
   expect((await server.getTasks()).tasks).toEqual([saved])
 })
 
-// S2/S3; P12–P16/P19/P25. Source: the six approved literal combinations.
-// Violation: accepting IDs without Harness/kind validation, or dropping selections on disk/restart.
+
 

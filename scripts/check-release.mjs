@@ -67,6 +67,7 @@ async function checkDeployment(dir, inspect) {
     const timeout = setTimeout(() => child.kill(), 30000);
     try {
         const { port, token } = await ready;
+        await assert.rejects(json(port, '/api/task-backgrounds', 'GET', null), /HTTP 401/);
         const browser = await json(port, '/api/security/exchange', 'POST', null, { token, label: 'Release check' });
         assert.equal(browser.temporary, false);
         assert.ok(browser.token?.startsWith('web_'));
@@ -157,9 +158,12 @@ test('standalone Windows install and in-place upgrade', async t => {
         'ok-use': { command: '${environment.features.brick.ok-use.python}', args: ['-m', 'ok_use'] },
     });
 
+    const backgrounds = ['lights', 'starfield'];
+    const backgroundDir = id => 'meta-data/task-backgrounds/' + id;
     const defaults = join(temp, 'defaults.tar');
     execFileSync('git', ['archive', '--format=tar', '-o', defaults, 'HEAD', '--', 'setup.toml', 'setup.md',
         'meta-data/tasks.json', 'meta-data/task-options.toml', 'meta-data/triggers.json', 'meta-data/behaviors',
+        ...backgrounds.flatMap(id => ['background.json', 'style.css'].map(file => backgroundDir(id) + '/' + file)),
         'meta-data/workflow-maps', 'meta-data/suites', 'meta-data/bricks', 'meta-data/scripts', 'meta-data/docs'], { cwd: root });
     execFileSync(tar, ['-xf', defaults], { cwd: expected });
     assert.deepEqual(files(join(dir, 'meta-data')), files(join(expected, 'meta-data')));
@@ -185,6 +189,12 @@ test('standalone Windows install and in-place upgrade', async t => {
     const common = '/api/suites/pi-common';
     const original = JSON.stringify({ name: 'Pi Common', harness: 'pi', skills: ['user-skill'] });
     await checkDeployment(dir, async request => {
+        assert.deepEqual(await request('/api/task-backgrounds'), {
+            backgrounds: backgrounds.map(id => ({
+                id, ...JSON.parse(read(backgroundDir(id) + '/background.json')), css: read(backgroundDir(id) + '/style.css'),
+            })),
+            issues: [],
+        });
         const catalog = await request('/api/scheduler/behaviors');
         assert.ok(catalog.behaviors.some(item => item.id === 'bot-map-create-bot-v2' && item.map_file === 'create-behavior-v2.json'));
         const list = await request('/api/suites');
@@ -206,9 +216,15 @@ test('standalone Windows install and in-place upgrade', async t => {
         }
         await request(common, { id: 'pi-common', files: { 'suite.json': { text: original, hash: null } } });
     });
+    const customCss = '.background { background: #123; }';
+    writeFileSync(join(dir, backgroundDir('lights'), 'style.css'), customCss);
+    rmSync(join(dir, backgroundDir('starfield')), { recursive: true });
     writeFileSync(join(dir, 'lib/extensions/pi-connect-argo.mjs'), 'old product');
     execFileSync(tar, ['-xf', archive('-update')], { cwd: dir });
     await checkDeployment(dir, async request => {
+        const catalog = await request('/api/task-backgrounds');
+        assert.deepEqual(catalog.issues, []);
+        assert.deepEqual(catalog.backgrounds.map(item => [item.id, item.css]), [['lights', customCss]]);
         const prefs = await request(common);
         assert.equal(prefs.files['suite.json'].text, original);
         assert.equal(read('lib/extensions/pi-connect-argo.mjs'), readFileSync(join(development, 'lib/extensions/pi-connect-argo.mjs'), 'utf8'));

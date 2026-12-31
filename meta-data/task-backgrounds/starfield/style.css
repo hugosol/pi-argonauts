@@ -1,0 +1,30 @@
+/* Adapted from jaykdoe, https://uiverse.io/jaykdoe/tasty-dragon-12 (MIT). */
+.background {
+  background: radial-gradient(ellipse at bottom, #1b2735, #090a0f);
+}
+.layer {
+  bottom: -160px;
+  background-image:
+    radial-gradient(circle at 12% 67%, white 0.8px, transparent 1px),
+    radial-gradient(circle at 64% 38%, #c2d5ff 0.7px, transparent 1px),
+    radial-gradient(circle at 79% 91%, white 0.5px, transparent 1px),
+    radial-gradient(circle at 31% 12%, white 0.6px, transparent 1px);
+  background-size: 71px 80px;
+  animation: drift 16s linear infinite;
+}
+.layer:nth-child(2) {
+  background-size: 107px 160px;
+  background-image:
+    radial-gradient(circle at 56% 9%, #fff 1px, transparent 1.4px),
+    radial-gradient(circle at 83% 75%, #bcd2ff 1px, transparent 1.5px),
+    radial-gradient(circle at 19% 47%, #fff 1px, transparent 1.2px);
+  animation-duration: 24s;
+}
+.layer:nth-child(3) {
+  background-size: 193px 160px;
+  background-image:
+    radial-gradient(circle at 39% 56%, white 1.3px, transparent 2px),
+    radial-gradient(circle at 71% 20%, white 1.2px, transparent 2px);
+  animation-duration: 32s;
+}
+@keyframes drift { to { transform: translateY(-160px); } }

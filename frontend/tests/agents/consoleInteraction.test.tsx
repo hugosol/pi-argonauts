@@ -29,6 +29,7 @@ function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promi
   let launch = 0
   vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
+    if (url === '/api/task-backgrounds' && (init?.method ?? 'GET') === 'GET') return Response.json({ backgrounds: [], issues: [] })
     const custom = onFetch?.(url, init)
     if (custom) return custom
     if (url === '/api/tasks') return Response.json({

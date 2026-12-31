@@ -22,18 +22,23 @@ export function changeTaskModel(value: Selection, model: TaskInput['model'], opt
   }
 }
 
-export function TaskModelControls({ value, options, disabled, prefix, onModel, onThinking }: {
+export function TaskModelControls({ value, options, disabled, prefix, onModel, onThinking, invalidField }: {
   value: Selection
   options: TaskOptions
   disabled: boolean
   prefix: string
+  invalidField?: string
   onModel: (model: TaskInput['model']) => void
   onThinking: (thinking: TaskInput['thinking']) => void
 }) {
   const { modelUnavailable, thinkingOptions, thinkingUnavailable } = modelCompatibility(value, options)
+  const task = prefix === 'task'
   return <>
-    <label className="dock-form__label" htmlFor={`${prefix}-model`}>model</label>
+    <label className="dock-form__label" htmlFor={`${prefix}-model`}>{task ? '模型' : 'model'}</label>
     <select id={`${prefix}-model`} className="dock-form__input dock-form__select" data-testid={`${prefix}-model`}
+      title={task ? options.labels?.models?.[value.model] ?? (value.model === 'default' ? '沿用 Harness 默认值' : value.model) : undefined}
+      aria-invalid={task && (modelUnavailable || invalidField === 'model') || undefined}
+      aria-describedby={invalidField === 'model' ? 'task-form-error' : task && modelUnavailable ? 'task-selection-error' : undefined}
       value={value.model} onChange={event => onModel(event.target.value)} disabled={disabled}>
       {modelUnavailable && <option value={value.model} disabled>{value.model}（不可用）</option>}
       {options.models.filter(model => model in (options.thinking[value.harness] ?? {})).map(model => (
@@ -42,8 +47,11 @@ export function TaskModelControls({ value, options, disabled, prefix, onModel, o
         </option>
       ))}
     </select>
-    <label className="dock-form__label" htmlFor={`${prefix}-thinking`}>thinking</label>
+    <label className="dock-form__label" htmlFor={`${prefix}-thinking`}>{task ? '思考级别' : 'thinking'}</label>
     <select id={`${prefix}-thinking`} className="dock-form__input dock-form__select" data-testid={`${prefix}-thinking`}
+      title={task ? (value.thinking === 'default' ? '沿用 Harness 默认值' : value.thinking) : undefined}
+      aria-invalid={task && (thinkingUnavailable || invalidField === 'thinking') || undefined}
+      aria-describedby={invalidField === 'thinking' ? 'task-form-error' : task && thinkingUnavailable ? 'task-selection-error' : undefined}
       value={value.thinking} onChange={event => onThinking(event.target.value)} disabled={disabled}>
       <option value="default">沿用 Harness 默认值</option>
       {thinkingUnavailable && <option value={value.thinking} disabled>{value.thinking}（不可用）</option>}

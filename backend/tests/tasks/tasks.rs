@@ -5,6 +5,7 @@
 
 #[path = "../common/mod.rs"]
 mod common;
+mod backgrounds;
 mod sources;
 
 use std::path::Path;
@@ -83,12 +84,16 @@ async fn task_card_style_round_trips_independent_faces_and_opaque_ids() {
     let config = config_with_tasks(&storage);
     let server = TestServer::start(&config).await;
     let mut input = json!({
-        "name":"Review", "harness":"pi",
+        "name":"Review", "harness":"pi", "group":"New group",
         "cardStyle":{"back":"future-pack/Aurora"}
     });
     let created = tasks_of(&post_json_over_tcp(server.addr(), "/api/tasks", &input.to_string()).await);
     let route = format!("/api/tasks/{}", created[0]["id"].as_str().unwrap());
+    assert_eq!(created[0]["group"], "New group");
     assert_eq!(created[0]["cardStyle"], json!({"back":"future-pack/Aurora"}));
+    let edit = json!({"name":"Revised", "harness":"pi", "group":"Another group"});
+    let updated = common::request_json_over_tcp(server.addr(), "PUT", &route, Some(&edit.to_string())).await;
+    assert_eq!(tasks_of(&updated)[0]["group"], "Another group");
     drop(server);
 
     let server = TestServer::start(&config).await;

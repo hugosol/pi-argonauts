@@ -27,7 +27,7 @@
 | --- | --- | --- |
 | 运行时 | Agent 当前会话用连续名册，按等待输入、其他在线、离线分组。Console 对话、Dock 列表、Trigger 和发起 Agent 共用圆角面板、表单和主次按钮。面板、内层信息区、控件圆角分别为 16、10、8px。区分等待输入、工作中、离线与最后上报；保留 Dock 路径、ID、Git 状态。发起弹窗的字段区独立滚动。修复空规则列表新增首条 Trigger 时未加载 Behavior 目录的问题。 | `app/nier.css`、`agents/AgentLaunchDialog.tsx`、`sessions/SessionsPanel.tsx`、`docks/DocksPanel.tsx`、`triggers/TriggerPanel.tsx` |
 | 历史记录 | Agent 历史按本地日期分隔，用章节展示同组原生会话，逐条提供 view、Resume、Rerun、Retro。切换当前会话与历史时保留草稿和阅读位置。两个历史页都支持行内编辑备注和跨页搜索已保存的备注，翻页保留搜索条件但丢弃草稿。Console 按用途筛选，每页 50 条，通过 Resume 返回对话。多页列表首尾均可翻页。 | `agents/HistoryToolbar.tsx`、`agents/history.css`、`agents/HistoryPanel.tsx`、`agents/ConsoleAgentHistory.tsx` |
-| 任务 | Task、Suite、Behavior、Scheduler 采用直角面板、目录选项横向扫入、上下双线和选中反色。保留 Task 三步编辑；其余页面保留原有目录、预览和编辑流程，不强加向导。Behavior 和节点编辑时，键盘焦点滚入可见区域。 | `app/Workbench.tsx`、`app/workbench.css`、`tasks/`、`suites/`、`scheduler/` |
+| 任务 | Task 的卡片与列表共用章节标题，编辑时在同一份表单修改分组、预览卡面和配置发起选项。其余页面保留各自的目录、预览和编辑流程，不强加向导。Behavior 和节点编辑时，键盘焦点滚入可见区域。 | `app/Workbench.tsx`、`app/workbench.css`、`tasks/`、`suites/`、`scheduler/` |
 | 静态展示 | Config 保留只读配置树，支持文件定位、键值对齐和长路径换行。Dock 文件树、文件预览和 Git 差异共用分栏与选中样式；手机逐层进入并恢复列表位置，差异置于提交表单之前。保留 HTML 阅读、刷新恢复和退出时的其他 URL 参数。 | `app/InspectorHeading.tsx`、`app/inspector.css`、`config/`、`docks/browser/`、`docks/reader/` |
 
 基础样式变量在 `app/styles.css`。`app/NierTitleText.tsx` 已用于 Console、Trigger、Suite 等标题；`app/NierButton.tsx` 现有 `primary`、`secondary`、`quiet`、`danger`、`danger-confirm` 五种变体。`WorkbenchHeading`、`VisibilityFilter`、`HistoryToolbar` 和 `InspectorHeading` 分别负责各类视图的共同结构。

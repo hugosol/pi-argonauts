@@ -442,6 +442,7 @@ pub fn try_prepared_app(
         .route("/api/docks/group", axum::routing::put(controllers::docks_controller::set_dock_group))
         .route("/api/docks/worktree", post(controllers::docks_controller::create_worktree).delete(controllers::docks_controller::delete_worktree))
         .route("/api/docks/worktree/source", axum::routing::put(controllers::docks_controller::set_worktree_source))
+        .route("/api/task-backgrounds", get(controllers::tasks_controller::list_backgrounds))
         // Task：同一条路径读取列表与新增；单个 Task 按标识读取、编辑与删除。
         // Task 只写入后端存储文件，不执行脚本、不发起 Agent。
         .route(

@@ -686,7 +686,9 @@ Cutover 不改写 Task、Trigger 快照或历史。卡片和编辑器仍显示�
 
 ### Task 卡片和列表
 
-进入 **task** 默认按组显示卡片。点击卡片打开 **发起 Agent**，确认后才启动。鼠标悬停或在触屏上点右上角的翻转按钮，可查看模型和思考强度，调整分组、编辑或删除 Task。暗色且没有流光的卡片不能发起 Agent，仍可翻转和管理。
+进入 **Task** 默认按组显示卡片。分组像章节一样排列，旗帜上的幕次按完整分组顺序显示，筛选不改变编号，也不表示解锁顺序。未分组的 Task 排在最后。鼠标悬停、键盘聚焦背面操作或在触屏上点翻转按钮，可查看模型和思考级别，调整分组、编辑或删除 Task。标有“不可发起”的卡片仍可翻转和管理。
+
+点击可用卡片打开 **发起 Agent**，确认后才启动。发起窗口沿用当前 Task 的内置景观，选择有效的 Feature Suite 时显示该 Suite 的兵种图标。更换 Task 或 Suite 会更新对应图案；背景和图标不影响发起配置。
 
 点 **列表视图** 可查看完整配置、提示词和关联 Behavior，点 **卡片视图** 返回。切换视图保留筛选和分组展开状态。切换页签后保留手动选择，刷新页面后恢复卡片视图。从 Behavior 跳转查看 Task 详情时临时使用列表。
 
@@ -694,13 +696,41 @@ Cutover 不改写 Task、Trigger 快照或历史。卡片和编辑器仍显示�
 
 在列表中点普通 Task 的 **无关联 Behavior**，打开 `create-behavior-v2.json` 的 **发起 Map**。`target_type` 预填 `task`，`target_ref` 预填当前 Task ID。两项都可修改。核对配置后点 **确认发起**，在 **Console** 查看管理者会话。点击入口时若无法读取创建流程，页面会显示错误。卡片仍用于发起 Agent。
 
-新增或编辑 Task 时，在第一步分别选择 **正面样式** 和 **背面样式**。预览显示正在选择的一面，不能发起 Agent。正反面都可以选择默认（浅色流光边框）、星空或浮光，也可以两面用同一种样式。不能发起 Agent 的卡片仍用灰色正面和浮光背面，不清除已选样式。系统启用减少动态效果时，卡面保持静止。
+在新增或编辑窗口中点 **选择卡面样式**，切换 **正面** 和 **背面**，选图后可立即预览。两面独立选择，也可以用同一种样式。**完成** 只返回编辑器；**保存** 才写入 Task。默认正面按 Task ID 分配景观，改名或移组不改变景观；默认背面为静态档案。开启“减少动态效果”时卡面保持静止。
 
-例如，`"cardStyle": { "front": "lights", "back": "default" }` 表示正面浮光、背面浅色。星空的标识是 `starfield`。省略或无法识别某一面的标识时，正面用默认样式，背面用浮光。编辑其他设置时保留未知标识。随包 Task 也可以引用内置样式，主界面不从 Suite 包加载 CSS。
+例如，`"cardStyle": { "front": "fortress", "back": "lights" }` 表示正面要塞、背面浮光。`default` 表示默认。内置景观依次为要塞 `fortress`、森林 `forest`、港湾 `harbor`、山谷 `valley`、平原 `plains`、都城 `city`、雪境 `snow`、荒漠 `desert`。缺失或无效的背景回退到该面的默认外观，编辑其他字段不会清除原标识；重新安装并刷新即可恢复。随包 Task 只引用标识，不从 Suite 包加载 CSS。
+
+### Task 自定义背景
+
+在服务器上，与 `tasks.metadata_file` 同目录的 `task-backgrounds/` 下，每个直接子目录提供一种背景。默认位置是 `meta-data/task-backgrounds/`。电脑和手机共享同一背景库。完整安装提供星空 `starfield` 和浮光 `lights` 两个可改写、复制或移除的示例，升级包不覆盖也不补回。打开选择器或点 **刷新背景库** 重新读取，无需上传、重启或重新编译。目录缺失视为没有自定义背景，单个背景出错时查看选择器中的提示。
+
+例如新建 `mist/`，用两个 UTF-8 文件定义背景：
+
+`background.json`：
+
+```json
+{ "name": "晨雾", "foreground": "dark" }
+```
+
+`style.css`：
+
+```css
+.background { background: linear-gradient(145deg, #f4f0df, #b3c3b4); }
+.layer:nth-child(1) {
+  background: radial-gradient(ellipse at 30% 80%, #ffffffab, transparent 60%);
+  animation: mist 18s ease-in-out infinite alternate;
+}
+@keyframes mist { to { transform: translateX(14%); } }
+```
+
+- 目录名即标识，以小写英文字母开头，只含小写英文字母、数字、下划线或连字符，最长 48 个字符，不能使用 `default` 或内置景观标识。最多检查 128 个目录条目，按标识排序提供至多 32 份背景。不要使用文件链接。
+- 清单不超过 4 KiB，名称为 1–48 个字符；`foreground` 选 `light`（浅色文字）或 `dark`（深色文字）。`style.css` 不超过 32 KiB。
+- 只提供纯 CSS。容器 `.background` 内有三个 `.layer`，可用 `:nth-child(1)` 至 `:nth-child(3)`、`::before`、`::after` 和 `@keyframes`。支持渐变、定位、边框、阴影、变换、滤镜等绘制规则；伪元素内容只能为空。动画由页面统一暂停和恢复。
+- 不接受图片或其他资源（包括内嵌图片和 `url()`）、导入、HTML、脚本、页面选择器、CSS 变量或 `!important`。背景不会接管卡片操作，也不会显示在发起窗口中。
 
 ### Task 默认 Dock
 
-Task 编辑第一步的 **默认 Dock** 可选择当前已登记的 Dock，也可清空为“未配置”。配置保存为可选的 `defaultDock`，值是 `hugosol/pi-argonauts` 这样的 Dock ID，不是目录路径；省略或 `null` 表示未配置。
+Task 编辑器的 **默认 Dock** 可选择当前已登记的 Dock，也可清空为“未配置”。配置保存为可选的 `defaultDock`，值是 `hugosol/pi-argonauts` 这样的 Dock ID，不是目录路径；省略或 `null` 表示未配置。
 
 从 task 入口的卡片或列表发起 Agent，或在 [Trigger](#新增和编辑规则) 中选择 Task 型 Behavior 时，会预填已登记的默认 Dock。未配置或 ID 不在当前登记列表中时，静默保持未选择，不清除 Task 中的配置。编辑 Task 的其他字段也会保留失效 ID，只有用户显式更换或清空才修改它。
 
@@ -708,7 +738,7 @@ Task 编辑第一步的 **默认 Dock** 可选择当前已登记的 Dock，也�
 
 ### Task 单 Suite 选择与删除影响
 
-Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 Harness 兼容的 Feature 和“不选 Suite”。多个 Task 可以引用同一个 Suite；引用保存为 Task 的可选 `suite` 字符串（稳定 Suite ID），不复制 Suite 内容。`null` 或省略表示明确不选，数组、多选、不存在的 ID、空字符串或不兼容的选择会被直接 HTTP 拒绝。
+Task 编辑器提供 **Suite（至多一个）** 单选，只提供当前 Harness 兼容的 Feature 和“不选 Suite”。多个 Task 可以引用同一个 Suite；引用保存为 Task 的可选 `suite` 字符串（稳定 Suite ID），不复制 Suite 内容。`null` 或省略表示明确不选，数组、多选、不存在的 ID、空字符串或不兼容的选择会被直接 HTTP 拒绝。
 
 - Task 列表与编辑器使用已加载的 Suite 目录；失效引用仍显示原 ID 及原因。切换 Harness 不会偷偷清空或改选 Suite，不兼容的原选择保留为不可用项，必须显式修正。
 - 保存 Task 和发起 Agent 时检查所选包及宿主是否匹配，不以本机依赖是否齐备为条件。新进程 Resume 优先使用 Agent 发起选项里的 ID 选择已加载的 Suite，不跟随 Task 改选。只有未记录发起选项的旧 Agent 才按[历史恢复规则](#历史-agent-resume)查找来源 Task。
@@ -799,9 +829,9 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 
 ## Task 模型与删除
 
-Task 页以紧凑清单展示名称、用途、Harness、模型／思考级别与 Suite。搜索支持名称、Harness、类型、模型、Skill 和 Suite 名称／ID，可与 Harness 筛选组合；计数显示当前匹配数与总数，清除筛选不会修改任何 Task。展开“查看配置与提示词”可读取Task 设置与完整 prompt；固定扩展统一在 Suite 页面查看，失效 Suite 的错误不必展开即可看到。
+Task 的列表视图以紧凑清单展示名称、用途、Harness、模型／思考级别与 Suite。搜索支持名称、Harness、类型、模型、Skill 和 Suite 名称／ID，可与 Harness 筛选组合；计数显示当前匹配数与总数，清除筛选不会修改任何 Task。展开“查看配置与提示词”可读取Task 设置与完整 prompt；固定扩展统一在 Suite 页面查看，失效 Suite 的错误不必展开即可看到。
 
-新增与编辑仍经过“Task 预设 → 扩展配置 → 确认保存”三步，只有明确保存并收到后端成功响应才更新共享定义。编辑器自动聚焦显示名、限制键盘焦点在弹窗内，按 Escape 不关闭弹窗，点击“取消”放弃修改，关闭后焦点回到原入口；保存期间不能取消。底部操作保持可达。Task、Suite 与其他入口共用[主界面导航](../../docs/usage.md#页面导航)。Task 和 Suite 均在第一组。
+在一个窗口内填写基本信息、分组、卡面样式、发起配置和固定 prompt。可以选已有分组、新建分组或取消分组。只有点 **保存** 并收到后端成功响应后，共享定义才会更新。卡片背面和列表中的快捷分组仍单独立即保存。编辑器自动聚焦显示名、限制键盘焦点在弹窗内，按 Escape 不关闭弹窗，点击“取消”放弃修改，关闭后焦点回到原入口；保存期间不能取消。底部操作保持可达。Task、Suite 与其他入口共用[主界面导航](../../docs/usage.md#页面导航)。Task 和 Suite 均在第一组。
 
 模型和可用思考级别以当前 [Task 选项目录](../task-options.toml)为准。`task-options.toml` 不在 Config 页面展示。`default` 沿用 Harness 默认值，不显式指定思考级别。修改选项目录后，下次打开编辑、保存或发起 Agent 时重新读取，无需重启。
 删除 Task 时先询问是否删除，取消不发出删除请求；删除不影响已经发起的 Agent。

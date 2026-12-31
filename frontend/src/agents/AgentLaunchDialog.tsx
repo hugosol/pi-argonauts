@@ -20,6 +20,7 @@ import { ModelLoginRecovery } from './ModelLoginRecovery'
 import { isAdmitted, LaunchStages } from './LaunchStages'
 import { behaviorTaskUse, listBehaviors } from '../controllers/behaviorController'
 import { fetchTasks, missingTaskReason, type Task, type TaskOptions, type TaskSelection } from '../controllers/taskController'
+import { TaskLandscape } from '../tasks/TaskLandscape'
 import { modelCompatibility } from '../tasks/TaskModelControls'
 import { indexBehaviorsByTask, isTaskVisible } from '../tasks/taskVisibility'
 import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompatibility } from '../tasks/TaskSelectionControls'
@@ -33,6 +34,7 @@ import { DelegationActions, type DelegationReview } from './DelegationReview'
 import { LaunchPicker, rememberLaunch } from './LaunchPicker'
 import { TaskDelegationFields, handoffIssue, originalHandoff } from './TaskDelegationFields'
 import { useAgentFieldHighlight } from './useAgentFieldHighlight'
+import { professions, SuiteUnit } from '../suites/SuiteUnit'
 
 const FAILURE_STAGE_LABELS: Record<string, string> = {
   tab: '准备终端',
@@ -327,6 +329,9 @@ export function AgentLaunchDialog({
   const skillIssue = sendInitialMessage && selection && options && skillUnavailable(selection, options)
   const suiteState = selection && options ? suiteCompatibility(selection, options) : null
   const suiteIssue = suiteState?.issue ?? null
+  const selectedSuite = suiteState?.suite
+  const suiteUnit = selectedSuite && !suiteIssue && !harnessIssue && professions.some(([id]) => id === selectedSuite.icon)
+    ? <SuiteUnit host={selectedSuite.harness} icon={selectedSuite.icon} /> : null
   const compatible = compatibility !== null && !harnessIssue && !cutoverError && !modelIssue && !skillIssue && suiteIssue === null
 
   const submitting = submittedHarness !== undefined && launch === null
@@ -527,10 +532,13 @@ export function AgentLaunchDialog({
     >
       <form className="dock-dialog nier-sheet nier-form nier-dialog agent-dialog" onSubmit={event => void submit(event)}>
         <header className="dock-dialog__title">
-          {review ? <>
-            <h2 className="agent-name-preview" tabIndex={-1}>{reviewTitle}</h2>
-            <NierButton type="button" className="dock-dialog__cancel" disabled={review.busy} onClick={onClose}>关闭</NierButton>
-          </> : <h2 className="agent-name-preview" tabIndex={-1} data-testid="agent-name-preview" aria-live="polite"
+          <svg className="agent-standard" aria-hidden="true" viewBox="0 0 40 48" width="40" height="48" fill="currentColor">
+            <path d="M0 4 4 2V3H36V2L40 4 36 6V5H4V6ZM6 2H9V6H31V2H34V37L20 46 6 37Z" />
+            <path fill="var(--nier-surface)" d="M20 9 22 19 29 21 22 23 20 36 18 23 11 21 18 19Z" />
+            <path stroke="var(--nier-surface)" fill="none" d="M8 8V36L20 43 32 36V8" opacity=".55" />
+          </svg>
+          {review ? <h2 className="agent-name-preview" tabIndex={-1}>{reviewTitle}</h2>
+            : <h2 className="agent-name-preview" tabIndex={-1} data-testid="agent-name-preview" aria-live="polite"
             data-state={previewing ? 'loading' : preview === null ? 'unavailable' : 'ready'}>
             {preview ? name
               : previewing ? '正在生成名称……'
@@ -538,6 +546,8 @@ export function AgentLaunchDialog({
               : dockUnavailable || (selection && !compatible) ? '请先修正本次选择'
               : !taskId ? '选择 Task 后显示' : '选择 Dock 后显示'}
           </h2>}
+          <TaskLandscape task={selectedTask} className="agent-landscape" />
+          {review && <NierButton type="button" className="dock-dialog__cancel" disabled={review.busy} onClick={onClose}>关闭</NierButton>}
         </header>
         {active && <div className="agent-dialog__scroll" ref={body} role="region" aria-label="发起设置与结果" tabIndex={-1}>
           <div className="agent-dialog__body" ref={fields}>
@@ -627,6 +637,7 @@ export function AgentLaunchDialog({
             {selection && options && <details className="agent-settings" ref={optionPanel}>
               <summary aria-label="发起选项">
                 <span>发起选项</span>
+                {suiteUnit}
                 <span className="agent-summary">
                   <span>
                     <span><small>harness</small>{options.labels?.harnesses?.[selection.harness] ?? selection.harness}</span>
@@ -634,7 +645,7 @@ export function AgentLaunchDialog({
                     <span><small>思考</small>{selection.thinking === 'default' ? '默认' : selection.thinking}</span>
                   </span>
                   <span>
-                    <span data-prefilled={prefilled.suite && !!suite || undefined}><small>Suite</small>{suiteState?.suite?.name ?? suite ?? '无'}</span>
+                    <span data-prefilled={prefilled.suite && !!suite || undefined}><small>Suite</small>{selectedSuite?.name ?? suite ?? '无'}</span>
                     {sendInitialMessage && <span><small>Skill</small>{selection.skill ? options.labels?.skills?.[selection.skill] ?? '/' + selection.skill : '无'}</span>}
                   </span>
                 </span>
@@ -643,6 +654,7 @@ export function AgentLaunchDialog({
                 Task 默认选项：{selectedTask.harness} · 模型 {selectedTask.model} · 思考 {selectedTask.thinking} · Suite {selectedTask.suite ?? '无'} · Skill {selectedTask.skill ?? '无'}
               </p>}
               <div className="agent-options">
+                {suiteUnit}
                 <TaskSuiteControl value={selection} options={options} prefix="agent" disabled={disabled} prefilled={prefilled.suite && !!suite}
                   onChange={suite => changeSelection({ suite })} />
                 <TaskSelectionControls value={selection} options={{ ...options, harnesses: durable ? ['pi-durable'] : options.harnesses.filter(harness => harness !== 'pi-durable') }} prefix="agent" disabled={disabled}

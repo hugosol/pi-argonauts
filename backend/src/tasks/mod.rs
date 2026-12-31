@@ -9,6 +9,7 @@
 //! harness / model / thinking / Skill 的可用选项由独立 TOML 目录维护；每次保存按当前元数据校验。
 //! 持久文件只保留稳定标识，不保存映射副本；读取不因单个选择失效而丢弃其他 Task。
 
+mod backgrounds;
 pub mod catalog;
 pub(crate) mod cutover;
 mod sources;

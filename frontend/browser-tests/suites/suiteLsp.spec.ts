@@ -146,6 +146,5 @@ test('malformed LSP stays editable, failed saves retain the draft, and repair re
   await clickMainTab(page, 'task')
   await page.getByTestId('task-create-open').click()
   await page.getByTestId('task-name').fill('使用已修复的配置')
-  await page.getByTestId('task-next').click()
   await expect(page.getByTestId('task-suite').getByRole('option', { name: '修复服务 · OMP · broken-lsp' })).toBeEnabled()
 })

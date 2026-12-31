@@ -26,6 +26,10 @@ _Avoid_: 配置诊断, Task 选项目录错误, Agent 发起失败
 随单个 Task 保存的卡片外观，正面与背面的样式可独立选择。卡面样式不决定卡片的翻转方式、展示的信息、可用操作或发起 Agent 的资格。
 _Avoid_: 分组主题, Agent 主题, Task 类型
 
+**Task 自定义背景**:
+用户为 Task 卡面提供的可复用背景，可分别用于卡片正面或背面。它只改变卡面的视觉表现，不改变卡片内容、操作或 Agent 发起选项。
+_Avoid_: 全局主题, Suite 图标, 发起弹窗背景
+
 **Task 默认 Dock**:
 从 task 入口发起 Agent 或在 Trigger 中选择 Task 型 Behavior 时，Task 提供的可修改的初始工作位置。Trigger 执行时只使用规则保存的 Dock，不随 Task 默认 Dock 变化，也不以它作为后备位置。
 _Avoid_: 固定工作目录, 全局默认 Dock, 动态 Dock

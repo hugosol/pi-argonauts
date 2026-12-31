@@ -9,6 +9,12 @@ pub(crate) async fn list_tasks(State(state): State<AppState>) -> Response {
     catalog_response(state.tasks.list_catalog(state.cutover.current()).await)
 }
 
+pub(crate) async fn list_backgrounds(State(state): State<AppState>) -> Response {
+    tokio::task::spawn_blocking(move || Json(state.tasks.backgrounds()).into_response())
+        .await
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
 pub(crate) async fn set_cutover(
     State(state): State<AppState>,
     input: Result<Json<tasks::cutover::Selection>, axum::extract::rejection::JsonRejection>,

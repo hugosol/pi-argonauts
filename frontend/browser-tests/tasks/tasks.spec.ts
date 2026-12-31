@@ -35,7 +35,7 @@ test.afterEach(async () => {
   server = null
 })
 
-test('Task 操作提示在列表和编辑弹窗中均可关闭，切换入口后不会重现', async ({ page }, testInfo) => {
+test('Task 编辑分组随草稿保存，列表操作提示可关闭且切换入口后不会重现', async ({ page }, testInfo) => {
   server = await startServer()
   const task = { name: '代码审查', harness: 'omp', taskType: 'normal', model: 'default', thinking: 'default', skill: null, prompt: '' }
   await jsonPost(server.baseURL, '/api/tasks', task)
@@ -52,17 +52,33 @@ test('Task 操作提示在列表和编辑弹窗中均可关闭，切换入口后
   await close.click()
   await expect(toast).toHaveCount(0)
 
-  await page.getByTestId('task-edit').click()
-  await page.getByTestId('task-dialog').getByRole('button', { name: /group：发布巡检/ }).click()
+  await page.getByRole('button', { name: /group：发布巡检/ }).click()
   await page.getByLabel('新组名').fill('开发工具')
   await page.getByRole('button', { name: '保存新组名' }).click()
   await expect(toast).toHaveText('已将「发布巡检」移至「开发工具」')
   await close.hover()
-  await page.screenshot({ path: testInfo.outputPath('editor-toast.png') })
+  await page.screenshot({ path: testInfo.outputPath('group-toast.png') })
   await close.click()
-  await expect(page.getByTestId('task-dialog')).toBeVisible()
+  await expect(toast).toHaveCount(0)
+  const [grouped] = (await server.getTasks()).tasks
+  expect(grouped).toMatchObject({ name: '发布巡检', group: '开发工具' })
+
+  await page.getByTestId('task-edit').click()
+  const editor = page.getByTestId('task-dialog')
+  const group = editor.getByTestId('task-group')
+  const createGroup = editor.getByRole('button', { name: '新建分组', exact: true })
+  await expect(group).toHaveValue('开发工具')
+  await createGroup.click()
+  await editor.getByTestId('task-group-new').fill('放弃的组')
+  await editor.getByRole('button', { name: '取消新建', exact: true }).click()
+  await expect(group).toHaveValue('开发工具')
+  await createGroup.click()
+  await editor.getByTestId('task-group-new').fill('上线巡检')
+  expect((await server.getTasks()).tasks).toEqual([grouped])
+  await expect(toast).toHaveCount(0)
   await saveTask(page)
   await expect(toast).toHaveText('已保存 Task：发布巡检')
+  expect((await server.getTasks()).tasks).toEqual([{ ...grouped, group: '上线巡检' }])
   await clickMainTab(page, 'dock')
   await clickMainTab(page, 'task')
   await expect(toast).toHaveCount(0)
@@ -122,9 +138,7 @@ test('根和两个 Suite 的 Task 先汇总再分组，原位写回并在重号�
   await expect(issues).toHaveCount(0)
   await createOpen(page)
   await page.getByTestId('task-name').fill('New root')
-  await page.getByTestId('task-next').click()
   await page.getByTestId('task-suite').selectOption('bundle-b')
-  await page.getByTestId('task-next').click()
   await page.getByTestId('save-task').click()
   await expect(page.getByTestId('task-dialog')).toBeHidden()
   const rootAfter = read(root)
@@ -140,7 +154,13 @@ test('根和两个 Suite 的 Task 先汇总再分组，原位写回并在重号�
     { label: '组：shared', names: ['Lower', 'Remove'] },
     { label: '未分组', names: ['New root'] },
   ]
-  await expect(list.locator(':scope > details > summary')).toHaveText(groups.map(({ label, names }) => `${label}（${names.length}）`))
+  const summaries = list.locator(':scope > details > summary')
+  await expect(summaries).toHaveCount(groups.length)
+  for (const [index, { label, names }] of groups.entries()) {
+    const summary = summaries.nth(index)
+    await expect(summary).toHaveAccessibleName(`${label}（${names.length}）`)
+    await expect(summary).toContainText(label.replace('组：', ''))
+  }
   await expect(headings).toHaveText(groups.flatMap(group => group.names))
   await list.screenshot({ path: testInfo.outputPath('bundle-task-groups.png') })
   await row('Z first').getByTestId('task-launch-agent').click()

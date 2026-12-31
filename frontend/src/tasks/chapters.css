@@ -1,0 +1,36 @@
+.tasks .task-chapter { margin: 0 0 22px; }
+.tasks.workbench .task-chapter > summary {
+  min-height: 46px;
+  padding: 0 5px 0 0;
+  gap: 0;
+  list-style: none;
+  background: transparent;
+  color: var(--nier-ink);
+  font-weight: 600;
+  font-size: 19px;
+}
+.task-chapter > summary::-webkit-details-marker { display: none; }
+.tasks.workbench .task-chapter > summary:is(:hover, :focus-visible) { color: var(--nier-info); }
+.task-chapter > summary::after {
+  content: ''; flex: none; width: 8px; height: 8px; margin: 0 4px 0 20px;
+  border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg);
+}
+.task-chapter[open] > summary::after { transform: translateY(-2px) rotate(45deg); }
+.act-banner {
+  position: relative; align-self: flex-start; display: grid; place-items: center;
+  min-width: 36px; height: 41px; padding: 0 6px 6px; margin: 2px 14px 0 3px;
+  font: 600 19px/1 Georgia, serif; color: var(--nier-raised); background: var(--nier-ink);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 82%, 0 100%);
+}
+.act-banner::before { content: ''; position: absolute; inset: 3px 0 auto; height: 1px; background: currentColor; opacity: .55; }
+.act-name { min-width: 0; overflow-wrap: anywhere; }
+.tasks .task-chapter .entity-group__count { margin: 0 0 0 3px; font-size: 13px; }
+.act-rule { flex: 1 0 16px; height: 4px; margin-left: 12px; position: relative; border-top: 1px solid currentColor; opacity: .52; }
+.act-rule::before, .act-rule::after { content: ''; position: absolute; height: 6px; width: 6px; top: -3.5px; background: currentColor; transform: rotate(45deg); }
+.act-rule::after { right: 0; }
+[data-viewport='mobile'] .act-banner {
+  font-size: 16px; min-width: 30px; height: 34px; margin: 6px 10px 0 0;
+  clip-path: polygon(0 0,100% 0,100% 100%,75% 100%,75% 92%,60% 92%,60% 84%,40% 84%,40% 92%,25% 92%,25% 100%,0 100%);
+}
+[data-viewport='mobile'] .tasks.workbench .task-chapter > summary { font-size: 17px; }
+@media (forced-colors: active) { .act-banner { clip-path: none; border: 1px solid; } }

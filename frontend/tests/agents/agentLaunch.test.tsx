@@ -35,6 +35,7 @@ function mockFetch(
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? 'GET'
+    if (url === '/api/task-backgrounds' && method === 'GET') return jsonResponse(200, { backgrounds: [], issues: [] })
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, method, body })
     const response = viewer.fetch(input, init)

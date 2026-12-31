@@ -58,6 +58,8 @@ export type StartServerOptions = {
   /** Existing record-only PowerOff shell; required for tests sending shutdown commands. */
   safeShutdown?: boolean
   nativeWorkflow?: boolean
+  /** Install the two shipped CSS examples beside this server's task options. */
+  taskBackgrounds?: boolean
   /** Keep the real process cwd separate from its configuration file. */
   separateCwd?: boolean
   /** Start without a local file. Append these declarations to the isolated fixture roots. */
@@ -422,6 +424,12 @@ check_params = ["--version"]
       createHistory(dataDirectory, options.history)
     }
     fs.copyFileSync(path.join(repoRoot, 'meta-data', 'task-options.toml'), metadataFile)
+    if (options.taskBackgrounds) {
+      for (const id of ['starfield', 'lights']) {
+        const background = path.join('task-backgrounds', id)
+        fs.cpSync(path.join(repoRoot, 'meta-data', background), path.join(directory, background), { recursive: true })
+      }
+    }
     if (options.herdr !== undefined) {
       if (!fs.existsSync(herdrFixtureBinary)) {
         throw new Error(
