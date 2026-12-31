@@ -304,7 +304,7 @@
   .dock-group[data-drop='before']::after { top: 0; }
   .dock-group[data-drop='after']::after { bottom: 0; }
 }
-@media (hover: hover) and (forced-colors: none) {
+@media (width > 900px) and (hover: hover) and (forced-colors: none) {
   .dock-item:has(.dock-item__open:enabled:hover) { background-color: color-mix(in srgb, var(--nier-ink) 6%, transparent); }
   .dock-item__open:enabled:hover .dock-item__marker::after { opacity: 1; }
   .dock-item__actions [data-variant='secondary']:enabled:hover {
@@ -349,23 +349,4 @@
   .docks--register .dock-dialog__actions > :nth-child(3) { grid-column: 1 / -1; }
   .dock-preview { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 }
-@media (max-width: 900px) {
-  .docks__catalog .docks__search input { min-width: 0; font-size: 16px; }
-  .dock-item__open { scroll-margin-top: 52px; display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 8px; }
-  .dock-item__marker { width: 32px; align-self: start; }
-  .dock-item__marker .dock-type { width: 26px; height: 26px; }
-  .dock-item__comparison, .dock-item__error { padding-inline-start: 40px; }
-  .dock-group__heading { gap: 8px; }
-  .dock-group__toggle .dock-emblem { width: 32px; height: 20px; margin: 0; }
-  .dock-list[data-flat]::before, .dock-group__members::before { background-size: 28px 14px; width: 110px; }
-  .dock-item__status { grid-column: 2; max-width: none; justify-content: flex-start; }
 
-}
-@media (max-width: 800px) {
-  .docks__search { width: 100%; gap: 8px; }
-  .dock-item { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .dock-item:has(.dock-item__handle) { grid-template-columns: 44px minmax(0, 1fr); }
-
-  .dock-item__actions { grid-column: 1 / -1; display: grid; grid-template-columns: 44px; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: stretch; }
-  .dock-item__actions .nier-button { padding-inline: 4px; font-size: 13px; }
-}

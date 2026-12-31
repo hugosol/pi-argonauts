@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Ellipsis, Search } from 'lucide-react'
 
 import { AgentLaunchDialog } from '../agents/AgentLaunchDialog'
 import type { ConsoleAgent } from '../controllers/agentController'
@@ -7,6 +8,8 @@ import { dockOrder, orderedSections, type DockMove } from './dockGroups'
 import { readRecent, writeRecent } from './recent'
 import { InspectorHeading } from '../app/InspectorHeading'
 import { MobileHeader } from '../app/MobileHeader'
+import { MobileSheet } from '../app/MobileSheet'
+import { useMobileBack } from '../app/useMobileBack'
 import { useIsMobile } from '../app/viewport'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
@@ -28,6 +31,7 @@ import {
 import { DockIcon, GroupMark } from './DockArt'
 import { dockDisplayName } from './dockDisplay'
 import './docks.css'
+import './dock-handheld.css'
 import { replaceReaderLocation, selectedReaderLocation } from './reader/readerLocation'
 import {
   describeWatchProblem,
@@ -60,10 +64,10 @@ function keepRowFocus(control: HTMLElement | null) {
   }
 }
 
-function worktreeLabels(sourceId: string | undefined, merge: WorktreeMerge) {
+function worktreeLabels(sourceId: string | undefined, merge: WorktreeMerge, fullId = false) {
   if (merge.kind === 'unset') return { source: '设置来源 Dock' }
   if (!sourceId || merge.kind === 'unavailable') return { source: '来源不可用' }
-  const name = `来源：${dockDisplayName(sourceId)}`
+  const name = `来源：${fullId ? sourceId : dockDisplayName(sourceId)}`
   if (!('branch' in merge)) return { source: name, status: '无目标分支' }
   const source = `${name} · ${merge.branch}`
   switch (merge.kind) {
@@ -71,6 +75,46 @@ function worktreeLabels(sourceId: string | undefined, merge: WorktreeMerge) {
     case 'merged': return { source, status: '已合入' }
     case 'unmerged': return { source, status: `未合入 ${merge.count}` }
   }
+}
+
+function DockMore({ registration, summary, parent, busy, onAction }: {
+  registration: DockRegistration
+  summary: DockSummary
+  parent?: string
+  busy: boolean
+  onAction: (action: DockAction) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const { id, path } = registration
+  const linked = summary.linkedWorktree === true
+  const labels = open && linked ? worktreeLabels(summary.sourceDockId, summary.merge, true) : null
+  function choose(action: DockAction) {
+    setOpen(false)
+    onAction(action)
+  }
+  return <>
+    <NierButton className="dock-item__more" variant="quiet" aria-label={id + ' 更多操作'}
+      disabled={busy} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+      <Ellipsis aria-hidden="true" size={22} />
+    </NierButton>
+    {open && <MobileSheet title="Dock 操作" className="dock-options" onClose={() => setOpen(false)}>
+      <div className="dock-source-heading"><DockIcon summary={summary} /><code>{id}</code></div>
+      <code className="dock-item__path">{path}</code>
+      {linked && labels && summary.merge.kind !== 'unset' && <p>
+        {labels.source}
+        {summary.merge.kind === 'unavailable' && summary.sourceDockId && '：' + summary.sourceDockId}
+        {labels.status && ' · ' + labels.status}
+      </p>}
+      <div className="dock-group__menu">
+        {linked && <NierButton onClick={() => choose({ kind: 'source', target: { id, sourceDockId: summary.sourceDockId }, candidates: summary.sourceCandidates })}>设置来源 Dock</NierButton>}
+        <NierButton onClick={() => choose({ kind: 'membership', target: registration })}>调整分组</NierButton>
+        {summary.repository && <NierButton disabled={!parent} onClick={() => parent && choose({ kind: 'worktree', source: registration, parent })}>创建 Worktree</NierButton>}
+        <NierButton variant="danger" onClick={() => choose({ kind: 'remove', target: registration, linked })}>
+          {linked ? '删除 Worktree' : '取消登记'}
+        </NierButton>
+      </div>
+    </MobileSheet>}
+  </>
 }
 
 /** 每次进入 Dock 入口都读取服务端的有序登记列表。 */
@@ -89,6 +133,12 @@ export function DocksPanel({
   const [ordering, setOrdering] = useState(false)
   const [dialog, setDialog] = useState<DockAction | null>(null)
   const [query, setQuery] = useState('')
+  const [sorting, setSorting] = useState(false)
+  const arranging = mobile && sorting
+  const normalizedQuery = arranging ? '' : query.trim().toLocaleLowerCase()
+  const showHandles = mobile ? arranging : !normalizedQuery
+  useMobileBack(active && arranging, () => setSorting(false))
+  useEffect(() => { if (!mobile) setSorting(false) }, [mobile])
   const [collapsed, setCollapsed] = useState(initialCollapsed)
   const [agentDock, setAgentDock] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
@@ -105,6 +155,18 @@ export function DocksPanel({
     active && openDock === null, ordering || dialog !== null, watch.docks,
   )
   const docks = list?.docks ?? null
+  // Count the full registry, even when a search or a pending batch hides the other match.
+  const duplicateNames = useMemo(() => {
+    if (!mobile || !docks) return
+    const seen = new Set<string>()
+    const duplicates = new Set<string>()
+    for (const dock of docks) {
+      const name = dockDisplayName(dock.id)
+      if (seen.has(name)) duplicates.add(name)
+      else seen.add(name)
+    }
+    return duplicates
+  }, [mobile, docks])
   const creation = list?.creation
   useEffect(() => {
     if (!list || readRecent(collapseKey, 'groups') !== undefined) return
@@ -159,9 +221,9 @@ export function DocksPanel({
   useEffect(() => {
     const row = locatedRow.current
     if (!active || !location || !locationReady) return
-    if (location.focus === 'membership') {
+    if (location.focus === 'membership' || (mobile && location.focus === 'source')) {
       // A move remounts the row under its new group. Never expand a collapsed destination.
-      const control = row?.querySelector<HTMLButtonElement>('.entity-group-button') ??
+      const control = row?.querySelector<HTMLButtonElement>(mobile ? '.dock-item__more' : '.entity-group-button') ??
         roster.current?.querySelector<HTMLButtonElement>(`[data-group-id="${CSS.escape(destination.groupId ?? '')}"] .dock-group__toggle`)
       control?.focus({ preventScroll: true })
       control?.scrollIntoView?.({ block: 'nearest' })
@@ -173,7 +235,7 @@ export function DocksPanel({
     row.scrollIntoView?.({ block: location.focus === 'open' ? 'center' : 'nearest' })
     const timeout = window.setTimeout(() => setLocation(null), 1800)
     return () => window.clearTimeout(timeout)
-  }, [active, location, locationReady, destination])
+  }, [active, location, locationReady, destination, mobile])
 
   useLayoutEffect(() => {
     const index = removedSection.current
@@ -192,7 +254,7 @@ export function DocksPanel({
     const target = orderFocus.current
     if (!target || busy) return
     orderFocus.current = null
-    if (!active || openDock || query.trim() || dialog || agentDock) return
+    if (!active || openDock || normalizedQuery || dialog || agentDock) return
     // A refresh can remount the source or remove it. Don't steal focus from another action.
     if (document.activeElement !== document.body && !document.activeElement?.matches('.dock-item__handle')) return
     const key = CSS.escape(target.id)
@@ -203,7 +265,7 @@ export function DocksPanel({
       row?.querySelector<HTMLButtonElement>(target.kind === 'dock' ? '.dock-item__open' : '.dock-group__toggle') ?? feedbackRef.current
     control?.focus({ preventScroll: true })
     if (target.keyboard || !row) control?.scrollIntoView?.({ block: 'nearest' })
-  }, [active, busy, openDock, query, dialog, agentDock, list, feedback])
+  }, [active, busy, openDock, normalizedQuery, dialog, agentDock, list, feedback])
 
   useEffect(() => {
     if (!restorePending || initialReader === null || docks === null) return
@@ -251,7 +313,6 @@ export function DocksPanel({
     }
   }
 
-  const normalizedQuery = query.trim().toLocaleLowerCase()
   function toggleGroup(name: string) {
     const next = new Set(collapsed)
     if (!next.delete(name)) next.add(name)
@@ -305,7 +366,7 @@ export function DocksPanel({
             aria-label={`${summary.pendingCount} 项待提交${summary.conflict ? '，存在冲突' : ''}`}
             title={`${summary.pendingCount} 项待提交${summary.conflict ? '，存在冲突' : ''}`}
           >
-            {summary.pendingCount}
+            {mobile && '待提交 '}{summary.pendingCount}
           </span>
         )}
       </>
@@ -417,6 +478,9 @@ export function DocksPanel({
     const linked = summary.linkedWorktree === true
     const sourceDockId = linked ? summary.sourceDockId : undefined
     const labels = linked ? worktreeLabels(sourceDockId, summary.merge) : null
+    const name = dockDisplayName(id)
+    const mergeNotice = linked && (summary.merge.kind === 'unmerged' || summary.merge.kind === 'noBranch')
+      ? labels?.status : linked && summary.merge.kind === 'unavailable' ? '来源不可用' : null
     const removeLabel = linked ? '删除 Worktree' : '取消登记'
     const highlighted = location?.id === id
     const kind = linked ? `Worktree · ${summary.branch ?? 'HEAD（已分离）'}` : summary.repository ? 'Git 主工作树' : '普通目录'
@@ -431,7 +495,7 @@ export function DocksPanel({
         data-linked-worktree={linked || undefined}
         data-highlighted={highlighted && location.focus !== 'membership' || undefined}
       >
-        {!normalizedQuery && (
+        {showHandles && (
           <DockOrderHandle kind="dock" id={id} disabled={!active || !canOrder || ((docks?.length ?? 0) < 2 && sections.length < 2)} onMove={move} />
         )}
         <div className="dock-item__body">
@@ -442,7 +506,7 @@ export function DocksPanel({
             aria-description={summary.error !== undefined ? '状态不可用' : summary.conflict ? kind + '，存在冲突' : kind}
             title={path}
             data-testid="open-dock"
-            disabled={ordering}
+            disabled={ordering || arranging}
             onBlur={event => { if (event.relatedTarget && returnTo.current?.button === event.currentTarget) returnTo.current = null }}
             onClick={() => { returnTo.current = { id, top: window.scrollY }; setLocation(null); setOpenDock(registration) }}
           >
@@ -454,11 +518,15 @@ export function DocksPanel({
                   {summary.branch ?? 'HEAD（已分离）'}
                 </strong>
               )}
-              <span className="dock-item__name">{dockDisplayName(id)}</span>
-              <code>{id}</code>
-              <span className="dock-item__path">{path}</span>
+              <span className="dock-item__name">{name}</span>
+              {(!mobile || (duplicateNames?.has(name) && name !== id)) && <code>{id}</code>}
+              {!mobile && <span className="dock-item__path">{path}</span>}
+              {mobile && <span className="dock-item__status">
+                {mergeNotice && <span className="dock-item__merge">{mergeNotice}</span>}
+                {badgeFor(summary)}
+              </span>}
             </span>
-            <span className="dock-item__status">{badgeFor(summary)}</span>
+            {!mobile && <span className="dock-item__status">{badgeFor(summary)}</span>}
           </button>
           {summary.error !== undefined && (
             <details className="dock-item__error">
@@ -466,7 +534,7 @@ export function DocksPanel({
               <p>{summary.error}</p>
             </details>
           )}
-          {linked && labels && (
+          {!mobile && linked && labels && (
             <div className="dock-item__comparison">
               <button
                 type="button"
@@ -483,9 +551,9 @@ export function DocksPanel({
             </div>
           )}
         </div>
-        <div className="dock-item__actions">
-          <GroupTrigger name={id} group={registration.group?.name} disabled={busy}
-            onClick={() => openDialog({ kind: 'membership', target: registration })} />
+        {!arranging && <div className="dock-item__actions">
+          {!mobile && <GroupTrigger name={id} group={registration.group?.name} disabled={busy}
+            onClick={() => openDialog({ kind: 'membership', target: registration })} />}
           <NierButton
             data-testid="dock-launch-agent"
             aria-label={`从 ${path} 发起 Agent`}
@@ -495,6 +563,7 @@ export function DocksPanel({
           >
             发起 Agent
           </NierButton>
+          {mobile ? <DockMore registration={registration} summary={summary} parent={parent} busy={busy} onAction={openDialog} /> : <>
           {summary.repository && (
             <NierButton
               ref={keepRowFocus}
@@ -517,13 +586,15 @@ export function DocksPanel({
           >
             {removeLabel}
           </NierButton>
-        </div>
+          </>}
+        </div>}
         {origin?.kind === 'dock' && origin.id === id && notice}
       </li>
     )
   }
 
   const actions = <>
+    {mobile && <NierButton disabled={!canOrder} onClick={() => { setLocation(null); setSorting(true) }}>整理排序</NierButton>}
     <NierButton disabled={busy || !list} onClick={() => openDialog({ kind: 'new-group' })}>新建分组</NierButton>
     <NierButton data-testid="register-open" disabled={busy} onClick={() => openDialog({ kind: 'register' })}>
       登记已有目录
@@ -535,7 +606,8 @@ export function DocksPanel({
   </>
   return (
     <section className="docks docks--register nier-form" data-testid="file-list" aria-label={mobile ? 'Dock' : undefined} aria-labelledby={mobile ? undefined : 'dock-title'}>
-      {mobile ? <MobileHeader title="Dock" more={actions} /> : (
+      {mobile ? <MobileHeader title={arranging ? '整理排序' : 'Dock'} more={!arranging && actions}
+        primary={arranging && <NierButton variant="quiet" disabled={ordering} onClick={() => setSorting(false)}>完成</NierButton>} /> : (
         <header className="nier-toolbar">
           <div>
             <h1 id="dock-title"><NierTitleText>Dock</NierTitleText></h1>
@@ -564,9 +636,9 @@ export function DocksPanel({
       {!inline && notice}
 
       <div className="nier-sheet docks__catalog">
-        <div className="docks__toolbar">
+        {!arranging && <div className="docks__toolbar">
           <h2 className="docks__heading">
-            已登记的目录
+            {!mobile && '已登记的目录'}
             <span className="docks__count" aria-live="polite">
               {docks === null ? '—' : progress.kind === 'loading' ? `已加载 ${progress.loaded} / ${docks.length}`
                 : incomplete ? `已显示 ${summaries.size} / ${docks.length}`
@@ -575,10 +647,10 @@ export function DocksPanel({
             </span>
           </h2>
           <label className="docks__search">
-            <span>查找 Dock</span>
-            <input ref={search} className="dock-form__input" type="search" value={query} disabled={ordering} onChange={event => setQuery(event.target.value)} placeholder="名称、ID 或路径" />
+            {mobile ? <Search aria-hidden="true" size={20} /> : <span>查找 Dock</span>}
+            <input ref={search} aria-label="查找 Dock" className="dock-form__input" type="search" value={query} disabled={ordering} onChange={event => setQuery(event.target.value)} placeholder="名称、ID 或路径" />
           </label>
-        </div>
+        </div>}
 
         {listFailure !== null && !origin && (
           <p className="dock-error" data-testid="dock-list-error" role="alert">
@@ -606,16 +678,16 @@ export function DocksPanel({
                 return (
                   <li className="dock-group" key={key} data-group-name={group?.name ?? ''} data-group-id={key}>
                     <div className="dock-group__heading">
-                      {!normalizedQuery && (
+                      {showHandles && (
                         <DockOrderHandle kind="group" id={key} label={group?.name === '未分组' ? '组：未分组' : group?.name ?? '未分组'} disabled={!active || !canOrder || sections.length < 2} onMove={move} />
                       )}
                       <button type="button" className="dock-group__toggle" aria-expanded={expanded}
                         disabled={ordering || Boolean(normalizedQuery)} onClick={() => toggleGroup(key)}>
                         <GroupMark style={group?.style} />
-                        <span>{group ? `组：${group.name}` : '未分组'}</span>
+                        <span>{group ? (mobile && group.name !== '未分组' ? group.name : '组：' + group.name) : '未分组'}</span>
                         <span className="docks__count">{items.length}{total !== undefined && ` / ${total}`}</span>
                       </button>
-                      {group && <button type="button" className="dock-group__more" disabled={busy} aria-haspopup="dialog"
+                      {group && !arranging && <button type="button" className="dock-group__more" disabled={busy} aria-haspopup="dialog"
                         aria-label={group.name + ' 更多操作'} onClick={() => openDialog({ kind: 'manage-group', group })}>
                         <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
                           <circle cx="4" cy="10" r="1.6" /><circle cx="10" cy="10" r="1.6" /><circle cx="16" cy="10" r="1.6" />
@@ -625,7 +697,7 @@ export function DocksPanel({
                     {origin?.kind === 'group' && origin.id === key && notice}
                     {expanded && <ul className="dock-group__members">
                       {items.map(renderDock)}
-                      {group && !items.length && <li className="dock-group__empty">
+                      {group && !items.length && !arranging && <li className="dock-group__empty">
                         <NierButton variant="quiet" disabled={busy} onClick={() => openDialog({ kind: 'register', group, fromEmpty: true })}>登记已有目录</NierButton>
                         <NierButton variant="quiet" disabled={busy || !creation?.available} onClick={() => openDialog({ kind: 'create', group, parent, fromEmpty: true })}>新建 Dock</NierButton>
                       </li>}

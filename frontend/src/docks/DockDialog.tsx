@@ -113,10 +113,14 @@ export function DockDialog({ action, list, onAction, onClose, onDone, summaries,
   useEffect(() => {
     const element = dialog.current!
     const trigger = document.activeElement as HTMLElement | null
+    const row = trigger?.closest('.dock-item')
     element.showModal()
     return () => {
       element.close()
-      if (trigger?.isConnected) trigger.focus({ preventScroll: true })
+      // Switching layouts replaces inline management controls with the row's menu.
+      const target = trigger?.isConnected ? trigger : row?.querySelector<HTMLButtonElement>('.dock-item__more')
+        ?? row?.querySelector<HTMLButtonElement>('.dock-item__open')
+      target?.focus({ preventScroll: true })
     }
   }, [])
 

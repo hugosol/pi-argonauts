@@ -1,0 +1,149 @@
+[data-viewport='mobile'] .app-layout:has(#panel-files:not([hidden]) .docks--register) {
+  --dock-paper: color-mix(in srgb, var(--nier-raised) 57%, white);
+  --dock-rule: #524d3f;
+  --dock-flag-width: clamp(54px, 17vw, 72px);
+  --dock-gold: #fac54c;
+  --dock-teal: #164d44;
+
+  & .panel { padding: 0; min-height: calc(100dvh - var(--header-height)); background: var(--dock-paper); }
+  & .mobile-header { background: var(--dock-paper); border-bottom-color: var(--dock-rule); }
+  & .mobile-header-title { font-weight: 700; }
+}
+
+[data-viewport='mobile'] .docks--register {
+  gap: 0;
+  & > :is(.dock-note, .watch-warning, .dock-feedback) { margin: 8px 12px; }
+  & .docks__catalog { background: var(--dock-paper); border: none; border-radius: 0; }
+  & .docks__toolbar { flex-wrap: nowrap; padding: 12px; border-radius: 0; background: transparent; }
+  & .docks__heading { order: 1; font-size: 14px; max-width: 42%; }
+  & .docks__heading::before { content: none; }
+  & .docks__count { margin: 0; font-family: inherit; font-weight: 600; line-height: 1.4; font-variant-numeric: tabular-nums; color: inherit; white-space: normal; }
+  & .docks__search { flex: 1; min-width: 0; position: relative; }
+  & .docks__search svg { position: absolute; left: 10px; pointer-events: none; }
+  & .docks__search input { padding-inline: 38px 6px; font-size: 16px; border-color: var(--dock-rule); background: transparent; }
+
+  & .dock-group__heading {
+    position: relative;
+    padding: 0 2px 0 0;
+    gap: 4px;
+    background: #f1e5cb;
+    border-top: 1px solid var(--dock-rule);
+  }
+  & .dock-group__heading:not([data-drop])::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 -2px;
+    height: 4px;
+    background: conic-gradient(var(--dock-rule) 25%, transparent 0 50%, var(--dock-rule) 0 75%, transparent 0) 0 0 / 8px 4px;
+    pointer-events: none;
+    z-index: 1;
+  }
+  & .dock-group__heading[data-drop] { background: var(--nier-info-bg); }
+  & .dock-group__heading[data-drop='append']::after { inset-inline-start: 6px; }
+  & .dock-group__toggle { min-height: 48px; font-size: 17px; gap: 10px; font-weight: 700; }
+  & .dock-group__toggle::before { content: none; }
+  & .dock-group__toggle .dock-emblem { width: 32px; height: 20px; margin-inline: calc((var(--dock-flag-width) - 32px) / 2); }
+  & .dock-group__toggle .docks__count { margin-left: auto; white-space: nowrap; }
+  & .dock-group__toggle:focus-visible { outline-offset: -3px; }
+  & .dock-group__toggle:enabled:active, & .dock-group__more:enabled:active { background-color: var(--nier-control); }
+  & .dock-group__empty { padding: 12px; justify-content: center; }
+  & .dock-list[data-flat]::before, & .dock-group__members::before {
+    width: var(--dock-flag-width);
+    background-size: 28px 28px;
+    background-image: linear-gradient(45deg, var(--grid-line)), linear-gradient(-45deg, var(--grid-line));
+    mask-image: linear-gradient(to right, black 75%, transparent);
+    opacity: .14;
+  }
+  & .dock-list[data-flat]:has(.dock-item__handle)::before,
+  & .dock-group__members:has(.dock-item__handle)::before { left: 44px; }
+  & .dock-item {
+    padding: 0;
+    gap: 0;
+    border-top: 1px solid var(--nier-border);
+    border-radius: 0;
+    transition: none;
+    min-height: 82px;
+    color: #28291f;
+  }
+  & .dock-group__members > .dock-item:first-child { border-top: 0; }
+  & .dock-item[data-linked-worktree]:not([data-drop], [data-highlighted]) { background: transparent; box-shadow: none; }
+  & .dock-item:has(.dock-item__handle) { grid-template-columns: 44px minmax(0, 1fr); }
+  & .dock-item__body { align-self: stretch; }
+  & .dock-item__open {
+    min-height: 82px;
+    padding: 12px 6px 12px 0;
+    gap: 10px;
+    border-radius: 0;
+    -webkit-tap-highlight-color: transparent;
+    scroll-margin-block: 52px 8px;
+    outline-offset: -3px;
+    transition: none;
+  }
+  & .dock-item__open:disabled { cursor: default; opacity: 1; }
+  & .dock-item__marker { width: var(--dock-flag-width); }
+  & .dock-item__marker::after {
+    width: 38px;
+    height: 42px;
+    border-color: var(--dock-gold);
+    transform: none;
+    filter: drop-shadow(1px 1px var(--dock-rule));
+    transition: none;
+  }
+  & .dock-item__identity { gap: 3px 8px; line-height: 1.35; }
+  & .dock-item__name, & .dock-item__branch { flex-basis: 100%; font: 700 18px/1.35 'Segoe UI', 'Microsoft YaHei', sans-serif; color: inherit; }
+  & .dock-item__branch { gap: 6px; }
+  & .dock-item__tag { background: none; color: inherit; border-radius: 0; font: inherit; padding: 0; }
+  & .dock-item[data-linked-worktree] .dock-item__name { flex-basis: auto; font: inherit; font-size: 14px; line-height: 1.5; }
+  & .dock-item__identity code { flex-basis: 100%; font-size: 13px; }
+  & .dock-item__status { max-width: none; justify-content: start; font-size: 14px; gap: 3px 8px; }
+  & .dock-item__status .dock-badge, & .dock-item__merge {
+    background: transparent; border: none; padding: 0; color: inherit; font: inherit; white-space: normal;
+  }
+  & .dock-item__status .dock-item__conflict { font-weight: 700; color: var(--nier-negative); }
+  & .dock-item__error { padding: 0 12px 8px calc(var(--dock-flag-width) + 10px); }
+  & .dock-item__body:has(.dock-item__error) .dock-item__open { min-height: 56px; padding-bottom: 0; }
+  & .dock-item__actions { flex-wrap: nowrap; gap: 0; padding-right: 2px; }
+  & .dock-item__actions > .nier-button { transition: none; -webkit-tap-highlight-color: transparent; }
+  & .dock-item__actions > .nier-button[data-variant='secondary'] {
+    min-height: 44px;
+    padding: 6px 9px;
+    font-size: 14px;
+    font-weight: 600;
+    background: transparent;
+    border-color: currentColor;
+    color: inherit;
+  }
+  & .dock-item__actions .dock-item__more { width: 44px; padding: 0; color: inherit; }
+  & .dock-item__actions .nier-button:enabled:active { background: var(--dock-teal); color: white; }
+  & .dock-item__actions .nier-button:disabled { opacity: .55; }
+  & .dock-item__actions button:focus-visible { outline-offset: -3px; }
+  & .dock-options .dock-source-heading { margin: 12px 0 6px; }
+  & .dock-options .dock-item__path { display: block; user-select: text; }
+  & .dock-options p { margin: 8px 0 0; }
+  & .dock-options .dock-group__menu { margin-block: 16px 8px; }
+  & .dock-options .nier-button { scroll-margin-block: 4px; }
+
+  @media (forced-colors: none) {
+    & .dock-item:not([data-drop]):has(.dock-item__open:enabled:is(:active, :focus-visible)) {
+      background: linear-gradient(to right, transparent var(--dock-flag-width), var(--dock-teal) 0);
+      color: #fff9e8;
+      & .dock-item__marker::after { opacity: 1; }
+      & .dock-item__marker::before {
+        content: '';
+        position: absolute;
+        left: 2px;
+        width: 8px;
+        height: 12px;
+        background: var(--dock-gold);
+        clip-path: polygon(0 0, 25% 0, 25% 17%, 50% 17%, 50% 33%, 75% 33%, 75% 42%, 100% 42%, 100% 58%, 75% 58%, 75% 67%, 50% 67%, 50% 83%, 25% 83%, 25% 100%, 0 100%);
+      }
+      & :is(.dock-item__identity code, .dock-item__conflict, .git-ahead, .dock-item__error) { color: inherit; }
+      & .dock-item__open { outline-color: var(--dock-gold); }
+    }
+  }
+  @media (max-width: 360px) {
+    & .dock-item__open { gap: 5px; }
+    & .dock-item__name, & .dock-item__branch { font-size: 16px; }
+    & .dock-item__actions > .nier-button[data-variant='secondary'] { padding-inline: 5px; font-size: 13px; }
+  }
+}
