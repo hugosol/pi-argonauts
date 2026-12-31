@@ -36,14 +36,20 @@
   }
   & .brick-card {
     --cut: var(--brick-step); --offset: 62px; --rim: #404238; --face: var(--brick-paper); --lip: var(--brick-cream);
-    min-height: 110px; padding: 11px 14px 10px;
+    display: flex; flex-direction: column; text-align: left; min-height: 110px; padding: 11px 14px 10px;
+    &::before { inset: 0; }
     &::after { inset: 2px; box-shadow: inset 0 -2px var(--brick-shadow), inset 0 0 0 2px var(--lip); }
   }
-  & .brick-stamp { top: 14px; left: 10px; height: 52px; }
+  & .brick-caption, & .brick-card > code, & .brick-description { margin-left: var(--offset); }
+  & .brick-caption { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; }
+  & .brick-caption strong { min-width: 0; font-size: 16px; line-height: 1.3; }
+  & .brick-caption > span { font-size: 12px; }
+  & .brick-stamp { position: absolute; width: 60px; top: 14px; left: 10px; height: 52px; }
   & .brick-stamp::before { content: ''; position: absolute; bottom: 0; width: 36px; height: 4px; background: #cfc4a7; }
   & .brick-card .brick-insignia { width: 48px; height: 48px; image-rendering: pixelated; }
-  & .brick-capabilities::before { background: #c5ba9b; }
-  & .brick-description { line-height: 18px; font-size: 13.5px; margin-top: 3px; }
+  & .brick-capabilities { margin-top: auto; padding-top: 16px; }
+  & .brick-capabilities::before { top: 8px; background: #c5ba9b; }
+  & .brick-description { -webkit-line-clamp: 2; line-height: 18px; font-size: 13.5px; margin-top: 3px; }
   & .brick-card:is(:active, :focus-visible, :hover) {
     --face: var(--brick-teal); --lip: var(--brick-gold); --brick-shadow: #ac754c; color: var(--brick-cream);
     & .brick-capabilities::before { background: #849383; }

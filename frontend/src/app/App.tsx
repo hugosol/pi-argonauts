@@ -351,7 +351,7 @@ export default function App({
                 return <button key={key} type="button" role="tab" id={`tab-${key}`} className={tab === key ? 'layout-nav-item is-active' : 'layout-nav-item'} data-testid={`tab-${key}`}
                 title={issueLabel} aria-description={issueLabel}
                 aria-selected={tab === key} aria-controls={key === 'behavior' ? 'panel-scheduler' : `panel-${key}`} ref={(node) => { tabRefs.current[key] = node }} onClick={() => { if (selectTab(key) && drawerOpen) dismissDrawer() }}>
-                <AppIcon className="layout-nav-icon" name={TAB_ICONS[key]} selected={tab === key} />
+                <AppIcon className="layout-nav-icon" name={key === 'brick' && !mobile ? 'brickCard' : TAB_ICONS[key]} selected={tab === key} />
                 <span>{TAB_LABELS[key]}</span>
                 {count > 0 && <b className="layout-nav-issues" aria-hidden="true">{count}</b>}
               </button>

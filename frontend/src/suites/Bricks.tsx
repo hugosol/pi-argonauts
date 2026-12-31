@@ -182,12 +182,14 @@ const hosts = ['shared', 'omp', 'pi'] as const
 type Host = typeof hosts[number]
 const hostNames = { shared: '通用', ...harnessLabels }
 
-const seal = <svg className="brick-seal" viewBox="-30 -36 60 72" fill="none" stroke="currentColor">
-  <path d="M0-32 25-12V12L0 32-25 12V-12ZM0-36V-28M0 28V36M-29 0H-22M22 0H29" />
-  <path d="M0-35 2-32 0-29-2-32ZM0 35 2 32 0 29-2 32Z" fill="currentColor" />
+const seal = <svg className="brick-seal" viewBox="-90 -56 180 112" fill="none" stroke="currentColor">
+  <path d="M-43-16-84 0-43 16M43-16 84 0 43 16" />
+  <circle r="44" />
+  <circle r="46" pathLength="60" strokeWidth="4" strokeDasharray=".2 .8" />
+  <path d="M0-52V-40M0 40V52M-52 0H-40M40 0H52" />
   <g className="brick-etch">
-    <circle r="21" strokeDasharray="1 3.4" />
-    <path d="M-28-8V-14L-17-23M28 8V14L17 23M-28 8V14L-17 23M28-8V-14L17-23" strokeWidth="1.5" />
+    <circle r="50" strokeDasharray="30 9.27" />
+    <path d="M-66 0-60-4-54 0-60 4ZM66 0 60-4 54 0 60 4Z" fill="currentColor" />
   </g>
 </svg>
 
@@ -216,19 +218,26 @@ function BrickCard({ brick, checks, mobile, onOpen }: {
 }) {
   const label = `${brick.name} · ${brick.id}`
   const kinds = brickKinds(brick)
+  const id = brick.id !== brick.name && <code>{brick.id}</code>
+  const status = <span id={`brick-state-${brick.id}`}><CheckStatus checks={checks} id={brick.id} /></span>
+  const description = brick.description && <span className="brick-description" id={`brick-summary-${brick.id}`}>{brick.description}</span>
+  const stamp = <span className="brick-stamp" aria-hidden="true">
+    {!mobile && seal}
+    <span className="brick-insignia"><Equipment brick={brick} mobile={mobile} kinds={kinds} /></span>
+  </span>
   return <button type="button" className="brick-card" data-brick-id={brick.id}
     aria-label={label} title={label} onClick={event => onOpen(brick, event.currentTarget)}
     aria-describedby={`brick-state-${brick.id} brick-capabilities-${brick.id}${brick.description ? ` brick-summary-${brick.id}` : ''}`}>
-    <span className="brick-stamp" aria-hidden="true">
-      {!mobile && seal}
-      <span className="brick-insignia"><Equipment brick={brick} mobile={mobile} kinds={kinds} /></span>
-    </span>
-    <span className="brick-caption">
-      <strong>{brick.name}</strong>
-      <span id={`brick-state-${brick.id}`}><CheckStatus checks={checks} id={brick.id} /></span>
-    </span>
-    {brick.id !== brick.name && <code>{brick.id}</code>}
-    {brick.description && <span id={`brick-summary-${brick.id}`} className="brick-description">{brick.description}</span>}
+    {mobile ? <>
+      {stamp}
+      <span className="brick-caption"><strong>{brick.name}</strong>{status}</span>
+      {id}
+      {description}
+    </> : <>
+      <span className="brick-title"><strong>{brick.name}</strong>{id}</span>
+      {stamp}
+      <span className="brick-effect">{description}{status}</span>
+    </>}
     <span id={`brick-capabilities-${brick.id}`} className="brick-capabilities">
       {kinds.map(kind => {
         const [name, , icon] = capabilities[kind]

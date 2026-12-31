@@ -311,7 +311,7 @@ export function SuitesPanel({ active, onIssueCount }: {
                 <path d="M10 14H56V48L33 60 10 48Z" />
                 <path d="M13 17H53V46L33 56 13 46Z" stroke="var(--nier-control)" />
               </svg>
-              <AppIcon name="brick" />
+              <AppIcon name="brickCard" />
             </span>
             <NierTitleText>Brick</NierTitleText>
           </h1>

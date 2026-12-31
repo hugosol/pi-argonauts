@@ -78,15 +78,22 @@ const icons = {
   },
 }
 
-export type AppIconName = keyof typeof icons
+export type AppIconName = keyof typeof icons | 'brickCard'
 
 export function AppIcon({ name, selected, className }: { name: AppIconName; selected?: boolean; className?: string }) {
-  const icon = icons[name]
+  const icon = icons[name === 'brickCard' ? 'brick' : name]
   if ('normal' in icon) {
-    return <svg className={className} aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 50 50"
-      fill="currentColor" fillRule="evenodd">
+    const emblem = <>
       <path d={selected ? icon.selected : icon.normal} />
       {icon.detail && <path d={icon.detail} />}
+    </>
+    return <svg className={className} aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 50 50"
+      fill="currentColor" fillRule="evenodd">
+      {name === 'brickCard' ? <g transform="rotate(10 25 25)">
+        <rect x="9" y="4" width="32" height="42" rx="3" stroke="currentColor" strokeWidth="3" fill="none" />
+        <path d="M15 9H35V11H15ZM15 39H35V41H15Z" />
+        <g transform="translate(12 12) scale(.52)">{emblem}</g>
+      </g> : emblem}
     </svg>
   }
   const { outline, accent } = icon
