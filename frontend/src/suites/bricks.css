@@ -1,4 +1,5 @@
 .suite-bricks { text-align: center; margin-bottom: 8px; font-size: 14px; }
+.suite-board + .suite-bricks { margin-top: 24px; }
 .suite-bricks > span, .brick-guidance { font-size: 13px; color: var(--nier-muted); }
 .brick-rule, .brick-rule span { display: flex; align-items: center; gap: 12px; }
 .brick-rule { margin: 0 0 8px; font-size: 13px; font-weight: 600; letter-spacing: .2em; text-transform: uppercase; }
@@ -53,7 +54,9 @@
 }
 .brick-status { color: var(--nier-muted); font-size: 13px; margin-inline: 6px; }
 .brick-status:is([data-state='invalid'], [data-state='failed'], [data-state='blocked']), .brick-problem { color: var(--nier-negative); }
-.brick-reference strong { margin-inline-start: 5px; }
+.brick-reference-name { min-width: 0; display: grid; text-align: start; gap: 2px; }
+.brick-reference-name strong { font-size: 13px; font-weight: 600; }
+.brick-reference-name strong + code { font-size: 12px; opacity: .8; }
 .brick-fixed { margin-top: 10px; }
 .brick-fixed .brick-rule { font-size: 12px; letter-spacing: .13em; color: var(--nier-muted); }
 .brick-layer { gap: 6px 10px; margin-block: 5px; }
@@ -82,8 +85,10 @@
   .brick-reference::before, .brick-frame { transition: opacity 120ms ease-out; }
 }
 .suite-origin { font: 12px/1.5 sans-serif; color: var(--nier-muted); }
-.suite-origin[data-brick] { color: var(--suite-tone); background: var(--nier-control); border-inline-start: 2px solid currentColor; padding-inline: 5px; }
-.suite-sample .suite-origin { display: inline-block; max-width: 53%; vertical-align: middle; overflow: hidden; text-overflow: ellipsis; margin-right: 6px; }
+.suite-body .suite-origin[data-brick] { color: var(--suite-tone); background: var(--nier-control); border-inline-start: 2px solid currentColor; padding-inline: 5px; }
+.suite-sample .suite-origin[data-brick]::before {
+  content: ''; display: inline-block; width: 6px; height: 6px; border: 1px solid; rotate: 45deg; margin: 0 6px 1px 2px;
+}
 .suite-entry .suite-origin { margin-left: 10px; }
 .suite-body h3 { font-size: 15px; margin-block: 16px 8px; }
 .suite-paths .suite-origin { flex: none; max-width: 46%; }

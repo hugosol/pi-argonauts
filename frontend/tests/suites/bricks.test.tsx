@@ -191,7 +191,7 @@ it('keeps every saved Skill source in order and edits only the Suite paths', asy
   const problem = await refs.findByRole('button', { name: '查看 Brick desktop 详情' })
   expect(problem).toHaveAccessibleDescription(/检查项有误.*desktop\/setup.toml 无法解析/)
   expect(problem).toHaveTextContent('!')
-  expect(button('查看 Brick debug 详情')).toHaveTextContent(/^debug$/)
+  expect(button('查看 Brick debug 详情')).toHaveTextContent(/调试.*debug/)
   expect(screen.queryByRole('button', { name: /配置说明|检查配置|检查资源入口/ })).toBeNull()
   expect(button('Skills')).toHaveAccessibleDescription('3 个来源')
   for (const source of ['desktop', 'debug', 'Suite 自有']) expect(button('Skills')).toHaveTextContent(source)
@@ -271,6 +271,27 @@ it.each([
   fireEvent.click(button('编辑 Suite'))
   expect(await detail.findByRole('textbox', { name: filename })).toHaveValue(text)
   expect(detail.getByText(/inherited/)).toBeVisible()
+})
+
+it('filters related Bricks by the full category and keeps owned entries independent of references', async () => {
+  const mine = Array.from({ length: 5 }, (_, i) => ({ suiteId: 'dev', path: './own-' + i }))
+  openPanel('suite', { ...routes, '/api/suites/dev': () => ({ ...routes['/api/suites/dev'](), composition: {
+    ...resources, skills: [...mine, composition.skills[1]], mcpServers: { local: { suiteId: 'dev', config: {} } },
+  } }) })
+  fireEvent.click(await screen.findByRole('button', { name: '开发 · dev' }))
+  await screen.findByRole('button', { name: '查看 Brick desktop 详情' })
+  expect(button('Skills')).not.toHaveTextContent('debug')
+  fireEvent.click(button('Skills'))
+  expect(region('相关 Bricks').getByRole('listitem')).toHaveTextContent('debug')
+  expect(screen.queryByRole('button', { name: '查看 Brick desktop 详情' })).toBeNull()
+  fireEvent.click(button('收起'))
+  expect(button('Skills')).toHaveFocus()
+  expect(region('Brick 引用').getAllByRole('listitem')).toHaveLength(2)
+  fireEvent.click(button('MCP'))
+  expect(region('MCP').getByText('local')).toHaveTextContent('Suite 自有')
+  expect(screen.queryByRole('region', { name: '相关 Bricks' })).toBeNull()
+  fireEvent.click(button('编辑 Suite'))
+  expect(region('Brick 引用').getAllByRole('listitem')).toHaveLength(2)
 })
 
 it('shows only the winning MCP declarations and keeps raw viewing, copying and editing tied to the Suite file', async () => {

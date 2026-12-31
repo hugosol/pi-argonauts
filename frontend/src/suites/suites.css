@@ -21,6 +21,7 @@
 .suite-input::placeholder { color: var(--nier-muted); opacity: 1; }
 .suite-description { font-size: 14px; line-height: 1.6; margin-bottom: 12px; color: var(--nier-muted); }
 .suite-fixed-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; cursor: pointer; }
+.suite-workspace .suite-fixed-toggle { font-size: 13px; min-height: 44px; }
 .suite-fixed-toggle input { width: 18px; height: 18px; accent-color: var(--suite-tone); }
 .suite-paths { list-style: none; margin: 0; padding: 0; }
 .suite-title code { color: var(--nier-muted); }
@@ -28,8 +29,15 @@
 .suite-workspace fieldset { border: none; padding: 0; margin: 0; min-width: 0; }
 .suite-heading { padding-bottom: 16px; margin-bottom: 18px; border-bottom: 1px solid var(--nier-line); }
 .suite-title { margin-right: auto; min-width: 0; flex: 1 1 180px; }
-.suite-title > div { display: flex; gap: 12px; align-items: center; }
-.suite-host { display: inline-flex; align-items: center; gap: 6px; color: var(--nier-muted); font-size: 13px; font-weight: 600; }
+.suite-title:has(> .suite-unit) {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; align-items: center;
+  & > .suite-unit { grid-row: span 2; }
+  & > div { align-self: end; }
+  & > code { align-self: start; }
+}
+.suite-title > div { display: flex; gap: 12px; align-items: center; min-width: 0; }
+.suite-title h2 { min-width: 0; }
+.suite-host { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; color: var(--nier-muted); font-size: 13px; font-weight: 600; }
 .suite-purpose { margin: 0 0 6px; white-space: pre-wrap; line-height: 1.6; }
 .suite-profile { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: end; gap: 14px; max-width: 48rem; margin-bottom: 12px; }
 .suite-profile textarea { resize: vertical; line-height: 1.5; margin-top: 6px; background: var(--nier-raised); }
@@ -98,7 +106,6 @@
 @media (max-width: 1160px) {
   .suite-heading .nier-button { padding-inline: 8px; }
 }
-[data-viewport='mobile'] .suite-title:not(:has(input)) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 [data-viewport='mobile'] .suite-unit-grid { padding-inline: 4px; }
 [data-viewport='mobile'] .suite-unit-choice[aria-pressed='true'] { background: #314f42; box-shadow: inset 0 0 0 2px #314f42, inset 0 0 0 3px #e2b473; }
 @media (max-width: 760px) {

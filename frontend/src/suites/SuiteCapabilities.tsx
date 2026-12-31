@@ -7,7 +7,6 @@ import { SuiteCorners, SuiteCrest } from './SuiteCrest'
 import { FileEditor, ResourceEditor, type EditProps } from './SuiteFields'
 import type { Editor } from './suiteDraft'
 import { useBrickLinks } from './BrickLinks'
-import { SuiteOrbit, SuiteSignal } from './SuiteOrbit'
 import './SuiteCapabilities.css'
 
 export type Capability = 'skills' | 'extensions' | 'mcp' | 'lsp' | 'dap' | 'prompts'
@@ -36,17 +35,6 @@ function nativeConfig(kind: Native, raw: string): Record<string, unknown> | null
 
 type SampleItem = string | (ResourceOrigin & { path: string })
 type Summary = { items: SampleItem[]; count: string; changed: boolean; invalid?: boolean }
-
-// In the 1000 × 600 chart the orbit is centered at (500, 282), with radii 174 and 219.
-// The elbow is also the inner end of the caption rule, independent of sample length.
-const positions = {
-  skills:     { x: 356, y: 159, elbow: 304, rule: 108 },
-  extensions: { x: 356, y: 405, elbow: 304, rule: 365 },
-  mcp:        { x: 610, y: 112, elbow: 691, rule: 58 },
-  lsp:        { x: 674, y: 282, elbow: 727, rule: 265 },
-  dap:        { x: 610, y: 452, elbow: 691, rule: 461 },
-  prompts:    { x: 638, y: 415, elbow: 700, rule: 365 },
-}
 
 function describe(kind: Capability, editor: Editor, composition?: Composition): Summary {
   const fields = editor.fields!
@@ -105,7 +93,10 @@ function Sample({ kind, items, changed }: { kind: Capability; items: SampleItem[
   for (let i = 0; i < visible; i++) {
     const item = matches ? sample[i] : items[i]
     const label = typeof item === 'string' ? item : item.path
-    names.push(<code key={i} title={label} {...typeof item !== 'string' && links.resource(item, kind)}>{typeof item !== 'string' && <Origin item={item} compact />}{paths ? shortPath(label) : label}</code>)
+    names.push(<code key={i} title={label} {...typeof item !== 'string' && links.resource(item, kind)}>
+      <span>{paths ? shortPath(label) : label}</span>
+      {typeof item !== 'string' && <Origin item={item} compact />}
+    </code>)
   }
   return <>
     {visible > 0 && <span className="suite-sample">{names}</span>}
@@ -177,14 +168,13 @@ export function SuiteCapabilities({ editor, onChange, editing, expanded, onExpan
   const links = useBrickLinks()
   const board = useRef<HTMLDivElement>(null)
   const mobile = useIsMobile()
-  const { harness, codemode, icon } = editor.fields!
-  const kinds = byHost[harness]
+  const kinds = byHost[editor.fields!.harness]
   const preview = editing && !fixed && !editor.original?.bricks.length ? undefined : composition
   const slots = useMemo(() => expanded ? [] : kinds.map(kind => {
     const summary = describe(kind, editor, preview)
     const state = summary.invalid ? 'invalid' : summary.items.length ? 'preview' : 'empty'
-    return { kind, title: capabilities[kind][0], summary, state, position: positions[kind] }
-  }), [expanded, kinds, editor, preview])
+    return { kind, title: capabilities[kind][0], summary, state }
+  }).filter(slot => editing || slot.state !== 'empty'), [expanded, kinds, editor, preview, editing])
 
   function toggle(kind: Capability) {
     links.reset()
@@ -216,35 +206,23 @@ export function SuiteCapabilities({ editor, onChange, editing, expanded, onExpan
   </div>
 
   return <div className="suite-board" ref={board}>
-    <div className="suite-chart">
-      {!mobile && <SuiteOrbit host={harness} type={editor.source?.suiteType} icon={icon} codemodeOnly={codemode === 'only'} />}
-      {slots.map(({ kind, title, position: { x, y, elbow, rule }, summary, state }) => {
-        const edge = x < 500 ? 0 : 1000
+    {!slots.length ? <p className="suite-empty">尚未配置资源</p> : <div className="suite-capabilities">
+      {slots.map(({ kind, title, summary, state }) => {
         const count = links.count(kind)
-        return <section key={kind} data-kind={kind} data-state={state} className="suite-slot" aria-label={title}
-          style={mobile ? undefined : { gridTemplateRows: `${rule / 6}% auto 1fr`, gridTemplateColumns: `${Math.min(edge, elbow) / 10}% ${Math.abs(edge - elbow) / 10}% 1fr` }}>
+        return <section key={kind} data-kind={kind} data-state={state} className="suite-slot" aria-label={title}>
           <button type="button" className="suite-toggle" {...links.category(kind)} aria-label={title} aria-expanded="false"
             aria-describedby={`suite-${kind}-count`} onClick={() => toggle(kind)}>
-            {!mobile && <>
-              <svg className="suite-leader" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
-                <path d={`M${x} ${y}L${elbow} ${rule}H${edge}`} />
-                <path d={`M${elbow} ${rule - 5}l4 5-4 5-4-5Z`} fill="currentColor" />
-              </svg>
-              <SuiteSignal kind={kind} />
-            </>}
-            <span className="suite-pin" style={mobile ? undefined : { left: `${x / 10}%`, top: `${y / 6}%` }}>
-              <SuiteCrest kind={kind} />{summary.changed && <span className="suite-change" />}
-            </span>
             <span className="suite-caption">
+              <SuiteCrest kind={kind} />
               <span className="suite-category">{title}</span>
               <span className="suite-count" id={`suite-${kind}-count`}>
-                {mobile && summary.changed && <strong>未保存 · </strong>}{count ? `贡献 ${count} / ${summary.items.length}` : summary.count}
+                {count ? `贡献 ${count} / ${summary.items.length}` : summary.count}
               </span>{arrow}
             </span>
-            {!mobile && <Sample kind={kind} items={summary.items} changed={summary.changed} />}
+            <Sample kind={kind} items={summary.items} changed={summary.changed} />
           </button>
         </section>
       })}
-    </div>
+    </div>}
   </div>
 }

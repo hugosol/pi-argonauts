@@ -5,7 +5,7 @@ import { harnessLabels, readBricks, type Brick, type BrickList, type SuiteList }
 import { brickCheckLabels, requestEnvironment, type BrickCheck } from '../controllers/environmentController'
 import { useBrickLinks } from './BrickLinks'
 import { BrickDetail, BrickStatus } from './BrickDetail'
-import { capabilities } from './SuiteCapabilities'
+import { capabilities, type Capability } from './SuiteCapabilities'
 import { SuiteDialog } from './SuiteDialog'
 import { MobileCatalogHeader } from './SuiteNavigation'
 import { MobileHeader } from '../app/MobileHeader'
@@ -81,9 +81,13 @@ function ReferenceAction({ label, path, disabled, onClick }: { label: string; pa
   </button>
 }
 
-export function BrickReferences({ editor, editing, onChange, suites, fixed, mobile }: EditProps & { suites: SuiteList; editing: boolean; fixed: boolean; mobile: boolean }) {
+type ReferenceProps = EditProps & {
+  suites: SuiteList; editing: boolean; fixed: boolean; mobile: boolean; category: Capability | null
+}
+
+export function BrickReferences({ editor, editing, onChange, suites, fixed, mobile, category }: ReferenceProps) {
   const links = useBrickLinks()
-  const { list, failed, checks } = useBricks(suites)
+  const { list, failed, checks } = useBricks(suites, editing || fixed || !!editor.fields!.bricks.length)
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<Brick>()
   const fields = editor.fields!
@@ -104,7 +108,10 @@ export function BrickReferences({ editor, editing, onChange, suites, fixed, mobi
   }
 
   function references(suiteId: string, ids: string[], editable: boolean) {
-    if (!ids.length) return <span>未引用 Brick</span>
+    if (category) {
+      ids = ids.filter((id, index) => ids.lastIndexOf(id) === index && links.contributes(suiteId, id, category))
+      if (!ids.length) return null
+    } else if (!ids.length) return <span>未引用 Brick</span>
     return <ol className="brick-order" role="list">{ids.map((id, index) => {
       const brick = byId.get(id)
       const problem = list && !brick ? list.errors.find(error => error.id === id)?.message ?? '不存在'
@@ -118,7 +125,9 @@ export function BrickReferences({ editor, editing, onChange, suites, fixed, mobi
         {brick ? <button type="button" className="brick-reference" aria-haspopup="dialog" aria-label={`查看 Brick ${id} 详情`}
           aria-description={warning ?? problem} title={warning ?? (!editing && duplicate ? '已由后续引用接替' : undefined)}
           {...!problem && links.reference(suiteId, id, last)} onClick={() => { links.reset(); setSelected(brick) }}>
-          {plaqueFrame}<span className="brick-mini" aria-hidden="true"><Equipment brick={brick} mobile={mobile} /></span><code>{id}</code>{warning && <strong className="brick-problem" aria-hidden="true">!</strong>}
+          {plaqueFrame}<span className="brick-mini" aria-hidden="true"><Equipment brick={brick} mobile={mobile} /></span>
+          <span className="brick-reference-name">{brick.name !== id && <strong>{brick.name}</strong>}<code>{id}</code></span>
+          {warning && <strong className="brick-problem" aria-hidden="true">!</strong>}
         </button> : <code>{id}</code>}
         {problem && <span className="brick-problem">{problem}</span>}
         {editable && <span className="brick-actions">
@@ -130,20 +139,27 @@ export function BrickReferences({ editor, editing, onChange, suites, fixed, mobi
     })}</ol>
   }
 
-  return <>
-    {references(editor.id, bricks, editing)}
-    {fixed && <section aria-label="固定 Brick 引用" className="brick-fixed">
+  const own = references(editor.id, bricks, editing)
+  const layers = fixed && (['system', 'common'] as const).map(type => {
+    const suite = suites.suites.find(item => item.suiteType === type && item.harness === harness)
+    if (!suite) return null
+    const items = references(suite.id, suite.bricks ?? [], false)
+    if (!items) return null
+    const warning = suites.errors.find(error => error.id === suite.id)
+    return <div className="brick-layer" key={suite.id}>
+      <h4>{type === 'system' ? 'System' : 'Common'}</h4>
+      {items}
+      {warning && <span className="brick-problem">{warning.message}</span>}
+    </div>
+  })
+  const hasFixed = layers && layers.some(Boolean)
+  if (!own && !hasFixed) return null
+  return <section className="suite-bricks" aria-label={category ? '相关 Bricks' : 'Brick 引用'}>
+    <h3 className="brick-rule"><span>{category ? '相关 Bricks' : 'Bricks'}</span></h3>
+    {own}
+    {hasFixed && <section aria-label="固定 Brick 引用" className="brick-fixed">
       <h3 className="brick-rule"><span>固定 Bricks</span></h3>
-      {(['system', 'common'] as const).map(type => {
-        const suite = suites.suites.find(item => item.suiteType === type && item.harness === harness)
-        if (!suite) return null
-        const warning = suites.errors.find(error => error.id === suite.id)
-        return <div className="brick-layer" key={suite.id}>
-          <h4>{type === 'system' ? 'System' : 'Common'}</h4>
-          {references(suite.id, suite.bricks ?? [], false)}
-          {warning && <span className="brick-problem">{warning.message}</span>}
-        </div>
-      })}
+      {layers}
     </section>}
     {editing && <p className="brick-guidance">引用变更保存后更新资源。同一个 Brick 仅在最后一次引用处展开。MCP、LSP 和 DAP 同名时采用最后一项声明，Suite 自有声明优先。</p>}
     {selected && <SuiteDialog title="Brick 详情" onClose={() => setSelected(undefined)}>
@@ -158,7 +174,7 @@ export function BrickReferences({ editor, editing, onChange, suites, fixed, mobi
           <span aria-hidden="true">＋</span><span className="brick-mini" aria-hidden="true"><Equipment brick={brick} mobile={mobile} /></span> {brick.name}{brick.name !== brick.id && <code>{brick.id}</code>} <small>{brickTypes[brick.brickType]}</small>
         </button>) : <span>{needle ? '没有匹配的 Brick。' : '没有可添加的 Brick。'}</span>}</div>
       </div>}
-  </>
+  </section>
 }
 
 const types = ['feature', 'builtin'] as const

@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react'
+import { AppIcon } from '../app/AppIcon'
 import { MobileHeader } from '../app/MobileHeader'
 import { MobileSheet } from '../app/MobileSheet'
 import { NierButton } from '../app/NierButton'
@@ -108,7 +109,17 @@ export function SuiteNavigation({ data, notice, current, workspaceTitle, active,
   </NierButton>
   return <section className="suite-catalog" aria-label="Suite 列表">
     {mobile ? <MobileHeader title="Suite" more={<>{create}{reload}</>} /> : <header className="work-actions">
-      <h1><NierTitleText>Suite</NierTitleText></h1>
+      <h1>
+        <svg className="suite-standard" aria-hidden="true" focusable="false" width="66" height="60" viewBox="0 0 66 60" fill="currentColor">
+          <path d="M7 0 11 6 7 10 3 6ZM6 9H8V58H6ZM3 10H11V12H3ZM3 43H11V45H3ZM4 56H10L12 60H2Z" />
+          <g className="suite-standard-cloth">
+            <path d="M10 10Q22 5 37 9T63 8V44Q52 49 37 45T10 46Z" />
+            <path d="M13 12Q23 8 37 12T60 12V42Q51 46 37 42T13 42Z" fill="none" stroke="var(--nier-control)" />
+            <g transform="translate(22 13) scale(1.4)" color="var(--nier-raised)"><AppIcon name="suite" selected /></g>
+          </g>
+        </svg>
+        <NierTitleText>Suite</NierTitleText>
+      </h1>
       {reload}{fixedToggle}{create}
     </header>}
     {notice}

@@ -5,7 +5,7 @@ import { NierTitleText } from '../app/NierTitleText'
 import { AppIcon } from '../app/AppIcon'
 import { useIsMobile } from '../app/viewport'
 import {
-  harnessLabels, readDefinitionIssues, readSuite, reloadDefinitions, suiteRequest,
+  harnessLabels, nativeResources, readDefinitionIssues, readSuite, reloadDefinitions, suiteRequest,
   SuiteRequestError, type Suite, type SuiteList,
 } from '../controllers/suiteController'
 import { BrickCatalog, BrickReferences } from './Bricks'
@@ -247,6 +247,14 @@ export function SuitesPanel({ active, onIssueCount }: {
   const combined = type === 'feature' ? editor?.source?.effectiveComposition : undefined
   const fixed = !!combined && showFixed
   const composition = fixed ? combined : editor?.source?.composition
+  // A switch, save, or change of scope can remove the category that was open.
+  if (expanded && !draft && composition) {
+    const empty = expanded === 'mcp' || expanded === 'lsp' || expanded === 'dap'
+      ? !Object.keys(composition[nativeResources[expanded]]).length : !composition[expanded].length
+    if (empty) setExpanded(null)
+  }
+  const references = !identity && fields && data && <BrickReferences key="references" mobile={mobile} editor={editor} editing={!!draft}
+    onChange={setDraft} suites={data} fixed={fixed} category={draft ? null : expanded} />
   return <>
     <div id="panel-brick" role="tabpanel" aria-labelledby="tab-brick" className="tabpanel" hidden={!bricks}>
       <section className="workbench suites-panel suite-catalog" aria-label="Brick 清单">
@@ -285,7 +293,7 @@ export function SuitesPanel({ active, onIssueCount }: {
               <header className="suite-heading work-actions">
                 {(!mobile || (!identity && fields)) && <div className="suite-title">
                   {identity || !fields ? <h2>{workspaceTitle}</h2> : <>
-                    {mobile && !(draft && type === 'feature') && <SuiteUnit host={fields.harness} type={type} icon={fields.icon} />}
+                    {!(draft && type === 'feature') && <SuiteUnit host={fields.harness} type={type} icon={fields.icon} large={!mobile} />}
                     <div>{draft && type === 'feature' ? <input aria-label="Suite 名称" className="suite-input" value={fields.name} required pattern=".*\S.*"
                       onChange={event => setDraft({ ...draft, fields: { ...fields, name: event.target.value } })} /> : !mobile && <h2>{fields.name}</h2>}
                       <span className="suite-host"><HostFlag host={fields.harness} />{harnessLabels[fields.harness]}</span>
@@ -310,10 +318,7 @@ export function SuitesPanel({ active, onIssueCount }: {
               {editor.source?.brickError && <p className="suites-alert" role="alert">
                 {editor.source.composition ? '以下配置未参与组合。' : '已保存的 Suite 无法组合。'}{editor.source.brickError}</p>}
               <BrickLinks key={editor.id} composition={draft ? undefined : composition}>
-                {!identity && fields && <section className="suite-bricks" aria-label="Brick 引用">
-                  <h3 className="brick-rule"><span>Bricks</span></h3>
-                  {draft || fields.bricks.length || fixed ? <BrickReferences mobile={mobile} editor={editor} editing={!!draft} onChange={setDraft} suites={data} fixed={fixed} /> : <span>未引用 Brick</span>}
-                </section>}
+                {draft && references}
                 {combined && <label className="suite-fixed-toggle">
                   <input type="checkbox" checked={fixed} onChange={event => setShowFixed(event.target.checked)} />显示固定资源
                 </label>}
@@ -333,6 +338,7 @@ export function SuitesPanel({ active, onIssueCount }: {
                   <RepairFields editor={editor} onChange={setDraft} />
                 </> : <SuiteCapabilities editor={editor} onChange={setDraft} editing={!!draft} composition={composition} fixed={fixed}
                   expanded={expanded} onExpand={setExpanded} />}
+                {!draft && references}
               </BrickLinks>
             </fieldset>
           </form>}

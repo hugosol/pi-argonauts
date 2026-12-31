@@ -1,12 +1,12 @@
 import type { Capability } from './SuiteCapabilities'
 
-const frame = <g strokeWidth="2">
-  <path fill="var(--nier-raised)" d="M0-54 43-21V21L0 54-43 21V-21Z" />
-  <path d="M-33-23 0-48 33-23M-33 23 0 48 33 23" strokeWidth="1" />
-  <g className="suite-etch">
-    <path d="M-48-5V-23L-29-38M48 5V23L29 38" />
-    <path d="M0-53 4-49 0-45-4-49ZM0 53 4 49 0 45-4 49Z" fill="currentColor" />
-  </g>
+const frame = <g strokeWidth="2.6">
+  <path d="M0-52 45-26V26L0 52-45 26V-26Z" opacity=".76" />
+  <path d="M0-44 38-22V22L0 44-38 22V-22Z" opacity=".46" strokeWidth="2" />
+  <circle r="32" strokeDasharray="2 7" opacity=".58" />
+  <path d="M-54 0h14M40 0h14M0-59v13M0 46v13" />
+  <path d="M0-56 4-51 0-46-4-51ZM0 56 4 51 0 46-4 51Z" fill="currentColor" />
+  <path className="suite-etch" d="M-51-13V-30L-34-40M51-13V-30L34-40M-51 13V30L-34 40M51 13V30L34 40" />
 </g>
 
 const emblems = {
