@@ -593,6 +593,7 @@ test('AH07 手动重新投递保留原始失败，刷新不重发', async ({ pag
   })
   await page.screenshot({ path: info.outputPath('launch-resent.png') })
   await page.reload()
+  await expectLaunchViewer(page, session)
   await clickMainTab(page, 'agent')
   await expect(page.getByTestId('session-card').filter({ hasText: native.value })).toBeVisible()
   await expect(resend).toHaveCount(0)

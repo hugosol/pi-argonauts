@@ -7,7 +7,7 @@ import path from 'node:path'
 import { withPreviewSample } from '../agents/previewSample'
 import { launchReceiver } from '../support/launchReceiver'
 import { postAsAgent, registerAgent, retireAgent, startLoopbackHttpServer, startServer, type AgentConnection, type E2EServer, type LoopbackServer } from '../support/support'
-import { activate, clickMainTab, swipe } from '../support/ui'
+import { activate, clickMainTab, jsonPost, swipe } from '../support/ui'
 
 let host: E2EServer
 let receiver: LoopbackServer | undefined
@@ -115,6 +115,32 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     await activate(button(touch ? page.getByRole('dialog', { name: '更多操作' }) : viewer(page), '刷新'), touch)
   }
 
+  test('opening and reloading select the first viewer session even when it is offline', async ({page}) => {
+    await join('pi', entry('live', null, '在线会话的回答'))
+    const offline = await join('omp', entry('offline', null, '首条离线会话的回答'))
+    await retireAgent(host, offline)
+    for (const harness of ['pi', 'omp']) {
+      await jsonPost(host.baseURL, '/api/sessions/viewer', {
+        action: 'open', harness, sessionId: 'shared', displayName: `${harness} · shared`,
+      })
+    }
+
+    const body = viewer(page).getByRole('region', { name: '对话正文' })
+    const heading = touch ? page.locator('.mobile-header') : viewer(page).locator('.session-reader-heading')
+    async function expectOfflineSession() {
+      await expect(body).toContainText('首条离线会话的回答')
+      await expect(heading).toContainText(touch ? '离线' : '未接入')
+    }
+    await openApp(page, host.baseURL)
+    await expectOfflineSession()
+    if (touch) await button(page, '切换会话').tap()
+    await expect(side(page, 'omp')).toHaveAttribute('aria-current', 'page')
+    await activate(side(page, 'pi'), touch)
+    await expect(body).toContainText('在线会话的回答')
+    await page.reload()
+    await expectOfflineSession()
+  })
+
   test('native context follows provider switches and keeps the model window in details', async ({page}, info) => {
     fs.appendFileSync(host.localConfigPath, '\n[core.viewer.context_budget]\nopenai-codex = 272000\ndeepseek = 450000\n')
     await host.restart()
@@ -188,7 +214,6 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     await expect(meter).toHaveAccessibleName(/上次上报$/)
     await expect(row).toContainText('离线')
     await page.reload()
-    await clickMainTab(page, 'viewer', touch)
     await expect(meter).toHaveAccessibleName(/0\.0%.*上次上报/)
   })
 
@@ -793,7 +818,6 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     await expect(scroll).toContainText('另一条原生回答')
     await expect(draft).toHaveValue('另一条草稿')
     await page.reload()
-    await clickMainTab(page, 'viewer', touch)
     await expect(scroll).toContainText('另一条原生回答')
     await expect(draft).toHaveValue('另一条草稿')
     await clickMainTab(page, 'agent', touch)
@@ -929,16 +953,18 @@ test('returning to a hidden tab reads saved text without a session event', async
 
 test('removing the last shared session returns desktop and mobile readers to Agent but leaves Task open', async ({page, context}) => {
   const pi = await join('pi', entry('first', null, '共享的最后一条会话'))
+  const task = await context.newPage()
+  await openApp(task, host.baseURL)
+  const taskPanel = task.getByRole('tabpanel', {name: 'task', exact: true})
+  const taskViewerTab = task.getByRole('tab', {name: 'viewer', exact: true})
+  await expect(taskPanel).toBeVisible()
   await open(page)
+  await expect(taskViewerTab).toBeVisible()
+  await expect(taskPanel).toBeVisible()
   const mobile = await context.newPage()
   await mobile.setViewportSize({width: 390, height: 844})
   await openApp(mobile, host.baseURL)
-  await clickMainTab(mobile, 'viewer')
   await expect(viewer(mobile)).toContainText('共享的最后一条会话')
-  const task = await context.newPage()
-  await openApp(task, host.baseURL)
-  const taskViewerTab = task.getByRole('tab', {name: 'viewer', exact: true})
-  await expect(taskViewerTab).toBeVisible()
   await retireAgent(host, pi)
   await expect(viewer(page).locator('.session-reader-heading')).toContainText('未接入')
   await expect(mobile.locator('.mobile-header')).toContainText('离线')
@@ -952,7 +978,7 @@ test('removing the last shared session returns desktop and mobile readers to Age
   await expect(mobile.getByRole('tab', {name: 'agent', selected: true})).toBeFocused()
   await expect(mobile.getByRole('tab', {name: 'viewer', exact: true})).toHaveCount(0)
   await expect(taskViewerTab).toHaveCount(0)
-  await expect(task.getByRole('tabpanel', {name: 'task', exact: true})).toBeVisible()
+  await expect(taskPanel).toBeVisible()
 })
 
 test('server restart clears viewer state and offline edits without deleting native history', async ({page}) => {
@@ -995,7 +1021,6 @@ test('two devices share answers, collect across pages and discard late saves on 
   }
   try {
     await openApp(other, host.baseURL)
-    await clickMainTab(other, 'viewer')
     await expect(viewer(other)).toContainText('末尾问题')
     await button(page, '加载更早消息').click()
     await answer(page, 1, '跨页答案')
@@ -1006,7 +1031,6 @@ test('two devices share answers, collect across pages and discard late saves on 
     await expect(viewer(other)).not.toContainText('早期问题')
     await expect(viewer(page).getByText('第九题', {exact:true})).toBeVisible()
     await other.reload()
-    await clickMainTab(other, 'viewer')
     const last = viewer(other).locator('[data-message-id=last]')
     await expect(last.locator('.reader-question-answer')).toHaveText(['Q9 第九题', 'Q3 第三题'])
     await expect(last.locator('.reader-question-answer + hr')).toHaveCount(1)
@@ -1108,7 +1132,6 @@ test('two devices replay disconnected edits, prompt on conflicting drafts and wa
   try {
     await signInRelay(host.baseURL, relay.baseURL)
     await openApp(peer, relay.baseURL)
-    await clickMainTab(peer, 'viewer')
     await expect(viewer(peer)).toContainText('保留修改吗')
     const reconnect = await loseConnection()
     await local.click()
@@ -1147,7 +1170,6 @@ test('a delayed submission cannot change another draft, erase newer text, or dup
   const draft = page.getByRole('textbox', {name: '回复'})
   const peer = await context.newPage()
   await openApp(peer, host.baseURL)
-  await clickMainTab(peer, 'viewer')
   await draft.fill('等回执')
   await expect(button(peer, '发送')).toBeEnabled()
   await button(page, '发送').click()

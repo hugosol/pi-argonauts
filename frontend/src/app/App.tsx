@@ -97,8 +97,11 @@ export default function App({
     },
   }
   const [initialReader] = useState(selectedReaderLocation)
-  const initialTab: TabKey = initialReader ? 'files' : historyAgentId !== null ? 'agent' : TAB_GROUPS[0][0]
-  const [tab, setTab] = useState<TabKey>(initialTab)
+  const [tab, setTab] = useState<TabKey>(() => {
+    if (initialReader) return 'files'
+    if (historyAgentId !== null) return 'agent'
+    return hasViewer ? 'viewer' : 'tasks'
+  })
   const [loginProvider, setLoginProvider] = useState<string>()
   if (tab === 'viewer' && !hasViewer) setTab('agent')
   const [configSession] = useState(createConfigSession)

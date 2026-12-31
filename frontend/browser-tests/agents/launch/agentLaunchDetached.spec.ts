@@ -355,6 +355,7 @@ test('AH07 刷新页面只失去观察，不取消发起，也不承诺找回结
 
   // 提交尚未确认时刷新：页面不再持有这次结果，也不显示成功。
   await page.reload()
+  await expect(page.getByRole('tabpanel', { name: 'task', exact: true })).toBeVisible()
   await expect(page.getByTestId('agent-launch-dialog')).toHaveCount(0)
   await expect(page.getByRole('tabpanel', { name: 'viewer', exact: true })).toBeHidden()
 

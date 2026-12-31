@@ -200,7 +200,7 @@ export function createSseSessionFeed(options: SseSessionFeedOptions = {}): Sessi
     if (name === 'viewer') {
       if (!isViewerSnapshot(payload)) return
       const current = snapshot.viewer
-      if (current && (current.epoch !== payload.epoch || current.revision >= payload.revision)) return
+      if (!current || current.epoch !== payload.epoch || current.revision >= payload.revision) return
       publish({ ...snapshot, viewer: payload })
       return
     }

@@ -115,7 +115,7 @@ test('keyboard navigation keeps focus and selection together across Service and 
   await expect(page.getByTestId('shutdown-confirm')).toBeHidden()
   await expect(page.getByTestId('panel-service')).toBeVisible()
   await page.reload()
-  await expect(selectedTab).toHaveText('task')
+  await expect(selectedTab).toHaveText('viewer')
 })
 
 
@@ -242,6 +242,7 @@ test.describe('mobile navigation interruption', () => {
       await expect(toggle).toBeFocused()
       await expect(page.getByRole('tabpanel', { name: to, exact: true })).toBeVisible()
     }
+    await expect(page.getByRole('tabpanel', { name: 'task', exact: true })).toBeVisible()
     await addOfflineSession(server)
     await switchPage('task', 'viewer')
     const reader = page.getByRole('tabpanel', { name: 'viewer', exact: true })
@@ -442,7 +443,7 @@ test('Console keeps chief accessible as the desktop brand gives way to the mobil
   }
 })
 
-test('P1: desktop ignores a compact link and reload returns to Task with all tabs', async ({ page }, info) => {
+test('P1: desktop ignores a compact link and reload opens viewer with all tabs', async ({ page }, info) => {
   server = await startServer()
   const shared = new URL('?layout=compact&source=shared#anchor', server.baseURL)
   await openApp(page, shared.href)
@@ -496,11 +497,11 @@ test('P1: desktop ignores a compact link and reload returns to Task with all tab
   await expect(page.getByTestId('panel-scheduler')).toBeVisible()
   await expect(page).toHaveURL(shared.href)
   await page.reload()
-  await expect(selected).toHaveText('task')
+  await expect(selected).toHaveText('viewer')
   await expect(tabs).toHaveText(allTabsWithViewer)
   await expect(page.getByRole('button', { name: menuLabel })).toHaveCount(0)
   await expect(page).toHaveURL(shared.href)
-  await expect(selected).toHaveText('Task', { useInnerText: true })
-  await expect(page.getByRole('heading', { name: 'Task', level: 1, exact: true })).toBeVisible()
-  await expect(page.getByRole('tabpanel', { name: 'task' })).toBeVisible()
+  await expect(selected).toHaveText('Viewer', { useInnerText: true })
+  await expect(page.getByRole('heading', { name: 'navigation-pi', level: 1, exact: true })).toBeVisible()
+  await expect(page.getByRole('tabpanel', { name: 'viewer' })).toContainText('离线导航记录')
 })

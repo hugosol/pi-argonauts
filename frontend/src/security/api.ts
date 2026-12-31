@@ -45,8 +45,8 @@ export async function exchange(token: string, signal: AbortSignal) {
 }
 
 export async function currentLogin(signal: AbortSignal) {
-  const login = await request<BrowserLogin>('me', 'GET', undefined, signal)
-  if (typeof login.id !== 'string' || !login.id || typeof login.local !== 'boolean' ||
+  const login = await request<BrowserLogin | null>('me', 'GET', undefined, signal)
+  if (!login || typeof login.id !== 'string' || !login.id || typeof login.local !== 'boolean' ||
       typeof login.configOnly !== 'boolean' || typeof login.temporary !== 'boolean' ||
       (login.temporary && (!login.configOnly || !login.local))) throw new SecurityError('无法确认登录状态和启动模式。')
   return login
