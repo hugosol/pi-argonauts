@@ -655,18 +655,21 @@ it('collects earlier branch notes even when the complete context contains no ear
   expect(draft()).toHaveValue('原稿')
   await act(async () => { fireEvent.click(button('汇总批注 (2)')) })
   expect(draft()).toHaveValue('原稿\nQ2 早期答案\nQ8 近期答案\n')
-  expect(button('汇总批注 (0)')).toBeDisabled()
+  expect(reader().queryByRole('button', { name: /汇总批注/ })).toBeNull()
 })
 
-it('counts only active branch notes when the new compact context has no visible messages', async () => {
+it('does not restore discarded answers after returning from an empty compact context', async () => {
   const other = { ...answer, id: 'side', text: 'Q3：侧枝问题？' }
   let side = true
   let empty = false
-  await mount(() => Response.json({ cwd: pi.cwd, hasMore: false, messages: empty ? [] : [side ? other : questions],
+  const { source, snapshot } = await mount(() => Response.json({ cwd: pi.cwd, hasMore: false, messages: empty ? [] : [side ? other : questions],
     compact: empty ? { current: { id: 'K' } } : undefined }), { branch: () => [side ? other.id : answer.id] })
   await reader().findByText(/侧枝问题/)
   annotate('侧枝答案', button('Q3 批注'))
   side = false
+  snapshot.entries[0].annotations = []
+  snapshot.revision++
+  act(() => source.emit('viewer', snapshot))
   await act(async () => { fireEvent.click(button('刷新')) })
   annotate('原分支答案')
   empty = true
@@ -677,7 +680,8 @@ it('counts only active branch notes when the new compact context has no visible 
   empty = false
   side = true
   await act(async () => { fireEvent.click(button('刷新')) })
-  expect(reader().getByText('侧枝答案')).toBeVisible()
+  expect(reader().queryByText('侧枝答案')).toBeNull()
+  expect(button('Q3 批注')).toBeVisible()
 })
 
 it('rereads once after a compact sequence advances between idle frames and picks up a late record in the chosen view', async () => {
@@ -744,7 +748,7 @@ it('recognizes only assistant question blocks and collects by source position ra
   await act(async () => { fireEvent.click(button('汇总批注 (3)')) })
   expect(draft()).toHaveValue('我的意见\nQ9 先核对\n  再执行\nQ01 颜色\nQ9 补充说明\n')
   expect(draft()).toHaveFocus()
-  expect(button('汇总批注 (0)')).toBeDisabled()
+  expect(reader().queryByRole('button', { name: /汇总批注/ })).toBeNull()
   expect(reader().queryByText('补充说明')).toBeNull()
   expect(sends).toEqual([])
 })
@@ -785,7 +789,7 @@ it('keeps editing and saved answers after the recommendation and before the next
   expect(last).toAppearBefore(reader().getByText('同意记录'))
 })
 
-it('starts midway, protects IME and multiline editing, saves on upward navigation and skips empty answers', async () => {
+it('starts midway, protects IME and multiline editing, keeps ArrowUp in the textarea and skips empty answers', async () => {
   const text = 'Q1：最早\n\nQ2：中间\n\nQ3：最后'
   const { sends } = await mount(() => Response.json({ cwd: pi.cwd, messages: [{ ...answer, text }], hasMore: false }))
   await reader().findByRole('button', { name: 'Q3 批注' })
@@ -799,15 +803,14 @@ it('starts midway, protects IME and multiline editing, saves on upward navigatio
   fireEvent.keyDown(note(), { key: 'Tab' })
   expect(note()).toHaveAccessibleName('Q3 批注内容')
   fireEvent.change(note(), { target: { value: '两行\n答案' } })
-  fireEvent.keyDown(note(), { key: 'ArrowUp' })
+  expect(fireEvent.keyDown(note(), { key: 'ArrowUp' })).toBe(true)
   expect(note()).toHaveAccessibleName('Q3 批注内容')
   note().setSelectionRange(1, 1)
-  fireEvent.keyDown(note(), { key: 'ArrowUp' })
-  expect(note()).toHaveAccessibleName('Q2 批注内容')
-  expect(note()).toHaveValue('是')
-  fireEvent.change(note(), { target: { value: '' } })
-  fireEvent.keyDown(note(), { key: 'Tab' })
+  expect(fireEvent.keyDown(note(), { key: 'ArrowUp' })).toBe(true)
+  expect(note()).toHaveAccessibleName('Q3 批注内容')
   expect(note()).toHaveValue('两行\n答案')
+  fireEvent.keyDown(note(), { key: 'Escape' })
+  fireEvent.click(button('Q3 已批注'))
   expect([note().selectionStart, note().selectionEnd]).toEqual([0, note().value.length])
   fireEvent.keyDown(note(), { key: 'Tab' })
   expect(button('汇总批注 (1)')).toHaveFocus()
@@ -851,7 +854,7 @@ it('restores by label at a new separator when the Markdown layout changes', asyn
 it('keeps notes with their Session and collects only answers in the active branch, even offline', async () => {
   const branch = { ...answer, id: 'branch', text: '另一分支\n\nQ1：保留吗？' }
   let switched = false
-  const { source, sends } = await mount(query => switched && query.get('harness') === 'pi'
+  const { source, sends, snapshot } = await mount(query => switched && query.get('harness') === 'pi'
     ? Response.json({ cwd: pi.cwd, messages: [prompt, branch], hasMore: false }) : notesPage(), {
     branch: entry => [switched && entry.harness === 'pi' ? branch.id : answer.id],
   })
@@ -861,14 +864,17 @@ it('keeps notes with their Session and collects only answers in the active branc
   clickMainTab(fireEvent, 'agent')
   await act(async () => { fireEvent.click(liveView('乙')) })
   await reader().findByText('旧回答')
-  expect(button('汇总批注 (0)')).toBeDisabled()
+  expect(reader().queryByRole('button', { name: /汇总批注/ })).toBeNull()
   annotate('乙的意见')
   fireEvent.click(list().getByText('甲'))
   expect(await reader().findByText('原分支意见')).toBeVisible()
   switched = true
+  snapshot.entries.find(entry => entry.harness === 'pi')!.annotations = []
+  snapshot.revision++
+  act(() => source.emit('viewer', snapshot))
   await act(async () => source.emit('upsert', { session: { ...pi, online: false } }))
   expect(reader().getByText('另一分支')).toBeVisible()
-  expect(button('汇总批注 (0)')).toBeDisabled()
+  expect(reader().queryByRole('button', { name: /汇总批注/ })).toBeNull()
   expect(draft()).not.toHaveAttribute('readonly')
   change('离线草稿\n')
   annotate('另一条意见')
@@ -876,10 +882,10 @@ it('keeps notes with their Session and collects only answers in the active branc
   expect(draft()).toHaveValue('离线草稿\nQ1 另一条意见\n')
   expect(button('发送')).toBeDisabled()
   switched = false
-  fireEvent.click(button('刷新'))
-  expect(await reader().findByText('原分支意见')).toBeVisible()
-  await act(async () => { fireEvent.click(button('汇总批注 (1)')) })
-  expect(draft()).toHaveValue('离线草稿\nQ1 另一条意见\nQ1 原分支意见\n')
+  await act(async () => { fireEvent.click(button('刷新')) })
+  expect(button('Q1 批注')).toBeVisible()
+  expect(reader().queryByText('原分支意见')).toBeNull()
+  expect(draft()).toHaveValue('离线草稿\nQ1 另一条意见\n')
   fireEvent.click(list().getByText('乙'))
   expect(await reader().findByText('乙的意见')).toBeVisible()
   expect(draft()).toHaveValue('')
@@ -902,7 +908,7 @@ it('collects a saved answer that has moved beyond the current page without loadi
   const collect = await reader().findByRole('button', { name: '汇总批注 (1)' })
   await act(async () => { fireEvent.click(collect) })
   expect(draft()).toHaveValue('Q1 前页的答案\n')
-  expect(button('汇总批注 (0)')).toBeDisabled()
+  expect(reader().queryByRole('button', { name: /汇总批注/ })).toBeNull()
   expect(reads).toHaveLength(2)
   expect(sends).toEqual([])
 })
@@ -915,16 +921,17 @@ it('blocks both send controls during background compression without blocking edi
   await act(async () => source.emit('upsert', { session: { ...omp, compactStatus: 'compacting', compactSequence: 0 } }))
   expect(button('发送')).toBeDisabled()
   change('继续编辑')
-  annotate('保留批注')
   await act(async () => { fireEvent.keyDown(draft(), { key: 'Enter', ctrlKey: true }) })
   expect(sends).toEqual([])
   await act(async () => source.emit('upsert', { session: { ...omp, compactStatus: 'idle', compactSequence: 1 } }))
   expect(button('发送')).toBeEnabled()
+  annotate('保留批注')
+  expect(reader().queryByRole('button', {name: '发送'})).toBeNull()
   expect(draft()).toHaveValue('继续编辑')
   expect(button('汇总批注 (1)')).toBeEnabled()
 })
 
-it('removes a focused saved annotation when another viewer submits, but keeps unsaved edits', async () => {
+it('removes a focused saved annotation when the server drops it, but keeps unsaved edits', async () => {
   const { source, snapshot } = await mount(notesPage, { initial: '乙' })
   await reader().findByText('旧回答')
   vi.useFakeTimers()
@@ -932,17 +939,137 @@ it('removes a focused saved annotation when another viewer submits, but keeps un
   fireEvent.change(note(), { target: { value: '已保存' } })
   await act(async () => { await vi.advanceTimersByTimeAsync(300) })
   expect(snapshot.entries[0].annotations[0].text).toBe('已保存')
-  const submitted = { ...snapshot.entries[0], receipt: 'submitted', annotations: [] }
-  const update = (entry: typeof submitted, step: number) => act(() => source.emit('viewer', {
-    ...snapshot, revision: snapshot.revision + step, entries: [entry],
-  }))
-  update(submitted, 1)
+  const entry = snapshot.entries[0]
+  entry.annotations = []
+  snapshot.revision++
+  act(() => source.emit('viewer', snapshot))
   expect(note()).toHaveValue('')
-  expect(button('汇总批注 (0)')).toBeDisabled()
+  expect(reader().queryByRole('button', { name: /汇总批注/ })).toBeNull()
   fireEvent.change(note(), { target: { value: '正在输入' } })
-  update({ ...submitted, receipt: 'pending' }, 2)
-  update(submitted, 3)
+  entry.annotations = [{ messageId: answer.id, label: 'Q1', text: '远程答案' }]
+  snapshot.revision++
+  act(() => source.emit('viewer', snapshot))
+  entry.annotations = []
+  snapshot.revision++
+  act(() => source.emit('viewer', snapshot))
   expect(note()).toHaveValue('正在输入')
+})
+
+it('preserves answers entered after sending and appends them only to the next draft', async () => {
+  const pending = Promise.withResolvers<'submitted'>()
+  const { sends } = await mount(notesPage, { initial: '乙', send: () => pending.promise })
+  await reader().findByText('旧回答')
+  change('第一条')
+  await act(async () => { fireEvent.click(button('发送')) })
+  change('下一条')
+  annotate('新答案')
+  await act(async () => { pending.resolve('submitted') })
+  expect(draft()).toHaveValue('下一条')
+  expect(reader().getByText('新答案')).toBeVisible()
+  expect(reader().queryByRole('button', { name: '发送' })).toBeNull()
+  await act(async () => { fireEvent.click(button('汇总批注 (1)')) })
+  expect(draft()).toHaveValue('下一条\nQ1 新答案\n')
+  expect(sends).toEqual([{ harness: 'omp', sessionId: 'same', text: '第一条' }])
+})
+
+it('drops an obsolete answer omitted from its save acknowledgement even while the editor has focus', async () => {
+  await mount(notesPage, { initial: '乙', branch: () => [] })
+  await reader().findByText('旧回答')
+  vi.useFakeTimers()
+  fireEvent.click(button('Q1 批注'))
+  fireEvent.change(note(), { target: { value: '过期答案' } })
+  await act(async () => { await vi.advanceTimersByTimeAsync(300) })
+  expect(note()).toHaveValue('')
+  fireEvent.keyDown(note(), { key: 'Escape' })
+  expect(button('Q1 批注')).toBeVisible()
+  expect(button('发送')).toBeDisabled()
+})
+
+it.each(['desktop', 'mobile'])('requires explicit collection before a draft can be sent (%s)', async layout => {
+  const mobile = layout === 'mobile'
+  if (mobile) vi.stubGlobal('matchMedia', (query: string) => Object.assign(new EventTarget(), { matches: query.includes('max-width') }))
+  const { sends } = await mount(notesPage, { initial: '乙', send: () => 'submitted' })
+  await reader().findByText('旧回答')
+  change('已有草稿')
+  expect(button('发送')).toBeEnabled()
+  fireEvent.click(button('Q1 批注'))
+  expect(note()).toHaveValue('是')
+  expect(fireEvent.keyDown(note(), { key: 'Enter' })).toBe(true)
+  fireEvent.change(note(), { target: { value: '答复' } })
+  fireEvent.keyDown(note(), { key: 'Enter', ctrlKey: true })
+  expect(note()).toHaveValue('答复')
+  fireEvent.keyDown(note(), { key: 'Tab' })
+  const summary = button('汇总批注 (1)')
+  expect(summary).toHaveFocus()
+  expect(fireEvent.keyDown(summary, { key: 'Enter', ctrlKey: true })).toBe(false)
+  expect(reader().queryByRole('button', { name: '发送' })).toBeNull()
+  if (mobile) fireEvent.click(button('全屏编辑'))
+  expect(fireEvent.keyDown(draft(), { key: 'Enter' })).toBe(true)
+  await act(async () => { fireEvent.keyDown(draft(), { key: 'Enter', ctrlKey: true }) })
+  expect(draft()).toHaveValue('已有草稿')
+  expect(reader().queryByRole('button', { name: '发送' })).toBeNull()
+  await act(async () => { fireEvent.click(button('汇总批注 (1)')) })
+  expect(draft()).toHaveFocus()
+  expect(draft()).toHaveValue('已有草稿\nQ1 答复\n')
+  expect(button('发送')).toBeEnabled()
+  expect(sends).toEqual([])
+  await act(async () => { fireEvent.keyDown(draft(), { key: 'Enter', ctrlKey: true }) })
+  expect(sends).toEqual([{ harness: 'omp', sessionId: 'same', text: '已有草稿\nQ1 答复\n' }])
+})
+
+it('keeps mobile previous-question navigation explicit and collection available with the offline reply collapsed', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => Object.assign(new EventTarget(), { matches: query.includes('max-width') }))
+  const text = 'Q1：第一题\n\nQ2：第二题'
+  const { source, sends } = await mount(() => Response.json({ cwd: pi.cwd, messages: [{ ...answer, text }], hasMore: false }))
+  await reader().findByText(/第一题/)
+  await act(async () => source.emit('upsert', { session: { ...pi, online: false } }))
+  fireEvent.click(button('Q1 批注'))
+  fireEvent.change(note(), { target: { value: '一' } })
+  fireEvent.click(button('下一题'))
+  expect(fireEvent.keyDown(note(), { key: 'ArrowUp' })).toBe(true)
+  expect(note()).toHaveAccessibleName('Q2 批注内容')
+  fireEvent.click(button('上一题'))
+  expect(note()).toHaveValue('一')
+  fireEvent.keyDown(note(), { key: 'Escape' })
+  expect(reader().queryByRole('textbox', { name: '回复' })).toBeNull()
+  expect(reader().queryByRole('button', { name: '发送' })).toBeNull()
+  await act(async () => { fireEvent.click(button('汇总批注 (2)')) })
+  expect(draft()).toHaveFocus()
+  expect(draft()).toHaveValue('Q1 一\nQ2 是\n')
+  expect(button('发送')).toBeDisabled()
+  expect(sends).toEqual([])
+})
+
+it('cancels a send when the user starts annotating while the draft is being saved', async () => {
+  const { sends } = await mount(notesPage, { initial: '乙', send: () => 'submitted' })
+  await reader().findByText('旧回答')
+  change('待保存')
+  await act(async () => {
+    fireEvent.keyDown(draft(), { key: 'Enter', ctrlKey: true })
+    fireEvent.click(button('Q1 批注'))
+  })
+  expect(sends).toEqual([])
+  expect(draft()).toHaveValue('待保存')
+  expect(note()).toHaveValue('是')
+  expect(button('汇总批注 (1)')).toBeEnabled()
+})
+
+it('shows the pending annotation returned by a send conflict instead of treating it as a draft change', async () => {
+  const deliver = vi.fn(() => 'submitted' as const)
+  const { snapshot } = await mount(notesPage, { initial: '乙', send: deliver })
+  await reader().findByText('旧回答')
+  vi.useFakeTimers()
+  change('已保存草稿')
+  await act(async () => { await vi.advanceTimersByTimeAsync(300) })
+  snapshot.entries[0].annotations = [{ messageId: answer.id, label: 'Q1', text: '其他设备的答案' }]
+  snapshot.revision++
+  await act(async () => { fireEvent.click(button('发送')) })
+  expect(deliver).not.toHaveBeenCalled()
+  expect(reader().getByText('请先汇总批注，再发送回复。')).toBeVisible()
+  expect(reader().getByText('其他设备的答案')).toBeVisible()
+  expect(draft()).toHaveValue('已保存草稿')
+  expect(button('汇总批注 (1)')).toBeEnabled()
+  expect(reader().queryByRole('button', { name: '发送' })).toBeNull()
 })
 
 it('deletes notes explicitly and confirms removal of an annotated Session even with an empty draft', async () => {
@@ -954,7 +1081,7 @@ it('deletes notes explicitly and confirms removal of an annotated Session even w
   fireEvent.keyDown(note(), { key: 'Tab' })
   expect(draft()).toHaveFocus()
   expect(reader().queryByText('删除这条')).toBeNull()
-  expect(button('汇总批注 (0)')).toBeDisabled()
+  expect(reader().queryByRole('button', { name: /汇总批注/ })).toBeNull()
   annotate('仍有批注')
   fireEvent.click(button('移出 甲'))
   fireEvent.click(choice('取消'))
@@ -966,7 +1093,7 @@ it('deletes notes explicitly and confirms removal of an annotated Session even w
   expect(screen.queryByRole('tab', { name: 'viewer' })).toBeNull()
   await act(async () => { fireEvent.click(liveView('甲')) })
   await reader().findByText('旧回答')
-  expect(button('汇总批注 (0)')).toBeDisabled()
+  expect(reader().queryByRole('button', { name: /汇总批注/ })).toBeNull()
 })
 
 it('preserves user soft breaks without doubling Markdown breaks or changing assistant prose, code and galleries', async () => {

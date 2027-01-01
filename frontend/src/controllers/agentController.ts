@@ -939,12 +939,6 @@ export async function fetchSessionConversation({ harness, sessionId }: SessionId
   return { kind: 'ok', value: { messages, hasMore, cwd, compact: metadata } }
 }
 
-export function fetchAnnotatedBranch(id: string, signal: AbortSignal) {
-  return request('/api/sessions/viewer', { ...jsonInit('POST', { action: 'branch', id }), signal },
-    (body): body is { messageIds: string[] } => typeof body === 'object' && body !== null &&
-      'messageIds' in body && Array.isArray(body.messageIds) && body.messageIds.every(isString))
-}
-
 export type RetroSelector =
   | (NativeRecordSelector & { conversationId?: never })
   | (Pick<ConsoleHistoryItem, 'agentId' | 'conversationId'> & { harness?: never; sessionId?: never })

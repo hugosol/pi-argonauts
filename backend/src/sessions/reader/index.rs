@@ -22,10 +22,11 @@ pub(super) struct Snapshot {
 struct Record {
     parent: Option<usize>,
     item: Item,
+    on_branch: bool,
 }
 
 enum Item {
-    Message(Range<u64>),
+    Message { span: Range<u64>, assistant: bool },
     Compact(Box<Compaction>),
     Reset,
     Hidden,
@@ -190,12 +191,12 @@ impl Index {
             let item = match entry.kind.as_str() {
                 "compaction" => Item::Compact(Box::new(Compaction::parse(&bytes, start, &id, harness)?)),
                 "reset_boundary" | "context_reset" => Item::Reset,
-                "custom_message" => Item::Message(start..self.end),
+                "custom_message" => Item::Message { span: start..self.end, assistant: false },
                 "message" => {
                     let body = entry.message.ok_or(Invalid)?;
                     let MessageRole { role } = serde_json::from_str(body.get()).map_err(|_| Invalid)?;
                     match role.as_str() {
-                        "user" | "assistant" | "custom" => Item::Message(start..self.end),
+                        "user" | "assistant" | "custom" => Item::Message { span: start..self.end, assistant: role == "assistant" },
                         _ if role.trim().is_empty() => return Err(Invalid),
                         _ => Item::Hidden,
                     }
@@ -217,7 +218,7 @@ impl Index {
                 _ => return Err(Invalid),
             };
             if self.by_id.insert(id, n).is_some() { return Err(Branch); }
-            self.records.push(Record { parent, item });
+            self.records.push(Record { parent, item, on_branch: false });
         }
         if !forward.is_empty() { self.resolve_parents(initial, forward)?; }
         if let Some(key) = captured {
@@ -229,7 +230,7 @@ impl Index {
         let mut start = self.branch.len();
         while leaf != previous {
             let Some(i) = leaf else {
-                self.branch.drain(..start);
+                for old in self.branch.drain(..start) { self.records[old].on_branch = false; }
                 start = 0;
                 break;
             };
@@ -237,7 +238,15 @@ impl Index {
             leaf = self.records[i].parent;
         }
         self.branch[start..].reverse();
+        for &i in &self.branch[start..] { self.records[i].on_branch = true; }
         Ok(())
+    }
+
+    pub(super) fn contains(&self, id: &str) -> bool {
+        self.by_id.get(id).is_some_and(|&i| {
+            let record = &self.records[i];
+            record.on_branch && matches!(record.item, Item::Message { assistant: true, .. })
+        })
     }
 
     fn resolve_parents(&mut self, initial: usize, forward: Vec<(usize, String)>) -> Result<(), ReadError> {
@@ -262,7 +271,7 @@ impl Index {
     fn message(
         &self, i: usize, file: &mut dyn super::Source, harness: &str, path: &Path, bytes: &mut Vec<u8>,
     ) -> Result<Option<super::Message>, ReadError> {
-        let Item::Message(span) = &self.records[i].item else { return Ok(None); };
+        let Item::Message { span, .. } = &self.records[i].item else { return Ok(None); };
         file.seek(SeekFrom::Start(span.start))?;
         bytes.resize((span.end - span.start) as usize, 0);
         file.read_exact(bytes)?;
@@ -322,7 +331,7 @@ impl Index {
             }
         }
         let mut anchor = from.and_then(|id| self.by_id.get(id).copied())
-            .filter(|&i| matches!(self.records[i].item, Item::Message(_)) && self.branch[start..].contains(&i));
+            .filter(|&i| matches!(self.records[i].item, Item::Message { .. }) && self.branch[start..].contains(&i));
         let mut retained = None;
         let mut unread = 0;
         for (pos, &i) in self.branch.iter().enumerate().skip(start).rev() {

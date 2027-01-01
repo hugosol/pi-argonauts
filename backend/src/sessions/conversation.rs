@@ -41,9 +41,25 @@ async fn locate(state: &AppState, harness: &str, session_id: &str) -> Result<Sou
     Ok(Source { file, runtime_cwd, pending })
 }
 
+pub(super) async fn branch(
+    state: &AppState, harness: &str, session_id: &str,
+) -> Result<Option<super::reader::Verified<()>>, Error> {
+    let source = match locate(state, harness, session_id).await {
+        Ok(source) => source,
+        Err(Error::Unknown | Error::Unlocated) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let Some(path) = source.file.path else { return Ok(None); };
+    match state.history.reader.branch(path.into(), harness.to_owned(), session_id.to_owned()).await {
+        Ok(branch) => Ok(Some(branch)),
+        Err(ReadError::Missing) if source.pending.is_some() || source.file.startup_identity => Ok(None),
+        Err(error) => Err(Error::Read(error)),
+    }
+}
+
 pub(super) async fn annotated(
     state: &AppState, harness: String, session_id: String, ids: Vec<std::sync::Arc<str>>,
-) -> Result<Vec<std::sync::Arc<str>>, Error> {
+) -> Result<super::reader::Verified<Vec<std::sync::Arc<str>>>, Error> {
     let source = locate(state, &harness, &session_id).await?;
     let path = source.file.path.ok_or(Error::Unlocated)?;
     state.history.reader.annotated(path.into(), harness, session_id, ids).await.map_err(Error::Read)
@@ -52,10 +68,17 @@ pub(super) async fn annotated(
 pub(crate) async fn read(
     state: &AppState, harness: String, session_id: String, view: super::reader::View, limit: usize, from: Option<String>,
 ) -> Result<Page, Error> {
+    // A zero-limit delivery check verifies identity, not a viewer refresh.
+    let id = if limit == 0 { None } else { state.viewer.view_id(&harness, &session_id) };
     let Source { file, runtime_cwd, pending } = locate(state, &harness, &session_id).await?;
     let sessions = &state.sessions;
     let result = match file.path {
-        Some(path) => state.history.reader.read(path.into(), harness, session_id, view, limit, from).await,
+        Some(path) => {
+            state.history.reader.read(path.into(), harness, session_id, view, limit, from).await.map(|read| {
+                if let Some(id) = id { state.viewer.reconcile(&id, &read); }
+                read.value
+            })
+        }
         None if pending.is_some() => Err(ReadError::Missing),
         _ => return Err(Error::Unlocated),
     };
