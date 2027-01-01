@@ -6,9 +6,13 @@ use rusqlite::{Connection, OpenFlags};
 use crate::files::FileStore;
 
 const SCHEMA: &str = include_str!("../database/schema.sql");
-const VERSION: i64 = 12;
+const VERSION: i64 = 13;
 
 fn validate_existing_tables(db: &Connection) -> rusqlite::Result<()> {
+    db.prepare("SELECT name, color FROM agent_tags LIMIT 0")?;
+    db.prepare("SELECT agent_id, tag_name FROM agent_tag_links LIMIT 0")?;
+    db.prepare("SELECT name, color FROM inner_agent_tags LIMIT 0")?;
+    db.prepare("SELECT agent_id, tag_name FROM inner_agent_tag_links LIMIT 0")?;
     db.prepare("SELECT agents.agent_id, sessions.session_id, sessions.last_connected_at FROM agents, sessions LIMIT 0")?;
     db.prepare("SELECT agent_id, conversation_id, name, dock_id, first_recorded_at, memo FROM inner_agents LIMIT 0")?;
     db.prepare("SELECT key, value FROM settings LIMIT 0")?;

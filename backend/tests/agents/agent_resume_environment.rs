@@ -99,7 +99,7 @@ async fn unregister(panel: &Panel, credentials: &AgentCredentials) {
     assert_eq!(reply.status, 200, "{}", reply.body);
 }
 async fn memo(panel: &Panel, agent_id: &str, text: &str) {
-    let reply = request_json_over_tcp(panel.addr,"PUT","/api/agents/history/memo",Some(&json!({"agentId":agent_id,"memo":text}).to_string())).await;
+    let reply = request_json_over_tcp(panel.addr,"PUT","/api/agents/history/memo",Some(&json!({"agentId":agent_id,"memo":text,"tags":[]}).to_string())).await;
     assert_eq!(reply.status,200,"{}",reply.body);
 }
 fn native(root: &Path, herdr: &HerdrFixture, harness: &str, id: &str) -> PathBuf {

@@ -1,5 +1,6 @@
 //! Stored Agents are discoverable without starting a writable Harness.
 use super::*;
+use crate::agents::history::tags::{self, DeleteTag, Directory, MemoRequest, Tag};
 use rusqlite::{Connection, Row, params};
 use std::ffi::OsStr;
 
@@ -14,12 +15,14 @@ struct HistoryItem {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct HistoryRow {
+struct HistoryRow<T> {
     #[serde(flatten)]
-    item: HistoryItem,
+    item: T,
     first_recorded_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     memo: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -189,22 +192,29 @@ pub(super) struct HistoryQuery {
     page: Option<usize>,
     q: Option<String>,
     purpose: Option<TaskType>,
+    #[serde(default, deserialize_with = "tags::filter")]
+    tags: Option<String>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Page<T> {
-    agents: Vec<T>,
+    agents: Vec<HistoryRow<T>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tag_library: Vec<Tag>,
     page: usize,
     page_size: usize,
     total: usize,
     total_pages: usize,
 }
 
-fn read_page(db: &mut Connection, query: HistoryQuery) -> anyhow::Result<Page<(StoredAgent, i64, Option<String>)>> {
+fn read_page(db: &mut Connection, query: HistoryQuery) -> anyhow::Result<Page<StoredAgent>> {
     // SQLite IS matches the NULL stored for ordinary Agents, distinct from omitting the filter.
     const MATCHING: &str = "FROM inner_agents WHERE (?1 OR purpose IS ?2)
-        AND (?3='' OR instr(lower(name), ?3) OR instr(lower(memo), ?3))";
+        AND (?3='' OR instr(lower(name), ?3) OR instr(lower(memo), ?3))
+        AND (?4 IS NULL OR agent_id IN (
+            SELECT agent_id FROM inner_agent_tag_links WHERE tag_name IN (SELECT value FROM json_each(?4))
+        ))";
     let (all_purposes, purpose) = match query.purpose {
         None => (true, None),
         Some(TaskType::Normal) => (false, None),
@@ -213,49 +223,62 @@ fn read_page(db: &mut Connection, query: HistoryQuery) -> anyhow::Result<Page<(S
     };
     let search = query.q.as_deref().unwrap_or_default().trim().to_ascii_lowercase();
     let tx = db.transaction()?;
-    let total: usize = if all_purposes && search.is_empty() {
+    let total: usize = if all_purposes && search.is_empty() && query.tags.is_none() {
         tx.query_row("SELECT count(*) FROM inner_agents", [], |r| r.get(0))?
     } else {
-        tx.query_row(&format!("SELECT count(*) {MATCHING}"), params![all_purposes, purpose, search], |r| r.get(0))?
+        tx.query_row(&format!("SELECT count(*) {MATCHING}"), params![all_purposes, purpose, search, query.tags], |r| r.get(0))?
     };
     let pages = total.div_ceil(PAGE_SIZE).max(1);
     let page = query.page.unwrap_or(1).clamp(1, pages);
     let mut agents = Vec::with_capacity(total.min(PAGE_SIZE));
     if total > 0 {
         let mut stmt = tx.prepare_cached(&format!("SELECT {COLUMNS}, first_recorded_at, memo {MATCHING}
-            ORDER BY first_recorded_at DESC, agent_id LIMIT ?4 OFFSET ?5"))?;
-        let mut rows = stmt.query(params![all_purposes, purpose, search, PAGE_SIZE, (page - 1) * PAGE_SIZE])?;
+            ORDER BY first_recorded_at DESC, agent_id LIMIT ?5 OFFSET ?6"))?;
+        let mut rows = stmt.query(params![all_purposes, purpose, search, query.tags, PAGE_SIZE, (page - 1) * PAGE_SIZE])?;
         while let Some(row) = rows.next()? {
-            agents.push((from_row(row)?, row.get("first_recorded_at")?, row.get("memo")?));
+            agents.push(HistoryRow {
+                item: from_row(row)?, first_recorded_at: row.get("first_recorded_at")?,
+                memo: row.get("memo")?, tags: Vec::new(),
+            });
         }
     }
+    let tag_library = Directory::Console.load_page(&tx, agents.iter_mut().map(|r| (Some(r.item.agent_id.as_str()), &mut r.tags)))?;
     tx.commit()?;
-    Ok(Page { agents, page, page_size: PAGE_SIZE, total, total_pages: pages })
+    Ok(Page { agents, tag_library, page, page_size: PAGE_SIZE, total, total_pages: pages })
 }
 
 pub(super) async fn list(State(state): State<AppState>, Query(query): Query<HistoryQuery>) -> Response {
     let runtime = state.pi_durable;
     let Some(config) = runtime.config.as_ref() else {
-        return Json(Page::<HistoryRow> { agents: vec![], page: 1, page_size: PAGE_SIZE, total: 0, total_pages: 1 }).into_response();
+        return Json(Page::<HistoryItem> { agents: vec![], tag_library: vec![], page: 1, page_size: PAGE_SIZE, total: 0, total_pages: 1 }).into_response();
     };
     let root = config.data_directory.clone();
     let Ok(page) = runtime.db.call(move |db| read_page(db, query)).await else {
         return (StatusCode::BAD_GATEWAY, Json(FailureCode::StorageCorrupt.failure())).into_response();
     };
     match tokio::task::spawn_blocking(move || {
-        let agents = page.agents.into_iter().map(|(metadata, first_recorded_at, memo)| {
+        let Page { agents, tag_library, page, page_size, total, total_pages } = page;
+        let agents = agents.into_iter().map(|row| {
+            let HistoryRow { item: metadata, first_recorded_at, memo, tags } = row;
             let status = status(&runtime, &root.join(&metadata.agent_id), &metadata.agent_id);
-            HistoryRow { item: HistoryItem { metadata, status }, first_recorded_at, memo }
+            HistoryRow { item: HistoryItem { metadata, status }, first_recorded_at, memo, tags }
         }).collect();
-        Page::<HistoryRow> { agents, page: page.page, page_size: page.page_size, total: page.total, total_pages: page.total_pages }
+        Page { agents, tag_library, page, page_size, total, total_pages }
     }).await {
         Ok(page) => Json(page).into_response(),
         Err(_) => (StatusCode::BAD_GATEWAY, Json(FailureCode::ObservationFailed.failure())).into_response(),
     }
 }
 
-pub(super) async fn put_memo(State(state): State<AppState>, Json(input): Json<agents::history::MemoRequest>) -> Response {
-    match agents::history::put_memo(&state, agents::history::MemoTarget::Console, input).await {
+pub(super) async fn put_memo(State(state): State<AppState>, Json(input): Json<MemoRequest>) -> Response {
+    match Directory::Console.save(&state, input).await {
+        Ok(saved) => Json(saved).into_response(),
+        Err(error) => HttpError(error).into_response(),
+    }
+}
+
+pub(super) async fn delete_tag(State(state): State<AppState>, Json(input): Json<DeleteTag>) -> Response {
+    match Directory::Console.delete(&state, input).await {
         Ok(saved) => Json(saved).into_response(),
         Err(error) => HttpError(error).into_response(),
     }

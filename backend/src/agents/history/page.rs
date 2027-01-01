@@ -2,7 +2,7 @@ use anyhow::Result;
 use rusqlite::{Connection, Row, params};
 use serde::Serialize;
 
-use super::{AppState, HistoryQuery, LaunchOptions, display_name, valid_text};
+use super::{AppState, HistoryQuery, LaunchOptions, display_name, tags::{Directory, Tag}, valid_text};
 use crate::agents::Error;
 
 const PAGE_SIZE: usize = 50;
@@ -12,7 +12,9 @@ const DIRECTORY: &str = "
     SELECT agent_id, first_recorded_at, NULL AS harness, NULL AS session_id,
            (SELECT max(last_connected_at) FROM sessions WHERE agent_id=c.agent_id) AS last_connected_at
     FROM agents AS c
-    WHERE (?1 IS NULL OR agent_id=?1) AND (
+    WHERE (?1 IS NULL OR agent_id=?1) AND (?3 IS NULL OR agent_id IN (
+        SELECT agent_id FROM agent_tag_links WHERE tag_name IN (SELECT value FROM json_each(?3))
+    )) AND (
         ?2='' OR instr(lower(title),?2) OR instr(lower(memo),?2) OR EXISTS (
             SELECT 1 FROM sessions WHERE agent_id=c.agent_id AND
                 (instr(lower(session_name),?2) OR instr(lower(launch_title),?2))
@@ -20,7 +22,7 @@ const DIRECTORY: &str = "
     )
     UNION ALL
     SELECT NULL, first_recorded_at, harness, session_id, last_connected_at FROM sessions
-    WHERE agent_id IS NULL AND ?1 IS NULL AND (
+    WHERE agent_id IS NULL AND ?1 IS NULL AND ?3 IS NULL AND (
         ?2='' OR instr(lower(session_name),?2) OR instr(lower(launch_title),?2)
     )";
 
@@ -28,6 +30,8 @@ const DIRECTORY: &str = "
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Page {
     sessions: Vec<Group>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tag_library: Vec<Tag>,
     page: usize,
     page_size: usize,
     total: usize,
@@ -43,6 +47,8 @@ struct Group {
     root: Option<Identity>,
     #[serde(skip_serializing_if = "Option::is_none")]
     memo: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<String>,
     title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     harness: Option<String>,
@@ -93,6 +99,7 @@ impl Group {
             last_connected_at: row.get(15)?,
             title: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
             memo: row.get(3)?,
+            tags: Vec::new(),
             records: Vec::new(),
         })
     }
@@ -125,7 +132,7 @@ fn read_page(db: &mut Connection, query: HistoryQuery) -> Result<Page> {
     let search = query.q.as_deref().unwrap_or_default().trim().to_ascii_lowercase();
     let total: usize = if let Some(id) = &query.agent_id {
         tx.query_row("SELECT count(*) FROM agents WHERE agent_id=?", [id], |r| r.get(0))?
-    } else if search.is_empty() {
+    } else if search.is_empty() && query.tags.is_none() {
         tx.query_row(
             "SELECT (SELECT count(*) FROM agents) + (SELECT count(*) FROM sessions WHERE agent_id IS NULL)",
             [],
@@ -133,7 +140,7 @@ fn read_page(db: &mut Connection, query: HistoryQuery) -> Result<Page> {
         )?
     } else {
         tx.prepare_cached(&format!("SELECT count(*) FROM ({DIRECTORY})"))?
-            .query_row(params![query.agent_id, search], |r| r.get(0))?
+            .query_row(params![query.agent_id, search, query.tags], |r| r.get(0))?
     };
     let total_pages = total.div_ceil(PAGE_SIZE).max(1);
     let page = query.page.unwrap_or(1).clamp(1, total_pages);
@@ -144,7 +151,7 @@ fn read_page(db: &mut Connection, query: HistoryQuery) -> Result<Page> {
             "
             WITH directory AS ({DIRECTORY}), page AS (
                 SELECT *, coalesce(last_connected_at, first_recorded_at) AS sort_time FROM directory
-                ORDER BY sort_time DESC, agent_id, harness, session_id LIMIT ?3 OFFSET ?4)
+                ORDER BY sort_time DESC, agent_id, harness, session_id LIMIT ?4 OFFSET ?5)
             SELECT p.agent_id, p.first_recorded_at, c.title, c.memo, c.root_harness, c.root_session_id,
                    s.session_id, s.harness, s.cwd, s.session_name, s.launch_title, s.first_recorded_at,
                    s.session_file, s.source_task_id, s.launch_options, p.last_connected_at, s.last_connected_at
@@ -153,7 +160,7 @@ fn read_page(db: &mut Connection, query: HistoryQuery) -> Result<Page> {
                 (p.agent_id IS NULL AND s.harness=p.harness AND s.session_id=p.session_id)
             ORDER BY p.sort_time DESC, p.agent_id, p.harness, p.session_id, s.rowid"
         ))?;
-        let mut rows = statement.query(params![query.agent_id, search, PAGE_SIZE, (page - 1) * PAGE_SIZE])?;
+        let mut rows = statement.query(params![query.agent_id, search, query.tags, PAGE_SIZE, (page - 1) * PAGE_SIZE])?;
         while let Some(row) = rows.next()? {
             let id = row.get_ref(0)?.as_str_or_null()?;
             if id.is_none() || sessions.last().is_none_or(|group| group.agent_id.as_deref() != id) {
@@ -178,16 +185,18 @@ fn read_page(db: &mut Connection, query: HistoryQuery) -> Result<Page> {
             });
         }
     }
+    let tag_library = Directory::Agent.load_page(&tx, sessions.iter_mut().map(|g| (g.agent_id.as_deref(), &mut g.tags)))?;
     tx.commit()?;
     for group in &mut sessions {
         group.finish();
     }
-    Ok(Page { sessions, page, page_size: PAGE_SIZE, total, total_pages })
+    Ok(Page { sessions, tag_library, page, page_size: PAGE_SIZE, total, total_pages })
 }
 
 pub(crate) async fn get_history(state: &AppState, mut query: HistoryQuery) -> Result<Page, Error> {
     if query.agent_id.is_some() {
         query.q = None;
+        query.tags = None;
     }
     state
         .history

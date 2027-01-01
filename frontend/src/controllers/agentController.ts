@@ -599,14 +599,31 @@ type ConsoleHistoryMetadata = {
   status: ConsoleSnapshot['status'] | 'starting' | 'occupied'
 }
 
+export type HistoryTag = { name: string; color: string; count: number }
+export type HistoryQuery = { page: number; q: string; tags: string[] }
+export type SavedMemo = { agentId: string; memo: string; tags: string[]; tagLibrary: HistoryTag[] }
+
+function isTagLibrary(value: unknown): value is HistoryTag[] {
+  return Array.isArray(value) && value.every(tag => tag && isString(tag.name) && isString(tag.color) &&
+    /^#[0-9a-f]{6}$/i.test(tag.color) && Number.isSafeInteger(tag.count) && tag.count >= 0)
+}
+
+function historyParams({ page, q, tags }: HistoryQuery) {
+  const query = new URLSearchParams({ page: String(page) })
+  if (q) query.set('q', q)
+  if (tags.length) query.set('tags', JSON.stringify(tags))
+  return query
+}
+
 export type ConsoleHistoryItem = ConsoleHistoryMetadata & {
+  tags?: string[]
   memo?: string
   firstRecordedAt: number
   purpose?: 'chief' | 'manager'
   model: string
   thinking: string
 }
-export type ConsoleHistoryQuery = { page: number; q: string; purpose?: ConsoleHistoryItem['purpose'] | 'normal' }
+export type ConsoleHistoryQuery = HistoryQuery & { purpose?: ConsoleHistoryItem['purpose'] | 'normal' }
 export type ConsoleTranscript = Pick<ConsoleSnapshot, 'messages' | 'tools' | 'contextInfo' | 'cwd'>
 export type ConsoleHistoryTranscript = ConsoleHistoryMetadata & ConsoleTranscript & { transcriptConversationId?: number }
 
@@ -628,6 +645,7 @@ export function fetchActiveConsoleAgents() {
 }
 
 export type ConsoleHistoryPage = {
+  tagLibrary?: HistoryTag[]
   agents: ConsoleHistoryItem[]
   page: number
   pageSize: number
@@ -635,16 +653,17 @@ export type ConsoleHistoryPage = {
   totalPages: number
 }
 
-export function fetchConsoleHistory({ page, q, purpose }: ConsoleHistoryQuery, signal: AbortSignal) {
-  const query = new URLSearchParams({ page: String(page) })
-  if (q) query.set('q', q)
-  if (purpose) query.set('purpose', purpose)
+export function fetchConsoleHistory(selection: ConsoleHistoryQuery, signal: AbortSignal) {
+  const query = historyParams(selection)
+  if (selection.purpose) query.set('purpose', selection.purpose)
   return request(`${consoleHistoryUrl}?${query}`, { signal, cache: 'no-store' }, (value): value is ConsoleHistoryPage => {
     if (!value || typeof value !== 'object') return false
     const body = value as Record<string, unknown>
     return isPositiveInteger(body.page) && body.pageSize === 50 && (body.total === 0 || isPositiveInteger(body.total)) &&
       isPositiveInteger(body.totalPages) && body.page <= body.totalPages && Array.isArray(body.agents) &&
-      body.agents.every(agent => isHistoryItem(agent) && 'dockId' in agent && isString(agent.dockId) &&
+      (body.tagLibrary === undefined || isTagLibrary(body.tagLibrary)) &&
+      body.agents.every(agent => isHistoryItem(agent) && (!('tags' in agent) || (Array.isArray(agent.tags) && agent.tags.every(isString))) &&
+        'dockId' in agent && isString(agent.dockId) &&
         'model' in agent && isString(agent.model) && 'thinking' in agent && isString(agent.thinking) &&
         (!('purpose' in agent) || agent.purpose === 'chief' || agent.purpose === 'manager') &&
         (!('memo' in agent) || isString(agent.memo)) &&
@@ -981,6 +1000,7 @@ export type HistoryLaunchOptions = {
 }
 
 export type HistoryAgent = HistoryTimes & {
+  tags?: string[]
   agentId?: string
   root?: Pick<NativeSessionRecord, 'harness' | 'sessionId'>
   title: string
@@ -989,16 +1009,10 @@ export type HistoryAgent = HistoryTimes & {
   records: NativeSessionRecord[]
 }
 
-export type HistoryPage = { sessions: HistoryAgent[]; page: number; pageSize: number; total: number; totalPages: number }
+export type HistoryPage = { tagLibrary?: HistoryTag[]; sessions: HistoryAgent[]; page: number; pageSize: number; total: number; totalPages: number }
 
-export async function fetchAgentHistory(selection: { page: number; q: string } | { agentId: string }, signal: AbortSignal): Promise<HistoryPage> {
-  const query = new URLSearchParams()
-  if ('agentId' in selection) {
-    query.set('agentId', selection.agentId)
-  } else {
-    query.set('page', String(selection.page))
-    if (selection.q) query.set('q', selection.q)
-  }
+export async function fetchAgentHistory(selection: HistoryQuery | { agentId: string }, signal: AbortSignal): Promise<HistoryPage> {
+  const query = 'agentId' in selection ? new URLSearchParams(selection) : historyParams(selection)
   const response = await apiFetch(`/api/agents/history?${query}`, { signal, cache: 'no-store' })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   return await response.json() as HistoryPage
@@ -1006,15 +1020,25 @@ export async function fetchAgentHistory(selection: { page: number; q: string } |
 
 export type HistoryDirectory = 'agent' | 'console'
 
-export async function saveAgentMemo(directory: HistoryDirectory, agentId: string, memo: string): Promise<string> {
-  const history = directory === 'console' ? consoleHistoryUrl : '/api/agents/history'
-  const response = await apiFetch(history + '/memo', jsonInit('PUT', { agentId, memo }))
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  const body: unknown = await response.json()
-  if (typeof body !== 'object' || body === null || !('agentId' in body) || body.agentId !== agentId || !('memo' in body) || typeof body.memo !== 'string') {
-    throw new Error('unconfirmed memo response')
-  }
-  return body.memo
+function historyUrl(directory: HistoryDirectory) {
+  return directory === 'console' ? consoleHistoryUrl : '/api/agents/history'
+}
+
+export async function saveAgentMemo(directory: HistoryDirectory, agentId: string, memo: string, tags: string[]): Promise<SavedMemo> {
+  const result = await request(historyUrl(directory) + '/memo', jsonInit('PUT', { agentId, memo, tags }),
+    (body): body is SavedMemo => !!body && typeof body === 'object' && 'agentId' in body && body.agentId === agentId &&
+      'memo' in body && isString(body.memo) && 'tags' in body && Array.isArray(body.tags) && body.tags.every(isString) &&
+      'tagLibrary' in body && isTagLibrary(body.tagLibrary))
+  if (result.kind !== 'ok') throw new Error('unconfirmed memo response')
+  return result.value
+}
+
+export async function deleteHistoryTag(directory: HistoryDirectory, name: string): Promise<HistoryTag[]> {
+  const result = await request(historyUrl(directory) + '/tags', jsonInit('DELETE', { name }),
+    (body): body is { tagLibrary: HistoryTag[] } => !!body && typeof body === 'object' &&
+      'tagLibrary' in body && isTagLibrary(body.tagLibrary))
+  if (result.kind !== 'ok') throw new Error('unconfirmed tag deletion')
+  return result.value.tagLibrary
 }
 
 export type AgentResumeResult = {

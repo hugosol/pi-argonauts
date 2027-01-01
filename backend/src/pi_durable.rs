@@ -665,6 +665,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/agents/console", get(active_agents).post(launch))
         .route("/api/agents/console/history", get(history::list))
         .route("/api/agents/console/history/memo", axum::routing::put(history::put_memo))
+        .route("/api/agents/console/history/tags", axum::routing::delete(history::delete_tag))
         .route("/api/agents/console/history/{id}", get(history::read))
         .route("/api/agents/console/{id}", get(read_agent))
         .route("/api/agents/console/{id}/resume", post(resume))

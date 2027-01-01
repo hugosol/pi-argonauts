@@ -93,4 +93,30 @@ CREATE TABLE docks (
     position INTEGER NOT NULL
 ) STRICT;
 
-PRAGMA user_version = 12;
+CREATE TABLE agent_tags (
+    name TEXT PRIMARY KEY COLLATE NOCASE,
+    color TEXT NOT NULL UNIQUE
+) STRICT;
+
+CREATE TABLE agent_tag_links (
+    agent_id TEXT NOT NULL REFERENCES agents(agent_id),
+    tag_name TEXT NOT NULL COLLATE NOCASE REFERENCES agent_tags(name),
+    PRIMARY KEY (agent_id, tag_name)
+) STRICT;
+
+CREATE INDEX agent_tag_links_by_tag ON agent_tag_links(tag_name);
+
+CREATE TABLE inner_agent_tags (
+    name TEXT PRIMARY KEY COLLATE NOCASE,
+    color TEXT NOT NULL UNIQUE
+) STRICT;
+
+CREATE TABLE inner_agent_tag_links (
+    agent_id TEXT NOT NULL REFERENCES inner_agents(agent_id),
+    tag_name TEXT NOT NULL COLLATE NOCASE REFERENCES inner_agent_tags(name),
+    PRIMARY KEY (agent_id, tag_name)
+) STRICT;
+
+CREATE INDEX inner_agent_tag_links_by_tag ON inner_agent_tag_links(tag_name);
+
+PRAGMA user_version = 13;

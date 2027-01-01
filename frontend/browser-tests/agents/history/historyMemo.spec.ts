@@ -74,7 +74,7 @@ for (const width of [1280, 390]) {
     await row.getByRole('button', { name: '保存', exact: true }).click()
     const savedResponse = await saved
     expect(savedResponse.ok()).toBe(true)
-    expect(savedResponse.request().postDataJSON()).toEqual({ agentId, memo })
+    expect(savedResponse.request().postDataJSON()).toEqual({ agentId, memo, tags: [] })
     await expect(editor).toHaveCount(0)
     await expect(row.getByRole('alert')).toHaveCount(0)
     await expect(row.getByRole('button', { name: '编辑备注' })).toBeVisible()

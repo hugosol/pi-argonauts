@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
 import { AgentLaunchDialog } from './AgentLaunchDialog'
-import { HistoryPagination, HistoryToolbar } from './HistoryToolbar'
+import { HistoryPagination, HistoryToolbar, useHistorySearch } from './HistoryToolbar'
+import { TagList } from './HistoryTags'
 import { HistoryMemo } from './HistoryMemo'
 import { ConsoleContextMeter } from './ConsoleContextMeter'
 import { ModelLoginRecovery } from './ModelLoginRecovery'
 import { fetchConsoleHistory, fetchConsoleTranscript, resumeConsoleAgent, type ConsoleAgent, type ConsoleContextInfo,
-  type ConsoleHistoryItem, type ConsoleHistoryPage, type ConsoleHistoryQuery } from '../controllers/agentController'
+  type ConsoleHistoryItem, type ConsoleHistoryPage, type ConsoleHistoryQuery, type SavedMemo } from '../controllers/agentController'
 import './console-history.css'
 
 type HistoryState =
@@ -85,17 +86,15 @@ function HistoryMetadata({ item }: { item: ConsoleHistoryItem }) {
 
 export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onResume: (agent: ConsoleAgent) => void }) {
   const panel = useRef<HTMLElement>(null)
-  const [query, setQuery] = useState('')
-  const [composing, setComposing] = useState(false)
-  const [selection, setSelection] = useState<ConsoleHistoryQuery>({ page: 1, q: '' })
+  const [selection, setSelection] = useState<ConsoleHistoryQuery>({ page: 1, q: '', tags: [] })
+  const { keyword, composing, setComposing, search, library, setLibrary, toggle } = useHistorySearch(selection, navigate)
   const [result, setResult] = useState<HistoryState>()
   const [retro, setRetro] = useState<ConsoleHistoryItem>()
   const [operations, setOperations] = useState<Record<string, { pending?: boolean; error?: string; code?: string }>>({})
-  const keyword = query.trim()
   const waiting = composing || keyword !== selection.q
   const list = result?.kind === 'loaded' ? result : undefined
   const request = result ? list?.refresh : selection
-  const filtered = selection.q || selection.purpose
+  const filtered = selection.q || selection.tags.length || selection.purpose
   const pagination = list && list.totalPages > 1 && !waiting ? {
     panel, page: list.page, totalPages: list.totalPages, total: list.total,
     navigate: (page: number) => navigate({ ...selection, page }),
@@ -123,6 +122,7 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
     const controller = new AbortController()
     void fetchConsoleHistory(request, controller.signal).then(response => {
       if (controller.signal.aborted) return
+      if (response.kind === 'ok') setLibrary(response.value.tagLibrary ?? [])
       setResult(previous => {
         if (previous?.kind === 'loaded' && previous.refresh !== request) return previous
         if (response.kind === 'ok') {
@@ -133,16 +133,16 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
       })
     })
     return () => controller.abort()
-  }, [active, waiting, request])
+  }, [active, waiting, request, setLibrary, setComposing])
 
-  function closeEditor(editor: ConsoleHistoryItem, savedMemo?: string) {
+  function closeEditor(editor: ConsoleHistoryItem, saved?: SavedMemo) {
     setResult(previous => {
       if (previous?.kind !== 'loaded' || !previous.editing.includes(editor)) return previous
       const editing = previous.editing.filter(item => item !== editor)
-      if (savedMemo === undefined) return { ...previous, editing }
-      const agents = previous.agents.map(item => item.agentId === editor.agentId ? { ...item, memo: savedMemo } : item)
+      if (saved === undefined) return { ...previous, editing }
+      const agents = previous.agents.map(item => item.agentId === editor.agentId ? { ...item, memo: saved.memo, tags: saved.tags } : item)
       // Each save supersedes the previous search, even for the same keyword and page.
-      return { ...previous, agents, editing, refresh: selection.q ? { ...selection } : undefined }
+      return { ...previous, agents, editing, refresh: selection.q || selection.tags.length ? { ...selection } : undefined }
     })
   }
 
@@ -160,11 +160,7 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
         retro={{ selector: { agentId: retro.agentId, conversationId: retro.conversationId } }}
         onClose={() => setRetro(undefined)} />}
       <HistoryToolbar
-        search={{
-          label: '查找历史', placeholder: '搜索会话名称或备注', value: query, onChange: setQuery,
-          onCompositionStart: () => setComposing(true),
-          onCompositionEnd: value => { setQuery(value); setComposing(false) },
-        }}
+        search={{ ...search, label: '查找历史', placeholder: '名称、备注或选择标签' }}
         count={list && list.totalPages === 1 && list.total > 0 ? `${filtered ? '匹配 ' : ''}${list.total} 条 Agent` : undefined}
         pagination={pagination}
       >
@@ -179,7 +175,8 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
       {result?.kind === 'error' && <p role="alert">{result.message}</p>}
       {list && <>
         {list.refresh === 'failed' && <p role="alert">刷新 Console 历史失败，当前显示的是上次读取的结果。</p>}
-        {!list.agents.length && <p role="status">{filtered ? '没有匹配的历史。试试其他名称、备注或用途。' : '暂无 Console 历史。'}</p>}
+        {!list.agents.length && <p role="status">{selection.tags.length ? '没有匹配的历史。请更换标签或搜索条件。'
+          : filtered ? '没有匹配的历史。试试其他名称、备注或用途。' : '暂无 Console 历史。'}</p>}
         {groupByDay(list).map(group => <div className="console-history-day" key={group.day}>
           <h3>{group.label ? <>{group.label}<small>{group.date}</small></> : group.date}</h3>
           <ul aria-label="历史 Agent">
@@ -193,11 +190,13 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
                 <span className="console-history-purpose" data-purpose={purpose}>{PURPOSE[purpose]}</span>
                 <div className="console-history-name">
                   <strong className="console-history-title">{item.name}</strong>
+                  <TagList tags={item.tags} library={library} onToggle={toggle} />
                   {item.status !== 'released' && <span className="console-history-status" data-status={item.status}
                     title={STATUS[item.status]}>{STATUS[item.status]}</span>}
                 </div>
                 <HistoryMetadata item={item} />
                 <HistoryMemo directory="console" agentId={item.agentId} title={item.name} memo={item.memo}
+                  tags={item.tags} library={library} onLibraryChange={setLibrary}
                   onEdit={() => setResult(previous => previous?.kind === 'loaded' ? { ...previous, editing: [...previous.editing, item] } : previous)}
                   onClose={editor && (saved => closeEditor(editor, saved))} />
                 <div className="console-history-actions">

@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { NierButton } from '../app/NierButton'
-import { fetchAgentHistory, type HistoryAgent, type HistoryPage, type NativeRecordSelector, type NativeSessionRecord } from '../controllers/agentController'
+import { fetchAgentHistory, type HistoryAgent, type HistoryPage, type HistoryQuery, type HistoryTag, type SavedMemo, type NativeRecordSelector, type NativeSessionRecord } from '../controllers/agentController'
 import { STATE_LABELS } from '../sessions/SessionsPanel'
 import type { SessionFeed, SessionView } from '../sessions/sessionFeed'
 import { useSessionFeedSnapshot } from '../sessions/useSessionFeed'
@@ -10,7 +10,8 @@ import { HostFlag } from '../suites/SuiteUnit'
 import { CommandIcon, TitleFlourish } from './AgentArt'
 import { AgentLaunchDialog } from './AgentLaunchDialog'
 import { HistoryMemo } from './HistoryMemo'
-import { HistoryPagination, HistoryToolbar } from './HistoryToolbar'
+import { HistoryPagination, HistoryToolbar, useHistorySearch } from './HistoryToolbar'
+import { TagList } from './HistoryTags'
 import { ResumeAgent } from './ResumeAgent'
 
 const PREVIEW_SIZE = 3
@@ -73,7 +74,9 @@ function RecordDetails({ record }: { record: NativeSessionRecord }) {
   </div>
 }
 
-function HistoryRecord({ agent, record, compact, registered, view, launch }: RecordActions & {
+type TagActions = { library: HistoryTag[]; onToggle?: (name: string) => void }
+
+function HistoryRecord({ agent, record, compact, registered, view, launch, library, onToggle }: RecordActions & TagActions & {
   agent: HistoryAgent
   record: NativeSessionRecord
   compact: boolean
@@ -93,6 +96,7 @@ function HistoryRecord({ agent, record, compact, registered, view, launch }: Rec
         <strong className={compact ? 'entry-title history-name' : 'entry-title'}>
           <TitleFlourish chapter={compact && agentId !== undefined} />{displayName}
         </strong>
+        {compact && <TagList tags={agent.tags} library={library} onToggle={onToggle} />}
         {current && <span className="history-presence" data-state={state}>
           {!current.online ? '已离线' : state ? STATE_LABELS[state] : '状态同步中'}
         </span>}
@@ -126,12 +130,13 @@ function HistoryRecord({ agent, record, compact, registered, view, launch }: Rec
   </li>
 }
 
-function HistoryChapter({ agent, full, displaced, onEdit, onClose, ...actions }: RecordActions & {
+function HistoryChapter({ agent, full, displaced, onEdit, onClose, onLibraryChange, ...actions }: RecordActions & TagActions & {
+  onLibraryChange: (library: HistoryTag[]) => void
   agent: HistoryAgent
   full: boolean
   displaced: boolean
   onEdit: () => void
-  onClose?: (saved?: string) => void
+  onClose?: (saved?: SavedMemo) => void
 }) {
   const [collapsed, setCollapsed] = useState(false)
   const [showAll, setShowAll] = useState(false)
@@ -141,7 +146,7 @@ function HistoryChapter({ agent, full, displaced, onEdit, onClose, ...actions }:
   const closed = multiple && collapsed
   const Chevron = closed ? ChevronRight : ChevronDown
   const memo = agentId !== undefined && <HistoryMemo key="memo" directory="agent" agentId={agentId} title={title} memo={agent.memo}
-    onEdit={onEdit} onClose={onClose} />
+    tags={agent.tags} library={actions.library} onLibraryChange={onLibraryChange} onEdit={onEdit} onClose={onClose} />
   const preview = !full && records.length > PREVIEW_SIZE
   const visible = preview && !showAll ? records.slice(0, PREVIEW_SIZE) : records
 
@@ -151,6 +156,7 @@ function HistoryChapter({ agent, full, displaced, onEdit, onClose, ...actions }:
       <h3>{multiple ? <NierButton variant="quiet" aria-expanded={!closed} onClick={() => setCollapsed(!closed)}>
         {heading}<Chevron size={18} aria-hidden="true" />
       </NierButton> : heading}</h3>
+      <TagList tags={agent.tags} library={actions.library} onToggle={actions.onToggle} />
       {!displaced && <span>{records.length} 条会话</span>}
       <ConnectionTime entry={agent} />
     </header>}
@@ -171,13 +177,12 @@ function HistoryChapter({ agent, full, displaced, onEdit, onClose, ...actions }:
 export function HistoryPanel({ feed, agentId, view }: { feed: SessionFeed; view: ViewActions; agentId?: string }) {
   const panel = useRef<HTMLElement>(null)
   const [launch, setLaunch] = useState<HistoryLaunch | null>(null)
-  const [query, setQuery] = useState('')
-  const [composing, setComposing] = useState(false)
-  const [selection, setSelection] = useState({ page: 1, q: '' })
+  const [selection, setSelection] = useState<HistoryQuery>({ page: 1, q: '', tags: [] })
+  const { keyword, composing, search, library, setLibrary, toggle } = useHistorySearch(selection, navigate)
   const [revision, setRevision] = useState(0)
   const [state, setState] = useState<HistoryState>({ kind: 'loading' })
   const snapshot = useSessionFeedSnapshot(feed)
-  const keyword = query.trim()
+  const filtered = !!selection.q || selection.tags.length > 0
   const waiting = composing || keyword !== selection.q
   const historyRevision = snapshot.historyRevision
   const settled = useRef<{ selection: typeof selection; agentId?: string; historyRevision: number; revision: number } | null>(null)
@@ -185,16 +190,16 @@ export function HistoryPanel({ feed, agentId, view }: { feed: SessionFeed; view:
   const previousDate = new Date(today)
   const yesterday = previousDate.setDate(previousDate.getDate() - 1)
 
-  function navigate(page: number, q: string) {
+  function navigate(next: HistoryQuery) {
     setState({ kind: 'loading' })
-    setSelection({ page, q })
+    setSelection(next)
   }
 
   useEffect(() => {
     if (composing || keyword === selection.q) return
-    const timer = window.setTimeout(() => navigate(1, keyword), 300)
+    const timer = window.setTimeout(() => navigate({ ...selection, page: 1, q: keyword }), 300)
     return () => window.clearTimeout(timer)
-  }, [composing, keyword, selection.q])
+  }, [composing, keyword, selection])
 
   // A new visit must re-read durable history even if no feed event was observed while hidden.
   useEffect(() => () => { settled.current = null }, [])
@@ -208,6 +213,7 @@ export function HistoryPanel({ feed, agentId, view }: { feed: SessionFeed; view:
     void fetchAgentHistory(agentId === undefined ? selection : { agentId }, controller.signal)
       .then((body) => {
         if (controller.signal.aborted) return
+        setLibrary(body.tagLibrary ?? [])
         setState(previous => ({ kind: 'loaded', ...body, editing: previous.kind === 'loaded' ? previous.editing : [] }))
       })
       .catch(() => {
@@ -218,22 +224,22 @@ export function HistoryPanel({ feed, agentId, view }: { feed: SessionFeed; view:
         if (!controller.signal.aborted) settled.current = { selection, agentId, historyRevision, revision }
       })
     return () => controller.abort()
-  }, [selection, agentId, historyRevision, revision, waiting])
+  }, [selection, agentId, historyRevision, revision, waiting, setLibrary])
 
-  function closeEditor(editor: HistoryAgent, savedMemo?: string) {
+  function closeEditor(editor: HistoryAgent, saved?: SavedMemo) {
     setState(previous => {
       if (previous.kind !== 'loaded' || !previous.editing.includes(editor)) return previous
       const editing = previous.editing.filter(agent => agent !== editor)
-      const sessions = savedMemo === undefined ? previous.sessions : previous.sessions.map(agent =>
-        agent.agentId === editor.agentId ? { ...agent, memo: savedMemo } : agent)
+      const sessions = saved === undefined ? previous.sessions : previous.sessions.map(agent =>
+        agent.agentId === editor.agentId ? { ...agent, memo: saved.memo, tags: saved.tags } : agent)
       return { ...previous, sessions, editing }
     })
     // A read started before this save may still contain the previous memo.
-    if (savedMemo !== undefined && (selection.q || !settled.current)) setRevision(value => value + 1)
+    if (saved && (filtered || !settled.current)) setRevision(value => value + 1)
   }
 
   const pagination = state.kind === 'loaded' && agentId === undefined && !waiting
-    ? { panel, page: state.page, totalPages: state.totalPages, total: state.total, navigate: (page: number) => navigate(page, selection.q) } : undefined
+    ? { panel, page: state.page, totalPages: state.totalPages, total: state.total, navigate: (page: number) => navigate({ ...selection, page }) } : undefined
   // A refresh can move an Agent off this page. Keep its editor mounted until the user finishes or navigates.
   const editing = state.kind === 'loaded' ? state.editing : []
   const sessions = state.kind === 'loaded' ? state.sessions : []
@@ -248,11 +254,7 @@ export function HistoryPanel({ feed, agentId, view }: { feed: SessionFeed; view:
       onClose={() => setLaunch(null)}
     />}
     {agentId === undefined && <HistoryToolbar
-      search={{
-        label: '搜索历史', placeholder: '名称或备注', value: query, onChange: setQuery,
-        onCompositionStart: () => setComposing(true),
-        onCompositionEnd: value => { setQuery(value); setComposing(false) },
-      }}
+      search={{ ...search, label: '搜索历史', placeholder: '名称、备注或选择标签' }}
       pagination={pagination}
     />}
     {snapshot.connection === 'interrupted' && <p role="status">会话观察连接中断，登记和工作状态可能已经过期。</p>}
@@ -262,6 +264,7 @@ export function HistoryPanel({ feed, agentId, view }: { feed: SessionFeed; view:
       <NierButton variant="quiet" disabled={waiting} onClick={() => setRevision(value => value + 1)}>重试</NierButton>
     </p>}
     {state.kind === 'loaded' && sessions.length === 0 && <p role="status">{agentId !== undefined ? '此 Agent 没有历史记录。'
+      : selection.tags.length ? '没有匹配的历史。请更换标签或搜索条件。'
       : selection.q ? '没有匹配的历史。请更换关键词。' : '尚无 Agent 历史。已登记的会话会收录在这里。'}</p>}
     {rows.length > 0 && <div role="group" aria-label="Agent 历史目录" className="history-directory">
       {rows.map((agent, index) => {
@@ -277,7 +280,8 @@ export function HistoryPanel({ feed, agentId, view }: { feed: SessionFeed; view:
             <span>{dateFormat.format(day)}</span>
           </h2>}
           <HistoryChapter agent={agent} displaced={index >= sessions.length} registered={snapshot.sessions} view={view} launch={setLaunch}
-            full={agentId !== undefined || !!selection.q}
+            full={agentId !== undefined || filtered} library={library} onLibraryChange={setLibrary}
+            onToggle={agentId === undefined ? toggle : undefined}
             onEdit={() => setState(previous => previous.kind === 'loaded' ? { ...previous, editing: [...previous.editing, agent] } : previous)}
             onClose={editor && (saved => closeEditor(editor, saved))} />
         </Fragment>

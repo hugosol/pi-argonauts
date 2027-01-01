@@ -390,6 +390,7 @@ pub fn try_prepared_app(
         .route("/api/conversation-images", get(controllers::conversation_images_controller::read))
         .route("/api/agents/history", get(controllers::agents_controller::get_history))
         .route("/api/agents/history/memo", axum::routing::put(controllers::agents_controller::put_memo))
+        .route("/api/agents/history/tags", axum::routing::delete(controllers::agents_controller::delete_tag))
         // Dock 登记列表：同一条路径读取与登记，取消登记是另一条明确命令。
         // 请求只携带服务器上的目录路径；执行目标仍只来自服务端配置。
         .route("/api/docks", get(controllers::docks_controller::list_docks).post(controllers::docks_controller::register_dock).put(controllers::docks_controller::rebind_dock).delete(controllers::docks_controller::unregister_dock))

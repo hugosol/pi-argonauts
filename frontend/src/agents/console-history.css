@@ -51,6 +51,7 @@
 .console-history-name, .console-history-meta { display: flex; align-items: center; min-width: 0; gap: 8px; }
 .console-history-title, .console-history-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .console-history-title { font-size: 15px; font-weight: 600; }
+.console-history-name:has(button) { flex-wrap: wrap; row-gap: 3px; }
 .console-history-title:hover, .console-history-row:has(:focus-visible) .console-history-title { white-space: normal; }
 .console-history-status { flex: none; color: var(--nier-muted); font-size: 13px; }
 .console-history-status[data-status='ready'] {
@@ -95,7 +96,6 @@
 .console-history-row .history-memo:not(:has(textarea)) { display: flex; align-items: baseline; gap: 12px; }
 .console-history-row .history-memo__text { min-width: 0; margin: 0; }
 .console-history-row .history-memo > .nier-button { flex: none; padding: 6px 10px; }
-.console-history-row .history-memo__controls { max-width: 220px; }
 .console-history-displaced { color: var(--nier-muted); }
 .console-history-row [role='alert'] { grid-column: 1 / -1; color: var(--nier-negative); margin: 0 0 8px; }
 

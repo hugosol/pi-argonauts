@@ -84,7 +84,7 @@ it('refreshes the selected history page on names, membership and reconnect witho
   const [original] = await screen.findAllByRole('listitem')
   await user.click(within(original).getByRole('button', { name: 'Resume' }))
   expect(await within(original).findByRole('status')).toHaveTextContent('已恢复会话。')
-  await user.click(screen.getByRole('button', { name: '新增备注' }))
+  await user.click(screen.getByRole('button', { name: '新增备注与标签' }))
   await user.type(screen.getByRole('textbox'), '保留草稿')
   expect(screen.getByRole('article', { name: 'Independent Pi record' })).toBeVisible()
   act(() => source.emit('upsert', { session: { ...current, online: false, state: 'idle', roundSequence: 3 } }))
@@ -130,7 +130,7 @@ it('keeps the effective keyword across pages, drops drafts only on navigation an
   })
   render(<App />)
   const user = await openHistory()
-  await user.click(await screen.findByRole('button', { name: '新增备注' }))
+  await user.click(await screen.findByRole('button', { name: '新增备注与标签' }))
   await user.type(screen.getByRole('textbox'), '未保存')
   const search = screen.getByRole('searchbox', { name: '搜索历史' })
   fireEvent.change(search, { target: { value: 'original' } })
@@ -138,7 +138,7 @@ it('keeps the effective keyword across pages, drops drafts only on navigation an
   expect(bottom).toHaveTextContent('第 1 / 2 页 · 共 51 条')
   expect(screen.queryByRole('textbox')).toBeNull()
   expect(screen.getAllByRole('listitem')).toHaveLength(3)
-  await user.click(screen.getByRole('button', { name: '新增备注' }))
+  await user.click(screen.getByRole('button', { name: '新增备注与标签' }))
   expect(screen.getByRole('textbox')).toHaveValue('')
   await user.type(screen.getByRole('textbox'), '仅限本页')
   await user.click(within(bottom).getByRole('button', { name: '下一页' }))
@@ -150,10 +150,10 @@ it('keeps the effective keyword across pages, drops drafts only on navigation an
   const top = screen.getByRole('navigation', { name: '历史分页（顶部）' })
   expect(top).toHaveTextContent('第 2 / 2 页 · 共 51 条')
   await user.click(within(top).getByRole('button', { name: '上一页' }))
-  await user.click(await screen.findByRole('button', { name: '新增备注' }))
+  await user.click(await screen.findByRole('button', { name: '新增备注与标签' }))
   expect(screen.getByRole('textbox')).toHaveValue('')
   await user.click(within(screen.getByRole('navigation', { name: '历史分页（顶部）' })).getByRole('button', { name: '下一页' }))
-  await user.click(await screen.findByRole('button', { name: '编辑备注' }))
+  await user.click(await screen.findByRole('button', { name: '编辑备注与标签' }))
   await user.type(screen.getByRole('textbox'), '草稿')
   vi.useFakeTimers()
   fireEvent.change(search, { target: { value: ' original ' } })
@@ -236,7 +236,7 @@ it('retries a failed read and keeps the compact editor and session details when 
   expect(await screen.findByRole('alert')).toHaveTextContent('读取 Agent 历史失败')
   await user.click(screen.getByRole('button', { name: '重试' }))
   await user.click(await screen.findByRole('button', { name: '会话详情' }))
-  await user.click(screen.getByRole('button', { name: '新增备注' }))
+  await user.click(screen.getByRole('button', { name: '新增备注与标签' }))
   await user.type(screen.getByRole('textbox'), 'Keep me')
   act(() => source.emit('upsert', { session: { agentId, sessionId: 'fork-native', displayName: 'Edited version', harness: 'omp', cwd, online: true } }))
   const chapter = within(await screen.findByRole('article', { name: 'Independent Pi record' }))
@@ -257,7 +257,8 @@ it('preserves a failed memo draft when refresh moves its Agent off page and rech
     }
     if (url === '/api/agents/history/memo') {
       writes.push(JSON.parse(String(init?.body)))
-      return writes.length === 1 ? Response.error() : Response.json({ agentId, memo: 'replacement' })
+      return writes.length === 1 ? Response.error() : Response.json({ agentId, memo: 'replacement', tags: ['待复查'],
+        tagLibrary: [{ name: '待复查', color: '#3157af', count: 1 }] })
     }
     throw new Error(`Unexpected request ${url}`)
   })
@@ -265,16 +266,18 @@ it('preserves a failed memo draft when refresh moves its Agent off page and rech
   act(() => source.emit('snapshot', { sessions: [], shutdown }))
   const user = await openHistory()
   fireEvent.change(await screen.findByRole('searchbox'), { target: { value: 'old' } })
-  await user.click(await screen.findByRole('button', { name: '编辑备注' }))
+  await user.click(await screen.findByRole('button', { name: '编辑备注与标签' }))
   const editor = screen.getByRole('textbox')
   await user.clear(editor)
   await user.type(editor, 'replacement')
+  await user.type(screen.getByRole('combobox'), '待复查{Enter}')
   await user.click(screen.getByRole('button', { name: '保存' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent('保存备注失败，草稿已保留')
+  expect(await screen.findByRole('alert')).toHaveTextContent('保存备注与标签失败，草稿已保留')
   const current = { agentId, sessionId: 'fork-native', harness: 'pi', displayName: 'Another name', cwd, online: true }
   displaced = true
   act(() => source.emit('upsert', { session: current }))
   expect(await screen.findByText(/此 Agent 已不在当前页/)).toBeVisible()
+  expect(screen.getByRole('button', { name: '移除标签 待复查' })).toBeVisible()
   expect(screen.getByRole('textbox')).toHaveValue('replacement')
   expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
   displaced = false
@@ -284,7 +287,7 @@ it('preserves a failed memo draft when refresh moves its Agent off page and rech
   await user.click(screen.getByRole('button', { name: '保存' }))
   expect(await screen.findByText('没有匹配的历史。请更换关键词。')).toBeVisible()
   expect(screen.queryByRole('textbox')).toBeNull()
-  expect(writes).toEqual([{ agentId, memo: 'replacement' }, { agentId, memo: 'replacement' }])
+  expect(writes).toEqual([{ agentId, memo: 'replacement', tags: ['待复查'] }, { agentId, memo: 'replacement', tags: ['待复查'] }])
 })
 
 const longChapter = {
@@ -464,9 +467,9 @@ it('AH19 keeps distinguishing record facts visible and collapses independent con
   expect(within(rows[1].getByRole('listitem')).getByText('Ungrouped record')).toBeVisible()
   expect(within(rows[2].getByRole('listitem')).getByText('Other Agent record')).toBeVisible()
   expect(within(rows[3].getByRole('listitem')).getByText('Second ungrouped record')).toBeVisible()
-  expect(rows[1].queryByRole('button', { name: '新增备注' })).not.toBeInTheDocument()
-  expect(rows[2].getByRole('button', { name: '新增备注' })).toBeVisible()
-  expect(rows[3].queryByRole('button', { name: '新增备注' })).not.toBeInTheDocument()
+  expect(rows[1].queryByRole('button', { name: '新增备注与标签' })).not.toBeInTheDocument()
+  expect(rows[2].getByRole('button', { name: '新增备注与标签' })).toBeVisible()
+  expect(rows[3].queryByRole('button', { name: '新增备注与标签' })).not.toBeInTheDocument()
 })
 
 it('shows normal Agent metadata without assigning it to branch actions', async () => {

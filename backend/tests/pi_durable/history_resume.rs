@@ -97,11 +97,57 @@ fn ids(page: &Value) -> Vec<&str> {
 }
 
 async fn save_memo(server: &TestServer, agent_id: &str, memo: &str) {
-    let input = json!({"agentId":agent_id, "memo":memo});
+    let input = json!({"agentId":agent_id, "memo":memo, "tags":[]});
     let response = super::super::common::request_json_over_tcp(
         server.addr(), "PUT", &format!("{HISTORY}/memo"), Some(&input.to_string()),
     ).await;
-    assert_eq!(body(response, 200), input);
+    assert_eq!(body(response, 200), json!({"agentId":agent_id, "memo":memo, "tags":[], "tagLibrary":[]}));
+}
+
+#[tokio::test]
+async fn history_tags_filter_before_paging_and_do_not_share_the_native_library() {
+    use super::super::common::{request_json_over_tcp, seed_history};
+    let (fixture, config, server) = paged_history().await;
+    seed_history(&config.data_directory, json!({"version":1,"agents":[{"agentId":id(51),"firstRecordedAt":1}],"sessions":[]}));
+    let native = json!({"agentId":id(51),"memo":"native","tags":["REVIEW"]});
+    let ordinary = body(request_json_over_tcp(server.addr(), "PUT", "/api/agents/history/memo", Some(&native.to_string())).await, 200);
+    let save = format!("{HISTORY}/memo");
+    let delete = format!("{HISTORY}/tags");
+    for (n, tags, memo) in [
+        (49, json!(["Review", " review "]), "pin"), (50, json!(["review"]), "pin"),
+        (51, json!(["A, B"]), "pin"), (0, json!(["Review"]), ""),
+    ] {
+        let input = json!({"agentId":id(n), "memo":memo, "tags":tags});
+        let saved = body(request_json_over_tcp(server.addr(), "PUT", &save, Some(&input.to_string())).await, 200);
+        assert_eq!(saved["tags"], if n == 51 { json!(["A, B"]) } else { json!(["Review"]) });
+    }
+    let search = format!("{HISTORY}?tags=%5B%22REVIEW%22%2C%22a%2C%20b%22%5D&q=pin&page=2");
+    let matched = body(get_over_tcp(server.addr(), &search).await, 200);
+    assert_eq!(matched["page"], 1);
+    assert_eq!(ids(&matched), [id(49), id(50), id(51)]);
+    assert_eq!(matched["tagLibrary"][0]["name"], "Review");
+    assert_eq!(matched["tagLibrary"][0]["count"], 3);
+    assert_eq!(matched["tagLibrary"][1]["count"], 1);
+    let chief = body(get_over_tcp(server.addr(), &format!("{search}&purpose=chief")).await, 200);
+    assert_eq!(ids(&chief), [id(51)]);
+    assert_eq!(chief["agents"][0]["tags"], json!(["A, B"]));
+    assert_eq!(chief["tagLibrary"], matched["tagLibrary"]);
+    let invalid = json!({"agentId":id(51),"memo":"lost","tags":["new","a\rb"]});
+    body(request_json_over_tcp(server.addr(), "PUT", &save, Some(&invalid.to_string())).await, 400);
+    let name = r#"{"name":"a, b"}"#;
+    body(request_json_over_tcp(server.addr(), "DELETE", &delete, Some(name)).await, 409);
+    assert_eq!(body(get_over_tcp(server.addr(), &search).await, 200), matched);
+    let clear = json!({"agentId":id(51),"memo":"cleared","tags":[]});
+    let cleared = body(request_json_over_tcp(server.addr(), "PUT", &save, Some(&clear.to_string())).await, 200);
+    assert_eq!(cleared["tagLibrary"][1]["count"], 0);
+    let removed = body(request_json_over_tcp(server.addr(), "DELETE", &delete, Some(name)).await, 200);
+    assert_eq!(removed, json!({"tagLibrary":[matched["tagLibrary"][0]]}));
+    body(request_json_over_tcp(server.addr(), "DELETE", &delete, Some(name)).await, 404);
+    let native_page = body(get_over_tcp(server.addr(), "/api/agents/history").await, 200);
+    assert_eq!(native_page["tagLibrary"], ordinary["tagLibrary"]);
+    assert_eq!(native_page["sessions"][0]["tags"], json!(["REVIEW"]));
+    drop(server);
+    fixture.close().await;
 }
 
 #[tokio::test]
@@ -153,7 +199,7 @@ async fn history_memo_persists_overwrites_and_clears_without_touching_agent_hist
     assert_eq!(body(get_over_tcp(server.addr(), HISTORY).await, 200), expected);
     let missing = super::super::common::request_json_over_tcp(
         server.addr(), "PUT", &format!("{HISTORY}/memo"),
-        Some(&json!({"agentId":id(99), "memo":"must not create"}).to_string()),
+        Some(&json!({"agentId":id(99), "memo":"must not create", "tags":["must not create"]}).to_string()),
     ).await;
     assert_eq!(missing.status, 404, "{}", missing.body);
     save_memo(&server, &id(0), "").await;

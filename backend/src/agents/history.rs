@@ -14,6 +14,7 @@ use std::{
 };
 
 mod page;
+pub(crate) mod tags;
 pub(crate) use page::get_history;
 
 /// field existed; only those records fall back to the delegation ledger.
@@ -121,6 +122,8 @@ pub(crate) struct HistoryQuery {
     page: Option<usize>,
     q: Option<String>,
     agent_id: Option<String>,
+    #[serde(default, deserialize_with = "tags::filter")]
+    tags: Option<String>,
 }
 
 pub(crate) struct HistorySelection {
@@ -426,28 +429,3 @@ fn update(target: &mut Option<String>, value: Option<&str>) -> bool {
     false
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct MemoRequest {
-    pub(crate) agent_id: String,
-    pub(crate) memo: String,
-}
-
-pub(crate) enum MemoTarget { Agent, Console }
-
-pub(crate) async fn put_memo(state: &AppState, target: MemoTarget, request: MemoRequest) -> Result<MemoRequest, super::Error> {
-    let update = match target {
-        MemoTarget::Agent => "UPDATE agents SET memo=? WHERE agent_id=?",
-        MemoTarget::Console => "UPDATE inner_agents SET memo=? WHERE agent_id=?",
-    };
-    state
-        .history
-        .db
-        .call(move |db| {
-            let updated = db.execute(update, params![request.memo, request.agent_id])?;
-            Ok::<_, rusqlite::Error>((updated != 0).then_some(request))
-        })
-        .await
-        .map_err(|error| super::Error::Internal("history-save-failed", format!("保存备注失败：{error}")))?
-        .ok_or_else(|| super::Error::NotFound("unknown-agent", "找不到所选历史 Agent。".into()))
-}
