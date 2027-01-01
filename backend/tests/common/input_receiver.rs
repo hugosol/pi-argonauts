@@ -13,6 +13,7 @@ pub struct Receiver {
 }
 
 pub struct Request {
+    uri: Uri,
     pub headers: HeaderMap,
     pub body: Bytes,
     reply: oneshot::Sender<Vec<u8>>,
@@ -25,9 +26,8 @@ impl Receiver {
             let tx = tx.clone();
             async move {
                 let (reply, wait) = oneshot::channel();
-                tx.send(Request { headers, body, reply }).unwrap();
                 assert_eq!(method, Method::POST);
-                assert_eq!(uri, "/input");
+                tx.send(Request { uri, headers, body, reply }).unwrap();
                 wait.await.unwrap_or_default()
             }
         });
@@ -37,8 +37,14 @@ impl Receiver {
     pub fn port(&self) -> u16 { self.server.addr().port() }
 
     pub async fn next(&mut self) -> Request {
-        tokio::time::timeout(std::time::Duration::from_secs(3), self.requests.recv()).await
-            .expect("expected a direct request to the selected registration").unwrap()
+        self.next_at("/input").await
+    }
+
+    pub async fn next_at(&mut self, path: &str) -> Request {
+        let request = tokio::time::timeout(std::time::Duration::from_secs(3), self.requests.recv()).await
+            .expect("expected a direct request to the selected registration").unwrap();
+        assert_eq!(request.uri, path);
+        request
     }
 
     pub fn assert_empty(&self) { assert!(self.requests.is_empty(), "unexpected additional input or probe"); }

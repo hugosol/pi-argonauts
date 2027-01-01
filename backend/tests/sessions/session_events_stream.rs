@@ -89,7 +89,7 @@ fn assert_view_shape(view: &Value) {
         assert!(
             matches!(
                 key.as_str(),
-                "agentId" | "sessionId" | "sessionName" | "displayName" | "harness" | "cwd" | "model" | "online" | "state" | "business" | "deliverable" | "canClose" | "roundSequence" | "herdrTabTitle" | "focusId"
+                "agentId" | "sessionId" | "sessionName" | "displayName" | "harness" | "cwd" | "model" | "online" | "state" | "business" | "deliverable" | "canClose" | "roundSequence" | "compactModes" | "compactStatus" | "compactSequence" | "herdrTabTitle" | "focusId"
             ),
             "会话视图不得出现契约外的字段：{key}（视图：{view}）"
         );

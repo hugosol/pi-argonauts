@@ -6,13 +6,13 @@ import { MobileComposer } from './MobileComposer'
 import { MobileReaderHeader } from './MobileReaderHeader'
 import { ViewerRemoval } from './ViewerRemoval'
 import { ViewerList } from './ViewerSessionList'
-import { ContextMeter, exactTokens } from '../agents/ContextMeter'
+import { ReaderContext } from './ReaderContext'
 import { PictureRevision } from '../agents/LocalPicture'
 import { HostFlag } from '../suites/SuiteUnit'
 import { NierButton } from '../app/NierButton'
 import { useIsMobile } from '../app/viewport'
 import {
-  fetchAnnotatedBranch, fetchSessionConversation, type SessionConversation, type SessionTarget,
+  fetchAnnotatedBranch, fetchSessionConversation, type ConversationView, type SessionConversation, type SessionTarget,
 } from '../controllers/agentController'
 import type { ConnectionStatus, SessionFeed, SessionView } from './sessionFeed'
 import { findSession, type Viewer } from './useViewer'
@@ -118,26 +118,25 @@ type ConversationProps = Omit<ReaderPageProps, 'collapsed' | 'toggle'> & {
 }
 
 function useAnnotationCount(id: string | undefined, page: SessionConversation | undefined, notes: Annotations) {
-  const [branch, setBranch] = useState<{ first: string; ids: Set<string> }>()
-  const first = page?.hasMore ? page.messages[0]?.id : undefined
+  const [branch, setBranch] = useState<{ displayed: Set<string>; ids: Set<string> }>()
   const displayed = useMemo(() => new Set(page?.messages.map(message => message.id)), [page])
   const missing = useMemo(() => {
-    if (!first || !notes.size) return
+    if (!notes.size || !(page?.hasMore || page?.compact?.current)) return
     const hidden = Array.from(notes.keys()).filter(key => !displayed.has(key))
     return hidden.length ? JSON.stringify(hidden) : undefined
-  }, [first, notes, displayed])
+  }, [page, notes, displayed])
   useLayoutEffect(() => {
-    if (!missing || !first || !id) return
+    if (!missing || !id) return
     const request = new AbortController()
     void fetchAnnotatedBranch(id, request.signal).then(result => {
       if (request.signal.aborted) return
-      if (result.kind === 'ok') setBranch({ first, ids: new Set(result.value.messageIds) })
+      if (result.kind === 'ok') setBranch({ displayed, ids: new Set(result.value.messageIds) })
     })
     return () => request.abort()
-  }, [id, missing, first, page])
+  }, [id, missing, displayed])
   let count = 0
   for (const [messageId, answers] of notes) {
-    if (displayed.has(messageId) || (first && branch?.first === first && branch.ids.has(messageId))) count += answers.size
+    if (displayed.has(messageId) || (branch?.displayed === displayed && branch.ids.has(messageId))) count += answers.size
   }
   return count
 }
@@ -184,12 +183,13 @@ function Conversation({ positions, feed, target, mobile, viewer, remove }: Conve
   const selected = findSession(snapshot.sessions, target)
   const { page } = reading
 
+  const view = useRef<ConversationView>('context')
   const read = useCallback(async () => {
     pending.current?.abort()
     const request = new AbortController()
     pending.current = request
     setReading(previous => ({ kind: 'loading', page: previous.page }))
-    const result = await fetchSessionConversation(target, bookmark.limit, bookmark.from, request.signal)
+    const result = await fetchSessionConversation(target, view.current, bookmark.limit, bookmark.from, request.signal)
     if (request.signal.aborted) return
     pending.current = null
     if (result.kind === 'ok') {
@@ -198,9 +198,21 @@ function Conversation({ positions, feed, target, mobile, viewer, remove }: Conve
       setReading({ kind: 'ready', page: result.value })
     } else {
       const message = result.kind === 'rejected' ? result.message : '无法读取对话，请检查连接后刷新。'
-      setReading(previous => ({ kind: 'failed', message, page: previous.page?.messages.length ? previous.page : undefined }))
+      setReading(previous => ({ kind: 'failed', message, page: previous.page?.messages.length || previous.page?.compact ? previous.page : undefined }))
     }
   }, [target, bookmark])
+
+  const changeView = useCallback((next: ConversationView) => {
+    view.current = next
+    bookmark.limit = PAGE_SIZE
+    bookmark.from = bookmark.anchor?.id
+    void read()
+  }, [bookmark, read])
+
+  const loadFrom = useCallback((id: string) => {
+    bookmark.from = id
+    void read()
+  }, [bookmark, read])
 
   useEffect(() => {
     positions.set(target, bookmark)
@@ -216,12 +228,15 @@ function Conversation({ positions, feed, target, mobile, viewer, remove }: Conve
       if (next.connection !== 'live') return
       const last = findSession(before.sessions, target)
       const current = findSession(next.sessions, target)
-      if (before.connection === 'live' && current?.cwd === last?.cwd && current?.online === last?.online && current?.state === last?.state &&
+      const compactEnded = current?.online && current.compactSequence !== undefined &&
+        current.compactSequence > (last?.compactSequence ?? 0)
+      if (!compactEnded && before.connection === 'live' && current?.cwd === last?.cwd && current?.online === last?.online && current?.state === last?.state &&
           current?.roundSequence === last?.roundSequence && current?.deliverable === last?.deliverable) return
       void read()
-      window.clearTimeout(delayed)
-      if (current?.online && current.state === 'awaiting-input' &&
-          (last?.state !== current.state || last.roundSequence !== current.roundSequence)) {
+      const roundEnded = current?.online && current.state === 'awaiting-input' &&
+        (last?.state !== current.state || last.roundSequence !== current.roundSequence)
+      if (compactEnded || roundEnded) {
+        window.clearTimeout(delayed)
         delayed = window.setTimeout(read, 500)
       }
     })
@@ -255,28 +270,15 @@ function Conversation({ positions, feed, target, mobile, viewer, remove }: Conve
   const working = snapshot.connection === 'live' && !!selected?.online && selected.state === 'working'
   const reason = snapshot.connection !== 'live' ? '状态连接已中断，仍可编辑草稿。'
     : !selected?.online ? '会话已离线，仍可编辑草稿。'
+    : selected.compactStatus === 'compacting' ? '上下文压缩中，仍可编辑草稿。'
     : !selected.deliverable ? '此会话当前不可投递，仍可编辑草稿。'
     : reading.kind === 'failed' ? '未能核验对话，暂不能发送。'
     : !page ? '正在读取对话…' : null
   const canSend = !working && !reason && reading.kind === 'ready' && draft.receipt !== 'pending' && !!draft.text.trim()
   const offline = snapshot.connection === 'live' && !selected?.online
-  const stale = snapshot.connection === 'interrupted' ? '连接中断' : offline ? '离线' : undefined
-  const { tokens, contextWindow, provider, budget } = viewer.contextUsage ?? {}
-  const contextMeter = useMemo(() => {
-    const limit = budget ?? contextWindow
-    const ratio = tokens !== undefined && limit !== undefined ? tokens / limit : 0
-    const level = ratio >= 0.82 ? 'negative' : ratio >= 0.64 ? 'warning' : ratio >= 0.36 ? 'positive' : 'muted'
-    const lastReport = stale && tokens !== undefined
-    const caption = lastReport ? '上次上报' : '当前占用'
-    return <div className="reader-context" data-level={level} data-stale={!!stale}>
-      <ContextMeter tokens={tokens} contextWindow={limit} placeholder="--" hideLabel
-        title={stale ? `上下文 · ${stale}` : '上下文'} caption={budget === undefined ? caption : `${caption} / 预算`}
-        status={lastReport ? (mobile ? '上次上报' : `${stale} · 上次上报`) : mobile ? undefined : stale}>
-        <dt>模型窗口</dt><dd>{exactTokens(contextWindow)}</dd>
-        <dt>供应商</dt><dd>{provider ?? '未知'}</dd>
-      </ContextMeter>
-    </div>
-  }, [tokens, contextWindow, provider, budget, stale, mobile])
+  const contextMeter = useMemo(() => <ReaderContext target={target} selected={selected}
+    connected={snapshot.connection === 'live'} mobile={mobile} usage={viewer.contextUsage} />,
+  [target, selected, snapshot.connection, mobile, viewer.contextUsage])
   const earlier = useCallback(() => {
     if (pending.current || !page?.hasMore) return
     bookmark.limit = Math.max(bookmark.limit, page.messages.length) + PAGE_SIZE
@@ -303,6 +305,7 @@ function Conversation({ positions, feed, target, mobile, viewer, remove }: Conve
     {!mobile && viewer.status && <div className="session-reader-error" role="status">{viewer.status}</div>}
     <PictureRevision value={pictureRevision}>
       <Transcript page={page} bookmark={bookmark} loading={reading.kind === 'loading'} failed={reading.kind === 'failed'}
+        changeView={changeView} loadFrom={loadFrom}
         onTop={mobile && reading.kind === 'ready' && page?.hasMore ? earlier : undefined} bottomRequest={mobile ? draft.sent : undefined}
         workingIndicator={!mobile && working && WORKING_INDICATOR} contextMeter={mobile ? null : contextMeter} quote={quoteMessage} loadEarlier={loadEarlier} annotations={draft.annotations} editing={editing}
         navigate={setEditing} annotate={annotate} finish={finish} />

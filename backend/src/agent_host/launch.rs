@@ -42,6 +42,9 @@ pub(crate) struct ContextUsage {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ReportSnapshot {
     pub(crate) context_usage: Option<ContextUsage>,
+    pub(crate) compact_status: Option<crate::sessions::CompactStatus>,
+    #[serde(default)]
+    pub(crate) compact_sequence: u64,
     value: crate::sessions::StateValue,
     round_sequence: u64,
     ready: bool,

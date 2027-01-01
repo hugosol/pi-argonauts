@@ -93,6 +93,38 @@ describe('SSE 数据源接线', () => {
     expect(feed.getSnapshot().connection).toBe('live')
   })
 
+  it('tracks Compact independently of working state and rounds, including fast finishes and re-registration', () => {
+    const { feed, source } = subscribed()
+    const session = wireSession('a', { harness: 'omp', state: 'awaiting-input', roundSequence: 7, compactModes: ['soft', 'snapcompact'] })
+    source.emit('snapshot', snapshot({ sessions: [{ ...session, compactStatus: 'compacting', compactSequence: 0 }] }))
+    const current = () => feed.getSnapshot().sessions[0]
+    expect(current()).toMatchObject({ compactModes: ['soft', 'snapcompact'], compactStatus: 'compacting', compactSequence: 0 })
+    for (const compactSequence of [1, 1, 2]) {
+      source.emit('upsert', { session: { ...session, compactStatus: 'idle', compactSequence } })
+      expect(current()).toMatchObject({ state: 'awaiting-input', roundSequence: 7, compactStatus: 'idle', compactSequence })
+    }
+    source.fail()
+    source.emit('upsert', { session: { ...session, compactSequence: 3 } })
+    expect(current().compactSequence).toBe(2)
+    source.emit('snapshot', snapshot({ sessions: [{ ...session, compactModes: [], compactSequence: 0 }] }))
+    expect(current()).toMatchObject({ compactModes: [], compactSequence: 0 })
+    expect(current().compactStatus).toBeUndefined()
+  })
+
+  it('ignores invalid optional Compact observations without losing a valid session or inventing idle', () => {
+    const { feed, source } = subscribed()
+    source.emit('snapshot', snapshot({ sessions: [wireSession('a', { compactModes: ['default'] })] }))
+    expect(feed.getSnapshot().sessions[0].compactModes).toEqual(['default'])
+    for (const compactSequence of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1, '1']) {
+      source.emit('upsert', { session: wireSession('a', { state: 'idle', compactModes: ['default', 1], compactStatus: 'done', compactSequence }) })
+      const observed = feed.getSnapshot().sessions[0]
+      expect(observed.state).toBe('idle')
+      expect(observed.compactModes).toBeUndefined()
+      expect(observed.compactStatus).toBeUndefined()
+      expect(observed.compactSequence).toBeUndefined()
+    }
+  })
+
   it('keeps same-Agent siblings and cross-harness IDs when one native registration is removed', () => {
     const { feed, source } = subscribed()
     source.emit('snapshot', snapshot({ sessions: [

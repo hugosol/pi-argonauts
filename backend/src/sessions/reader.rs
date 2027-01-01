@@ -1,5 +1,6 @@
 //! Read one verified native file without opening a Harness or persisting conversation text.
 
+mod compact;
 mod index;
 mod visible;
 
@@ -17,6 +18,8 @@ pub(crate) struct Message {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<Image>,
     pub timestamp: Option<Value>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -32,6 +35,16 @@ pub(crate) struct Page {
     pub cwd: String,
     pub messages: Vec<Message>,
     pub has_more: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compact: Option<compact::Compact>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum View {
+    #[default]
+    Full,
+    Context,
 }
 
 #[derive(Debug)]
@@ -63,10 +76,10 @@ impl<T: io::Read + io::Seek> Source for T {}
 
 impl Reader {
     pub(crate) async fn read(
-        self: &Arc<Self>, path: PathBuf, harness: String, session_id: String, limit: usize, from: Option<String>,
+        self: &Arc<Self>, path: PathBuf, harness: String, session_id: String, view: View, limit: usize, from: Option<String>,
     ) -> Result<Page, ReadError> {
         self.query(path, harness, session_id, move |index, file, harness, path| {
-            index.page(file, harness, path, limit, from.as_deref())
+            index.page(file, harness, path, view, limit, from.as_deref())
         }).await
     }
 
@@ -192,7 +205,7 @@ mod tests {
         }
 
         async fn read(&self, reader: &Arc<Reader>, harness: &str, limit: usize, from: Option<&str>) -> Result<Page, ReadError> {
-            reader.read(self.0.clone(), harness.into(), "s".into(), limit, from.map(str::to_owned)).await
+            reader.read(self.0.clone(), harness.into(), "s".into(), View::Full, limit, from.map(str::to_owned)).await
         }
     }
 

@@ -132,6 +132,222 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     await activate(button(touch ? page.getByRole('dialog', { name: '更多操作' }) : viewer(page), '刷新'), touch)
   }
 
+  test('Compact preserves reading anchors and locates retained messages beyond the latest page', async ({page}, info) => {
+    const summary = '## 发布计划\n\n- 确认迁移窗口\n- 保留旧配置\n\nQ8：是否回滚？\n\n![示例](./private.png)\n\n```mermaid\ngraph LR; A-->B\n```\n\n```html\n<p>示例</p>\n```'
+    const history = Array.from({length: 60}, (_, i) => entry('m' + i, i ? 'm' + (i - 1) : null,
+      i === 10 ? '保留起点：先备份配置。' : `第 ${i} 条讨论。请检查更新后的配置，并确认各环境的发布顺序。`, i % 2 ? 'assistant' : 'user')).join('')
+    const record = JSON.stringify({type:'compaction', id:'K', parentId:'m59', firstKeptEntryId:'m10', tokensBefore:92000,
+      timestamp:'2026-12-17T09:35:00Z', summary}) + '\n'
+    await join('pi', history + record + entry('F', 'K', '压缩后的回答。'))
+    const requests: string[] = []
+    page.on('request', request => requests.push(request.url()))
+    await open(page, touch)
+    const reader = viewer(page)
+    const body = reader.getByRole('region', {name:'对话正文'})
+    const article = (id: string) => body.locator(`article[data-message-id="${id}"]`)
+    const mode = (name: string) => activate(button(reader, name), touch)
+    await expect(button(reader, '当前上下文')).toHaveAttribute('aria-pressed', 'true')
+    expect(new URL(requests.find(url => url.includes(route + '?'))!).searchParams.get('view')).toBe('context')
+    await mode('完整对话')
+    await expect(body.locator('article')).toHaveCount(40)
+    await expect(article('m10')).toHaveCount(0)
+    await expect(article('m59')).toHaveAttribute('data-kept', 'true')
+    await expect(article('F')).not.toHaveAttribute('data-kept', 'true')
+    await expect(body.locator('[data-compact-id="K"]')).toHaveCount(1)
+    await page.screenshot({path:info.outputPath('before-locate.png')})
+    await mode('定位保留起点')
+    await expect(article('m10')).toBeInViewport({ratio:0.9})
+    await expect(article('m10')).toHaveAttribute('data-kept-start', 'true')
+    await expect(body.locator('[data-compact-id="K"]')).toHaveCount(1)
+    await page.screenshot({path:info.outputPath('retained-start.png')})
+    const top = async () => (await article('m10').boundingBox())!.y - (await body.boundingBox())!.y
+    const offset = await top()
+    await mode('当前上下文')
+    const toggle = button(reader, '压缩摘要')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect.poll(async () => Math.abs(await top() - offset)).toBeLessThan(4)
+    await body.evaluate(el => { el.scrollTop = 0 })
+    await expect(toggle).toBeInViewport()
+    await page.screenshot({path:info.outputPath('collapsed.png')})
+    const reads = requests.filter(url => url.includes(route)).length
+    await activate(toggle, touch)
+    const current = reader.locator('.reader-compact-current')
+    await expect(current.getByRole('heading', {name:'发布计划'})).toBeVisible()
+    await expect(current.locator('img,iframe,article,details,button[aria-label*="批注"]')).toHaveCount(0)
+    expect(requests.some(url => url.includes('private.png') || url.includes('/api/conversation-images'))).toBe(false)
+    expect(requests.filter(url => url.includes(route))).toHaveLength(reads)
+    await page.screenshot({path:info.outputPath('expanded.png')})
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await mode('完整对话')
+    await expect(button(reader, '完整对话')).toHaveAttribute('aria-pressed', 'true')
+    await page.reload()
+    await expect(button(reader, '当前上下文')).toHaveAttribute('aria-pressed', 'true')
+    expect(inputs()).toEqual([])
+  })
+
+  test('Compact refresh keeps independent views, annotations and real-message notifications', async ({page, context}) => {
+    const history = Array.from({length: 24}, (_, i) => entry(`m${i}`, i ? `m${i-1}` : null,
+      i === 0 ? 'Q2：部署前的决定？' : i === 23 ? 'Q8：最近的决定？' : `讨论 ${i}。请检查本次发布配置及可用的回退方式。`)).join('')
+    const record = (id: string, parentId: string, firstKeptEntryId: string) =>
+      JSON.stringify({type:'compaction', id, parentId, firstKeptEntryId, summary:`摘要 ${id}`}) + '\n'
+    const pi = await join('pi', history + record('K1', 'm23', 'm18'))
+    const status = async (timestamp: number, compactSequence: number) => {
+      const response = await postAsAgent(host, '/api/sessions/events', pi, {kind:'report', data:{
+        timestamp, value:'idle', ready:true, roundSequence:0, compactStatus:'idle', compactSequence,
+      }})
+      expect(response.ok).toBe(true)
+    }
+    await status(1, 1)
+    await open(page, touch)
+    const peer = await context.newPage()
+    await openApp(peer, host.baseURL)
+    const reader = viewer(page)
+    const body = reader.getByRole('region', {name:'对话正文'})
+    const reply = (p: Page) => viewer(p).getByRole('textbox', {name:'回复'})
+    await activate(button(reader, '完整对话'), touch)
+    await activate(button(reader, 'Q8 批注'), touch)
+    await reader.getByRole('textbox', {name:'Q8 批注内容'}).fill('近期')
+    await activate(button(reader, '完成'), touch)
+    await activate(button(reader, 'Q2 批注'), touch)
+    await reader.getByRole('textbox', {name:'Q2 批注内容'}).fill('更早')
+    await activate(button(reader, '完成'), touch)
+    await expect(button(viewer(peer), '汇总批注 (2)')).toBeEnabled()
+    await expect(viewer(peer)).not.toContainText('部署前的决定')
+    await body.evaluate(el => { el.scrollTop = 0 })
+    await expect(body.locator('article').first()).toBeInViewport()
+    if (touch) {
+      await body.getByText('讨论 1。', {exact:false}).tap()
+      await expect(button(reader, '回到底部')).toBeVisible()
+    }
+    const read = page.waitForResponse(r => r.url().includes(route + '?'))
+    await status(2, 2)
+    await read
+    fs.appendFileSync(file('pi-shared'), record('K2', 'K1', 'm21'))
+    await expect(body.locator('.reader-compact-marker')).toHaveCount(2)
+    await expect(viewer(peer).locator('.reader-compact-current')).toHaveAttribute('data-compact-id', 'K2')
+    await expect(button(reader, '完整对话')).toHaveAttribute('aria-pressed', 'true')
+    await expect(button(reader, '有新消息，回到底部')).toHaveCount(0)
+    fs.appendFileSync(file('pi-shared'), entry('F', 'K2', '一条真实回答'))
+    await report(pi, 'working', 1)
+    await expect(body.locator('article').last()).toContainText('一条真实回答')
+    if (touch) await expect(button(reader, '有新消息，回到底部')).toBeVisible()
+    await activate(button(reader, '当前上下文'), touch)
+    await expect(reader).not.toContainText('部署前的决定')
+    await expectBottom(body)
+    await activate(button(viewer(peer), '汇总批注 (2)'), touch)
+    await expect(reply(page)).toHaveValue('Q2 更早\nQ8 近期\n')
+    await report(pi, 'awaiting-input', 1)
+    await expect(button(reader, '发送')).toBeEnabled()
+    await activate(button(reader, 'Q8 批注'), touch)
+    await reader.getByRole('textbox', {name:'Q8 批注内容'}).fill('不应自动拼入')
+    await activate(button(reader, '完成'), touch)
+    await expect(button(viewer(peer), '汇总批注 (1)')).toBeEnabled()
+    await activate(button(viewer(peer), '发送'), touch)
+    await expect(reply(page)).toHaveValue('')
+    await expect(button(reader, 'Q8 批注')).toBeVisible()
+    await expect(button(viewer(peer), 'Q8 批注')).toBeVisible()
+    expect(inputs().map(call => call.input)).toEqual(['Q2 更早\nQ8 近期\n'])
+  })
+
+  test('Compact confirmation releases the page and shared observations outlive the caller', async ({page, context}, info) => {
+    const sessionId = 'release'
+    const sessionFile = file(sessionId)
+    fs.writeFileSync(sessionFile, header(sessionId) + entry('a', null, 'Q1：如何发布？'))
+    const agent = await registerAgent(host, sessionId, {harness:'omp', cwd:host.cwd, sessionFile,
+      compactModes:['soft','snapcompact'], inputPort:Number(new URL(receiver!.baseURL).port)})
+    peers.push({...agent, sessionId})
+    let timestamp = 0
+    const observe = async (compactStatus: string, compactSequence: number) => {
+      const result = await postAsAgent(host, '/api/sessions/events', agent, {kind:'report', data:{
+        timestamp:++timestamp, value:'idle', ready:true, roundSequence:0, compactStatus, compactSequence,
+        contextUsage:{tokens:80000, contextWindow:128000},
+      }})
+      expect(result.status).toBe(200)
+    }
+    await observe('idle', 0)
+    const gate = file('confirm')
+    host.setHerdrBehavior({prompt_gate:{wait_for_file:gate,timeout_ms:15000}})
+    const calls = () => host.herdrCalls().filter(call => call.kind === 'connect_compact')
+    await join('pi', entry('p', null, '另一条对话'))
+    await openApp(page, host.baseURL)
+    await viewSession(page, 'omp', touch)
+    const dialog = page.getByRole('dialog', {name:'压缩上下文'})
+    const confirm = async () => {
+      if (touch) await page.getByRole('button', {name:/^上下文/}).tap()
+      await activate(button(page, 'compact'), touch)
+      await expect(dialog.getByRole('radio', {name:/SnapCompact/})).toBeChecked()
+    }
+    await confirm()
+    await page.screenshot({path:info.outputPath('confirm.png')})
+    await activate(dialog.getByRole('radio', {name:/Soft/}), touch)
+    await expect(dialog.getByRole('radio', {name:/Soft/})).toBeChecked()
+    await activate(button(dialog, '取消'), touch)
+    expect(calls()).toEqual([])
+    await confirm()
+    await activate(button(dialog, '确认压缩'), touch)
+    await expect(dialog).toHaveCount(0)
+    await expect.poll(calls).toEqual([expect.objectContaining({harness:'omp',sessionId,mode:'snapcompact'})])
+    const reply = (p: Page) => viewer(p).getByRole('textbox', {name:'回复'})
+    await reply(page).fill('等待期间编辑')
+    await observe('compacting', 0)
+    await expect(button(viewer(page), '发送')).toBeDisabled()
+    await page.screenshot({path:info.outputPath('compacting.png')})
+    const peer = await context.newPage()
+    await openApp(peer, host.baseURL)
+    await expect(reply(peer)).toHaveValue('等待期间编辑')
+    await expect(button(viewer(peer), '发送')).toBeDisabled()
+    await expect(viewer(peer)).toContainText('压缩中')
+    await peer.screenshot({path:info.outputPath('peer.png')})
+    await viewSession(page, 'pi', touch)
+    await reply(page).fill('另一会话的草稿')
+    await expect(button(viewer(page), '发送')).toBeEnabled()
+    await page.screenshot({path:info.outputPath('other-session.png')})
+    fs.writeFileSync(gate, '')
+    await page.close()
+    await observe('compacting', 0)
+    await expect(button(viewer(peer), '发送')).toBeDisabled()
+    await observe('idle', 1)
+    await expect(button(viewer(peer), '发送')).toBeEnabled()
+    await expect(reply(peer)).toHaveValue('等待期间编辑')
+    await expect(button(viewer(peer), '完整对话')).toHaveCount(0)
+    expect(calls()).toHaveLength(1)
+    expect(inputs()).toEqual([])
+  })
+
+  test('Compact Pi keeps explicit refusals distinct from a lost receipt', async ({page}, info) => {
+    const sessionId = 'review'
+    const sessionFile = file(sessionId)
+    fs.writeFileSync(sessionFile, header(sessionId) + entry('a', null, '请继续阅读原始讨论。'))
+    const agent = await registerAgent(host, sessionId, {harness:'pi', cwd:host.cwd, sessionFile,
+      compactModes:['default'], inputPort:Number(new URL(receiver!.baseURL).port)})
+    peers.push({...agent, sessionId})
+    await report(agent, 'working', 1)
+    await open(page, touch)
+    const reader = viewer(page)
+    if (touch) await page.getByRole('button', {name:/^上下文/}).tap()
+    await expect(button(page, 'compact')).toBeDisabled()
+    await page.screenshot({path:info.outputPath('working.png')})
+    await report(agent, 'awaiting-input', 1)
+    for (const [index, expected] of ['拒绝', '无法确认'].entries()) {
+      host.setHerdrBehavior(index ? {drop_receipt:true} : {reject_input:'Already compacted'})
+      if (touch && index) await page.getByRole('button', {name:/^上下文/}).tap()
+      await activate(button(page, 'compact'), touch)
+      const dialog = page.getByRole('dialog', {name:'压缩上下文'})
+      await expect(dialog.getByRole('radio')).toHaveCount(0)
+      await expect(dialog).toContainText('完整对话')
+      await activate(button(dialog, '确认压缩'), touch)
+      await expect(page.getByRole('alert')).toContainText(expected)
+      if (!index) await expect(page.getByRole('alert')).toContainText('Already compacted')
+      await expect(page.locator('.reader-context .toast')).toHaveCSS('opacity', '1')
+      await expect(page.getByRole('alert')).toBeInViewport({ratio:1})
+      await page.screenshot({path:info.outputPath(index ? 'unknown.png' : 'rejected.png')})
+    }
+    expect(host.herdrCalls().map(call => [call.kind, call.mode])).toEqual([
+      ['connect_compact','default'], ['connect_compact','default'],
+    ])
+    await expect(button(reader, '完整对话')).toHaveCount(0)
+  })
+
   test('viewer groups native titles by state and marks registered Dock types', async ({ page }, info) => {
     const main = path.join(host.cwd, 'project')
     const linked = path.join(host.cwd, 'review')

@@ -421,20 +421,25 @@ async fn viewer_send_reserves_the_saved_version_and_late_receipts_cannot_erase_n
         assert_eq!(packet["input"], "second");
         assert_eq!(failed["entries"][0]["receipt"], status);
         assert_eq!(failed["entries"][0]["text"], "second");
+        assert_eq!(failed["entries"][0]["annotations"], submitted["entries"][0]["annotations"]);
         peer.assert_empty();
     }
     let (cleared, packet) = tokio::join!(viewer(addr, send(&submitted), 200), async { peer.next().await.accept(&agent) });
     assert_eq!(packet["input"], "second");
     assert_eq!(cleared["entries"][0]["text"], "");
-    assert_eq!(cleared["entries"][0]["annotations"], submitted["entries"][0]["annotations"]);
+    assert_eq!(cleared["entries"][0]["annotations"], json!([]));
     assert_eq!(viewer(addr, send(&submitted), 409).await, cleared);
-    assert_eq!(viewer(addr, json!({"action":"remove","id":id,"confirmed":false}), 409).await, cleared);
+    let note = |id: &Value| json!({"action":"annotate","id":id,"messageId":"a","order":["Q1"],"label":"Q1","text":"again"});
+    let annotated = viewer(addr, note(id), 200).await;
+    assert_eq!(viewer(addr, json!({"action":"remove","id":id,"confirmed":false}), 409).await, annotated);
     let last = viewer(addr, draft("last"), 200).await;
     let (late, reopened) = tokio::join!(viewer(addr, send(&last), 200), async {
         let request = peer.next().await;
         viewer(addr, json!({"action":"remove","id":id,"confirmed":true}), 200).await;
         let opened = viewer(addr, open("pi"), 200).await;
-        let fresh = viewer(addr, json!({"action":"draft","id":opened["entries"][0]["id"],"text":"new draft"}), 200).await;
+        let new_id = &opened["entries"][0]["id"];
+        viewer(addr, note(new_id), 200).await;
+        let fresh = viewer(addr, json!({"action":"draft","id":new_id,"text":"new draft"}), 200).await;
         assert_eq!(request.accept(&agent)["input"], "last");
         fresh
     });
@@ -445,7 +450,58 @@ async fn viewer_send_reserves_the_saved_version_and_late_receipts_cannot_erase_n
     let offline = viewer(addr, json!({"action":"send","id":new["id"],"draftVersion":new["draftVersion"]}), 200).await;
     assert_eq!(offline["entries"][0]["receipt"], "unavailable");
     assert_eq!(offline["entries"][0]["text"], "new draft");
+    assert_eq!(offline["entries"][0]["annotations"], new["annotations"]);
     peer.assert_empty();
+}
+
+#[tokio::test]
+async fn viewer_send_clears_only_unchanged_notes_across_branches_at_submission() {
+    let root = TempDir::new("viewer-note-versions");
+    let server = TestServer::start(&common::config(root.path())).await;
+    let addr = server.addr();
+    let file = root.path().join("pi.jsonl");
+    fs::write(&file, header("shared") + &message("root", None, "user", "start")
+        + &message("side", Some("root"), "assistant", "Q1")
+        + &message("main", Some("root"), "assistant", "Q1\nQ2\nQ3\nQ4\nQ5")).unwrap();
+    let mut peer = Receiver::start().await;
+    let agent = register(addr, &file, peer.port()).await;
+    let other = viewer(addr, open("omp"), 200).await;
+    let other_id = &other["entries"][0]["id"];
+    let note = |id: &Value, msg: &str, label: &str, text: &str| json!({
+        "action":"annotate","id":id,"messageId":msg,"label":label,"text":text,"order":["Q1","Q2","Q3","Q4","Q5"]
+    });
+    let untouched = viewer(addr, note(other_id, "main", "Q1", "other session"), 200).await;
+    let opened = viewer(addr, open("pi"), 200).await;
+    let id = &opened["entries"][0]["id"];
+    viewer(addr, note(id, "side", "Q1", "side answer"), 200).await;
+    for label in ["Q1", "Q2", "Q3", "Q4"] {
+        viewer(addr, note(id, "main", label, "original"), 200).await;
+    }
+    let saved = viewer(addr, json!({"action":"draft","id":id,"text":"only this"}), 200).await;
+    let external = json!({"harness":"pi","sessionId":"shared","text":"outside viewer"}).to_string();
+    let (result, packet) = tokio::join!(post_json_over_tcp(addr, URL, &external), async { peer.next().await.accept(&agent) });
+    assert_eq!(body(result, 200)["status"], "submitted");
+    assert_eq!(packet["input"], "outside viewer");
+    assert_eq!(observe(addr).await.1["viewer"], saved);
+    let send = json!({"action":"send","id":id,"draftVersion":saved["entries"][0]["draftVersion"]});
+    let (done, ()) = tokio::join!(viewer(addr, send, 200), async {
+        let pending = peer.next().await;
+        assert_eq!(agent.event(addr, "state", Some(json!({"value":"working","roundSequence":1}))).await.status, 200);
+        assert_eq!(observe(addr).await.1["viewer"]["entries"][0]["annotations"], saved["entries"][0]["annotations"]);
+        for (label, text) in [("Q2", "changed"), ("Q3", "edit"), ("Q3", "original"), ("Q4", ""), ("Q4", "original"), ("Q5", "new")] {
+            viewer(addr, note(id, "main", label, text), 200).await;
+        }
+        assert_eq!(pending.accept(&agent)["input"], "only this");
+    });
+    assert_eq!(done["entries"][0]["text"], "");
+    assert_eq!(done["entries"][0]["annotations"], json!([
+        {"messageId":"main","label":"Q2","text":"changed"},
+        {"messageId":"main","label":"Q3","text":"original"},
+        {"messageId":"main","label":"Q4","text":"original"},
+        {"messageId":"main","label":"Q5","text":"new"}
+    ]));
+    assert_eq!(done["entries"][1], untouched["entries"][0]);
+    assert_eq!(observe(addr).await.1["viewer"], done);
 }
 
 #[tokio::test]
@@ -809,4 +865,266 @@ async fn web_reply_rechecks_exact_identity_and_never_retries_or_invents_a_messag
     peer.assert_empty();
     other.assert_empty();
     assert_eq!(fs::read_to_string(path).unwrap(), saved);
+}
+
+fn message_ids(page: &Value) -> Vec<&str> {
+    page["messages"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn compact_views_follow_the_branch_across_pages_and_offline_reopens() {
+    let root = TempDir::new("compact-pi");
+    let config = common::config(root.path());
+    let server = TestServer::start(&config).await;
+    let addr = server.addr();
+    let path = root.path().join("pi.jsonl");
+    let base = header("shared") + r#"{"type":"message","id":"A","parentId":null,"message":{"role":"user","content":"before admission"}}
+{"type":"compaction","id":"first","parentId":"A","firstKeptEntryId":"A","summary":"PRIVATE old"}
+{"type":"message","id":"B","parentId":"first","message":{"role":"assistant","content":"B"}}
+{"type":"message","id":"C","parentId":"B","message":{"role":"user","content":"C"}}
+{"type":"compaction","id":"side","parentId":"C","timestamp":"2030-01-01T00:00:00Z","firstKeptEntryId":"C","summary":"PRIVATE other branch"}
+{"type":"branch_summary","id":"branch","parentId":"C","summary":"PRIVATE branch"}
+{"type":"message","id":"D","parentId":"branch","message":{"role":"user","content":[{"type":"image","mimeType":"image/png","data":"aW1hZ2U="}]}}
+{"type":"message","id":"E","parentId":"D","message":{"role":"assistant","content":[{"type":"thinking","thinking":"PRIVATE reasoning"},{"type":"text","text":"answer"},{"type":"toolCall","arguments":{"key":"PRIVATE arguments"}}]}}
+{"type":"message","id":"tool","parentId":"E","message":{"role":"toolResult","content":"PRIVATE result"}}
+"#;
+    let summary = "# Saved decision\n\n- Keep this line.\n";
+    let timestamp = "2026-11-24T10:00:01.500Z";
+    let k = json!({"type":"compaction","id":"K","parentId":"tool","firstKeptEntryId":"D","timestamp":timestamp,
+        "tokensBefore":45000,"summary":summary,"systemMessage":{"content":"PRIVATE prompt"}});
+    let original = format!("{base}{k}\n{}", message("F", Some("K"), "assistant", "new"));
+    fs::write(&path, &original).unwrap();
+    let agent = AgentCredentials::register(addr, "shared", json!({"harness":"pi","cwd":"C:/work","sessionFile":path})).await;
+    let context = format!("{SELECT}&view=context");
+    let page = body(read(addr, &context).await, 200);
+    assert_eq!(message_ids(&page), ["D", "E", "F"]);
+    assert_eq!(page["hasMore"], false);
+    assert_eq!(page["compact"], json!({"firstKeptMessageId":"D","lastKeptMessageId":"E",
+        "current":{"id":"K","timestamp":timestamp,"tokensBefore":45000,"summary":summary,"mode":"default"}}));
+    assert_eq!(page["messages"][0]["images"][0]["src"], "data:image/png;base64,aW1hZ2U=");
+    assert_eq!(page["messages"][1]["text"], "answer");
+    assert!(!page.to_string().contains("PRIVATE"));
+    let limited = body(read(addr, &format!("{context}&limit=1&from=A")).await, 200);
+    assert_eq!(message_ids(&limited), ["F"]);
+    assert_eq!(limited["hasMore"], true);
+    assert_eq!(limited["compact"], page["compact"]);
+    let full = body(read(addr, SELECT).await, 200);
+    assert_eq!(body(read(addr, &format!("{SELECT}&view=full")).await, 200), full);
+    assert_eq!(message_ids(&full), ["A", "B", "C", "D", "E", "F"]);
+    assert_eq!(full["compact"], json!({"firstKeptMessageId":"D","lastKeptMessageId":"E","markers":[
+        {"id":"first","beforeMessageId":"B"},{"id":"K","beforeMessageId":"F","timestamp":timestamp}]}));
+    assert!(!full.to_string().contains("PRIVATE"));
+    assert!(!full.to_string().contains("Saved decision"));
+    assert_eq!(full["messages"][3]["images"], page["messages"][0]["images"]);
+    for m in full["messages"].as_array().unwrap() {
+        assert_eq!(m.get("kept"), matches!(m["id"].as_str(), Some("D" | "E")).then_some(&Value::Bool(true)));
+    }
+    let recent = body(read(addr, &format!("{SELECT}&view=full&limit=2")).await, 200);
+    assert_eq!(message_ids(&recent), ["E", "F"]);
+    assert_eq!(recent["compact"]["firstKeptMessageId"], "D");
+    assert_eq!(recent["compact"]["markers"], json!([{"id":"K","beforeMessageId":"F","timestamp":timestamp}]));
+    let expanded = body(read(addr, &format!("{SELECT}&view=full&limit=2&from=D")).await, 200);
+    assert_eq!(message_ids(&expanded), ["D", "E", "F"]);
+    assert_eq!(expanded["compact"], recent["compact"]);
+    assert_eq!(agent.event(addr, "unregister", None).await.status, 200);
+    assert_eq!(body(read(addr, &context).await, 200), page);
+    drop(server);
+    let server = TestServer::start(&config).await;
+    let addr = server.addr();
+    assert_eq!(body(read(addr, &context).await, 200), page);
+    let moved = root.path().join("moved.jsonl");
+    fs::rename(&path, &moved).unwrap();
+    assert_eq!(body(read(addr, &context).await, 404)["code"], "missing");
+    fs::rename(&moved, &path).unwrap();
+    assert_eq!(body(read(addr, &context).await, 200), page);
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    for entry in fs::read_dir(&config.data_directory).unwrap() {
+        let path = entry.unwrap().path();
+        if !path.is_file() { continue; }
+        let bytes = fs::read(path).unwrap();
+        assert!(!bytes.windows(b"Saved decision".len()).any(|w| w == b"Saved decision"));
+    }
+}
+
+#[tokio::test]
+async fn compact_snap_statistics_never_return_archive_contents_or_instructions() {
+    let root = TempDir::new("compact-snap");
+    let server = TestServer::start(&common::config(root.path())).await;
+    let addr = server.addr();
+    let path = root.path().join("omp.jsonl");
+    let base = header("shared") + &message("A", None, "user", "question")
+        + &message("hidden", Some("A"), "toolResult", "PRIVATE result")
+        + &message("B", Some("hidden"), "assistant", "answer");
+    fs::write(&path, &base).unwrap();
+    AgentCredentials::register(addr, "shared", json!({"harness":"omp","cwd":"C:/work","sessionFile":path})).await;
+    let query = "harness=omp&sessionId=shared&view=context";
+    let plain = body(read(addr, query).await, 200);
+    assert_eq!(message_ids(&plain), ["A", "B"]);
+    assert!(plain.get("compact").is_none());
+    let mut k = json!({"type":"compaction","id":"K","parentId":"B","method":"snapcompact","firstKeptEntryId":"hidden",
+        "tokensBefore":39000,"summary":"PRIVATE archive instructions","shortSummary":"PRIVATE short",
+        "preserveData":{"snapcompact":{"totalChars":1200,"truncatedChars":80,"text":"PRIVATE archive",
+            "frames":[{"data":"PRIVATE bitmap"},{"data":"PRIVATE second"}]}}});
+    fs::write(&path, format!("{base}{k}\n")).unwrap();
+    let page = body(read(addr, query).await, 200);
+    assert_eq!(message_ids(&page), ["B"]);
+    assert_eq!(page["compact"], json!({"firstKeptMessageId":"B","lastKeptMessageId":"B",
+        "current":{"id":"K","mode":"snapcompact","tokensBefore":39000,"frames":2,"characters":1200,"truncated":80}}));
+    assert!(!page.to_string().contains("PRIVATE"));
+    k["preserveData"]["snapcompact"] = json!({"frames":[],"totalChars":-1,"truncatedChars":0});
+    k["tokensBefore"] = json!("PRIVATE");
+    k["timestamp"] = json!("PRIVATE bad date");
+    fs::write(&path, format!("{base}{k}\n")).unwrap();
+    let empty = body(read(addr, query).await, 200);
+    assert_eq!(empty["compact"]["current"], json!({"id":"K","mode":"snapcompact","frames":0,"truncated":0}));
+    k.as_object_mut().unwrap().remove("preserveData");
+    fs::write(&path, format!("{base}{k}\n")).unwrap();
+    assert_eq!(body(read(addr, query).await, 200)["compact"]["current"], json!({"id":"K","mode":"snapcompact"}));
+    k["method"] = json!("soft");
+    k["summary"] = json!("## Written summary");
+    fs::write(&path, format!("{base}{k}\n")).unwrap();
+    assert_eq!(body(read(addr, query).await, 200)["compact"]["current"], json!({"id":"K","mode":"soft","summary":"## Written summary"}));
+    k.as_object_mut().unwrap().remove("method");
+    k["summary"] = json!({"text":"PRIVATE"});
+    fs::write(&path, format!("{base}{k}\n")).unwrap();
+    assert_eq!(body(read(addr, query).await, 200)["compact"]["current"], json!({"id":"K"}));
+}
+
+#[tokio::test]
+async fn compact_unknown_ranges_show_full_branch_but_do_not_bypass_identity_or_branch_errors() {
+    let root = TempDir::new("compact-ranges");
+    let server = TestServer::start(&common::config(root.path())).await;
+    let addr = server.addr();
+    let path = root.path().join("omp.jsonl");
+    let base = header("shared") + &message("A", None, "user", "one") + &message("side", Some("A"), "user", "PRIVATE side")
+        + "{\"type\":\"compaction\",\"id\":\"old\",\"parentId\":\"A\",\"firstKeptEntryId\":\"A\",\"summary\":\"PRIVATE old\"}\n"
+        + &message("B", Some("old"), "assistant", "two");
+    fs::write(&path, &base).unwrap();
+    AgentCredentials::register(addr, "shared", json!({"harness":"omp","cwd":"C:/work","sessionFile":path})).await;
+    for fields in [json!({}), json!({"firstKeptEntryId":"missing"}), json!({"firstKeptEntryId":"side"}),
+        json!({"firstKeptEntryId":"after"}), json!({"firstKeptEntryId":"B","preserveData":{
+            "openaiRemoteCompaction":{"provider":"openai","replacementHistory":[{"content":"PRIVATE"}]}}}),
+        json!({"firstKeptEntryId":"B"})] {
+        let mut k = json!({"type":"compaction","id":"K","parentId":"B","summary":"PRIVATE unreliable"});
+        k.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        let reset = json!({"type":"reset_boundary","id":"reset","parentId":"K"});
+        let mut data = format!("{base}{k}\n");
+        let parent = if fields == json!({"firstKeptEntryId":"B"}) {
+            data.push_str(&format!("{reset}\n"));
+            "reset"
+        } else { "K" };
+        data.push_str(&message("after", Some(parent), "user", "three"));
+        fs::write(&path, data).unwrap();
+        for view in ["context", "full"] {
+            let query = format!("harness=omp&sessionId=shared&view={view}");
+            let page = body(read(addr, &query).await, 200);
+            assert_eq!(message_ids(&page), ["A", "B", "after"]);
+            assert!(page["compact"]["fallback"].as_str().is_some_and(|reason| !reason.is_empty()));
+            assert_eq!(page["compact"]["markers"], json!([{"id":"old","beforeMessageId":"B"},{"id":"K","beforeMessageId":"after"}]));
+            assert!(page["compact"].get("current").is_none());
+            assert!(page["compact"].get("firstKeptMessageId").is_none());
+            assert!(!page.to_string().contains("PRIVATE"));
+        }
+    }
+    for view in ["context", "full"] {
+        let query = format!("harness=omp&sessionId=shared&view={view}");
+        fs::write(&path, header("other")).unwrap();
+        assert_eq!(body(read(addr, &query).await, 409)["code"], "identity");
+        fs::write(&path, base.clone() + &message("bad", Some("missing"), "user", "PRIVATE")).unwrap();
+        assert_eq!(body(read(addr, &query).await, 422)["code"], "branch");
+    }
+}
+
+#[tokio::test]
+async fn compact_trailing_and_consecutive_records_distinguish_no_visible_range_from_unknown() {
+    let root = TempDir::new("compact-empty");
+    let server = TestServer::start(&common::config(root.path())).await;
+    let addr = server.addr();
+    let path = root.path().join("pi.jsonl");
+    let base = header("shared") + &message("A", None, "assistant", "one")
+        + &message("tool", Some("A"), "toolResult", "PRIVATE");
+    fs::write(&path, &base).unwrap();
+    AgentCredentials::register(addr, "shared", json!({"harness":"pi","cwd":"C:/work","sessionFile":path})).await;
+    let select = format!("{SELECT}&view=context");
+    let first = json!({"type":"compaction","id":"first","parentId":"tool","firstKeptEntryId":"tool"});
+    let last = json!({"type":"compaction","id":"last","parentId":"first","firstKeptEntryId":"last","summary":"none retained"});
+    for (data, id, markers) in [(format!("{base}{first}\n"), "first", json!([{"id":"first"}])),
+        (format!("{base}{first}\n{last}\n"), "last", json!([{"id":"first"},{"id":"last"}]))] {
+        fs::write(&path, data).unwrap();
+        let page = body(read(addr, &select).await, 200);
+        assert_eq!(page["messages"], json!([]));
+        assert_eq!(page["hasMore"], false);
+        assert_eq!(page["compact"]["current"]["id"], id);
+        assert!(page["compact"].get("firstKeptMessageId").is_none());
+        let full = body(read(addr, SELECT).await, 200);
+        assert_eq!(message_ids(&full), ["A"]);
+        assert_eq!(full["compact"], json!({"markers":markers}));
+        assert!(full["messages"][0].get("kept").is_none());
+    }
+}
+
+#[tokio::test]
+async fn compact_collection_includes_earlier_answers_but_leaves_other_branch_notes() {
+    let root = TempDir::new("compact-notes");
+    let server = TestServer::start(&common::config(root.path())).await;
+    let addr = server.addr();
+    let path = root.path().join("pi.jsonl");
+    let base = header("shared") + &message("early", None, "assistant", "Q2")
+        + &message("side", Some("early"), "assistant", "Q3")
+        + &message("recent", Some("early"), "assistant", "Q8");
+    fs::write(&path, &base).unwrap();
+    AgentCredentials::register(addr, "shared", json!({"harness":"pi","cwd":"C:/work","sessionFile":path})).await;
+    let opened = viewer(addr, open("pi"), 200).await;
+    let id = &opened["entries"][0]["id"];
+    viewer(addr, json!({"action":"draft","id":id,"text":"draft"}), 200).await;
+    for (msg, label, text) in [("recent", "Q8", "last"), ("side", "Q3", "aside"), ("early", "Q2", "first")] {
+        viewer(addr, json!({"action":"annotate","id":id,"messageId":msg,"order":[label],"label":label,"text":text}), 200).await;
+    }
+    let k = json!({"type":"compaction","id":"K","parentId":"recent","firstKeptEntryId":"recent"});
+    fs::write(&path, format!("{base}{k}\n")).unwrap();
+    for view in ["full", "context"] {
+        let page = body(read(addr, &format!("{SELECT}&limit=1&view={view}")).await, 200);
+        assert_eq!(message_ids(&page), ["recent"]);
+        assert_eq!(page["hasMore"], view == "full");
+        let ids = viewer(addr, json!({"action":"branch","id":id}), 200).await;
+        assert_eq!(ids["messageIds"], json!(["early","recent"]));
+    }
+    let collect = json!({"action":"collect","id":id});
+    let result = viewer(addr, collect.clone(), 200).await;
+    assert_eq!(result["entries"][0]["text"], "draft\nQ2 first\nQ8 last\n");
+    assert_eq!(result["entries"][0]["annotations"], json!([{"messageId":"side","label":"Q3","text":"aside"}]));
+    assert_eq!(viewer(addr, collect, 200).await, result);
+}
+
+#[tokio::test]
+async fn compact_refresh_waits_for_a_complete_record_and_follows_omp_leaf_changes() {
+    use std::io::Write;
+
+    let root = TempDir::new("compact-append");
+    let server = TestServer::start(&common::config(root.path())).await;
+    let addr = server.addr();
+    let path = root.path().join("omp.jsonl");
+    fs::write(&path, header("shared") + &message("A", None, "user", "one")
+        + &message("other", Some("A"), "assistant", "other branch")
+        + &message("B", Some("A"), "assistant", "two")).unwrap();
+    AgentCredentials::register(addr, "shared", json!({"harness":"omp","cwd":"C:/work","sessionFile":path})).await;
+    let query = "harness=omp&sessionId=shared&view=context";
+    let original = body(read(addr, query).await, 200);
+    assert_eq!(message_ids(&original), ["A", "B"]);
+    let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    let k = json!({"type":"compaction","id":"K","parentId":"B","firstKeptEntryId":"B","summary":"saved"});
+    write!(file, "{k}").unwrap();
+    assert_eq!(body(read(addr, query).await, 200), original);
+    writeln!(file).unwrap();
+    let compacted = body(read(addr, query).await, 200);
+    assert_eq!(message_ids(&compacted), ["B"]);
+    assert_eq!(compacted["compact"]["current"], json!({"id":"K","summary":"saved"}));
+    let switch = json!({"type":"session_activation","id":"switch","parentId":"K","activeLeafId":"other"});
+    writeln!(file, "{switch}").unwrap();
+    let changed = body(read(addr, query).await, 200);
+    assert_eq!(message_ids(&changed), ["A", "other"]);
+    assert!(changed.get("compact").is_none());
+    let back = json!({"type":"session_activation","id":"back","parentId":"other","activeLeafId":"K"});
+    writeln!(file, "{back}").unwrap();
+    assert_eq!(body(read(addr, query).await, 200), compacted);
 }

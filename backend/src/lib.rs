@@ -386,6 +386,7 @@ pub fn try_prepared_app(
         .route("/api/sessions/conversation", get(controllers::sessions_controller::conversation).post(controllers::sessions_controller::reply))
         .route("/api/sessions/viewer", post(controllers::sessions_controller::viewer))
         .route("/api/sessions/focus", post(controllers::sessions_controller::focus))
+        .route("/api/sessions/compact", post(controllers::sessions_controller::compact))
         .route("/api/conversation-images", get(controllers::conversation_images_controller::read))
         .route("/api/agents/history", get(controllers::agents_controller::get_history))
         .route("/api/agents/history/memo", axum::routing::put(controllers::agents_controller::put_memo))

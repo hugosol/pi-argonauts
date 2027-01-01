@@ -90,6 +90,11 @@ function toSessionView(value: unknown): SessionView | null {
     ...(typeof record.focusId === 'string' && record.focusId ? { focusId: record.focusId } : {}),
     ...(typeof record.roundSequence === 'number' && Number.isSafeInteger(record.roundSequence) && record.roundSequence >= 0
       ? { roundSequence: record.roundSequence } : {}),
+    ...(Array.isArray(record.compactModes) && record.compactModes.every(mode => typeof mode === 'string')
+      ? { compactModes: record.compactModes } : {}),
+    ...(record.compactStatus === 'idle' || record.compactStatus === 'compacting' ? { compactStatus: record.compactStatus } : {}),
+    ...(typeof record.compactSequence === 'number' && Number.isSafeInteger(record.compactSequence) && record.compactSequence >= 0
+      ? { compactSequence: record.compactSequence } : {}),
     ...(typeof record.business === 'boolean' ? { business: record.business } : {}),
     ...(sessionName === undefined ? {} : { sessionName }),
     ...(model === undefined ? {} : { model }),

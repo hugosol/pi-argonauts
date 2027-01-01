@@ -1,0 +1,37 @@
+.session-reader-navigation .reader-context { display: flex; align-items: center; gap: 8px; }
+.session-reader-navigation .reader-context .context-meter { min-width: 0; }
+.reader-context .reader-compact { flex: none; font-size: 13px; padding-inline: 8px; white-space: nowrap; }
+.reader-context .toast { top: calc(56px + env(safe-area-inset-top)); bottom: auto; white-space: normal; }
+.reader-compact-dialog {
+  width: min(30rem, 100% - 32px);
+  color: var(--nier-ink);
+  white-space: normal;
+  font-size: 15px;
+}
+.reader-compact-dialog dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  padding: 12px;
+  margin: 0;
+  background: var(--nier-surface);
+  font-size: 14px;
+}
+.reader-compact-dialog dt, .reader-compact-dialog label span { color: var(--nier-muted); }
+.reader-compact-dialog dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.reader-compact-dialog fieldset { margin: 0; border: 0; padding: 0; min-width: 0; }
+.reader-compact-dialog legend { padding: 0; font-weight: 600; }
+.reader-compact-dialog label {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 8px;
+  margin-top: 6px;
+  padding: 8px 12px;
+  cursor: pointer;
+  border: var(--nier-control-edge);
+  border-radius: var(--nier-inset-radius);
+}
+.reader-compact-dialog label:has(:checked) { background: var(--nier-surface); border-color: var(--nier-ink); }
+.reader-compact-dialog input { width: 16px; height: 16px; margin: 3px 0; accent-color: var(--nier-ink); }
+.reader-compact-dialog label span { grid-column: 2; font-size: 14px; }
+.reader-compact-dialog .nier-button { min-height: 44px; }

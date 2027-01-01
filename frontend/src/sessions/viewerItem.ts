@@ -96,7 +96,14 @@ export class ViewerItem {
     if (next.annotations.length !== before.length || next.annotations.some((note, i) => {
       const old = before[i]
       return note.messageId !== old.messageId || note.label !== old.label || note.text !== old.text
-    })) this.refreshAnswers()
+    })) {
+      const held = this.held
+      if (next.receipt === 'submitted' && typeof held === 'object' &&
+          !next.annotations.some(note => note.messageId === held.messageId && note.label === held.label)) {
+        this.held = undefined
+      }
+      this.refreshAnswers()
+    }
   }
 
   private refreshAnswers() {

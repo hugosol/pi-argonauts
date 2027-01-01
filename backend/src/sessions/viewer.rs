@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::{Arc, Mutex}};
+use std::{collections::{HashMap, HashSet}, sync::{Arc, Mutex}};
 
 use serde::{Deserialize, Serialize};
 use crate::{AppState, agent_host::launch::ContextUsage, config::ViewerConfig};
@@ -62,6 +62,18 @@ impl Entry {
         self.draft_version += 1;
         if self.receipt != Some(Receipt::Pending) { self.receipt = None; }
         true
+    }
+
+    fn clear_submitted(&mut self, sent: &Entry) {
+        if self.draft_version == sent.draft_version { self.draft(String::new()); }
+        if sent.annotations.is_empty() || self.annotations.is_empty() { return; }
+        if Arc::ptr_eq(&self.annotations, &sent.annotations) {
+            self.annotations = Arc::default();
+        } else {
+            // Each edit replaces the Note, even when the user later restores the original text.
+            let old: HashSet<_> = sent.annotations.iter().map(Arc::as_ptr).collect();
+            Arc::make_mut(&mut self.annotations).retain(|note| !old.contains(&Arc::as_ptr(note)));
+        }
     }
 
     fn annotate(&mut self, note: Note, order: &[String], expected: Option<String>) -> Result<bool, ()> {
@@ -335,7 +347,7 @@ pub(crate) async fn execute(state: AppState, command: Command) -> Result<Respons
                 let receipt = conversation::reply(&state, sent.harness.to_string(), sent.session_id.to_string(), &sent.text).await;
                 state.viewer.update(|snapshot| {
                     let Ok(entry) = snapshot.edit(&id) else { return Ok(false); };
-                    if receipt == Receipt::Submitted && entry.draft_version == draft_version { entry.draft(String::new()); }
+                    if receipt == Receipt::Submitted { entry.clear_submitted(&sent); }
                     entry.receipt = Some(receipt);
                     Ok(true)
                 })

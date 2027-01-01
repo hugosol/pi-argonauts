@@ -833,8 +833,28 @@ export type SessionTarget = SessionIdentity & { displayName: string }
 export type SessionMessage = ConversationContent & {
   id: string
   timestamp?: string | number | null
+  kept?: true
 }
-export type SessionConversation = { messages: SessionMessage[]; hasMore: boolean; cwd: string }
+export type ConversationView = 'context' | 'full'
+export type CompactMarker = { id: string; timestamp?: string; beforeMessageId?: string }
+export type CurrentCompact = {
+  id: string
+  timestamp?: string
+  mode?: 'default' | 'soft' | 'snapcompact'
+  tokensBefore?: number
+  summary?: string
+  frames?: number
+  characters?: number
+  truncated?: number
+}
+type ConversationCompact = {
+  firstKeptMessageId?: string
+  lastKeptMessageId?: string
+  fallback?: string
+  current?: CurrentCompact
+  markers?: CompactMarker[]
+}
+export type SessionConversation = { messages: SessionMessage[]; hasMore: boolean; cwd: string; compact?: ConversationCompact }
 
 export async function focusSession({ harness, sessionId, focusId }: SessionIdentity & { focusId: string }): Promise<void> {
   const result = await request('/api/sessions/focus', jsonInit('POST', { harness, sessionId, focusId }),
@@ -862,19 +882,61 @@ function validImages(images: unknown, text: string) {
   return true
 }
 
-function isSessionConversation(value: unknown): value is SessionConversation {
+function isCompactTime(value: unknown): value is string {
+  return isString(value) && Number.isFinite(Date.parse(value))
+}
+
+function parseCompact(value: unknown, view: ConversationView): ConversationCompact | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const { current, markers, fallback, firstKeptMessageId, lastKeptMessageId } = value as Record<string, unknown>
+  if (!isNullableString(fallback) || !isNullableString(firstKeptMessageId) || !isNullableString(lastKeptMessageId)) return null
+  const compact: ConversationCompact = { fallback, firstKeptMessageId, lastKeptMessageId }
+  if (view === 'context' && !fallback) {
+    if (!current || typeof current !== 'object') return null
+    const { id, timestamp, mode, tokensBefore, summary, frames, characters, truncated } = current as Record<string, unknown>
+    if (!isString(id) || !id) return null
+    const info: CurrentCompact = { id }
+    if (isCompactTime(timestamp)) info.timestamp = timestamp
+    if (mode === 'default' || mode === 'soft' || mode === 'snapcompact') info.mode = mode
+    if (isTokenCount(tokensBefore)) info.tokensBefore = tokensBefore
+    if (isTokenCount(frames)) info.frames = frames
+    if (isTokenCount(characters)) info.characters = characters
+    if (isTokenCount(truncated)) info.truncated = truncated
+    if (mode !== 'snapcompact' && isString(summary) && summary.trim()) info.summary = summary
+    compact.current = info
+  } else if (markers !== undefined) {
+    if (!Array.isArray(markers)) return null
+    compact.markers = []
+    for (const marker of markers) {
+      if (!marker || !isString(marker.id) || !marker.id || !isNullableString(marker.beforeMessageId)) return null
+      compact.markers.push({ id: marker.id, beforeMessageId: marker.beforeMessageId,
+        timestamp: isCompactTime(marker.timestamp) ? marker.timestamp : undefined })
+    }
+  }
+  return compact
+}
+
+type ConversationResponse = Omit<SessionConversation, 'compact'> & { compact?: unknown }
+
+function isSessionConversation(value: unknown): value is ConversationResponse {
   if (typeof value !== 'object' || value === null || !('messages' in value) || !Array.isArray(value.messages) ||
       !('hasMore' in value) || typeof value.hasMore !== 'boolean' || !('cwd' in value) || !isString(value.cwd)) return false
   return value.messages.every(message => message && isString(message.id) && message.id !== '' &&
     (message.role === 'user' || message.role === 'assistant') && isString(message.text) &&
-    validImages(message.images, message.text) &&
+    (message.kept === undefined || message.kept === true) && validImages(message.images, message.text) &&
     (message.timestamp == null || isString(message.timestamp) || typeof message.timestamp === 'number'))
 }
 
-export function fetchSessionConversation({ harness, sessionId }: SessionIdentity, limit: number, from: string | undefined, signal: AbortSignal) {
-  const query = new URLSearchParams({ harness, sessionId, limit: String(limit) })
+export async function fetchSessionConversation({ harness, sessionId }: SessionIdentity, view: ConversationView,
+  limit: number, from: string | undefined, signal: AbortSignal): Promise<AgentResult<SessionConversation>> {
+  const query = new URLSearchParams({ harness, sessionId, view, limit: String(limit) })
   if (from !== undefined) query.set('from', from)
-  return request(`${conversationUrl}?${query}`, { signal, cache: 'no-store' }, isSessionConversation)
+  const result = await request(`${conversationUrl}?${query}`, { signal, cache: 'no-store' }, isSessionConversation)
+  if (result.kind !== 'ok') return result
+  const { messages, hasMore, cwd, compact } = result.value
+  const metadata = compact === undefined ? undefined : parseCompact(compact, view)
+  if (metadata === null) return { kind: 'unreachable' }
+  return { kind: 'ok', value: { messages, hasMore, cwd, compact: metadata } }
 }
 
 export function fetchAnnotatedBranch(id: string, signal: AbortSignal) {

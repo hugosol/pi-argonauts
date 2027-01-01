@@ -48,6 +48,11 @@ export type SessionView = {
   hostControlWarning?: string
   /** 此接入观察到的原生轮次，不由页面推算。 */
   roundSequence?: number
+  /** 接入声明的手动压缩能力与实际观测相互独立。 */
+  compactModes?: string[]
+  compactStatus?: 'idle' | 'compacting'
+  /** 此接入观察到的压缩结束次数，不表示成功或轮次结束。 */
+  compactSequence?: number
   /** 会话状态；缺省 = 尚未同步到状态，界面显示中性占位。 */
   state?: SessionState
 }

@@ -50,12 +50,12 @@ pub(super) async fn annotated(
 }
 
 pub(crate) async fn read(
-    state: &AppState, harness: String, session_id: String, limit: usize, from: Option<String>,
+    state: &AppState, harness: String, session_id: String, view: super::reader::View, limit: usize, from: Option<String>,
 ) -> Result<Page, Error> {
     let Source { file, runtime_cwd, pending } = locate(state, &harness, &session_id).await?;
     let sessions = &state.sessions;
     let result = match file.path {
-        Some(path) => state.history.reader.read(path.into(), harness, session_id, limit, from).await,
+        Some(path) => state.history.reader.read(path.into(), harness, session_id, view, limit, from).await,
         None if pending.is_some() => Err(ReadError::Missing),
         _ => return Err(Error::Unlocated),
     };
@@ -64,7 +64,7 @@ pub(crate) async fn read(
         let mut inner = sessions.inner.lock().await;
         if let Some(row) = inner.rows.get_mut(&stamp.generation).filter(|row| row.stamp == stamp && row.awaiting_file) {
             if matches!(result, Err(ReadError::Missing)) && sessions.policy.is_online(row.last_seen, sessions.now()) {
-                return Ok(Page { cwd: row.cwd.clone(), messages: Vec::new(), has_more: false });
+                return Ok(Page { cwd: row.cwd.clone(), messages: Vec::new(), has_more: false, compact: None });
             }
             row.awaiting_file = false;
         }
@@ -102,6 +102,6 @@ async fn deliver(state: &AppState, harness: String, session_id: String, text: &s
             .ok_or(InputError::Unavailable)?;
         (row.stamp, row.session_file.clone())
     };
-    read(state, harness, session_id, 0, None).await.map_err(|_| InputError::Unavailable)?;
+    read(state, harness, session_id, super::reader::View::Full, 0, None).await.map_err(|_| InputError::Unavailable)?;
     sessions.reply(stamp, file.as_deref(), text).await
 }

@@ -114,6 +114,29 @@ async fn full_report_retains_ready_but_only_the_owners_compact_report_releases_i
 }
 
 #[tokio::test]
+async fn viewer_compact_uses_the_managed_registration_without_relaunching_or_replaying_input() {
+    let f = LaunchFixture::start(false, "pi", json!({})).await;
+    let mut receiver = input_receiver::Receiver::start().await;
+    let mut report = full(&f, receiver.port(), true);
+    report["data"]["compactModes"] = json!(["default"]);
+    let agent = grant(&f, &report).await;
+    compact(&f, &agent, json!({"value":"idle","roundSequence":0,"ready":true,"timestamp":2})).await;
+    assert_eq!(receiver.next().await.accept(&agent)["input"], INPUT);
+    assert_eq!(f.stage("succeeded").await["agentId"], agent.agent_id);
+    let before = session(&f, &agent).await;
+    let request = json!({"harness":"pi","sessionId":SESSION,"mode":"default"}).to_string();
+    let (response, packet) = tokio::join!(
+        post_json_over_tcp(f.server.addr(), "/api/sessions/compact", &request),
+        async { receiver.next_at("/compact").await.accept(&agent) }
+    );
+    assert_eq!(packet, json!({"agentId":agent.agent_id,"harness":"pi","sessionId":SESSION,"mode":"default"}));
+    assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap(), json!({"status":"submitted"}));
+    assert_eq!(session(&f, &agent).await, before);
+    receiver.assert_empty();
+    f.assert_one_launch();
+}
+
+#[tokio::test]
 async fn herdr_focus_uses_the_created_tab_after_rename_and_checks_the_current_host_owner() {
     for (app, harness) in [(false, "omp"), (true, "pi")] {
         let f = LaunchFixture::start(app, harness, json!({})).await;

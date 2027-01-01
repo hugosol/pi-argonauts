@@ -193,7 +193,7 @@ async fn register_reports_online_count_and_publishes_the_view() {
         .await;
     let agent = registration(&response, 1);
     assert_eq!(upsert_view(server.take_frame()), json!({
-        "agentId":agent.agent_id, "sessionId":"s1", "displayName":"s1", "harness":"omp", "cwd":"C:/work", "business":false, "online":true, "deliverable":false, "roundSequence":0,
+        "agentId":agent.agent_id, "sessionId":"s1", "displayName":"s1", "harness":"omp", "cwd":"C:/work", "business":false, "online":true, "deliverable":false, "roundSequence":0, "compactModes":[], "compactSequence":0,
     }));
 }
 
@@ -232,7 +232,7 @@ async fn register_keeps_optional_fields_out_of_the_view_unless_present() {
     let first = registration(&response, 1);
     assert_eq!(upsert_view(server.take_frame()), json!({
         "agentId":first.agent_id, "sessionId":"s1", "harness":"omp", "sessionName":"面板调试", "displayName":"面板调试",
-        "cwd":"C:/work", "model":"opus-4.6", "business":false, "online":true, "deliverable":false, "roundSequence":0,
+        "cwd":"C:/work", "model":"opus-4.6", "business":false, "online":true, "deliverable":false, "roundSequence":0, "compactModes":[], "compactSequence":0,
     }));
 
     let response = server.post(
@@ -240,7 +240,7 @@ async fn register_keeps_optional_fields_out_of_the_view_unless_present() {
     ).await;
     let second = registration(&response, 2);
     assert_eq!(upsert_view(server.take_frame()), json!({
-        "agentId":second.agent_id, "sessionId":"s2", "displayName":"s2", "harness":"pi", "cwd":"C:/w2", "business":false, "online":true, "deliverable":false, "roundSequence":0,
+        "agentId":second.agent_id, "sessionId":"s2", "displayName":"s2", "harness":"pi", "cwd":"C:/w2", "business":false, "online":true, "deliverable":false, "roundSequence":0, "compactModes":[], "compactSequence":0,
     }));
 }
 
@@ -300,7 +300,7 @@ async fn state_and_heartbeat_upsert_the_state_idempotently() {
         let response = server.event(&agent, kind, Some(json!({"value":value}))).await;
         assert_outcome(&response, "accepted");
         assert_eq!(upsert_view(server.take_frame()), json!({
-            "agentId":agent.agent_id, "sessionId":"s1", "displayName":"s1", "harness":"omp", "cwd":"C:/work", "business":false, "online":true, "deliverable":false, "roundSequence":0, "state":value,
+            "agentId":agent.agent_id, "sessionId":"s1", "displayName":"s1", "harness":"omp", "cwd":"C:/work", "business":false, "online":true, "deliverable":false, "roundSequence":0, "compactModes":[], "compactSequence":0, "state":value,
         }));
     }
     for data in [Some(json!({"value":"awaiting-input"})), None] {

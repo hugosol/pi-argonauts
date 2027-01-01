@@ -524,10 +524,180 @@ it('reads just the selected Session, preserves repeated input and replaces the e
   expect(await reader().findByRole('heading', { name: '新回答' })).toBeVisible()
   expect(reader().queryByText('旧回答')).toBeNull()
   expect(reader().getAllByRole('article').map(row => row.getAttribute('aria-label'))).toEqual(['用户', '用户', '助手'])
-  expect(reads).toEqual([`${url}?harness=pi&sessionId=same&limit=40`, `${url}?harness=pi&sessionId=same&limit=80&from=question`, `${url}?harness=pi&sessionId=same&limit=80&from=prior`])
+  expect(reads.map(input => Object.fromEntries(new URL(input, location.origin).searchParams))).toEqual([
+    { harness: 'pi', sessionId: 'same', limit: '40', view: 'context' },
+    { harness: 'pi', sessionId: 'same', limit: '80', view: 'context', from: 'question' },
+    { harness: 'pi', sessionId: 'same', limit: '80', view: 'context', from: 'prior' },
+  ])
+  expect(reader().queryByRole('button', { name: '完整对话' })).toBeNull()
   expect(window.location.href).toBe(before)
   clickMainTab(fireEvent, 'agent')
   expect(screen.getByRole('tab', { name: '当前会话', selected: true })).toBeVisible()
+})
+
+it('reads compact text as folded basic Markdown, never an interactive reply or image, and copies the source', async () => {
+  const summary = '# 待办\n\n- 第一项\n- 第二项\n\nQ7：完成了吗？\n\n![图](D:/owned.png)\n\n```mermaid\nflowchart LR\n```\n\n```html\n<img src="/hidden">\n```\n\n<img src="/raw">\n'
+  const current = { id: 'K', mode: 'soft', timestamp: prompt.timestamp, tokensBefore: 12345, summary }
+  const { reads, imageReads } = await mount(() => Response.json({ cwd: pi.cwd, messages: [questions], hasMore: false, compact: { current } }), { initial: '乙' })
+  await reader().findByText('旧回答')
+  expect(button('当前上下文')).toHaveAttribute('aria-pressed', 'true')
+  expect(button('压缩摘要')).toHaveAttribute('aria-expanded', 'false')
+  expect(reader().queryByRole('heading', { name: '待办' })).toBeNull()
+  fireEvent.click(button('压缩摘要'))
+  const details = reader().getByRole('region', { name: '最近一次压缩' })
+  expect(details).toHaveTextContent('Soft')
+  expect(details).toHaveTextContent(/12,?345/)
+  expect(details.querySelector('time')).toHaveAttribute('datetime', prompt.timestamp)
+  expect(within(details).getByRole('heading', { name: '待办' })).toBeVisible()
+  expect(within(details).getAllByRole('listitem').map(row => row.textContent)).toEqual(['第一项', '第二项'])
+  expect(details.querySelector('article, img, iframe, pre svg')).toBeNull()
+  expect(details.querySelectorAll('pre code')).toHaveLength(2)
+  expect(within(details).queryByRole('button', { name: /批注|目录|预览/ })).toBeNull()
+  expect(button('Q1 批注')).toBeEnabled()
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  await act(async () => { fireEvent.click(button('复制摘要')) })
+  expect(writeText).toHaveBeenCalledWith(summary)
+  expect(imageReads).toEqual([])
+  expect(reads).toHaveLength(1)
+})
+
+it('shows only available SnapCompact stats and omits broken optional fields without discarding the context', async () => {
+  let current: object = { id: 'K', mode: 'snapcompact', frames: 2, characters: 1200, truncated: 80, summary: '归档阅读说明' }
+  await mount(() => Response.json({ cwd: pi.cwd, messages: [answer], hasMore: false, compact: { current } }))
+  await reader().findByText('旧回答')
+  const details = () => reader().getByRole('region', { name: '最近一次压缩' })
+  expect(details()).toHaveTextContent('SnapCompact')
+  expect(details()).toHaveTextContent(/1,?200 字符/)
+  expect(details()).toHaveTextContent('2 帧')
+  expect(details()).toHaveTextContent('截断 80')
+  expect(details()).not.toHaveTextContent('归档阅读说明')
+  expect(reader().queryByRole('button', { name: '压缩摘要' })).toBeNull()
+  current = { id: 'L', mode: 'snapcompact', frames: 0, characters: -10, timestamp: 'bad', truncated: '80' }
+  await act(async () => { fireEvent.click(button('刷新')) })
+  expect(details()).toHaveTextContent('0 帧')
+  expect(details()).not.toHaveTextContent(/字符|截断|Invalid|bad/)
+  current = { id: 'M', summary: {}, tokensBefore: 0, frames: 5 }
+  await act(async () => { fireEvent.click(button('刷新')) })
+  expect(details()).toHaveTextContent(/压缩前 0/)
+  expect(details()).toHaveTextContent('5 帧')
+  expect(details()).not.toHaveTextContent(/Soft|SnapCompact/)
+  expect(reader().queryByRole('button', { name: '复制摘要' })).toBeNull()
+  expect(reader().getByText('旧回答')).toBeVisible()
+})
+
+it('locates an unloaded kept message in full history, separating successive and trailing compact markers from messages', async () => {
+  const early = { ...prompt, id: 'D', text: '起点', kept: true }
+  const kept = { ...answer, id: 'E', text: '保留回答', kept: true }
+  const after = { ...prompt, id: 'F', text: '后续对话' }
+  const range = { firstKeptMessageId: 'D', lastKeptMessageId: 'E' }
+  const markers = [{ id: 'K', beforeMessageId: 'F', timestamp: prompt.timestamp }, { id: 'L', beforeMessageId: 'F' }, { id: 'M' }]
+  const { reads, sends } = await mount(query => {
+    const full = query.get('view') === 'full'
+    const earlier = query.get('from') === 'D'
+    return Response.json({ cwd: pi.cwd, hasMore: full && !earlier,
+      messages: full ? earlier ? [early, kept, after] : [kept, after] : [after],
+      compact: full ? { ...range, markers } : { current: { id: 'M', summary: '最新摘要' } } })
+  })
+  await reader().findByText('后续对话')
+  await act(async () => { fireEvent.click(button('完整对话')) })
+  expect(button('完整对话')).toHaveAttribute('aria-pressed', 'true')
+  expect(reader().queryByText('起点')).toBeNull()
+  expect(reader().queryByRole('button', { name: '压缩摘要' })).toBeNull()
+  await act(async () => { fireEvent.click(button('定位保留起点')) })
+  expect(reader().getByText('起点')).toBeVisible()
+  const region = reader().getByRole('region', { name: '对话正文' })
+  expect(Array.from(region.querySelectorAll('article, [data-compact-id]'), row => row.getAttribute('data-message-id') ?? row.getAttribute('data-compact-id'))).toEqual(['D', 'E', 'K', 'L', 'F', 'M'])
+  expect(Array.from(region.querySelectorAll('article[data-kept=true]'), row => row.getAttribute('data-message-id'))).toEqual(['D', 'E'])
+  expect(region.querySelector('[data-compact-id="K"] time')).toHaveAttribute('datetime', prompt.timestamp)
+  expect(region.querySelector('[data-kept-start=true]')).toHaveAttribute('data-message-id', 'D')
+  expect(new URL(reads.at(-1)!, location.origin).searchParams.get('from')).toBe('D')
+  await act(async () => { fireEvent.click(button('刷新')) })
+  expect(button('完整对话')).toHaveAttribute('aria-pressed', 'true')
+  clickMainTab(fireEvent, 'agent')
+  clickMainTab(fireEvent, 'viewer')
+  await reader().findByText('后续对话')
+  expect(button('当前上下文')).toHaveAttribute('aria-pressed', 'true')
+  expect(new URL(reads.at(-1)!, location.origin).searchParams.get('view')).toBe('context')
+  expect(sends).toEqual([])
+})
+
+it('explains fallback to full history without inventing a kept range or showing a stale summary', async () => {
+  const fallback = '压缩记录缺少有效的保留起点。已显示完整对话。'
+  await mount(() => Response.json({ cwd: pi.cwd, messages: [prompt, answer], hasMore: false, compact: { fallback, markers: [{ id: 'K' }] } }))
+  await reader().findByText('旧回答')
+  expect(reader().getByText(fallback)).toBeVisible()
+  expect(reader().queryByRole('button', { name: '压缩摘要' })).toBeNull()
+  expect(reader().queryByRole('button', { name: '定位保留起点' })).toBeNull()
+  expect(reader().getAllByRole('article')).toHaveLength(2)
+})
+
+it('rejects invalid compact record identities instead of treating a malformed page as verified', async () => {
+  await mount(() => Response.json({ cwd: pi.cwd, messages: [answer], hasMore: false, compact: { current: { id: 42 } } }))
+  expect(await reader().findByText(/无法读取对话/)).toBeVisible()
+  expect(reader().queryByText('旧回答')).toBeNull()
+})
+
+it('collects earlier branch notes even when the complete context contains no earlier page', async () => {
+  const earlier = { ...answer, id: 'early', text: 'Q2：较早问题？' }
+  const later = { ...answer, text: 'Q8：近期问题？' }
+  await mount(query => query.get('view') === 'full'
+    ? Response.json({ cwd: pi.cwd, hasMore: false, messages: [earlier, later], compact: { markers: [{ id: 'K', beforeMessageId: later.id }] } })
+    : Response.json({ cwd: pi.cwd, hasMore: false, messages: [later], compact: { current: { id: 'K' } } }),
+  { branch: () => [earlier.id, later.id] })
+  await reader().findByText(/近期问题/)
+  change('原稿')
+  annotate('近期答案', button('Q8 批注'))
+  await act(async () => { fireEvent.click(button('完整对话')) })
+  annotate('早期答案', button('Q2 批注'))
+  await act(async () => { fireEvent.click(button('当前上下文')) })
+  expect(reader().queryByText('早期答案')).toBeNull()
+  expect(draft()).toHaveValue('原稿')
+  await act(async () => { fireEvent.click(button('汇总批注 (2)')) })
+  expect(draft()).toHaveValue('原稿\nQ2 早期答案\nQ8 近期答案\n')
+  expect(button('汇总批注 (0)')).toBeDisabled()
+})
+
+it('counts only active branch notes when the new compact context has no visible messages', async () => {
+  const other = { ...answer, id: 'side', text: 'Q3：侧枝问题？' }
+  let side = true
+  let empty = false
+  await mount(() => Response.json({ cwd: pi.cwd, hasMore: false, messages: empty ? [] : [side ? other : questions],
+    compact: empty ? { current: { id: 'K' } } : undefined }), { branch: () => [side ? other.id : answer.id] })
+  await reader().findByText(/侧枝问题/)
+  annotate('侧枝答案', button('Q3 批注'))
+  side = false
+  await act(async () => { fireEvent.click(button('刷新')) })
+  annotate('原分支答案')
+  empty = true
+  await act(async () => { fireEvent.click(button('刷新')) })
+  expect(reader().getByText('暂无对话消息。')).toBeVisible()
+  await act(async () => { fireEvent.click(button('汇总批注 (1)')) })
+  expect(draft()).toHaveValue('Q1 原分支答案\n')
+  empty = false
+  side = true
+  await act(async () => { fireEvent.click(button('刷新')) })
+  expect(reader().getByText('侧枝答案')).toBeVisible()
+})
+
+it('rereads once after a compact sequence advances between idle frames and picks up a late record in the chosen view', async () => {
+  let saved = false
+  const { source, reads } = await mount(query => Response.json({ cwd: pi.cwd, messages: [answer], hasMore: false,
+    compact: query.get('view') === 'full' ? { markers: saved ? [{ id: 'K' }, { id: 'L' }] : [{ id: 'K' }] } : { current: { id: 'K' } } }))
+  await reader().findByText('旧回答')
+  const report = (compactSequence: number) => act(async () => source.emit('upsert', { session: { ...pi, compactStatus: 'idle', compactSequence } }))
+  await report(0)
+  await act(async () => { fireEvent.click(button('完整对话')) })
+  vi.useFakeTimers()
+  const count = reads.length
+  await report(1)
+  expect(reads).toHaveLength(count + 1)
+  saved = true
+  await report(1)
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  expect(reads).toHaveLength(count + 2)
+  expect(reader().getByRole('region', { name: '对话正文' }).querySelector('[data-compact-id="L"]')).toBeVisible()
+  expect(button('完整对话')).toHaveAttribute('aria-pressed', 'true')
 })
 
 it.each([true, false])('pages only on demand until it finds the latest user input or runs out of history (user: %s)', async found => {
@@ -735,6 +905,44 @@ it('collects a saved answer that has moved beyond the current page without loadi
   expect(button('汇总批注 (0)')).toBeDisabled()
   expect(reads).toHaveLength(2)
   expect(sends).toEqual([])
+})
+
+it('blocks both send controls during background compression without blocking edits or legacy sessions', async () => {
+  const { source, sends } = await mount(notesPage, { initial: '乙', send: () => 'submitted' })
+  await reader().findByText('旧回答')
+  change('草稿')
+  expect(button('发送')).toBeEnabled()
+  await act(async () => source.emit('upsert', { session: { ...omp, compactStatus: 'compacting', compactSequence: 0 } }))
+  expect(button('发送')).toBeDisabled()
+  change('继续编辑')
+  annotate('保留批注')
+  await act(async () => { fireEvent.keyDown(draft(), { key: 'Enter', ctrlKey: true }) })
+  expect(sends).toEqual([])
+  await act(async () => source.emit('upsert', { session: { ...omp, compactStatus: 'idle', compactSequence: 1 } }))
+  expect(button('发送')).toBeEnabled()
+  expect(draft()).toHaveValue('继续编辑')
+  expect(button('汇总批注 (1)')).toBeEnabled()
+})
+
+it('removes a focused saved annotation when another viewer submits, but keeps unsaved edits', async () => {
+  const { source, snapshot } = await mount(notesPage, { initial: '乙' })
+  await reader().findByText('旧回答')
+  vi.useFakeTimers()
+  fireEvent.click(button('Q1 批注'))
+  fireEvent.change(note(), { target: { value: '已保存' } })
+  await act(async () => { await vi.advanceTimersByTimeAsync(300) })
+  expect(snapshot.entries[0].annotations[0].text).toBe('已保存')
+  const submitted = { ...snapshot.entries[0], receipt: 'submitted', annotations: [] }
+  const update = (entry: typeof submitted, step: number) => act(() => source.emit('viewer', {
+    ...snapshot, revision: snapshot.revision + step, entries: [entry],
+  }))
+  update(submitted, 1)
+  expect(note()).toHaveValue('')
+  expect(button('汇总批注 (0)')).toBeDisabled()
+  fireEvent.change(note(), { target: { value: '正在输入' } })
+  update({ ...submitted, receipt: 'pending' }, 2)
+  update(submitted, 3)
+  expect(note()).toHaveValue('正在输入')
 })
 
 it('deletes notes explicitly and confirms removal of an annotated Session even with an empty draft', async () => {

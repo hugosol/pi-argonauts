@@ -141,6 +141,26 @@ pub enum StateValue {
     AwaitingInput,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CompactMode { Default, Soft, SnapCompact }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CompactStatus { Idle, Compacting }
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct CompactObservation {
+    status: Option<CompactStatus>,
+    sequence: u64,
+}
+
+impl From<&crate::agent_host::launch::ReportSnapshot> for CompactObservation {
+    fn from(report: &crate::agent_host::launch::ReportSnapshot) -> Self {
+        Self { status: report.compact_status, sequence: report.compact_sequence }
+    }
+}
+
 /// 浏览器可见的会话视图：面板上一张会话卡显示的全部字段。
 ///
 /// 可空字段缺省即**省略**（不发 `null`）；`pid` 与 `sessionFile` 只存在会话表里备查，不进视图，
@@ -180,6 +200,10 @@ pub struct SessionView {
     pub initial_input_warning: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host_control_warning: Option<&'static str>,
+    pub compact_modes: Arc<[CompactMode]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compact_status: Option<CompactStatus>,
+    pub compact_sequence: u64,
     pub round_sequence: u64,
     /// 会话工作状态；缺省表示还没收到过状态。
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -196,6 +220,8 @@ struct SessionRow {
     token: String,
     input_port: Option<std::num::NonZeroU16>,
     pending_input: Option<input::PendingInput>,
+    compact_modes: Arc<[CompactMode]>,
+    compact: CompactObservation,
     initial_input_warning: Option<String>,
     host_control_warning: Option<&'static str>,
     business: bool,
@@ -210,6 +236,7 @@ struct SessionRow {
     model: Option<String>,
     pid: Option<u32>,
     last_seen: Instant,
+    online_since: Instant,
     online: bool,
     registered_at: Instant,
     stamp: AgentStamp,
@@ -257,6 +284,9 @@ impl SessionRow {
             can_close: self.target(NativeControl::Close).is_some(),
             initial_input_warning: self.initial_input_warning.clone(),
             host_control_warning: self.host_control_warning,
+            compact_modes: self.compact_modes.clone(),
+            compact_status: if online { self.compact.status } else { None },
+            compact_sequence: self.compact.sequence,
             round_sequence: status.round_sequence,
             state: status.state,
         }
@@ -285,6 +315,7 @@ pub struct SessionsState {
 struct Inner {
     rows: HashMap<u64, SessionRow>,
     retired_targets: HashMap<u32, RetiredTarget>,
+    compact_submissions: Vec<std::sync::Weak<input::CompactTarget>>,
     next_generation: u64,
 }
 
@@ -352,6 +383,7 @@ impl SessionsState {
             inner: Mutex::new(Inner {
                 rows: HashMap::new(),
                 retired_targets: HashMap::new(),
+                compact_submissions: Vec::new(),
                 next_generation: 0,
             }),
             hub: Arc::new(Hub::new()),
