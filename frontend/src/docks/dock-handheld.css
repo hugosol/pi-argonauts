@@ -96,7 +96,15 @@
   & .dock-item[data-linked-worktree] .dock-item__name { flex-basis: auto; font: inherit; font-size: 14px; line-height: 1.5; }
   & .dock-item__identity code { flex-basis: 100%; font-size: 13px; }
   & .dock-item__status { max-width: none; justify-content: start; font-size: 14px; gap: 3px 8px; }
-  & .dock-item__status .dock-badge, & .dock-item__merge {
+  & .dock-item__status .dock-badge {
+    padding: 2px 6px;
+    border-color: currentColor;
+    background: var(--nier-positive-bg);
+    color: var(--nier-positive);
+    font: inherit;
+    font-weight: 600;
+  }
+  & .dock-item__merge:not([data-kind='synced']) {
     background: transparent; border: none; padding: 0; color: inherit; font: inherit; white-space: normal;
   }
   & .dock-item__status .dock-item__conflict { font-weight: 700; color: var(--nier-negative); }

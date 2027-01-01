@@ -366,7 +366,7 @@ export function DocksPanel({
             aria-label={`${summary.pendingCount} 项待提交${summary.conflict ? '，存在冲突' : ''}`}
             title={`${summary.pendingCount} 项待提交${summary.conflict ? '，存在冲突' : ''}`}
           >
-            {mobile && '待提交 '}{summary.pendingCount}
+            {summary.pendingCount}
           </span>
         )}
       </>
@@ -479,8 +479,7 @@ export function DocksPanel({
     const sourceDockId = linked ? summary.sourceDockId : undefined
     const labels = linked ? worktreeLabels(sourceDockId, summary.merge) : null
     const name = dockDisplayName(id)
-    const mergeNotice = linked && (summary.merge.kind === 'unmerged' || summary.merge.kind === 'noBranch')
-      ? labels?.status : linked && summary.merge.kind === 'unavailable' ? '来源不可用' : null
+    const mergeNotice = linked && summary.merge.kind === 'unavailable' ? labels?.source : labels?.status
     const removeLabel = linked ? '删除 Worktree' : '取消登记'
     const highlighted = location?.id === id
     const kind = linked ? `Worktree · ${summary.branch ?? 'HEAD（已分离）'}` : summary.repository ? 'Git 主工作树' : '普通目录'
@@ -522,7 +521,9 @@ export function DocksPanel({
               {(!mobile || (duplicateNames?.has(name) && name !== id)) && <code>{id}</code>}
               {!mobile && <span className="dock-item__path">{path}</span>}
               {mobile && <span className="dock-item__status">
-                {mergeNotice && <span className="dock-item__merge">{mergeNotice}</span>}
+                {linked && summary.merge.kind !== 'merged' && mergeNotice && (
+                  <span className="dock-item__merge" data-kind={summary.merge.kind}>{mergeNotice}</span>
+                )}
                 {badgeFor(summary)}
               </span>}
             </span>
