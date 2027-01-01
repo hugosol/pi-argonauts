@@ -106,7 +106,7 @@ function ActiveAnswer({ editing, children }: { editing: Editing; children: React
   return useIsMobile() ? children : <AnswerEditor editing={editing} />
 }
 
-export function answerShortcut(event: KeyboardEvent<HTMLTextAreaElement>, index: number) {
+export function answerShortcut(event: KeyboardEvent<HTMLTextAreaElement>) {
   if (event.nativeEvent.isComposing || event.keyCode === 229 || event.shiftKey || event.metaKey || event.altKey || event.ctrlKey) return
   if (event.key === 'Tab') {
     event.preventDefault()
@@ -114,10 +114,6 @@ export function answerShortcut(event: KeyboardEvent<HTMLTextAreaElement>, index:
   } else if (event.key === 'Escape') {
     event.preventDefault()
     return 'exit'
-  } else if (event.key === 'ArrowUp' && index > 0 &&
-    !event.currentTarget.value.slice(0, event.currentTarget.selectionStart).includes('\n')) {
-    event.preventDefault()
-    return 'previous'
   }
   return undefined
 }
@@ -159,9 +155,8 @@ function AnswerEditor({ editing }: { editing: Editing }) {
         notes.annotate(id, label, text, editing.order)
       }}
       onKeyDown={event => {
-        const action = answerShortcut(event, index)
+        const action = answerShortcut(event)
         if (action === 'next') advance()
-        if (action === 'previous') enterQuestion(notes, { ...editing, index: index - 1 })
         if (action === 'exit') {
           notes.navigate(null)
           trigger.current!.focus({ preventScroll: true })

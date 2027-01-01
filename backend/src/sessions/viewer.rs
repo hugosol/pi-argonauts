@@ -1,4 +1,4 @@
-use std::{collections::{HashMap, HashSet}, sync::{Arc, Mutex}};
+use std::{collections::HashMap, sync::{Arc, Mutex}};
 
 use serde::{Deserialize, Serialize};
 use crate::{AppState, agent_host::launch::ContextUsage, config::ViewerConfig};
@@ -15,7 +15,6 @@ pub(crate) enum Command {
         id: String, message_id: Arc<str>, label: String, text: String,
         order: Vec<String>, expected: Option<String>,
     },
-    Branch { id: String },
     Collect { id: String },
     Send { id: String, draft_version: u64 },
 }
@@ -64,18 +63,6 @@ impl Entry {
         true
     }
 
-    fn clear_submitted(&mut self, sent: &Entry) {
-        if self.draft_version == sent.draft_version { self.draft(String::new()); }
-        if sent.annotations.is_empty() || self.annotations.is_empty() { return; }
-        if Arc::ptr_eq(&self.annotations, &sent.annotations) {
-            self.annotations = Arc::default();
-        } else {
-            // Each edit replaces the Note, even when the user later restores the original text.
-            let old: HashSet<_> = sent.annotations.iter().map(Arc::as_ptr).collect();
-            Arc::make_mut(&mut self.annotations).retain(|note| !old.contains(&Arc::as_ptr(note)));
-        }
-    }
-
     fn annotate(&mut self, note: Note, order: &[String], expected: Option<String>) -> Result<bool, ()> {
         let mut ranks = HashMap::with_capacity(order.len());
         for (i, label) in order.iter().enumerate() {
@@ -108,14 +95,12 @@ impl Entry {
     }
 
     fn collect(&mut self, ids: &[Arc<str>]) -> bool {
-        if ids.is_empty() { return false; }
+        let notes = std::mem::take(&mut self.annotations);
+        if ids.is_empty() { return !notes.is_empty(); }
         let order: HashMap<_, _> = ids.iter().enumerate().map(|(i, id)| (id.as_ref(), i)).collect();
-        let mut answers = Vec::new();
-        Arc::make_mut(&mut self.annotations).retain(|note| {
-            let Some(&rank) = order.get(note.message_id.as_ref()) else { return true; };
-            answers.push((rank, Arc::clone(note)));
-            false
-        });
+        let mut answers: Vec<_> = notes.iter().filter_map(|note| {
+            order.get(note.message_id.as_ref()).map(|&rank| (rank, note))
+        }).collect();
         answers.sort_by_key(|(rank, _)| *rank);
         let mut text = self.text.to_string();
         if !text.is_empty() && !text.ends_with('\n') { text.push('\n'); }
@@ -154,7 +139,6 @@ impl ViewerSnapshot {
 #[serde(untagged, rename_all_fields = "camelCase")]
 pub(crate) enum Response {
     Snapshot(Arc<ViewerSnapshot>),
-    Branch { message_ids: Vec<Arc<str>> },
     CloseError { close_error: &'static str },
 }
 
@@ -279,31 +263,36 @@ impl Viewer {
         }).map(Response::Snapshot)
     }
 
-    async fn branch(&self, state: &AppState, id: &str, collect: bool) -> Result<Response, Arc<ViewerSnapshot>> {
+    pub(super) fn view_id(&self, harness: &str, session_id: &str) -> Option<Arc<str>> {
+        let current = &self.state.lock().unwrap().current;
+        current.position(harness, session_id).map(|i| Arc::clone(&current.entries[i].id))
+    }
+
+    pub(super) fn reconcile(&self, id: &str, read: &super::reader::Verified<super::reader::Page>) {
+        let current = &mut self.state.lock().unwrap().current;
+        let Some(entry) = current.entry(id) else { return; };
+        if entry.annotations.iter().all(|note| read.contains(&note.message_id)) { return; }
+        let target = Arc::make_mut(current).edit(id).unwrap();
+        Arc::make_mut(&mut target.annotations).retain(|note| read.contains(&note.message_id));
+        self.publish(current);
+    }
+
+    async fn collect(&self, state: &AppState, id: &str) -> Result<Arc<ViewerSnapshot>, Arc<ViewerSnapshot>> {
         let entry = {
             let current = self.snapshot();
-            current.entry(id).cloned().ok_or(current)?
+            let Some(entry) = current.entry(id) else { return Err(current); };
+            if entry.annotations.is_empty() { return Ok(current); }
+            Arc::clone(entry)
         };
-        let message_ids = if entry.annotations.is_empty() {
-            Vec::new()
-        } else {
-            let ids = entry.annotations.iter().map(|note| Arc::clone(&note.message_id)).collect();
-            conversation::annotated(state, entry.harness.to_string(), entry.session_id.to_string(), ids)
-                .await.map_err(|_| self.snapshot())?
-        };
-        // A concurrent draft edit is safe to append to. A different set of notes needs a fresh branch lookup.
-        if !collect {
-            let current = self.snapshot();
-            if current.entry(id).is_none_or(|target| !Arc::ptr_eq(&entry.annotations, &target.annotations)) {
-                return Err(current);
-            }
-            return Ok(Response::Branch { message_ids });
-        }
+        let ids = entry.annotations.iter().map(|note| Arc::clone(&note.message_id)).collect();
+        let read = conversation::annotated(state, entry.harness.to_string(), entry.session_id.to_string(), ids)
+            .await.map_err(|_| self.snapshot())?;
+        // Append to the latest draft, but never consume edits made during the lookup.
         self.update(|snapshot| {
             let target = snapshot.edit(id)?;
             if !Arc::ptr_eq(&entry.annotations, &target.annotations) { return Err(()); }
-            Ok(target.collect(&message_ids))
-        }).map(Response::Snapshot)
+            Ok(target.collect(&read.value))
+        })
     }
 }
 
@@ -327,16 +316,29 @@ pub(crate) async fn execute(state: AppState, command: Command) -> Result<Respons
             if expected.is_some_and(|old| old != entry.text.as_str()) { return Err(()); }
             Ok(entry.draft(text))
         }),
-        Command::Annotate { id, message_id, label, text, order, expected } => viewer.update(|snapshot| {
-            if message_id.trim().is_empty() || label.trim().is_empty() { return Err(()); }
-            snapshot.edit(&id)?.annotate(Note { message_id, label, text }, &order, expected)
-        }),
-        Command::Branch { id } => return viewer.branch(&state, &id, false).await,
-        Command::Collect { id } => return viewer.branch(&state, &id, true).await,
+        Command::Annotate { id, message_id, label, text, order, expected } => {
+            if message_id.trim().is_empty() || label.trim().is_empty() { return Err(viewer.snapshot()); }
+            let current = viewer.snapshot();
+            let Some(entry) = current.entry(&id) else { return Err(current); };
+            let known = entry.annotations.iter().any(|note| note.message_id == message_id);
+            let branch = if known { None } else {
+                conversation::branch(&state, &entry.harness, &entry.session_id).await.map_err(|_| viewer.snapshot())?
+            };
+            drop(current);
+            viewer.update(|snapshot| {
+                let target = snapshot.edit(&id)?;
+                if branch.as_ref().is_some_and(|read| !read.contains(&message_id)) { return Ok(false); }
+                if known && !target.annotations.iter().any(|note| note.message_id == message_id) { return Err(()); }
+                target.annotate(Note { message_id, label, text }, &order, expected)
+            })
+        }
+        Command::Collect { id } => viewer.collect(&state, &id).await,
         Command::Send { id, draft_version } => {
             let pending = viewer.update(|snapshot| {
                 let entry = snapshot.edit(&id)?;
-                if entry.draft_version != draft_version || entry.receipt == Some(Receipt::Pending) { return Err(()); }
+                if entry.draft_version != draft_version || !entry.annotations.is_empty() || entry.receipt == Some(Receipt::Pending) {
+                    return Err(());
+                }
                 entry.receipt = Some(Receipt::Pending);
                 Ok(true)
             })?;
@@ -347,7 +349,7 @@ pub(crate) async fn execute(state: AppState, command: Command) -> Result<Respons
                 let receipt = conversation::reply(&state, sent.harness.to_string(), sent.session_id.to_string(), &sent.text).await;
                 state.viewer.update(|snapshot| {
                     let Ok(entry) = snapshot.edit(&id) else { return Ok(false); };
-                    if receipt == Receipt::Submitted { entry.clear_submitted(&sent); }
+                    if receipt == Receipt::Submitted && entry.draft_version == draft_version { entry.draft(String::new()); }
                     entry.receipt = Some(receipt);
                     Ok(true)
                 })

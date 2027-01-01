@@ -346,9 +346,8 @@
 }
 .session-reader-composer {
   display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-  gap: 4px 8px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
   padding: 0 6px 6px;
   position: relative;
   --edge: var(--reader-rule);
@@ -375,7 +374,6 @@
 }
 .session-reader-reply .session-reader-composer textarea {
   display: block;
-  grid-column: 1 / -1;
   field-sizing: content;
   resize: none;
   min-height: 66px;
@@ -386,8 +384,7 @@
   background: transparent;
   outline: none;
 }
-.session-reader-composer .nier-button { min-height: 36px; padding-block: 5px; }
-.session-reader-composer [data-variant='quiet'] { justify-self: start; color: var(--nier-info); }
+.session-reader-composer .nier-button { justify-self: end; min-height: 36px; padding-block: 5px; }
 .session-reader-composer .nier-button:disabled, .session-reader-navigation .nier-button:disabled {
   border-color: transparent;
   background: transparent;

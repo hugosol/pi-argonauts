@@ -12,14 +12,14 @@ import { HostFlag } from '../suites/SuiteUnit'
 import { NierButton } from '../app/NierButton'
 import { useIsMobile } from '../app/viewport'
 import {
-  fetchAnnotatedBranch, fetchSessionConversation, type ConversationView, type SessionConversation, type SessionTarget,
+  fetchSessionConversation, type ConversationView, type SessionConversation, type SessionTarget,
 } from '../controllers/agentController'
 import type { ConnectionStatus, SessionFeed, SessionView } from './sessionFeed'
 import { findSession, type Viewer } from './useViewer'
 import { STATE_LABELS } from './SessionsPanel'
 import { useSessionFeedSnapshot } from './useSessionFeed'
 import { Transcript, type Bookmark } from './ReaderTranscript'
-import type { Annotations, Editing } from './ReaderQuestion'
+import type { Editing } from './ReaderQuestion'
 import './session-reader.css'
 import './reader-prose.css'
 
@@ -117,30 +117,6 @@ type ConversationProps = Omit<ReaderPageProps, 'collapsed' | 'toggle'> & {
   remove: (item: SessionTarget) => void
 }
 
-function useAnnotationCount(id: string | undefined, page: SessionConversation | undefined, notes: Annotations) {
-  const [branch, setBranch] = useState<{ displayed: Set<string>; ids: Set<string> }>()
-  const displayed = useMemo(() => new Set(page?.messages.map(message => message.id)), [page])
-  const missing = useMemo(() => {
-    if (!notes.size || !(page?.hasMore || page?.compact?.current)) return
-    const hidden = Array.from(notes.keys()).filter(key => !displayed.has(key))
-    return hidden.length ? JSON.stringify(hidden) : undefined
-  }, [page, notes, displayed])
-  useLayoutEffect(() => {
-    if (!missing || !id) return
-    const request = new AbortController()
-    void fetchAnnotatedBranch(id, request.signal).then(result => {
-      if (request.signal.aborted) return
-      if (result.kind === 'ok') setBranch({ displayed, ids: new Set(result.value.messageIds) })
-    })
-    return () => request.abort()
-  }, [id, missing, displayed])
-  let count = 0
-  for (const [messageId, answers] of notes) {
-    if (displayed.has(messageId) || (branch?.displayed === displayed && branch.ids.has(messageId))) count += answers.size
-  }
-  return count
-}
-
 function Conversation({ positions, feed, target, mobile, viewer, remove }: ConversationProps) {
   const { draft, annotate, edit, quote, send, flush, focus } = viewer
   const [showDraft, setShowDraft] = useState(false)
@@ -163,8 +139,7 @@ function Conversation({ positions, feed, target, mobile, viewer, remove }: Conve
   }, [mobile])
   const finish = useCallback(() => {
     flushSync(showReply)
-    const button = summary.current
-    const destination = button && !button.disabled ? button : reply.current
+    const destination = summary.current ?? reply.current
     destination?.focus({ preventScroll: true })
   }, [showReply])
   const quoteMessage = useCallback((text: string) => {
@@ -257,7 +232,11 @@ function Conversation({ positions, feed, target, mobile, viewer, remove }: Conve
     void read()
   }, [bookmark, page, read])
 
-  const count = useAnnotationCount(viewer.id, page, draft.annotations)
+  const count = useMemo(() => {
+    let total = 0
+    for (const answers of draft.annotations.values()) total += answers.size
+    return total
+  }, [draft.annotations])
   async function collect() {
     const collected = await viewer.collect()
     if (!collected || !reply.current) return
@@ -274,7 +253,11 @@ function Conversation({ positions, feed, target, mobile, viewer, remove }: Conve
     : !selected.deliverable ? '此会话当前不可投递，仍可编辑草稿。'
     : reading.kind === 'failed' ? '未能核验对话，暂不能发送。'
     : !page ? '正在读取对话…' : null
-  const canSend = !working && !reason && reading.kind === 'ready' && draft.receipt !== 'pending' && !!draft.text.trim()
+  const collectButton = count ? <NierButton key="collect" variant="primary" ref={summary} onClick={collect}
+    onKeyDown={event => { if (event.ctrlKey && event.key === 'Enter') event.preventDefault() }}>
+    {!mobile && <MessagesSquare size={16} aria-hidden="true" />}汇总批注 ({count})
+  </NierButton> : null
+  const canSend = !count && !working && !reason && reading.kind === 'ready' && draft.receipt !== 'pending' && !!draft.text.trim()
   const offline = snapshot.connection === 'live' && !selected?.online
   const contextMeter = useMemo(() => <ReaderContext target={target} selected={selected}
     connected={snapshot.connection === 'live'} mobile={mobile} usage={viewer.contextUsage} />,
@@ -310,15 +293,15 @@ function Conversation({ positions, feed, target, mobile, viewer, remove }: Conve
         workingIndicator={!mobile && working && WORKING_INDICATOR} contextMeter={mobile ? null : contextMeter} quote={quoteMessage} loadEarlier={loadEarlier} annotations={draft.annotations} editing={editing}
         navigate={setEditing} annotate={annotate} finish={finish} />
     </PictureRevision>
-    {mobile ? <MobileComposer reply={reply} summary={summary} focus={focus} flush={flush} status={viewer.status} text={draft.text} edit={edit} editing={editing}
+    {mobile ? <MobileComposer reply={reply} collectButton={collectButton} focus={focus} flush={flush} status={viewer.status} text={draft.text} edit={edit} editing={editing}
       annotations={draft.annotations} annotate={annotate} navigate={setEditing} finish={finish}
-      count={count} collect={collect} canSend={canSend} send={send} reason={reason} offline={offline}
+      canSend={canSend} send={send} reason={reason} offline={offline}
       workingIndicator={working && WORKING_INDICATOR}
       receipt={draft.receipt === 'rejected' ? '未提交。会话拒绝了回复，可重新发送。'
         : draft.receipt && (draft.receipt !== 'submitted' || draft.text) ? RECEIPTS[draft.receipt] : undefined}
       showDraft={showDraft} sent={draft.sent ?? 0} /> : <div className="session-reader-reply nier-form">
       <div className="session-reader-composer">
-        <textarea ref={reply} aria-label="回复" rows={2} placeholder="输入回复，Enter 换行，Ctrl + Enter 发送"
+        <textarea ref={reply} aria-label="回复" rows={2} placeholder={count ? '输入回复，Enter 换行' : '输入回复，Enter 换行，Ctrl + Enter 发送'}
           value={draft.text} onChange={event => edit(event.target.value)}
           onFocus={() => focus('draft')} onBlur={() => { focus(null); flush() }}
           onKeyDown={event => {
@@ -326,13 +309,13 @@ function Conversation({ positions, feed, target, mobile, viewer, remove }: Conve
             event.preventDefault()
             if (canSend && !event.repeat) void send()
           }} />
-        <NierButton variant="quiet" ref={summary} disabled={!count} onClick={collect}><MessagesSquare size={16} aria-hidden="true" />汇总批注 ({count})</NierButton>
-        <NierButton variant="primary" disabled={!canSend} aria-keyshortcuts="Control+Enter" onClick={send}>发送<ArrowUp size={16} aria-hidden="true" /></NierButton>
+        {collectButton ?? <NierButton variant="primary" disabled={!canSend} aria-keyshortcuts="Control+Enter" onClick={send}>
+          发送<ArrowUp size={16} aria-hidden="true" />
+        </NierButton>}
       </div>
       {reason && <p>{reason}</p>}
       {draft.receipt && <p role="status" data-receipt={draft.receipt}>{RECEIPTS[draft.receipt]}</p>}
     </div>}
   </>
 }
-
 

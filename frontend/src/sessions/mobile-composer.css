@@ -20,14 +20,13 @@
   }
   .mobile-composer .nier-button[data-variant='quiet']:disabled { background: transparent; border-color: transparent; }
   .mobile-composer .nier-button[data-variant='quiet']:enabled { color: var(--reader-teal); }
-  .mobile-composer .nier-button[data-variant='primary'] { padding: 0; }
+  .mobile-composer .nier-button[data-variant='primary'] { margin-inline-start: auto; font-size: 13px; }
   .mobile-composer .nier-button[data-variant='primary']:enabled {
     background: var(--reader-teal);
     border-color: var(--reader-teal);
     color: white;
   }
   .mobile-composer .nier-button[data-variant='primary']:disabled { background: var(--nier-control); }
-  .mobile-composer .mobile-composer-summary { font-size: 13px; padding-inline: 4px; }
   .mobile-composer .mobile-composer-status {
     flex: 1 0 100%;
     margin: 0 0 4px;
