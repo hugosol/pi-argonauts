@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { fetchDocks, type DockRegistration } from '../controllers/dockController'
 import { fetchDockSummary } from '../controllers/dockGitController'
-import { dockDisplayName } from '../docks/dockDisplay'
+import { dockDisplayName, dockKind, type DockKind } from '../docks/dockDisplay'
 
-type ViewerDock = { name: string; linkedWorktree: boolean; title: string }
+type ViewerDock = { name: string; kind?: DockKind; title: string }
 type Binding = { id: string; path: string; name: string }
 
 function directoryKey(value: string) {
@@ -27,7 +27,7 @@ function indexDocks(docks: readonly DockRegistration[]) {
 
 export function useViewerDocks(directories: readonly string[]): ReadonlyMap<string, ViewerDock> {
   const [bindings, setBindings] = useState<ReadonlyMap<string, Binding | null>>()
-  const [linked, setLinked] = useState<ReadonlySet<string>>(() => new Set())
+  const [kinds, setKinds] = useState<ReadonlyMap<string, DockKind>>(() => new Map())
   const load = useRef<{ controller: AbortController; requested: Set<string> } | null>(null)
 
   useEffect(() => () => {
@@ -44,12 +44,12 @@ export function useViewerDocks(directories: readonly string[]): ReadonlyMap<stri
       if (dock) paths.add(dock.path)
       labels.set(cwd, {
         name: dock?.name ?? dockDisplayName(cwd),
-        linkedWorktree: !!dock && linked.has(dock.path),
+        kind: dock ? kinds.get(dock.path) ?? 'unknown' : undefined,
         title: dock ? `${dock.id}\n${cwd}` : cwd,
       })
     }
     return { labels, paths }
-  }, [directories, bindings, linked])
+  }, [directories, bindings, kinds])
 
   useEffect(() => {
     if (!labels.size) return
@@ -69,9 +69,9 @@ export function useViewerDocks(directories: readonly string[]): ReadonlyMap<stri
       if (requested.has(path)) continue
       requested.add(path)
       void fetchDockSummary(path, signal).then(result => {
-        if (!signal.aborted && result.kind === 'ok' && result.value.linkedWorktree) {
-          setLinked(previous => new Set(previous).add(path))
-        }
+        if (signal.aborted || result.kind !== 'ok') return
+        const kind = dockKind(result.value)
+        if (kind !== 'unknown') setKinds(previous => new Map(previous).set(path, kind))
       })
     }
   }, [labels, paths])

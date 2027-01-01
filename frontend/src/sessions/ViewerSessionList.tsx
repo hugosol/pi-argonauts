@@ -1,13 +1,26 @@
 import { useMemo } from 'react'
-import { GitBranch, X } from 'lucide-react'
+import { Folder, GitBranch, X } from 'lucide-react'
 import { NierButton } from '../app/NierButton'
 import type { SessionTarget } from '../controllers/agentController'
+import type { DockKind } from '../docks/dockDisplay'
 import type { ConnectionStatus } from './sessionFeed'
 import type { Viewer } from './useViewer'
 import { useViewerDocks } from './useViewerDocks'
 import { STATE_LABELS } from './SessionsPanel'
 
 const labels = { ...STATE_LABELS, 'awaiting-input': '等待输入', syncing: '同步中', offline: '未接入' }
+
+const dockIcons = {
+  folder: { Icon: Folder, label: '普通目录' },
+  git: { Icon: GitBranch, label: 'Git 主工作树' },
+  worktree: { Icon: GitBranch, label: '关联工作树' },
+  unknown: { Icon: Folder, label: 'Dock 类型未知' },
+}
+
+function ViewerDockIcon({ kind }: { kind: DockKind }) {
+  const { Icon, label } = dockIcons[kind]
+  return <Icon size={15} data-kind={kind} role="img" aria-label={label} />
+}
 
 type Props = {
   viewer: Viewer
@@ -40,7 +53,7 @@ export function ViewerList({ viewer, connection, remove, close }: Props) {
             <strong title={name}>{name}</strong>
             <span className="viewer-item-meta">
               {dock && <span className="viewer-item-dock" title={dock.title}>
-                {dock.linkedWorktree && <GitBranch size={15} role="img" aria-label="关联工作树" />}
+                {dock.kind && <ViewerDockIcon kind={dock.kind} />}
                 <span>{dock.name}</span>
               </span>}
               <span className="viewer-item-state" data-state={stale ? undefined : state}>

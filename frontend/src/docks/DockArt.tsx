@@ -1,6 +1,7 @@
 import { useIsMobile } from '../app/viewport'
 import type { DockStyle } from '../controllers/dockController'
 import type { DockSummary } from '../controllers/dockGitController'
+import { dockKind, type DockKind } from './dockDisplay'
 import './dock-art.css'
 
 const patterns: Record<DockStyle, string> = {
@@ -26,13 +27,6 @@ export function GroupMark({ style }: { style?: DockStyle }) {
   return <svg className="dock-emblem" viewBox={mobile ? '0 0 10 10' : '0 0 40 24'} aria-hidden="true" focusable="false">
     <path fill="currentColor" fillRule="evenodd" d={style ? marks[style] : ungrouped} />
   </svg>
-}
-
-type DockKind = 'git' | 'worktree' | 'folder' | 'unknown'
-
-export function dockKind(summary?: DockSummary): DockKind {
-  if (!summary || summary.error) return 'unknown'
-  return summary.linkedWorktree ? 'worktree' : summary.repository ? 'git' : 'folder'
 }
 
 function PixelFlag({ kind }: { kind: DockKind }) {

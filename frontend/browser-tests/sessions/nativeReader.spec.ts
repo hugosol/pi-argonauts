@@ -126,15 +126,25 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     await activate(button(touch ? page.getByRole('dialog', { name: '更多操作' }) : viewer(page), '刷新'), touch)
   }
 
-  test('viewer groups native titles by state and marks only linked worktree Docks', async ({ page }, info) => {
+  test('viewer groups native titles by state and marks registered Dock types', async ({ page }, info) => {
     const main = path.join(host.cwd, 'project')
     const linked = path.join(host.cwd, 'review')
+    const folder = path.join(host.cwd, 'notes')
+    const child = path.join(folder, 'drafts')
+    const missing = path.join(host.cwd, 'archive')
+    fs.mkdirSync(child, { recursive: true })
+    fs.mkdirSync(missing)
     execFileSync('git', ['init', '-q', '-b', 'main', main])
     execFileSync('git', ['-C', main, '-c', 'user.name=Viewer', '-c', 'user.email=viewer@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'base'])
     execFileSync('git', ['-C', main, 'worktree', 'add', '-q', '-b', 'feature/list', linked])
     await jsonPost(host.baseURL, '/api/docks', { id: 'team/pi-argonauts', path: main, groupId: null })
     await jsonPost(host.baseURL, '/api/docks', { id: 'team/pi-argonauts-dev1', path: linked, groupId: null })
+    await jsonPost(host.baseURL, '/api/docks', { id: 'team/notes', path: folder, groupId: null })
+    await jsonPost(host.baseURL, '/api/docks', { id: 'team/archive', path: missing, groupId: null })
     for (const [sessionId, harness, cwd, sessionName, state] of [
+      ['drafts', 'pi', child, '整理临时草稿', 'offline'],
+      ['missing', 'pi', missing, '查看旧项目', 'offline'],
+      ['notes', 'pi', folder, '更新项目笔记', 'working'],
       ['archive', 'pi', linked, '整理历史会话记录', 'offline'],
       ['running', 'pi', main, '检查默认工作目录的恢复逻辑', 'working'],
       ['ready', 'omp', linked, '优化 Viewer 会话列表的展示和多工作树切换体验', 'awaiting-input'],
@@ -146,6 +156,7 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
       else await report(agent, state, 1)
       await jsonPost(host.baseURL, '/api/sessions/viewer', { action: 'open', harness, sessionId, displayName: sessionName })
     }
+    fs.rmdirSync(missing)
     await openApp(page, host.baseURL)
     const heading = page.locator(touch ? '.mobile-header' : '.session-reader-heading')
     await expect(heading.locator('.suite-flag[data-host=omp]')).toBeVisible()
@@ -162,7 +173,12 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     await expect(offline.getByText('pi-argonauts-dev1')).toBeVisible()
     await expect(list.getByRole('img', { name: '关联工作树' })).toHaveCount(2)
     await expect(running.getByText('pi-argonauts')).toBeVisible()
-    await expect(running.getByRole('img')).toHaveCount(0)
+    await expect(running.getByRole('button', { name: /pi-argonauts/ }).getByRole('img', { name: 'Git 主工作树' })).toBeVisible()
+    await expect(running.getByRole('button', { name: /notes/ }).getByRole('img', { name: '普通目录' })).toBeVisible()
+    await expect(offline.getByRole('button', { name: /archive/ }).getByRole('img', { name: 'Dock 类型未知' })).toBeVisible()
+    const drafts = offline.getByRole('button', { name: /drafts/ })
+    await expect(drafts).toBeVisible()
+    await expect(drafts.getByRole('img')).toHaveCount(0)
     await expect(list).not.toContainText(/OMP|PI ·|feature\/list/)
     await expect(list.locator('button[aria-current=page]')).toContainText('优化 Viewer 会话列表的展示和多工作树切换体验')
     await expect.poll(() => list.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
