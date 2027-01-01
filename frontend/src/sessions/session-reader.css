@@ -157,7 +157,9 @@
 .viewer-item-meta, .viewer-item-dock, .viewer-item-state { display: flex; align-items: center; gap: 5px; }
 .viewer-item-meta { width: 100%; gap: 10px; line-height: 1.5; }
 .viewer-item-dock { min-width: 0; }
-.viewer-item-dock svg { flex: none; color: var(--nier-info); }
+.viewer-item-dock svg { flex: none; color: #a07800; }
+.viewer-item-dock svg[data-kind='worktree'] { color: var(--nier-info); }
+.viewer-item-dock svg[data-kind='unknown'] { color: var(--nier-muted); }
 .viewer-item-dock span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .viewer-item-state { margin-inline-start: auto; flex: none; white-space: nowrap; }
 .viewer-item-state::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
