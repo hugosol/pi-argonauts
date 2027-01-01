@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../../support/auth'
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -24,10 +25,10 @@ test('unavailable selected Pi file is reported without launching by ID', async (
   const connection = await register.json()
   await retireAgent(server, connection)
   const historyBefore = historySnapshot(server)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'agent')
-  await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-  const row = page.getByRole('row').filter({ hasText: 'Selected Pi history' })
+  await page.getByRole('tab', { name: 'Agent 历史' }).click()
+  const row = page.getByRole('article').filter({ hasText: 'Selected Pi history' })
   const offset = server.herdrCalls().length
   const response = page.waitForResponse(r => r.url().endsWith('/api/agents/resume') && r.request().method() === 'POST')
   await row.getByRole('button', { name: 'Resume', exact: true }).click()
@@ -51,17 +52,17 @@ test('Pi Resume shows confirmed default-workspace fallback and visible failure, 
   fs.mkdirSync(cwd)
   const native = path.join(cwd, 'old pi conversation.jsonl')
   fs.writeFileSync(native, `${JSON.stringify({ type: 'session', id: 'pi-browser-exact', cwd })}\n`)
-  const task = await fetch(`${server.baseURL}/api/tasks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Different Bot', harness: 'pi', model: 'gpt-6.1-sol', thinking: 'high', prompt: 'BOT INITIAL MUST NEVER BE SUBMITTED' }) })
+  const task = await fetchApi(`${server.baseURL}/api/tasks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Different Bot', harness: 'pi', model: 'gpt-6.1-sol', thinking: 'high', prompt: 'BOT INITIAL MUST NEVER BE SUBMITTED' }) })
   expect(task.status).toBe(200)
   const register = await fetch(`${server.baseURL}/api/sessions/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: 'pi-browser-exact', kind: 'register', data: { cwd, harness: 'pi', sessionName: 'Historical Pi', sessionFile: native, forkSources: [{ kind: 'root', sessionId: 'pi-browser-exact' }] } }) })
   expect(register.status).toBe(200)
   const connection = await register.json()
   await retireAgent(server, connection)
   server.setHerdrBehavior({ native_session: { agent: 'pi', source: 'herdr:pi', kind: 'path', value: native } })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'agent')
-  await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-  const row = page.getByRole('row').filter({ hasText: 'Historical Pi' })
+  await page.getByRole('tab', { name: 'Agent 历史' }).click()
+  const row = page.getByRole('article').filter({ hasText: 'Historical Pi' })
   const response = page.waitForResponse((r) => r.url().endsWith('/api/agents/resume') && r.request().method() === 'POST')
   await row.getByRole('button', { name: 'Resume', exact: true }).click()
   const result = await (await response).json()
@@ -80,7 +81,7 @@ test('Pi Resume shows confirmed default-workspace fallback and visible failure, 
   await page.screenshot({ path: test.info().outputPath('pi-resume-confirmed-fallback.png'), fullPage: true })
 
   await expect(row.getByRole('button', { name: 'Resume', exact: true })).toBeDisabled()
-  const blocked = await fetch(`${server.baseURL}/api/agents/resume`, {
+  const blocked = await fetchApi(`${server.baseURL}/api/agents/resume`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ agentId: connection.agentId, sessionId: 'pi-browser-exact', harness: 'pi' }),
   })

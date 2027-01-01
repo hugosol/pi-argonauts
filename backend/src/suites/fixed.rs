@@ -41,26 +41,27 @@ pub(super) struct Builtin {
     pub path: &'static str,
     pub harness: Harness,
     pub condition: Option<&'static str>,
+    pub icon: &'static str,
 }
 
 macro_rules! entry {
-    ($host:ident, $id:literal, $suffix:literal, $condition:expr) => {
-        Builtin { id: $id, path: concat!("lib/extensions/", $id, $suffix), harness: Harness::$host, condition: $condition }
+    ($host:ident, $id:literal, $suffix:literal, $condition:expr, $icon:literal) => {
+        Builtin { id: $id, path: concat!("lib/extensions/", $id, $suffix), harness: Harness::$host, condition: $condition, icon: $icon }
     };
 }
 
 pub(super) const BUILTINS: &[Builtin] = &[
-    entry!(Pi, "pi-connect-argo", ".mjs", Some("受管接入")),
-    entry!(Pi, "pi-herdr-agent-state", ".ts", Some("仅 Herdr TUI")),
-    entry!(Pi, "pi-node-agent", ".mjs", Some("节点分步交接")),
-    entry!(Pi, "pi-chief-report", ".mjs", Some("chief 直接委派单次交付")),
-    entry!(Pi, "pi-suite", ".mjs", Some("Pi 受管会话")),
-    entry!(Pi, "pi-model-cost", ".mjs", None),
-    entry!(Omp, "omp-connect-argo", ".mjs", Some("受管接入")),
-    entry!(Omp, "omp-herdr-agent-state", ".ts", Some("仅 Herdr TUI")),
-    entry!(Omp, "omp-node-agent", ".mjs", Some("节点分步交接")),
-    entry!(Omp, "omp-chief-report", ".mjs", Some("chief 直接委派单次交付")),
-    entry!(Omp, "omp-model-cost", ".mjs", None),
+    entry!(Pi, "pi-connect-argo", ".mjs", Some("受管接入"), "shield"),
+    entry!(Pi, "pi-herdr-agent-state", ".ts", Some("仅 Herdr TUI"), "eye"),
+    entry!(Pi, "pi-node-agent", ".mjs", Some("节点分步交接"), "winged-boots"),
+    entry!(Pi, "pi-chief-report", ".mjs", Some("chief 直接委派单次交付"), "scroll"),
+    entry!(Pi, "pi-suite", ".mjs", Some("Pi 受管会话"), "armor"),
+    entry!(Pi, "pi-model-cost", ".mjs", None, "orb"),
+    entry!(Omp, "omp-connect-argo", ".mjs", Some("受管接入"), "shield"),
+    entry!(Omp, "omp-herdr-agent-state", ".ts", Some("仅 Herdr TUI"), "eye"),
+    entry!(Omp, "omp-node-agent", ".mjs", Some("节点分步交接"), "winged-boots"),
+    entry!(Omp, "omp-chief-report", ".mjs", Some("chief 直接委派单次交付"), "scroll"),
+    entry!(Omp, "omp-model-cost", ".mjs", None, "orb"),
 ];
 
 pub(crate) fn builtins(harness: Harness) -> impl Iterator<Item = (&'static str, &'static str)> {

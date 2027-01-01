@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
@@ -15,7 +16,7 @@ test('Cutover 跨设备预填但不重置草稿，关闭后恢复 Task，模型�
     const saved = await jsonPost(baseURL, '/api/tasks', {
       name: '检查文档', harness: 'omp', model: 'default', thinking: 'default', defaultDock: dock, prompt: '检查文档',
     })
-    await page.goto(baseURL)
+    await openApp(page, baseURL)
     await clickMainTab(page, 'task')
     const cutover = page.getByTestId('task-cutover-open')
     await cutover.click()
@@ -48,7 +49,7 @@ test('Cutover 跨设备预填但不重置草稿，关闭后恢复 Task，模型�
     await expect(dialog.getByTestId('agent-model')).toHaveValue('deepseek-flash')
     await expect(dialog.getByTestId('agent-thinking')).toHaveValue('high')
     await dialog.getByTestId('agent-thinking').selectOption('low')
-    const changed = await request.put(`${baseURL}/api/settings/model-cutover`, {
+    const changed = await apiRequest(request, 'PUT', `${baseURL}/api/settings/model-cutover`, {
       data: { enabled: true, model: 'gpt-6.3-astra', thinking: 'medium' },
     })
     expect(changed.ok()).toBe(true)

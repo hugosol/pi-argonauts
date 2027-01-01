@@ -1,3 +1,4 @@
+import { openApp } from '../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
@@ -5,7 +6,7 @@ import { startServer, writeSuite } from '../support/support'
 import { clickMainTab, reloadSuiteDefinitions, expectDialogInsideViewport, expectNoHorizontalOverflow, jsonPost, scrollToDialogAction, switchToTaskList, dockRowFor } from '../support/ui'
 
 // P49 approved seam: production browser UI + public HTTP, real disk and TOML.
-// Source: ticket 07. Plausible violation: navigation loses concrete selections, a
+// Source: ticket 07. Plausible violation: editing loses concrete selections, a
 // narrow dialog clips actions, or failures pretend to save/erase the user's draft.
 // Each viewport exercises the controls, observes public persisted values, and
 // captures both normal and error states. No page routes, in-memory API or Herdr double.
@@ -13,7 +14,7 @@ for (const profile of [
   { name: 'desktop', width: 1280, height: 900 },
   { name: 'mobile-viewport', width: 390, height: 844 },
 ]) {
-  test(`P49 ${profile.name}: edit, navigate, persist and correct real failures`, async ({ page, browser }, info) => {
+  test(`P49 ${profile.name}: edit, persist and correct real failures`, async ({ page, browser }, info) => {
     await page.setViewportSize({ width: profile.width, height: profile.height })
     const server = await startServer()
     // Shipped options with isolated real entry files and a test-owned roots snapshot.
@@ -27,6 +28,9 @@ for (const profile of [
     })
     const dialog = page.getByTestId('task-dialog')
     const action = async (id: string) => {
+      if (id === 'task-edit' && profile.name === 'mobile-viewport') {
+        await page.getByTestId('task-item').getByRole('button', { name: /^更多操作：/ }).click()
+      }
       const control = page.getByTestId(id)
       await control.scrollIntoViewIfNeeded()
       await control.click()
@@ -46,7 +50,7 @@ for (const profile of [
       prompt: '第一行：检查发布\n第二行：保留中文、"引号" 与 C:\\alpha',
     }
     try {
-      await page.goto(server.baseURL)
+      await openApp(page, server.baseURL)
       await clickMainTab(page, 'task')
       actions.push('click task tab')
       if (profile.name === 'mobile-viewport') {
@@ -64,27 +68,29 @@ for (const profile of [
       actions.push('fill all preset fields')
       await page.getByTestId('task-name').scrollIntoViewIfNeeded()
       await capture('preset')
-      await action('task-next')
-      await expect(page.getByTestId('task-suite')).toHaveValue('')
+      const suite = dialog.getByTestId('task-suite')
+      await suite.scrollIntoViewIfNeeded()
+      await expect(suite).toHaveValue('')
+      await expect(dialog.getByText(/System 和 Common 自动应用/)).toBeVisible()
       await capture('suite')
-      await action('task-back')
       for (const [id, expected] of [['name', draft.name], ['harness', 'omp'], ['model', 'gpt-6.1-sol'], ['thinking', 'high'], ['skill', 'code-review'], ['prompt', draft.prompt]]) {
         await expect(page.getByTestId(`task-${id}`)).toHaveValue(expected)
       }
-      await action('task-next')
-      await action('task-next')
-      for (const [id, expected] of Object.entries({ name: draft.name, harness: 'oh-my-pi', model: 'GPT-6.1-Sol', thinking: 'high', skill: '/code-review', prompt: draft.prompt, fixed: 'System 和 Common 自动应用' })) {
-        await expect(page.getByTestId(`summary-${id}`)).toHaveText(expected)
+      for (const [id, label] of Object.entries({ harness: 'oh-my-pi', model: 'GPT-6.1-Sol', thinking: 'high', skill: '/code-review', suite: '不选 Suite' })) {
+        const field = dialog.getByTestId(`task-${id}`)
+        await expect(field).toBeVisible()
+        await expect(field.locator('option:checked')).toHaveText(label)
       }
       expect((await server.getTasks()).tasks).toEqual([])
-      await capture('summary')
+      await dialog.getByTestId('task-prompt').scrollIntoViewIfNeeded()
+      await capture('prompt')
       await scrollToDialogAction(dialog, page.getByTestId('save-task'))
-      await capture('summary-actions')
+      await capture('editor-actions')
       await action('save-task')
       await expect(page.getByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
       const saved = (await server.getTasks()).tasks[0]
       expect(saved).toEqual({ id: expect.any(String), ...draft })
-      actions.push('public GET matches all summary literals; nothing saved before explicit save')
+      actions.push('public GET matches all editor values; nothing saved before explicit save')
 
       await switchToTaskList(page)
       actions.push('click 切换到列表视图')
@@ -97,12 +103,8 @@ for (const profile of [
       await page.getByTestId('task-thinking').selectOption('off')
       await page.getByTestId('task-skill').selectOption('teach')
       await page.getByTestId('task-prompt').fill('编辑第一行\n编辑第二行')
-      await action('task-next')
-      await action('task-back')
       await expect(page.getByTestId('task-prompt')).toHaveValue('编辑第一行\n编辑第二行')
       await expect(page.getByTestId('task-thinking')).toHaveValue('off')
-      await action('task-next')
-      await action('task-next')
       const edited = { ...saved, name: 'P49 编辑后巡检', harness: 'pi', model: 'deepseek-flash', thinking: 'off', skill: 'teach', prompt: '编辑第一行\n编辑第二行' }
       const originalMode = fs.statSync(server.storageFile).mode
       fs.chmodSync(server.storageFile, 0o444)
@@ -113,12 +115,8 @@ for (const profile of [
         await page.getByTestId('task-form-error').scrollIntoViewIfNeeded()
         await capture('persistence-error')
       } finally { fs.chmodSync(server.storageFile, originalMode) }
-      await action('task-back')
-      await action('task-back')
       await expect(page.getByTestId('task-name')).toHaveValue(edited.name)
       await expect(page.getByTestId('task-prompt')).toHaveValue(edited.prompt)
-      await action('task-next')
-      await action('task-next')
       await action('save-task')
       await expect(page.getByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
       expect((await server.getTasks()).tasks).toEqual([edited])
@@ -129,9 +127,7 @@ for (const profile of [
       const directory = writeSuite(server, { id: 'responsive-tools-pi', name: '视口工具集', harness: 'pi' })
       await reloadSuiteDefinitions(server.baseURL)
       await action('task-edit')
-      await action('task-next')
       await page.getByTestId('task-suite').selectOption('responsive-tools-pi')
-      await action('task-next')
       await action('save-task')
       await expect(page.getByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
       const selected = { ...edited, suite: 'responsive-tools-pi' }
@@ -140,12 +136,11 @@ for (const profile of [
       await reloadSuiteDefinitions(server.baseURL)
       await action('task-edit')
       await expect(page.getByTestId('task-selection-error')).toContainText('responsive-tools-pi')
-      await action('task-next')
       await expect(page.getByTestId('task-suite-issue')).toContainText('responsive-tools-pi')
+      await page.getByTestId('task-suite-issue').scrollIntoViewIfNeeded()
       await capture('unavailable-selection')
       await page.getByTestId('task-suite').selectOption('')
-      await action('task-next')
-      await expect(page.getByTestId('summary-suite')).toHaveText('不选 Suite')
+      await expect(suite.locator('option:checked')).toHaveText('不选 Suite')
       await action('save-task')
       await expect(page.getByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
       expect((await server.getTasks()).tasks).toEqual([edited])

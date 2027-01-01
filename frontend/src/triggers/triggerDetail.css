@@ -100,6 +100,7 @@
 .trigger-enabled { min-height: 44px; cursor: pointer; }
 .trigger-enabled input { accent-color: var(--nier-ink); width: 18px; height: 18px; margin: 0; }
 .trigger-fields-row { display: flex; flex-wrap: wrap; align-items: end; gap: 14px 20px; }
+.trigger-fields-row:has(> .launch-dock-field) { align-items: start; }
 .trigger-fields-row > :is(label:not(.trigger-enabled), div) { flex: 1 1 16rem; }
 .trigger-basic .trigger-enabled { flex: none; margin-inline: 4px; }
 .trigger-form-body :is(input, select, textarea, button, summary) { scroll-margin-block: 65px 140px; }
@@ -120,7 +121,7 @@
 .trigger-task-fields > p { grid-column: 1/-1; }
 .trigger-run-fields :is(p, ul), .trigger-file-list ul { margin: 0; }
 .trigger-run-fields fieldset > div + div { margin-top: 12px; }
-.trigger-run-fields button:not(.nier-button) {
+.trigger-run-fields button:not(.nier-button, .launch-picker) {
   background: none; border: 0; font: inherit; font-size: 14px; cursor: pointer;
   color: var(--nier-info); padding: 6px 0; text-align: left;
 }

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
+import { dockRegistry } from '../support/dockRegistry'
 import { RunLaunchForm } from '../../src/workflow/launch/RunLaunchForm'
 
 const file = 'review.json'
@@ -17,7 +18,7 @@ function serve() {
   const launch = vi.fn().mockImplementation(async (url: string) => Response.json(url === previewUrl ? preview : consoleLaunch))
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     if (url === '/api/tasks') return Response.json({ tasks: [manager], options: { harnesses: ['pi-durable'], models: ['default'], thinking: {}, skills: [], suites: [] } })
-    if (url === '/api/docks') return Response.json({ docks: [{ id: 'work', path: 'C:/work' }] })
+    if (url === '/api/docks') return Response.json(dockRegistry([{ id: 'work', path: 'C:/work' }]))
     if (url === `/api/scheduler/maps/${file}/inputs`) {
       const { title, ...rules } = current
       return Response.json({ ...rules, revision: { file, original: JSON.stringify({ title, ...rules }) } })

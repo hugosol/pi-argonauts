@@ -1,3 +1,4 @@
+import { openApp } from '../support/auth'
 import { expect, test } from '@playwright/test'
 import { startServer } from '../support/support'
 import { clickMainTab } from '../support/ui'
@@ -19,7 +20,7 @@ test('Console previews HTML on demand, renders SVG without loading resources and
       await page.route(url => url.pathname === agents + '/events', route => route.fulfill({
         contentType: 'text/event-stream', body: `event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`,
       }))
-      await page.goto(server.baseURL)
+      await openApp(page, server.baseURL)
       await clickMainTab(page, 'console')
       const body = page.getByRole('list', { name: '对话正文' })
       const user = body.getByRole('listitem', { name: '用户', exact: true })

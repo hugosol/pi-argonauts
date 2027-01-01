@@ -3,11 +3,15 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import buildExtensions from '../extensions/build.mjs';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { tmpdir } from 'node:os';
+import { createInterface } from 'node:readline';
 import { join, relative, resolve, sep } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
+// This test owns a fresh installation. Never forward an operator’s API token to its children.
+delete process.env.PI_ARGONAUTS_API_TOKEN;
 const root = resolve(import.meta.dirname, '..');
 const tar = join(process.env.SystemRoot, 'System32', 'tar.exe');
 const metadata = execFileSync('cargo', ['metadata', '--locked', '--no-deps', '--format-version=1'], { cwd: join(root, 'backend') });
@@ -23,31 +27,53 @@ function files(dir) {
         .map(file => relative(dir, join(file.parentPath, file.name))).sort();
 }
 
+// Direct loopback only: no environment proxy and no automatic redirects.
+function json(port, path, method, token, body) {
+    return new Promise((resolve, reject) => {
+        const req = request({
+            hostname: '127.0.0.1', port, path, method, agent: false, signal: AbortSignal.timeout(10000),
+            headers: {
+                ...(token && { Authorization: 'Bearer ' + token }),
+                ...(body && { 'Content-Type': 'application/json' }),
+            },
+        }, response => {
+            let text = '';
+            response.setEncoding('utf8');
+            response.on('data', chunk => { text += chunk; });
+            response.on('error', reject);
+            response.on('end', () => {
+                if (response.statusCode !== 200) return reject(new Error(path + ': HTTP ' + response.statusCode));
+                try { resolve(JSON.parse(text)); }
+                catch { reject(new Error(path + ': invalid JSON')); }
+            });
+        });
+        req.on('error', reject);
+        req.end(body && JSON.stringify(body));
+    });
+}
+
 async function checkDeployment(dir, inspect) {
     const child = spawn(join(dir, 'pi-argonauts.exe'), [], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
     const closed = once(child, 'close');
-    let log = '';
     const ready = new Promise((resolve, reject) => {
         child.on('error', reject);
-        child.on('close', code => reject(new Error('Deployment exited ' + code + ': ' + log)));
-        child.stderr.on('data', chunk => { log += chunk; });
-        child.stdout.on('data', chunk => {
-            log += chunk;
-            const origin = log.match(/http:\/\/127\.0\.0\.1:\d+(?=\/|\s)/)?.[0];
-            if (origin) resolve(new URL(origin));
+        child.on('close', code => reject(new Error('Deployment exited before sign-in: ' + code)));
+        child.stderr.resume();
+        createInterface({ input: child.stdout }).on('line', line => {
+            const login = /^\[pi-argonauts\] Sign in \(10 min\): http:\/\/127\.0\.0\.1:(\d+)\/#login=([\w.~-]+)$/.exec(line);
+            if (login) resolve({ port: Number(login[1]), token: login[2] });
         });
     });
     const timeout = setTimeout(() => child.kill(), 30000);
     try {
-        const base = await ready;
-        await inspect(async (path, body) => {
-            const response = await fetch(new URL(path, base), body && {
-                method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-            });
-            const value = await response.json();
-            assert.equal(response.status, 200, JSON.stringify(value));
-            return value;
-        });
+        const { port, token } = await ready;
+        await assert.rejects(json(port, '/api/task-backgrounds', 'GET', null), /HTTP 401/);
+        const browser = await json(port, '/api/security/exchange', 'POST', null, { token, label: 'Release check' });
+        assert.equal(browser.temporary, false);
+        assert.ok(browser.token?.startsWith('web_'));
+        const api = await json(port, '/api/security/tokens', 'POST', browser.token, { label: 'Release automation' });
+        assert.ok(api.token?.startsWith('api_'));
+        await inspect((path, body) => json(port, path, body ? 'PUT' : 'GET', api.token, body));
     } finally {
         clearTimeout(timeout);
         child.kill();
@@ -77,7 +103,7 @@ test('standalone Windows install and in-place upgrade', async t => {
     assert.match(system, /^local_file = "config\.toml"$/m);
     assert.match(system, /^static_directory = "\$\{core\.roots\.project\}\/static"/m);
     assert.match(system, /^active = 'direct'/m);
-    assert.match(system, /^listen_addr = '127\.0\.0\.1:18787'/m);
+    assert.match(system, /^port = 18787\b/m);
     assert.deepEqual(readdirSync(join(dir, 'lib')).sort(), [
         'agent-host-sdk.d.mts', 'agent-host-sdk.mjs', 'extensions', 'pi-durable.mjs',
     ]);
@@ -132,9 +158,12 @@ test('standalone Windows install and in-place upgrade', async t => {
         'ok-use': { command: '${environment.features.brick.ok-use.python}', args: ['-m', 'ok_use'] },
     });
 
+    const backgrounds = ['lights', 'starfield'];
+    const backgroundDir = id => 'meta-data/task-backgrounds/' + id;
     const defaults = join(temp, 'defaults.tar');
     execFileSync('git', ['archive', '--format=tar', '-o', defaults, 'HEAD', '--', 'setup.toml', 'setup.md',
         'meta-data/tasks.json', 'meta-data/task-options.toml', 'meta-data/triggers.json', 'meta-data/behaviors',
+        ...backgrounds.flatMap(id => ['background.json', 'style.css'].map(file => backgroundDir(id) + '/' + file)),
         'meta-data/workflow-maps', 'meta-data/suites', 'meta-data/bricks', 'meta-data/scripts', 'meta-data/docs'], { cwd: root });
     execFileSync(tar, ['-xf', defaults], { cwd: expected });
     assert.deepEqual(files(join(dir, 'meta-data')), files(join(expected, 'meta-data')));
@@ -156,10 +185,16 @@ test('standalone Windows install and in-place upgrade', async t => {
     assert.equal(JSON.parse(durable.stdout).code, 'auth-file');
 
     const product = files(dir).filter(file => !file.startsWith('meta-data' + sep));
-    writeFileSync(join(dir, 'config.toml'), "core.server.listen_addr = '127.0.0.1:0'\n[mdns]\nenabled = false\n");
+    writeFileSync(join(dir, 'config.toml'), 'core.server.port = 0\n');
     const common = '/api/suites/pi-common';
     const original = JSON.stringify({ name: 'Pi Common', harness: 'pi', skills: ['user-skill'] });
     await checkDeployment(dir, async request => {
+        assert.deepEqual(await request('/api/task-backgrounds'), {
+            backgrounds: backgrounds.map(id => ({
+                id, ...JSON.parse(read(backgroundDir(id) + '/background.json')), css: read(backgroundDir(id) + '/style.css'),
+            })),
+            issues: [],
+        });
         const catalog = await request('/api/scheduler/behaviors');
         assert.ok(catalog.behaviors.some(item => item.id === 'bot-map-create-bot-v2' && item.map_file === 'create-behavior-v2.json'));
         const list = await request('/api/suites');
@@ -181,9 +216,15 @@ test('standalone Windows install and in-place upgrade', async t => {
         }
         await request(common, { id: 'pi-common', files: { 'suite.json': { text: original, hash: null } } });
     });
+    const customCss = '.background { background: #123; }';
+    writeFileSync(join(dir, backgroundDir('lights'), 'style.css'), customCss);
+    rmSync(join(dir, backgroundDir('starfield')), { recursive: true });
     writeFileSync(join(dir, 'lib/extensions/pi-connect-argo.mjs'), 'old product');
     execFileSync(tar, ['-xf', archive('-update')], { cwd: dir });
     await checkDeployment(dir, async request => {
+        const catalog = await request('/api/task-backgrounds');
+        assert.deepEqual(catalog.issues, []);
+        assert.deepEqual(catalog.backgrounds.map(item => [item.id, item.css]), [['lights', customCss]]);
         const prefs = await request(common);
         assert.equal(prefs.files['suite.json'].text, original);
         assert.equal(read('lib/extensions/pi-connect-argo.mjs'), readFileSync(join(development, 'lib/extensions/pi-connect-argo.mjs'), 'utf8'));

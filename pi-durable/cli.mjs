@@ -1,6 +1,5 @@
-import { readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { delegationPreview, nativeDelegationPlan, observeNativeWorkflow, reviewedDelegationPlan } from './native-projection.mjs';
-import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHostChannel, receiveNativeChiefReport } from './host-channel.mjs';
 import { createInterface } from 'node:readline';
@@ -14,7 +13,10 @@ import { contextProjection, historyContext } from './conversation-context.mjs';
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity })[Symbol.asyncIterator]();
 const command = await input.next();
 if (command.done) process.exit(1);
-const init = JSON.parse(command.value);
+let init;
+try { init = JSON.parse(command.value); }
+catch { process.exit(1); } // A parse error can quote part of a credential.
+
 const { agentId, runId, cwd, authFile, database, model, thinking, managerConversationId } = init;
 const MAX_FRAME = 8 * 1024 * 1024;
 const encode = frame => `${JSON.stringify({ agentId, runId, ...frame })}\n`;
@@ -22,6 +24,22 @@ const write = line => new Promise((resolve, reject) => {
   process.stdout.write(line, error => error ? reject(error) : resolve());
 });
 const send = frame => write(encode(frame));
+
+if (init.command === 'model-login') {
+  const reply = frame => write(`${JSON.stringify(frame)}\n`);
+  let result;
+  let code = 'proxy-configuration';
+  try {
+    if (init.action === 'codex' || init.action === 'test') configureProxy(init.proxy);
+    code = 'login-failed';
+    const { modelLogin } = await import('./model-login.mjs');
+    result = await modelLogin(init, input, reply);
+  } catch {
+    result = { status: 'error', code };
+  }
+  await reply(result);
+  process.exit(0);
+}
 
 function messageText(content) {
   if (typeof content === 'string') return content;
@@ -155,64 +173,10 @@ async function existingDatabase({ expectedAgent, receiptOnly = false } = {}) {
   }
 }
 
-class MissingCredential extends Error {}
-
-function requireUsableCredential(credential) {
-  if (credential === undefined) throw new MissingCredential();
-  const present = value => typeof value === 'string' && value.trim().length > 0;
-  if (credential?.type === 'api_key' && present(credential.key)) return credential;
-  if (credential?.type === 'oauth' && present(credential.access) && present(credential.refresh) && Number.isFinite(credential.expires)) {
-    return credential;
-  }
-  throw new Error();
-}
-
-async function credentialStore(native) {
-  if (native) {
-    const read = async signal => JSON.parse(await readFile(authFile, { encoding: 'utf8', signal }));
-    const denied = () => { throw new Error('Native workflow credentials are read-only'); };
-    return {
-      async read(id, options) {
-        const entries = await read(options?.signal);
-        return requireUsableCredential(Object.hasOwn(entries, id) ? entries[id] : undefined);
-      },
-      async list(options) {
-        const result = [];
-        for (const [providerId, credential] of Object.entries(await read(options?.signal))) {
-          const type = credential?.type;
-          if (type === 'api_key' || type === 'oauth') result.push({ providerId, type });
-        }
-        return result;
-      },
-      // Do not invoke a refresh callback: the provider could rotate the token
-      // even if the driver then declined to write it.
-      modify: denied,
-      delete: denied,
-    };
-  }
-  const { AuthStorage } = await import('#pi-core/auth-storage.js');
-  const store = AuthStorage.create(authFile);
-  return {
-    async read(id, options) {
-      // ModelRuntime normally falls back to ambient credentials on undefined.
-      return requireUsableCredential(await store.read(id, options));
-    },
-    list: store.list.bind(store),
-    modify(id, update, options) {
-      return store.modify(id, async current => {
-        const next = await update(current);
-        // Validate rotation output inside the SDK's locked transaction.
-        return next === undefined ? undefined : requireUsableCredential(next);
-      }, options);
-    },
-    delete: store.delete.bind(store),
-  };
-}
-
 async function* suppressAuthDiagnostics(events) {
   for await (const event of events) {
     if (event.type === 'error' && event.error.stopReason === 'error') {
-      // Pi 1.7 emits SDK error messages, not HTTP status fields. Only inspect
+      // Pi emits SDK error messages, not HTTP status fields. Only inspect
       // SDK prefixes, never free-form provider bodies or OAuth causes.
       const detail = event.error.errorMessage ?? '';
       let code;
@@ -222,10 +186,8 @@ async function* suppressAuthDiagnostics(events) {
           /^(?:API key auth failed for |Credential store read failed for |Provider is not configured: |OAuth auth derivation failed for )/.test(detail)) {
         code = 'auth-invalid';
       }
-      if (code) {
-        yield { ...event, error: { ...event.error, errorMessage: code } };
-        continue;
-      }
+      yield { ...event, error: { ...event.error, diagnostics: undefined, errorMessage: code ?? 'model-failed' } };
+      continue;
     }
     yield event;
   }
@@ -310,15 +272,12 @@ async function run() {
   failure = 'proxy-configuration';
   configureProxy(init.proxy);
   failure = 'runtime-dependency';
-  // The default loaders look up provider files relative to the installed pi-ai package.
-  (await import('@earendil-works/pi-ai/lazy-oauth')).registerLazyOAuthFlows();
-  (await import('@earendil-works/pi-ai/lazy-bedrock-provider')).registerLazyBedrockProvider();
   const [
     { BACKGROUND_CONTEXT: context }, sdk, { NodeSqliteDatabase, openNodeSqliteStorage },
-    { ModelRuntime }, { lazyStream }, { NodeExecutionEnv }, { CodingTools },
+    { CredentialError, credentialStore, modelRuntime }, { lazyStream }, { NodeExecutionEnv }, { CodingTools },
   ] = await Promise.all([
     import('@earendil-works/chord/context'), import('@earendil-works/pi-durable'),
-    import('@earendil-works/pi-durable/storage/sqlite/node'), import('#pi-core/model-runtime.js'),
+    import('@earendil-works/pi-durable/storage/sqlite/node'), import('./model-auth.mjs'),
     import('@earendil-works/pi-ai'), import('@earendil-works/pi-durable/env/node'), import('@earendil-works/pi-durable/tools'),
   ]);
   const { createRegistry, Harness, AgentDoc, LiveDoc } = sdk;
@@ -336,13 +295,9 @@ async function run() {
   failure = 'auth-file';
   if (!(await stat(authFile)).isFile()) throw new Error();
   failure = 'runtime-dependency';
-  const credentials = await credentialStore(nativeConfig);
+  const credentials = credentialStore(init);
   failure = 'model-configuration';
-  const models = await ModelRuntime.create({
-    credentials,
-    modelsPath: join(dirname(authFile), 'models.json'),
-    refreshOnCreate: false,
-  });
+  const models = await modelRuntime(authFile, credentials);
   if (models.getError() || !models.getPhysicalModel(provider, modelId)) throw new Error();
   for (const operation of ['streamSimple', 'streamDeferred']) {
     const stream = models[operation].bind(models);
@@ -354,7 +309,7 @@ async function run() {
   try {
     await credentials.read(provider, { signal: AbortSignal.timeout(3000) });
   } catch (error) {
-    if (error instanceof MissingCredential) failure = 'auth-missing';
+    if (error instanceof CredentialError && error.message === 'auth-missing') failure = 'auth-missing';
     throw error;
   }
 

@@ -1,6 +1,8 @@
 {
   "name": "日常工作",
   "harness": "omp",
+  "icon": "shrine-maiden",
+  "description": "对照翻译专业资料和 PDF 书籍，梳理需求。",
   "bricks": [
     "expert-translate",
     "pdf-book-translate",

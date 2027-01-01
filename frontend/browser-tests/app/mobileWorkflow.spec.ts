@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../support/auth'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -192,8 +193,7 @@ async function addTaskThroughUi(
     await prompt.pressSequentially(line)
   }
   await expect(prompt).toHaveValue(literal.prompt)
-
-
+  await scrollToDialogAction(dialog, page.getByTestId('save-task'))
   await saveTask(page, touch)
   await expect(page.getByTestId('task-dialog')).toHaveCount(0)
   await expect(page.getByTestId('task-item')).toHaveCount(1)
@@ -212,7 +212,7 @@ for (const profile of PROFILES) {
       const { dock, cwd } = await prepareDock(server.baseURL)
       await jsonPost(server.baseURL, '/api/tasks', LAUNCH_TASK)
       await registerAgent(server, 'modal-history', { harness: 'omp', cwd, sessionName: '历史来源' })
-      await page.goto(server.baseURL)
+      await openApp(page, server.baseURL)
 
       async function checkEntry(opener: Locator, empty = false, returnFocus = opener) {
         await opener.press('Enter')
@@ -271,8 +271,8 @@ for (const profile of PROFILES) {
       const standard = await checkEntry(page.getByRole('button', { name: 'chief', exact: true }), true)
       await clickMainTab(page, 'agent', profile.hasTouch)
       if (profile.isMobile) await page.getByRole('tab', { name: 'Agent 历史' }).tap()
-      else await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-      const source = page.getByRole('row').filter({ hasText: '历史来源' })
+      else await page.getByRole('tab', { name: 'Agent 历史' }).click()
+      const source = page.getByRole('article').filter({ hasText: '历史来源' })
       expect(await checkEntry(source.getByRole('button', { name: 'Rerun' }))).toEqual(standard)
       await clickMainTab(page, 'console', profile.hasTouch)
       const more = page.getByRole('button', { name: '更多操作', exact: true })
@@ -300,7 +300,7 @@ for (const profile of PROFILES) {
         },
       })
       const { dock, cwd } = await prepareDock(server.baseURL)
-      await page.goto(server.baseURL)
+      await openApp(page, server.baseURL)
       await expectNoHorizontalOverflow(page)
 
       // Task 新增：配置联动与多行 prompt 在该尺寸可用。
@@ -321,7 +321,10 @@ for (const profile of PROFILES) {
       // 编辑：带回已保存值，保存后独立客户端读到新字面值。
       await switchToTaskList(page, profile.hasTouch)
       const row = page.getByTestId('task-item')
-      await activate(row.getByTestId('task-edit'), profile.hasTouch)
+      const management = profile.isMobile ? page.getByRole('dialog', { name: 'Task 操作' }) : row
+      const more = row.getByRole('button', { name: /^更多操作：/ })
+      if (profile.isMobile) await more.tap()
+      await activate(management.getByTestId('task-edit'), profile.hasTouch)
       const editDialog = page.getByTestId('task-dialog')
       await expect(editDialog).toBeVisible()
       await expectDialogInsideViewport(editDialog)
@@ -342,12 +345,13 @@ for (const profile of PROFILES) {
       expect(taskFields(afterEdit.tasks[0])).toEqual(EDITED)
 
       // 删除：页面与独立客户端都不再提供该 Task。
-      await activate(row.getByTestId('task-delete'), profile.hasTouch)
+      if (profile.isMobile) await more.tap()
+      await activate(management.getByTestId('task-delete'), profile.hasTouch)
       await expectDialogInsideViewport(page.getByTestId('task-delete-dialog'))
       await activate(page.getByTestId('task-delete-confirm'), profile.hasTouch)
       await expect(page.getByTestId('task-empty')).toBeVisible()
       expect((await server.getTasks()).tasks).toEqual([])
-      const removed = await fetch(
+      const removed = await fetchApi(
         `${server.baseURL}/api/tasks/${encodeURIComponent(afterEdit.tasks[0].id)}`,
       )
       expect(removed.status).toBe(404)
@@ -480,7 +484,7 @@ test.describe('移动尺寸失败结果', () => {
     const { dock, cwd } = await prepareDock(server.baseURL)
     await jsonPost(server.baseURL, '/api/tasks', LAUNCH_TASK)
 
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await openFiles(page, true)
     const dockRow = dockRowFor(page, dock)
     await dockRow.getByTestId('dock-launch-agent').tap()

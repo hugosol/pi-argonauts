@@ -3,17 +3,18 @@
  *
  * 服务端每次（重）连的第一帧都是全量 `snapshot`（会话 + 关机状态），之后只推 `upsert`/`remove` 会话
  * 增量与 `shutdown` 关机状态事件；断线期间错过的事件不补，重连即收敛。因此这里**没有任何轮询、时钟或
- * 退避逻辑**：重连交给浏览器 `EventSource` 自己的重试（服务端给了 `retry: 2s`），前端只负责把收到的帧
+ * 退避逻辑**：重连交给认证事件流处理（服务端给了 `retry: 2s`），前端只负责把收到的帧
  * 映射成视图。
  *
  * 断线只降级、不丢数据：最后一帧原样保留并在页面上标注可能过期，恢复**只**由一份完整的 `snapshot`
  * 首帧完成（`open` 事件与任何增量都不算恢复证据，见 `handleFrame`）。
  *
  * 组件不直接接触全局 `EventSource`——它们只消费 [`SessionFeed`] 契约；真实接线在本模块，由
- * `main.tsx` 注入给页面。`EventSource` 的构造因此是可注入的：jsdom 里没有它，接线测试用假实现驱动
+ * `main.tsx` 注入给页面。事件流的构造因此是可注入的，接线测试用假实现驱动
  * 同一段帧映射代码。
  */
 
+import { openEventStream } from '../security/eventStream'
 import { toShutdownView, type ShutdownView } from '../server/shutdown/shutdownView'
 import { EMPTY_SESSION_FEED, type SessionState, type SessionFeed, type SessionFeedSnapshot, type SessionView } from './sessionFeed'
 import { isViewerSnapshot } from './viewerState'
@@ -24,15 +25,15 @@ export type SessionFrameEvent = { data: string }
 /**
  * 本模块用到的 `EventSource` 子集：订阅命名事件与关闭。
  *
- * 只声明实际用到的部分，真实 `EventSource` 与测试假实现都能满足它；`readyState`/`onmessage` 用不上——
- * 帧都是命名事件（`snapshot`/`upsert`/`remove`），重连由浏览器自己完成。
+ * 只声明实际用到的部分，认证事件流与测试假实现都能满足它；`readyState`/`onmessage` 用不上——
+ * 帧都是命名事件（`snapshot`/`upsert`/`remove`），重连由认证事件流完成。
  */
 export type SessionEventSource = {
   addEventListener(type: string, listener: (event: SessionFrameEvent) => void): void
   close(): void
 }
 
-/** 建立一条连接；默认真实 `EventSource`，测试注入假实现。 */
+/** 建立一条连接；默认使用认证事件流，测试注入假实现。 */
 export type SessionEventSourceFactory = (url: string) => SessionEventSource
 
 /**
@@ -42,8 +43,6 @@ export type SessionEventSourceFactory = (url: string) => SessionEventSource
  * 所以两种情形下相对路径都指向同一个 Pi-Argonauts 实例。
  */
 export const SESSION_EVENTS_URL = '/api/sessions/events'
-
-const defaultEventSourceFactory: SessionEventSourceFactory = (url) => new EventSource(url)
 
 /** 会话状态的封闭取值：未知取值都当作「尚未同步到状态」。 */
 const STATE_VALUES: Record<string, true> = {
@@ -87,8 +86,15 @@ function toSessionView(value: unknown): SessionView | null {
     ...(typeof record.hostControlWarning === 'string' ? { hostControlWarning: record.hostControlWarning } : {}),
     ...(typeof record.deliverable === 'boolean' ? { deliverable: record.deliverable } : {}),
     ...(record.canClose === true ? { canClose: true } : {}),
+    ...(typeof record.herdrTabTitle === 'string' && record.herdrTabTitle.trim() ? { herdrTabTitle: record.herdrTabTitle } : {}),
+    ...(typeof record.focusId === 'string' && record.focusId ? { focusId: record.focusId } : {}),
     ...(typeof record.roundSequence === 'number' && Number.isSafeInteger(record.roundSequence) && record.roundSequence >= 0
       ? { roundSequence: record.roundSequence } : {}),
+    ...(Array.isArray(record.compactModes) && record.compactModes.every(mode => typeof mode === 'string')
+      ? { compactModes: record.compactModes } : {}),
+    ...(record.compactStatus === 'idle' || record.compactStatus === 'compacting' ? { compactStatus: record.compactStatus } : {}),
+    ...(typeof record.compactSequence === 'number' && Number.isSafeInteger(record.compactSequence) && record.compactSequence >= 0
+      ? { compactSequence: record.compactSequence } : {}),
     ...(typeof record.business === 'boolean' ? { business: record.business } : {}),
     ...(sessionName === undefined ? {} : { sessionName }),
     ...(model === undefined ? {} : { model }),
@@ -133,7 +139,7 @@ function parsePayload(data: string): Record<string, unknown> | null {
 export type SseSessionFeedOptions = {
   /** 端点；缺省与页面同源（见 [`SESSION_EVENTS_URL`]）。 */
   url?: string
-  /** 连接的构造方式；缺省用真实 `EventSource`，测试注入假实现。 */
+  /** 连接的构造方式；缺省用认证事件流，测试注入假实现。 */
   eventSourceFactory?: SessionEventSourceFactory
 }
 
@@ -146,7 +152,7 @@ export type SseSessionFeedOptions = {
  */
 export function createSseSessionFeed(options: SseSessionFeedOptions = {}): SessionFeed {
   const url = options.url ?? SESSION_EVENTS_URL
-  const createEventSource = options.eventSourceFactory ?? defaultEventSourceFactory
+  const createEventSource = options.eventSourceFactory ?? openEventStream
 
   let snapshot = EMPTY_SESSION_FEED.getSnapshot()
   let source: SessionEventSource | null = null
@@ -201,7 +207,7 @@ export function createSseSessionFeed(options: SseSessionFeedOptions = {}): Sessi
     if (name === 'viewer') {
       if (!isViewerSnapshot(payload)) return
       const current = snapshot.viewer
-      if (current && (current.epoch !== payload.epoch || current.revision >= payload.revision)) return
+      if (!current || current.epoch !== payload.epoch || current.revision >= payload.revision) return
       publish({ ...snapshot, viewer: payload })
       return
     }
@@ -246,7 +252,7 @@ export function createSseSessionFeed(options: SseSessionFeedOptions = {}): Sessi
     opened.addEventListener('upsert', (event) => handleFrame('upsert', event.data))
     opened.addEventListener('remove', (event) => handleFrame('remove', event.data))
     opened.addEventListener('shutdown', (event) => handleFrame('shutdown', event.data))
-    // 连接健康度：一次错误即降级（浏览器随后自行重连），一次完整的 `snapshot` 首帧即恢复实况。
+    // 连接健康度：一次错误即降级（认证事件流随后重连），一次完整的 `snapshot` 首帧即恢复实况。
     // 这里不重连、不退避、不排定时器，也不监听 `open`——重连后的收敛由服务端的完整首帧负责。
     opened.addEventListener('error', () => noteInterrupted())
   }

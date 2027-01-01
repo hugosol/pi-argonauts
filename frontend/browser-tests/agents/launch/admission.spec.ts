@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import fs from 'node:fs'
@@ -34,7 +35,7 @@ for (const controls of [true, false]) {
         `core.agent_host.implementations.owned.entry = '${file('host.mts')}'`, fs.readFileSync(server.localConfigPath, 'utf8')].join('\n'))
       await server.restart()
       const post = async (route: string, data: object) => {
-        const reply = await page.request.post(server.baseURL + route, { data })
+        const reply = await apiRequest(page.request, 'POST', server.baseURL + route, { data })
         expect(reply.ok(), await reply.text()).toBe(true)
         return reply.json()
       }
@@ -43,7 +44,7 @@ for (const controls of [true, false]) {
         model: 'default', thinking: 'default', skill: null, prompt: '' })
       const selection = { dock: 'owned', taskId: tasks[0].id }
       const { agentNo } = await post('/api/agents/preview', selection)
-      await page.goto(server.baseURL)
+      await openApp(page, server.baseURL)
       const input = 'Keep this conversation'
       const { launchId: acceptedLaunchId } = await post('/api/agents', { ...selection, agentNo, sendInitialMessage: true, input })
       // appendFileSync creates the file before the Worker writes the launch ID.
@@ -68,8 +69,10 @@ for (const controls of [true, false]) {
       expect(server.herdrCalls().filter(call => call.kind === 'connect_input')).toMatchObject([{ input, sessionId }])
       const { sessions } = await currentSnapshot(server)
       expect(sessions).toMatchObject([{ sessionId, online: true, deliverable: true }])
+      await page.getByRole('tab', { name: 'agent', exact: true }).click()
       const card = page.getByTestId('session-card')
-      await expect(card).toContainText(sessionId)
+      await expect(card).toBeVisible()
+      await expect(card).toHaveAttribute('data-session-id', sessionId)
       if (controls) {
         expect(sessions[0].hostControlWarning).toContain('定位和关闭')
         await expect(card).toContainText(sessions[0].hostControlWarning)

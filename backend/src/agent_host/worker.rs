@@ -53,6 +53,7 @@ struct Settings {
     minimum_node: semver::Version,
     cwd: std::path::PathBuf,
     active: String,
+    herdr: bool,
     init: Vec<u8>,
 }
 
@@ -136,11 +137,13 @@ impl std::fmt::Debug for Worker {
 impl Worker {
     pub(super) fn start(config: &Config, host: &AgentHostConfig) -> Result<Self> {
         let node = config.node.as_deref().and_then(resolve_node).context(NodeStartupError("AgentHost 需要可执行的 environment.core.node"))?;
+        let implementation = &host.implementations[&host.active];
         let settings = Arc::new(Settings {
             host_entry_error: config.source.host_entry_error.clone(),
             roots: config.roots.clone(), node, minimum_node: config.toolchain.node.minimum_version.clone(),
             cwd: config.base_directory.clone(), active: host.active.clone(),
-            init: serde_json::to_vec(&host.implementations[&host.active])?,
+            herdr: implementation.entry.ends_with(crate::config::TUI_ENTRY) || implementation.entry.ends_with(crate::config::APP_ENTRY),
+            init: serde_json::to_vec(implementation)?,
         });
         let current = Some(settings.spawn()?);
         Ok(Self { settings, state: Mutex::new(Supervisor { remaining: REBUILD_LIMIT, current }) })
@@ -252,10 +255,13 @@ struct Proof {
     allow_descendants: bool,
     issued: std::time::SystemTime,
     data: Option<Controls>,
+    herdr_tab_title: Option<Arc<str>>,
     missing_controls: Option<&'static str>,
 }
 
 impl LaunchProof for Target {
+    fn herdr_tab_title(&self) -> Option<Arc<str>> { self.proof.herdr_tab_title.clone() }
+
     fn missing_controls(&self) -> Option<&'static str> { self.proof.missing_controls }
 
     fn target(self: Arc<Self>) -> Option<Arc<dyn AgentTarget>> {
@@ -376,6 +382,7 @@ impl AgentHost for Worker {
                             (false, false) => None,
                         };
                         let proof = Proof { worker: self.clone(), process, issued, data: data.take(), missing_controls,
+                            herdr_tab_title: self.settings.herdr.then(|| Arc::from(request.title)),
                             allow_descendants: binding.allow_descendants, descendant: Default::default() };
                         publish.take().unwrap()(Arc::new(Target::new(proof))).await;
                     }
@@ -397,7 +404,7 @@ impl AgentHost for Worker {
                 let started = process.is_some();
                 if started || data.is_some() {
                     publish(Arc::new(Target::new(Proof { worker: self.clone(), process, issued, data,
-                        allow_descendants: false, descendant: Default::default(), missing_controls: None }))).await;
+                        herdr_tab_title: None, allow_descendants: false, descendant: Default::default(), missing_controls: None }))).await;
                 }
                 if started { return Ok(HarnessStartOutcome::Started); }
             } else if !pinned && line == Some("started") {

@@ -25,9 +25,9 @@ export function skillUnavailable(value: Pick<TaskSelection, 'harness' | 'skill'>
   return value.skill !== null && (value.harness === 'pi-durable' || !options.skills.includes(value.skill))
 }
 
-type ControlProps = { options: TaskOptions; disabled: boolean; prefix: 'task' | 'agent' | 'trigger' }
+type ControlProps = { options: TaskOptions; disabled: boolean; prefix: 'task' | 'agent' | 'trigger'; invalidField?: string }
 
-export function TaskSelectionControls({ value, options, disabled, prefix, notice, onNotice, onChange, showSkill = true }: ControlProps & {
+export function TaskSelectionControls({ value, options, disabled, prefix, invalidField, notice, onNotice, onChange, showSkill = true }: ControlProps & {
   value: TaskSelection
   showSkill?: boolean
   notice: string | null
@@ -35,20 +35,26 @@ export function TaskSelectionControls({ value, options, disabled, prefix, notice
   onChange: (patch: Partial<TaskSelection>) => void
 }) {
   const durable = value.harness === 'pi-durable'
+  const task = prefix === 'task'
+  const missingHarness = !options.harnesses.includes(value.harness)
+  const missingSkill = skillUnavailable(value, options)
   return <>
-    <label className="dock-form__label" htmlFor={`${prefix}-harness`}>harness</label>
+    <label className="dock-form__label" htmlFor={`${prefix}-harness`}>{task ? 'Harness' : 'harness'}</label>
     <select id={`${prefix}-harness`} className="dock-form__input dock-form__select" data-testid={`${prefix}-harness`}
+      title={task ? options.labels?.harnesses?.[value.harness] ?? value.harness : undefined}
+      aria-invalid={task && (missingHarness || invalidField === 'harness') || undefined}
+      aria-describedby={invalidField === 'harness' ? 'task-form-error' : task && missingHarness ? 'task-selection-error' : undefined}
       value={value.harness} disabled={disabled} onChange={event => {
         onChange(changeTaskHarness(event.target.value as TaskSelection['harness'], options))
         onNotice(null)
       }}>
-      {!options.harnesses.includes(value.harness) && <option value={value.harness} disabled>{value.harness}（不可用）</option>}
+      {missingHarness && <option value={value.harness} disabled>{value.harness}（不可用）</option>}
       {options.harnesses.map(harness => (
         <option key={harness} value={harness}>{options.labels?.harnesses?.[harness] ?? harness}</option>
       ))}
     </select>
 
-    <TaskModelControls value={value} options={options} disabled={disabled} prefix={prefix}
+    <TaskModelControls value={value} options={options} disabled={disabled} prefix={prefix} invalidField={invalidField}
       onModel={model => {
         const { notice, ...patch } = changeTaskModel(value, model, options)
         onChange(patch)
@@ -58,11 +64,14 @@ export function TaskSelectionControls({ value, options, disabled, prefix, notice
     {notice !== null && <p className="dock-feedback" data-testid="thinking-notice" role="status">{notice}</p>}
 
     {showSkill && <>
-      <label className="dock-form__label" htmlFor={`${prefix}-skill`}>{prefix === 'task' ? 'Skill' : '初始 Skill'}</label>
+      <label className="dock-form__label" htmlFor={`${prefix}-skill`}>初始 Skill</label>
       <select id={`${prefix}-skill`} className="dock-form__input dock-form__select" data-testid={`${prefix}-skill`}
+        title={task && value.skill ? options.labels?.skills?.[value.skill] ?? '/' + value.skill : undefined}
+        aria-invalid={task && (missingSkill || invalidField === 'skill') || undefined}
+        aria-describedby={invalidField === 'skill' ? 'task-form-error' : task && missingSkill ? 'task-selection-error' : undefined}
         value={value.skill ?? ''} disabled={disabled || durable} onChange={event => onChange({ skill: event.target.value || null })}>
         <option value="">无</option>
-        {skillUnavailable(value, options) && <option value={value.skill ?? ''} disabled>/{value.skill}（不可用）</option>}
+        {missingSkill && <option value={value.skill ?? ''} disabled>/{value.skill}（不可用）</option>}
         {!durable && options.skills.map(skill => (
           <option key={skill} value={skill}>{options.labels?.skills?.[skill] ?? `/${skill}`}</option>
         ))}
@@ -74,7 +83,7 @@ export function TaskSelectionControls({ value, options, disabled, prefix, notice
   </>
 }
 
-export function TaskSuiteControl({ value, options, disabled, prefix, prefilled, onChange }: ControlProps & {
+export function TaskSuiteControl({ value, options, disabled, prefix, invalidField, prefilled, onChange }: ControlProps & {
   value: Pick<TaskSelection, 'suite' | 'harness'>
   prefilled?: boolean
   onChange: (suite: string | null) => void
@@ -86,7 +95,9 @@ export function TaskSuiteControl({ value, options, disabled, prefix, prefilled, 
   return <>
     <label className="dock-form__label" htmlFor={id}>{prefix === 'agent' ? 'Suite' : 'Suite（至多一个）'}</label>
     <select id={id} data-testid={id} className="dock-form__input dock-form__select" data-prefilled={prefilled || undefined}
-      value={value.suite ?? ''} disabled={disabled || durable} aria-invalid={issue !== null} aria-describedby={issue ? issueId : undefined}
+      title={prefix === 'task' && value.suite ? (suite ? suiteOption(suite) : value.suite) : undefined}
+      value={value.suite ?? ''} disabled={disabled || durable} aria-invalid={issue !== null || invalidField === 'suite'}
+      aria-describedby={invalidField === 'suite' ? 'task-form-error' : issue ? issueId : undefined}
       onChange={event => onChange(event.target.value || null)}>
       <option value="">不选 Suite</option>
       {value.suite != null && (!suite || harnessMismatch || durable) && <option value={value.suite} disabled>{suite ? suiteOption(suite) : value.suite}（不可用，保留引用）</option>}

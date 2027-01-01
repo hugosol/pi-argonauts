@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
@@ -37,7 +38,7 @@ ${model}
 `
 }
 async function request(endpoint: string, body?: unknown, method = 'POST') {
-  const response = await fetch(`${server.baseURL}${endpoint}`, body === undefined ? undefined : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  const response = await fetchApi(`${server.baseURL}${endpoint}`, body === undefined ? undefined : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const value = await response.json()
   responses.push({ endpoint, status: response.status, body: value })
   return { status: response.status, body: value }
@@ -53,14 +54,10 @@ async function setup() {
   return { dock, saved: saved.body.tasks[0] as TaskView }
 }
 async function edit(page: Page, id: string) {
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'task')
   await switchToTaskList(page)
   await page.locator(`[data-task-id="${id}"]`).getByTestId('task-edit').click()
-}
-async function summary(page: Page) {
-  await page.getByTestId('task-next').click()
-  await page.getByTestId('task-next').click()
 }
 async function screenshot(page: Page, info: TestInfo, name: string) {
   await page.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true })
@@ -76,16 +73,15 @@ async function succeeded(result: { status: number; body: { launchId: string } })
 
 // S1/S2/S3, P28/P29: removing the saved model must not make the select display default.
 // Violation: a missing option silently renders the first option while the draft retains an invisible ID.
-// Observe the actual selected ID, explicit unavailable message, unchanged public read after navigation,
+// Observe the actual selected ID, explicit unavailable message, unchanged public read after rejected save,
 // and a user-selected replacement independently read back after explicit save.
-test('已移除的模型仍可辨认，导航不修正，显式更换后保存准确', async ({ page }, info) => {
+test('已移除的模型仍可辨认，不自动修正，显式更换后保存准确', async ({ page }, info) => {
   const { dock, saved } = await setup()
   fs.writeFileSync(server.metadataFile, catalog(''))
   await edit(page, saved.id)
   await expect(page.getByTestId('task-model')).toHaveValue('archive-model')
   await expect(page.getByTestId('task-model').locator('option:checked')).toContainText('archive-model（不可用）')
   await expect(page.getByTestId('task-selection-error')).toContainText('archive-model')
-  await summary(page)
   await expect(page.getByTestId('task-selection-error')).toContainText('不可用')
   await page.getByTestId('save-task').click()
   await expect(page.getByTestId('task-form-error')).toContainText('archive-model')
@@ -95,11 +91,8 @@ test('已移除的模型仍可辨认，导航不修正，显式更换后保存�
   expect(server.herdrCalls()).toEqual([])
   expect(server.herdrTabs()).toEqual([])
   await screenshot(page, info, 'removed-model-before-correction')
-  await page.getByTestId('task-back').click()
-  await page.getByTestId('task-back').click()
   await page.getByTestId('task-model').selectOption('default')
   await expect(page.getByTestId('task-thinking')).toHaveValue('default')
-  await summary(page)
   await page.getByTestId('save-task').click()
   await expect(page.getByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
   expect((await request(`/api/tasks/${saved.id}`)).body.task).toEqual({ ...saved, model: 'default', thinking: 'default' })
@@ -117,7 +110,6 @@ test('适用 thinking 被移除时保留原级别，用户明确改选后才能�
   await expect(page.getByTestId('task-thinking')).toHaveValue('high')
   await expect(page.getByTestId('task-thinking').locator('option:checked')).toHaveText('high（不可用）')
   await expect(page.getByTestId('task-selection-error')).toContainText('thinking「high」不可用')
-  await summary(page)
   await page.getByTestId('save-task').click()
   await expect(page.getByTestId('task-form-error')).toContainText('high')
   expect((await request(`/api/tasks/${saved.id}`)).body.task).toEqual(saved)
@@ -126,10 +118,7 @@ test('适用 thinking 被移除时保留原级别，用户明确改选后才能�
   expect(server.herdrCalls()).toEqual([])
   expect(server.herdrTabs()).toEqual([])
   await screenshot(page, info, 'removed-thinking-before-correction')
-  await page.getByTestId('task-back').click()
-  await page.getByTestId('task-back').click()
   await page.getByTestId('task-thinking').selectOption('low')
-  await summary(page)
   await page.getByTestId('save-task').click()
   await expect(page.getByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
   expect((await request(`/api/tasks/${saved.id}`)).body.task).toEqual({ ...saved, thinking: 'low' })
@@ -150,14 +139,13 @@ for (const scenario of [
     await expect(page.getByTestId('task-model')).toHaveValue('archive-model')
     await expect(page.getByTestId('task-thinking')).toHaveValue('high')
     const creator = await context.newPage()
-    await creator.goto(server.baseURL)
+    await openApp(creator, server.baseURL)
     await clickMainTab(creator, 'dock')
     await dockRowFor(creator, dock).getByTestId('dock-launch-agent').click()
     await expect(creator.getByTestId('agent-name-preview')).toHaveAttribute('data-state', 'ready')
     const preview = await request('/api/agents/preview', { dock, taskId: saved.id })
     expect(preview.status).toBe(200)
     fs.writeFileSync(server.metadataFile, catalog(scenario.model))
-    await summary(page)
     await page.getByTestId('save-task').click()
     await expect(page.getByTestId('task-form-error')).toContainText(scenario.reason)
     await expect(page.getByTestId('task-feedback')).toHaveCount(0)
@@ -198,7 +186,6 @@ test('同一真实持久文件的未知模型不阻止有效 Task 读取编辑�
   await expect(page.getByTestId('task-selection-error')).toHaveCount(0)
   await page.getByTestId('task-name').fill('有效邻居已编辑')
   await page.getByTestId('task-prompt').fill('邻居新指示\n第二行')
-  await summary(page)
   await page.getByTestId('save-task').click()
   await expect(page.getByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
   expect((await request('/api/tasks/valid-neighbor')).body.task).toEqual({ ...valid, name: '有效邻居已编辑', prompt: '邻居新指示\n第二行' })
@@ -225,7 +212,7 @@ for (const fault of ['损坏', '移走']) {
     const originalURL = server.baseURL
     await edit(page, saved.id)
     const creator = await context.newPage()
-    await creator.goto(server.baseURL)
+    await openApp(creator, server.baseURL)
     await clickMainTab(creator, 'dock')
     await dockRowFor(creator, dock).getByTestId('dock-launch-agent').click()
     await expect(creator.getByTestId('agent-name-preview')).toHaveAttribute('data-state', 'ready')
@@ -247,7 +234,6 @@ for (const fault of ['损坏', '移走']) {
       expect(result.body.message).toContain(server.metadataFile)
       expect(result.body.message).toContain(reason)
     }
-    await summary(page)
     await page.getByTestId('save-task').click()
     await expect(page.getByTestId('task-form-error')).toContainText(server.metadataFile)
     await expect(page.getByTestId('task-form-error')).toContainText(reason)
@@ -282,8 +268,6 @@ for (const fault of ['损坏', '移走']) {
     await expect(page.getByTestId('task-model').locator('option[value="fresh-model"]')).toHaveText('修复后的新模型')
     await page.getByTestId('task-model').selectOption('fresh-model')
     await page.getByTestId('task-thinking').selectOption('medium')
-    await page.getByTestId('task-next').click()
-    await page.getByTestId('task-next').click()
     await page.getByTestId('save-task').click()
     await expect(page.getByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
     const fixed = { ...PRESET, model: 'fresh-model', thinking: 'medium' }

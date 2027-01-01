@@ -39,11 +39,11 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 ## 为什么用 Web？
 
-仓库、工具和会话都留在 Windows 主机上。在同一局域网里，掏出手机打开网页，就能发起 Task、查看代码差异、处理工作流审批。需要直接操作终端时，配合 Herdr App 客户端，或通过 SSH 连上主机使用 Herdr TUI。
+仓库、工具和会话都留在 Windows 主机上。首次打开启动终端打印的一次性登录链接，10 分钟内有效。在运行中的终端输入 `login` 可重新生成。收藏普通网址即可，重启后不必重新登录。
 
-允许局域网访问后，手机打开 `http://pi-argonauts.local:18787/`，也可以用主机的局域网 IP。出门在外，把手机和主机接入同一个 [Tailscale](https://tailscale.com/) 私有网络，换用主机的 Tailscale IP 和相同端口，不用把端口暴露到公网。
+服务只监听 `127.0.0.1`。手机访问时，在本机 `security`（安全）中启用 Tailscale Serve 或同机 HTTPS 代理，再生成一次性登录二维码。详见[登录与远程访问](docs/usage.md#登录与远程访问)。不再支持局域网 IP 直连和 mDNS。
 
-> **只允许可信设备访问。** 网页没有登录验证。能访问服务的人可以启动 Agent、执行脚本、修改 Git 仓库，甚至关闭主机。首次运行只监听本机。需要远程访问时，用监听地址和防火墙规则限制访问范围。
+> **只授权可信设备。** 已登录的浏览器可以执行脚本、修改 Git 仓库和关闭主机。不要分享登录链接、登录二维码或含有它们的终端截图，也不要将服务暴露到公网。
 
 ## 核心原语
 
@@ -94,7 +94,7 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 另装支持原生 TypeScript 的 Node.js。安装包已含 pi-durable 及其 npm 依赖。终端会话需另装 Pi 或 OMP，接入扩展由安装包提供。运行 OMP 和脚本型 Behavior 也需要 Bun。运行时支持下限见 [pi-argonauts.toml](./pi-argonauts.toml) 的 `toolchain.node.minimum_version` 和 `toolchain.bun.version`。服务启动时若 Node.js 低于下限，会警告并继续尝试运行。发起 OMP 和运行脚本型 Behavior 时不检查 Bun 版本。Direct 不依赖 Herdr，App 需要 `herdr-app` 和 `hc`，TUI 需要 `herdr`。Git 操作需要安装 Git。
 
-先结束工作并处理待审批委派。停服后，备份安装目录、定义和运行数据，离线迁移 [Suite 依赖声明](./docs/GETTING-STARTED.md#离线迁移依赖声明)。新版不恢复旧版编排状态，也不读取 Suite 目录中的配置声明和说明。只用 `pi-argonauts-<版本>-windows-x64-update.zip` 更新产品文件，保留 `config.toml`、`meta-data/` 和 `.data/`。详见[升级并保留数据](./docs/GETTING-STARTED.md#升级并保留数据)。
+先结束工作并处理待审批委派。停服后，备份安装目录、定义和运行数据，离线迁移 [Suite 依赖声明](./docs/GETTING-STARTED.md#离线迁移依赖声明)。新版不恢复旧版编排状态，也不读取 Suite 目录中的配置声明和说明。只用 `pi-argonauts-<版本>-windows-x64-update.zip` 更新产品文件，保留 `config.toml`、`meta-data/` 和 `.data/`。如使用内置登记 Dock 脚本，需从同版完整包单独更新。详见[升级并保留数据](./docs/GETTING-STARTED.md#升级并保留数据)。
 
 ### 在 Windows 上编译
 
@@ -146,7 +146,7 @@ npm --prefix extensions run build
 
 | 你想做什么 | 需要准备什么 |
 | --- | --- |
-| 在 Console 里直接对话 | `auth_file` 默认是 `${core.agent.harnesses.pi}/auth.json`，请确认它指向已有的 [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证)。普通对话不依赖 Herdr。 |
+| 在 Console 里直接对话 | 新安装在本机 **Login** 添加 API Key 或登录 Codex 订阅。升级沿用[已有凭据文件](./meta-data/docs/usage.md#pi-durable-的本机认证)。普通对话不依赖 Pi CLI 或 Herdr。 |
 | 在终端里运行 Pi 或 OMP | 安装并登录要用的 Harness，在 `core.agent.harnesses` 下填好对应目录。`connect-argo` 随产品交付。只有使用外部 Pi-Babel 资源时才需配置 `core.agent.toolkit`。再按下方说明选择终端宿主。 |
 | 使用 chief 或 Map | 配好 pi-durable 即可使用[随包编排模块](./docs/usage.md#console-中的-chief-与-map-编排)。Pi 和 OMP 节点仍需要终端宿主。脚本 Behavior 需要 `PATH` 中有 Bun。 |
 

@@ -9,7 +9,7 @@ export function questionLabel(source: string): string | undefined {
   if (!marker) return
   const [, sign, label] = marker
   const rest = source.slice(marker[0].length)
-  if (sign && /^\s+\S/.test(rest)) return label
+  if (sign && /^\.?\s+\S/.test(rest)) return label
   return /^(?:\s*[:：?？]|\s+[-–—]\s+)/.test(rest) ? label : undefined
 }
 

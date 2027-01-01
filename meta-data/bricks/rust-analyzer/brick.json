@@ -1,5 +1,6 @@
 {
   "name": "rust-analyzer",
+  "icon": "eye",
   "description": "为 Rust 项目提供代码导航和诊断。",
   "sources": [
     {

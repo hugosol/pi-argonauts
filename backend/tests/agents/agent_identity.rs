@@ -231,6 +231,7 @@ async fn console_retro_targets_the_visible_manager_root_even_without_materials()
     let directory = storage.path().join("custom durable data");
     config.pi_durable = Some(pi_argonauts::config::PiDurableConfig {
         data_directory: directory.clone(), node: "node".into(), auth_file: storage.path().join("auth.json"),
+        auth_mode: pi_argonauts::config::AuthMode::Borrowed,
         native_workflow: Default::default(),
     });
     let tasks = ["task-retro", "task-retro-pi-durable", "regular"].map(|id| {

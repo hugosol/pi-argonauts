@@ -22,7 +22,7 @@
 
 ## 目标核实与基线生产
 
-目标定位只需提供已有 Behavior 的真实 ID、本次业务需求和可选参考材料。核实者自行经公开接口读取完整配置，不要求用户代抄。Task 型与 Map 型目标二选一；不改绑、不改目标配置、不以能力描述代替已实现能力。
+目标定位只需提供已有 Behavior 的真实 ID、本次业务需求和可选参考材料。核实者经[获准的调用工具](usage.md#自动化调用主界面接口)读取完整配置；没有该工具时，请用户提供获准的查询结果，不索取或自行查找凭据。Task 型与 Map 型目标二选一；不改绑、不改目标配置、不以能力描述代替已实现能力。
 
 1. 读取 `meta-data/docs/scheduler.md` 的 Behavior 查询、编辑、revision 与保存契约，Task 型另读 `meta-data/docs/usage.md` 的 Task 规则；使用本次明确的服务位置。
 2. 读取完整 Behavior 目录，处理影响目标判断的目录问题；已有 Behavior 通过 `POST /api/scheduler/behaviors/edit` 获取完整 content 与真实 revision。Task 型读取 `GET /api/tasks/{URL编码ID}` 的 task，核实 normal、职责、输入输出及环境；Map 型读取 `GET /api/scheduler/maps/{URL编码文件名}`，核实完整定义、命名输入、节点能力、交付、资源及限制。Map 引用和指南不证明可运行，必要时通过获准访问的 `POST /api/scheduler/maps/{URL编码文件名}/check` 检查引用，再只读调查相关定义。

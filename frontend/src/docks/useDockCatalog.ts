@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import { describeDockFailure, fetchDocks, type DockList, type DockRegistration } from '../controllers/dockController'
-import { fetchDockOverview, fetchDockSummary, type DockSummary } from '../controllers/dockGitController'
+import { fetchDockOverview, fetchDockSummary, unavailableDockSummary, type DockSummary } from '../controllers/dockGitController'
 import type { DockWatchEntry } from './dockWatch'
 
 type Progress =
@@ -98,13 +98,9 @@ export function useDockCatalog(active: boolean, editing: boolean, watch: DockWat
       const generation = update.generation
       const result = await fetchDockSummary(path, signal)
       if (signal.aborted) return
-      setSummaries(previous => {
-        const current = previous.get(path)!
-        const summary = result.kind === 'ok' ? result.value : {
-          ...current, error: result.kind === 'rejected' ? result.message : '无法读取 Dock 状态，请刷新页面。',
-        }
-        return new Map(previous).set(path, summary)
-      })
+      const summary = result.kind === 'ok' ? result.value
+        : unavailableDockSummary(path, result.kind === 'rejected' ? result.message : undefined)
+      setSummaries(previous => new Map(previous).set(path, summary))
       // 同一 Dock 请求期间的多次写入只补读一次，不阻塞其他 Dock。
       if (generation === update.generation) break
     }

@@ -39,11 +39,11 @@ Use [Trigger](./meta-data/docs/usage.md#trigger-页面) to call a Behavior at st
 
 ## Why a web interface?
 
-Your repositories, tools and sessions stay on your Windows machine. On the same LAN, open Pi-Argonauts on your phone to launch a Task, check a diff or review a workflow approval. For the terminal itself, use the Herdr App client or connect over SSH and open Herdr TUI.
+Your repositories, tools and sessions stay on your Windows machine. Open the single-use sign-in link printed at startup within ten minutes. To replace it, type `login` in the running server console. Bookmark the ordinary URL, not the link: browser sign-ins survive restarts until revoked or unused for 400 days.
 
-Once you've allowed LAN access, open `http://pi-argonauts.local:18787/` or use the host's LAN IP. Away from home, connect both devices through [Tailscale](https://tailscale.com/) and use the host's Tailscale IP on the same port. No public port forwarding is needed.
+The server listens only on `127.0.0.1`. To use a phone, open **security** locally, enable [Tailscale Serve](https://tailscale.com/kb/1312/serve) or configure a same-machine HTTPS proxy, then scan a fresh sign-in QR code. See [remote access and API tokens](docs/usage.md#登录与远程访问). Direct LAN access and mDNS are no longer supported.
 
-> **Only allow trusted devices to connect.** The web interface has no login. Anyone who can reach it can run agents and scripts, change Git repositories and shut down the host. Start on loopback. For remote access, restrict the listening interface and firewall rules to your trusted network.
+> **Keep the service private.** A signed-in browser can run scripts, modify repositories and shut down the host. Do not share sign-in links, QR codes or terminal captures.
 
 ## Core primitives
 
@@ -94,7 +94,7 @@ Extract `pi-argonauts-<version>-windows-x64.zip` into an empty folder. Double-cl
 
 Install Node.js with native TypeScript support. The release includes pi-durable and its npm dependencies. For terminal sessions, install Pi or OMP. OMP and script Behaviors also need Bun at runtime. See `toolchain.node.minimum_version` and `toolchain.bun.version` in [pi-argonauts.toml](./pi-argonauts.toml) for the minimum supported versions. At startup, Pi-Argonauts warns and tries to run on older Node.js versions. It does not check the Bun version when launching OMP or running a script Behavior. Direct doesn't need Herdr. App needs `herdr-app` and `hc`, TUI needs `herdr`, and Git operations need Git.
 
-Finish active work and resolve pending delegations before you stop the service. Stop all writers and back up the installation, definitions, and runtime data. Migrate [old Suite declarations](./docs/GETTING-STARTED.md#离线迁移依赖声明) offline. The new version does not resume old workflows or read setup files in Suite directories. Use only `pi-argonauts-<version>-windows-x64-update.zip` to replace product files. It preserves `config.toml`, `meta-data/`, and `.data/`. See [how to upgrade and preserve your data](./docs/GETTING-STARTED.md#升级并保留数据).
+Finish active work and resolve pending delegations before you stop the service. Stop all writers and back up the installation, definitions, and runtime data. Migrate [old Suite declarations](./docs/GETTING-STARTED.md#离线迁移依赖声明) offline. The new version does not resume old workflows or read setup files in Suite directories. Use only `pi-argonauts-<version>-windows-x64-update.zip` to replace product files. It preserves `config.toml`, `meta-data/`, and `.data/`. If you use the bundled Dock registration script, update it separately from the matching full package. See [how to upgrade and preserve your data](./docs/GETTING-STARTED.md#升级并保留数据).
 
 ### Build on Windows
 
@@ -150,7 +150,7 @@ Open [Config](http://127.0.0.1:18787/). First launch creates `config.toml` from 
 
 | To use | Set up |
 | --- | --- |
-| Console in the browser | `auth_file` defaults to `${core.agent.harnesses.pi}/auth.json`. Check that it points to your existing [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证). A plain conversation doesn't require Herdr. |
+| Console in the browser | Open **Login** locally to add an API key or sign in with a Codex subscription. Upgrades keep the [existing credential file](./meta-data/docs/usage.md#pi-durable-的本机认证). A plain conversation needs neither Pi CLI nor Herdr. |
 | Pi or OMP in a terminal | Install and sign in to Pi or OMP. Point the matching entry in `core.agent.harnesses` at its data directory. The release includes `connect-argo`. Only external Pi-Babel tools need `core.agent.toolkit`. Choose a host below. |
 | Chief or Maps | Configure pi-durable. It uses the [bundled workflow module](./docs/usage.md#console-中的-chief-与-map-编排). Pi and OMP steps need their terminal host. Script Behaviors need Bun on `PATH`. |
 

@@ -11,7 +11,7 @@ use std::{
 use same_file::Handle;
 use serde::Deserialize;
 use serde_json::{Value, value::RawValue};
-use super::{Page, ReadError, visible};
+use super::{Page, ReadError, View, compact::{Compact, Compaction}, visible};
 use ReadError::{Branch, Invalid};
 
 pub(super) struct Snapshot {
@@ -21,7 +21,15 @@ pub(super) struct Snapshot {
 
 struct Record {
     parent: Option<usize>,
-    message: Option<Range<u64>>,
+    item: Item,
+    on_branch: bool,
+}
+
+enum Item {
+    Message { span: Range<u64>, assistant: bool },
+    Compact(Box<Compaction>),
+    Reset,
+    Hidden,
 }
 
 // Borrow the body, which can contain large images. Only message records need a role.
@@ -61,7 +69,7 @@ pub(super) struct Index {
     records: Vec<Record>,
     by_id: HashMap<String, usize>,
     linear: bool,
-    leaf: Option<usize>,
+    branch: Vec<usize>,
     last_self: Option<usize>,
 }
 
@@ -130,7 +138,7 @@ impl Index {
             }
             _ => Self {
                 end: header.end, header, size, modified, fingerprint: 0,
-                records: Vec::new(), by_id: HashMap::new(), linear: false, leaf: None, last_self: None,
+                records: Vec::new(), by_id: HashMap::new(), linear: false, branch: Vec::new(), last_self: None,
             },
         };
         index.size = size;
@@ -146,6 +154,7 @@ impl Index {
         let mut forward = Vec::new();
         let mut bytes = Vec::new();
         let mut captured = None;
+        let mut leaf = self.branch.last().copied();
         loop {
             bytes.clear();
             let length = lines.read_until(b'\n', &mut bytes)?;
@@ -154,21 +163,7 @@ impl Index {
             self.end += length as u64;
             if bytes.iter().all(u8::is_ascii_whitespace) { continue; }
             let entry: Entry = serde_json::from_slice(&bytes).map_err(|_| Invalid)?;
-            let message = match entry.kind.as_str() {
-                "session" | "title" => return Err(Invalid),
-                "custom_message" => Some(start..self.end),
-                "message" => {
-                    let body = entry.message.ok_or(Invalid)?;
-                    let MessageRole { role } = serde_json::from_str(body.get()).map_err(|_| Invalid)?;
-                    match role.as_str() {
-                        "user" | "assistant" | "custom" => Some(start..self.end),
-                        _ if role.trim().is_empty() => return Err(Invalid),
-                        _ => None,
-                    }
-                }
-                kind if kind.trim().is_empty() => return Err(Invalid),
-                _ => None,
-            };
+            if matches!(entry.kind.as_str(), "session" | "title") || entry.kind.trim().is_empty() { return Err(Invalid); }
             let n = self.records.len();
             let id = entry.id;
             let unindexed = nonempty(id.as_ref()).is_none();
@@ -193,9 +188,24 @@ impl Index {
                 };
                 (id, parent)
             };
+            let item = match entry.kind.as_str() {
+                "compaction" => Item::Compact(Box::new(Compaction::parse(&bytes, start, &id, harness)?)),
+                "reset_boundary" | "context_reset" => Item::Reset,
+                "custom_message" => Item::Message { span: start..self.end, assistant: false },
+                "message" => {
+                    let body = entry.message.ok_or(Invalid)?;
+                    let MessageRole { role } = serde_json::from_str(body.get()).map_err(|_| Invalid)?;
+                    match role.as_str() {
+                        "user" | "assistant" | "custom" => Item::Message { span: start..self.end, assistant: role == "assistant" },
+                        _ if role.trim().is_empty() => return Err(Invalid),
+                        _ => Item::Hidden,
+                    }
+                }
+                _ => Item::Hidden,
+            };
             // OMP late usage can preserve another branch, or explicitly clear it.
             captured = None;
-            self.leaf = match entry.active_leaf_id.filter(|_| harness == "omp") {
+            leaf = match entry.active_leaf_id.filter(|_| harness == "omp") {
                 Some(Value::Null) => None,
                 Some(Value::String(key)) if key != id => {
                     captured = Some(key);
@@ -208,13 +218,35 @@ impl Index {
                 _ => return Err(Invalid),
             };
             if self.by_id.insert(id, n).is_some() { return Err(Branch); }
-            self.records.push(Record { parent, message });
+            self.records.push(Record { parent, item, on_branch: false });
         }
         if !forward.is_empty() { self.resolve_parents(initial, forward)?; }
         if let Some(key) = captured {
-            self.leaf = self.by_id.get(&key).copied().or(self.last_self);
+            leaf = self.by_id.get(&key).copied().or(self.last_self);
         }
+        // Append only the new tail in the common case. A branch switch that
+        // bypasses the previous leaf replaces the path all the way to the root.
+        let previous = self.branch.last().copied();
+        let mut start = self.branch.len();
+        while leaf != previous {
+            let Some(i) = leaf else {
+                for old in self.branch.drain(..start) { self.records[old].on_branch = false; }
+                start = 0;
+                break;
+            };
+            self.branch.push(i);
+            leaf = self.records[i].parent;
+        }
+        self.branch[start..].reverse();
+        for &i in &self.branch[start..] { self.records[i].on_branch = true; }
         Ok(())
+    }
+
+    pub(super) fn contains(&self, id: &str) -> bool {
+        self.by_id.get(id).is_some_and(|&i| {
+            let record = &self.records[i];
+            record.on_branch && matches!(record.item, Item::Message { assistant: true, .. })
+        })
     }
 
     fn resolve_parents(&mut self, initial: usize, forward: Vec<(usize, String)>) -> Result<(), ReadError> {
@@ -236,14 +268,10 @@ impl Index {
         Ok(())
     }
 
-    fn branch(&self) -> impl Iterator<Item = usize> + '_ {
-        std::iter::successors(self.leaf, |&i| self.records[i].parent)
-    }
-
     fn message(
         &self, i: usize, file: &mut dyn super::Source, harness: &str, path: &Path, bytes: &mut Vec<u8>,
     ) -> Result<Option<super::Message>, ReadError> {
-        let Some(span) = &self.records[i].message else { return Ok(None); };
+        let Item::Message { span, .. } = &self.records[i].item else { return Ok(None); };
         file.seek(SeekFrom::Start(span.start))?;
         bytes.resize((span.end - span.start) as usize, 0);
         file.read_exact(bytes)?;
@@ -262,7 +290,7 @@ impl Index {
         }).collect();
         let mut bytes = Vec::new();
         let mut ordered = Vec::new();
-        for i in self.branch() {
+        for &i in &self.branch {
             if candidates.is_empty() { break; }
             if let Some(id) = candidates.remove(&i)
                 && self.message(i, file, harness, path, &mut bytes)?.is_some_and(|message| message.role == "assistant")
@@ -270,30 +298,86 @@ impl Index {
                 ordered.push(id);
             }
         }
-        ordered.reverse();
         Ok(ordered)
     }
 
     pub(super) fn page(
-        &self, file: &mut dyn super::Source, harness: &str, path: &Path, limit: usize, from: Option<&str>,
+        &self, file: &mut dyn super::Source, harness: &str, path: &Path, view: View, limit: usize, from: Option<&str>,
     ) -> Result<Page, ReadError> {
-        let mut messages = Vec::new();
-        let mut has_more = false;
-        if limit != 0 {
-            let mut anchor = from.and_then(|id| self.by_id.get(id).copied())
-                .filter(|&i| self.records[i].message.is_some() && self.branch().any(|j| j == i));
-            let mut bytes = Vec::new();
-            for i in self.branch() {
-                let include = anchor.is_some() || messages.len() < limit;
-                if anchor == Some(i) { anchor = None; }
-                if let Some(message) = self.message(i, file, harness, path, &mut bytes)? {
-                    if !include { has_more = true; break; }
-                    messages.push(message);
+        let mut page = Page { cwd: self.header.cwd.clone(), messages: Vec::new(), has_more: false, compact: None };
+        if limit == 0 { return Ok(page); }
+        let mut bytes = Vec::new();
+        let mut kept = 0..0;
+        let mut start = 0;
+        let latest = self.branch.iter().enumerate().rev().find_map(|(pos, &i)| match &self.records[i].item {
+            Item::Compact(entry) => Some((pos, entry)),
+            _ => None,
+        });
+        let mut compact = Compact::default();
+        if let Some((end, entry)) = latest {
+            if self.branch[end + 1..].iter().any(|&i| matches!(self.records[i].item, Item::Reset)) {
+                compact.fallback = Some("压缩后上下文已重置。已显示完整对话。");
+            } else {
+                match entry.kept_start(&self.branch[..end], &self.by_id) {
+                    Ok(first) => {
+                        kept = first..end;
+                        if view == View::Context {
+                            start = first;
+                            compact.current = Some(entry.current(file, &mut bytes)?);
+                        }
+                    }
+                    Err(reason) => compact.fallback = Some(reason),
                 }
             }
-            messages.reverse();
         }
-        Ok(Page { cwd: self.header.cwd.clone(), messages, has_more })
+        let mut anchor = from.and_then(|id| self.by_id.get(id).copied())
+            .filter(|&i| matches!(self.records[i].item, Item::Message { .. }) && self.branch[start..].contains(&i));
+        let mut retained = None;
+        let mut unread = 0;
+        for (pos, &i) in self.branch.iter().enumerate().skip(start).rev() {
+            if let Item::Compact(entry) = &self.records[i].item {
+                if compact.current.is_none() {
+                    compact.markers.push(entry.marker(page.messages.last().map(|msg| msg.id.clone())));
+                }
+                continue;
+            }
+            let include = anchor.is_some() || page.messages.len() < limit;
+            if anchor == Some(i) { anchor = None; }
+            let Some(mut message) = self.message(i, file, harness, path, &mut bytes)? else { continue; };
+            if !include {
+                page.has_more = true;
+                unread = pos + 1;
+                break;
+            }
+            if kept.contains(&pos) {
+                let n = page.messages.len();
+                retained.get_or_insert(n..n).end = n + 1;
+                message.kept = view == View::Full;
+            }
+            page.messages.push(message);
+        }
+        if let Some(range) = retained {
+            let kept_messages = &page.messages[range];
+            compact.first_kept_message_id = kept_messages.last().map(|m| m.id.clone());
+            compact.last_kept_message_id = kept_messages.first().map(|m| m.id.clone());
+        }
+        // The jump target is global even when the page starts after the kept
+        // interval. Probe only its unseen edges, using the same visibility rules.
+        if unread > kept.start {
+            let mut earlier = self.branch[kept.start..unread.min(kept.end)].iter().filter_map(|&i| {
+                self.message(i, file, harness, path, &mut bytes).transpose().map(|m| m.map(|m| m.id))
+            });
+            if let Some(first) = earlier.next().transpose()? {
+                if compact.last_kept_message_id.is_none() {
+                    compact.last_kept_message_id = Some(earlier.next_back().transpose()?.unwrap_or_else(|| first.clone()));
+                }
+                compact.first_kept_message_id = Some(first);
+            }
+        }
+        compact.markers.reverse();
+        page.compact = latest.map(|_| compact);
+        page.messages.reverse();
+        Ok(page)
     }
 }
 

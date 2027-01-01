@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -60,21 +61,21 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     const project = fileURLToPath(new URL('../../../../', import.meta.url))
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.agent.pi-durable]\nauth_file = "auth.json"\n')
     await server.restart()
-    const dockReply = await page.request.post(server.baseURL + '/api/docks', { data: { id: 'form-dock', path: dock } })
+    const dockReply = await apiRequest(page.request, 'POST', server.baseURL + '/api/docks', { data: { id: 'form-dock', path: dock } })
     expect(dockReply.ok(), await dockReply.text()).toBe(true)
     await registerMapWorker(page.request, server.baseURL, behaviors)
-    const managerReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
+    const managerReply = await apiRequest(page.request, 'POST', server.baseURL + '/api/tasks', { data: {
       name: 'Native form manager', taskType: 'manager', harness: 'pi-durable',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(managerReply.ok(), await managerReply.text()).toBe(true)
     managerTaskId = (await managerReply.json()).tasks.find((task: { name: string }) => task.name === 'Native form manager').id
-    const taskReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
+    const taskReply = await apiRequest(page.request, 'POST', server.baseURL + '/api/tasks', { data: {
       name: 'Native form chief', taskType: 'chief', harness: 'pi-durable', defaultDock: 'form-dock',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(taskReply.ok(), await taskReply.text()).toBe(true)
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'console')
     await page.getByRole('button', { name: 'chief', exact: true }).click()
     const chiefTask = (await taskReply.json()).tasks.find((item: { name: string }) => item.name === 'Native form chief')
@@ -104,7 +105,7 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     await approval.getByRole('button', { name: '确认拒绝', exact: true }).click()
     await expect(approval).toBeHidden()
     expect((await rejecting).postDataJSON()).toMatchObject({ approved: false, feedback: 'Please adjust the request.' })
-    await expect.poll(async () => (await (await page.request.get(agentUrl)).json()).confirmations).toEqual([])
+    await expect.poll(async () => (await (await apiRequest(page.request, 'GET', agentUrl)).json()).confirmations).toEqual([])
     await expect.poll(() => captured.some(body => JSON.stringify(body).includes('Please adjust the request.'))).toBe(true)
 
     await page.getByRole('textbox', { name: '消息', exact: true }).fill('NATIVE-FORM-CHIEF-2')
@@ -132,7 +133,7 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     await confirm.click()
     await expect(approval.getByText('Updated while the review was open', { exact: true })).toBeVisible()
     await expect(request).toHaveValue('edited')
-    expect((await (await page.request.get(agentUrl)).json()).workflow.calls).toEqual([])
+    expect((await (await apiRequest(page.request, 'GET', agentUrl)).json()).workflow.calls).toEqual([])
     const decisions: string[] = []
     await page.route('**/api/workflow/launches/*/commit', async route => {
       decisions.push(route.request().url())
@@ -146,9 +147,9 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     await lookup.click()
     await expect(lookup).toHaveCount(0)
     expect(decisions).toHaveLength(1)
-    await expect.poll(async () => (await (await page.request.get(agentUrl)).json()).confirmations).toEqual([])
+    await expect.poll(async () => (await (await apiRequest(page.request, 'GET', agentUrl)).json()).confirmations).toEqual([])
     await expect.poll(async () => {
-      const state = await (await page.request.get(agentUrl)).json()
+      const state = await (await apiRequest(page.request, 'GET', agentUrl)).json()
       const file = state.workflow.calls[0]?.bindings.find((binding: { id: string }) => binding.id === 'brief')
       return file && fs.readFileSync(file.path, 'utf8')
     }).toBe('edited')

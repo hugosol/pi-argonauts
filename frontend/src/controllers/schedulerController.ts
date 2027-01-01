@@ -1,3 +1,4 @@
+import { apiFetch } from '../security/client'
 import type { BehaviorRevision } from './behaviorController'
 
 type MapVariable = {
@@ -82,7 +83,7 @@ async function writeDefinition<T>(url: string, payload: unknown, valid: (value: 
   let response: Response
   let value: unknown
   try {
-    response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+    response = await apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
     value = await response.json()
   } catch {
     throw new Error(`无法确认${label}结果：未取得有效响应。请先核实当前定义，不要盲目重复提交；不会自动重试。`)
@@ -185,7 +186,7 @@ function isMapIssue(issue: unknown): issue is MapIssue {
 }
 
 export async function checkMap(file: string): Promise<MapCheckResult> {
-  const response = await fetch(`/api/scheduler/maps/${encodeURIComponent(file)}/check`, { method: 'POST' })
+  const response = await apiFetch(`/api/scheduler/maps/${encodeURIComponent(file)}/check`, { method: 'POST' })
   const value = await response.json()
   if (!response.ok) throw new Error(value?.message ?? `Map 检查失败：HTTP ${response.status}`)
   if (typeof value?.valid !== 'boolean' || !Array.isArray(value.issues) || !value.issues.every(isMapIssue)) throw new Error('Map 检查响应无效。')
@@ -204,7 +205,7 @@ export async function deleteMap(file: string): Promise<MapCatalog> {
 
 export async function loadNodeDraft(file: string, id: string | null): Promise<{ id: string; content: string; revision: BehaviorRevision; create: boolean }> {
   const base = `/api/scheduler/maps/${encodeURIComponent(file)}/nodes`
-  const response = await fetch(`${base}/${id === null ? 'new' : 'edit'}`, id === null ? undefined : {
+  const response = await apiFetch(`${base}/${id === null ? 'new' : 'edit'}`, id === null ? undefined : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
   })
   const value = await response.json()
@@ -217,7 +218,7 @@ export async function saveNode(file: string, draft: { id: string; content: strin
 }
 
 export async function checkNodeDeletion(file: string, id: string): Promise<{ id: string; revision: BehaviorRevision }> {
-  const response = await fetch(`/api/scheduler/maps/${encodeURIComponent(file)}/nodes/check-delete`, {
+  const response = await apiFetch(`/api/scheduler/maps/${encodeURIComponent(file)}/nodes/check-delete`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
   })
   const value = await response.json()
@@ -230,7 +231,7 @@ export async function deleteNode(file: string, target: { id: string; revision: B
 }
 
 export async function loadMapRules(file: string): Promise<MapRulesDraft> {
-  const response = await fetch(`/api/scheduler/maps/${encodeURIComponent(file)}/inputs`)
+  const response = await apiFetch(`/api/scheduler/maps/${encodeURIComponent(file)}/inputs`)
   const value = await response.json()
   if (!response.ok) throw new Error(value?.message ?? `Map 公开规则读取失败：HTTP ${response.status}`)
   if (!value || !hasMapRules(value) || Object.keys(value).some(key => key !== 'revision' && !ruleKeys.includes(key)) || typeof value.revision?.file !== 'string' || typeof value.revision?.original !== 'string') throw new Error('Map 公开规则响应无效。')
@@ -242,7 +243,7 @@ export async function saveMapRules(file: string, draft: MapLaunchDefaults & { va
 }
 
 export async function loadMapTitle(file: string): Promise<{ title: string; revision: BehaviorRevision }> {
-  const response = await fetch(`/api/scheduler/maps/${encodeURIComponent(file)}/title`)
+  const response = await apiFetch(`/api/scheduler/maps/${encodeURIComponent(file)}/title`)
   const value = await response.json()
   if (!response.ok) throw new Error(value.message ?? `Map 名称读取失败：HTTP ${response.status}`)
   if (typeof value.title !== 'string' || typeof value.revision?.file !== 'string' || typeof value.revision?.original !== 'string') throw new Error('Map 名称响应无效。')
@@ -254,7 +255,7 @@ export async function saveMapTitle(file: string, draft: { title: string; revisio
 }
 
 export async function loadMap(name: string, signal?: AbortSignal): Promise<WorkflowMap> {
-  const response = await fetch(`/api/scheduler/maps/${encodeURIComponent(name)}`, { signal })
+  const response = await apiFetch(`/api/scheduler/maps/${encodeURIComponent(name)}`, { signal })
   const value = await response.json()
   if (!response.ok) throw Object.assign(new Error(typeof value?.message === 'string' ? value.message : `Map 读取失败：HTTP ${response.status}`), { status: response.status })
   if (!isMap(value)) throw new Error('Map 响应无效；请核实当前定义。')
@@ -264,7 +265,7 @@ export async function loadMap(name: string, signal?: AbortSignal): Promise<Workf
 export type MapCatalog = { files: string[]; titles?: Record<string, string>; groups?: Record<string, string> }
 
 export async function updateMapGroup(id: string, group: string | null): Promise<BehaviorRevision> {
-  const response = await fetch(`/api/scheduler/maps/${encodeURIComponent(id)}/group`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ group }) })
+  const response = await apiFetch(`/api/scheduler/maps/${encodeURIComponent(id)}/group`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ group }) })
   const value = await response.json()
   if (!response.ok) throw new Error(value?.message ?? `分组保存失败：HTTP ${response.status}`)
   if (typeof value !== 'object' || value === null || (value.group ?? null) !== group || typeof value.revision?.file !== 'string' || typeof value.revision?.original !== 'string') throw new Error('无法确认分组保存结果：响应无效。请刷新核实。')
@@ -272,7 +273,7 @@ export async function updateMapGroup(id: string, group: string | null): Promise<
 }
 
 export async function listMaps(signal?: AbortSignal): Promise<MapCatalog> {
-  const response = await fetch('/api/scheduler/maps', { signal })
+  const response = await apiFetch('/api/scheduler/maps', { signal })
   const value: unknown = await response.json()
   if (!response.ok) {
     throw new Error(typeof value === 'object' && value !== null && 'message' in value && typeof value.message === 'string'

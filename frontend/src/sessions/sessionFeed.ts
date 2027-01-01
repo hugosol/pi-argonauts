@@ -40,10 +40,19 @@ export type SessionView = {
   /** 当前接入支持投递；与已收到某条输入无关。 */
   deliverable?: boolean
   canClose?: boolean
+  /** Tab 创建时的标题，只供辨认，不是定位凭据。 */
+  herdrTabTitle?: string
+  /** 定位只针对这次登记，重新接入后旧值失效。 */
+  focusId?: string
   initialInputWarning?: string
   hostControlWarning?: string
   /** 此接入观察到的原生轮次，不由页面推算。 */
   roundSequence?: number
+  /** 接入声明的手动压缩能力与实际观测相互独立。 */
+  compactModes?: string[]
+  compactStatus?: 'idle' | 'compacting'
+  /** 此接入观察到的压缩结束次数，不表示成功或轮次结束。 */
+  compactSequence?: number
   /** 会话状态；缺省 = 尚未同步到状态，界面显示中性占位。 */
   state?: SessionState
 }

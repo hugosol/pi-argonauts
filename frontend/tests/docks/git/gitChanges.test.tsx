@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { dockRegistry } from '../../support/dockRegistry'
 
 import App from '../../../src/app/App'
 import { clickMainTab } from '../../support/navigation'
@@ -103,7 +104,7 @@ function listing(path: string) {
 
 function standardHandler(url: URL, status: () => GitStatus): Response | undefined {
   if (url.pathname === '/api/docks') {
-    return jsonResponse(200, { docks: [{ id: 'test/dock', path: DOCK }] })
+    return jsonResponse(200, dockRegistry([{ id: 'test/dock', path: DOCK }]))
   }
   if (url.pathname === '/api/docks/overview') {
     const current = status()
@@ -374,7 +375,7 @@ describe('Dock 待提交角标', () => {
     const user = userEvent.setup()
     mockFetch((url) => {
       if (url.pathname === '/api/docks') {
-        return jsonResponse(200, { docks: [{ id: 'test/dock', path: DOCK }] })
+        return jsonResponse(200, dockRegistry([{ id: 'test/dock', path: DOCK }]))
       }
       if (url.pathname === '/api/docks/overview') {
         return jsonResponse(
@@ -404,7 +405,7 @@ describe('Dock 待提交角标', () => {
     const user = userEvent.setup()
     mockFetch((url) => {
       if (url.pathname === '/api/docks') {
-        return jsonResponse(200, { docks: [{ id: 'test/dock', path: DOCK }] })
+        return jsonResponse(200, dockRegistry([{ id: 'test/dock', path: DOCK }]))
       }
       if (url.pathname === '/api/docks/overview') {
         return jsonResponse(
@@ -413,7 +414,13 @@ describe('Dock 待提交角标', () => {
             {
               path: DOCK,
               repository: true,
-              conflict: false,
+              conflict: true,
+              pendingCount: 8,
+              linkedWorktree: true,
+              branch: 'obsolete',
+              sourceDockId: 'main',
+              sourceCandidates: [{ id: 'main', branch: 'main' }],
+              merge: { kind: 'synced', branch: 'main' },
               error: '拒绝访问 Git 元数据。',
             },
           ]),
@@ -429,7 +436,13 @@ describe('Dock 待提交角标', () => {
     const badge = await screen.findByTestId('dock-badge')
     expect(badge).toHaveAttribute('aria-label', '待提交状态不可用：拒绝访问 Git 元数据。')
     expect(badge).toHaveAttribute('title', '拒绝访问 Git 元数据。')
-    expect(badge).not.toHaveTextContent('待提交状态不可用')
+    expect(badge).toHaveTextContent('状态不可用')
+    expect(screen.queryByText(/已同步|obsolete|冲突/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /创建 Worktree|删除 Worktree|来源：/ })).toBeNull()
+    expect(screen.getByRole('button', { name: '取消登记 ' + DOCK })).toBeEnabled()
+    await user.click(badge)
+    expect(screen.getByText('拒绝访问 Git 元数据。')).toBeVisible()
+    expect(screen.getByRole('button', { name: '浏览 ' + DOCK })).toBeEnabled()
     expect(screen.queryByTestId('dock-detail')).toBeNull()
   })
 
@@ -437,7 +450,7 @@ describe('Dock 待提交角标', () => {
     const user = userEvent.setup()
     mockFetch((url) => {
       if (url.pathname === '/api/docks') {
-        return jsonResponse(200, { docks: [{ id: 'test/dock', path: DOCK }] })
+        return jsonResponse(200, dockRegistry([{ id: 'test/dock', path: DOCK }]))
       }
       if (url.pathname === '/api/docks/overview') {
         return jsonResponse(500, {

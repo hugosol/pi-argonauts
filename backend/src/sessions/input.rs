@@ -1,5 +1,5 @@
-//! Direct connect-argo input. The port is routing information, not proof of
-//! ownership: only the current registration can read the input or acknowledge it.
+//! Direct connect-argo input and control. The port only routes a request.
+//! Only the current registration can read or acknowledge it.
 use std::{net::{Ipv4Addr, SocketAddrV4}, time::Duration};
 
 use aes_gcm::{Aes256Gcm, AeadInPlace, KeyInit, aead::{Aead, OsRng, Payload, rand_core::RngCore}};
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::net::TcpStream;
 
-use super::{AgentStamp, Inner, SessionRow, SessionsState};
+use super::{AgentStamp, CompactMode, CompactStatus, Inner, SessionRow, SessionsState, StateValue};
 
 const REQUEST_LIMIT: usize = 8 * 1024 * 1024;
 const RESPONSE_LIMIT: usize = 64 * 1024;
@@ -84,7 +84,54 @@ pub(crate) enum Input<'a> {
 struct Message<'a> {
     #[serde(flatten)]
     target: &'a Selection,
-    input: Input<'a>,
+    #[serde(flatten)]
+    command: Command<'a>,
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) struct CompactTarget {
+    harness: String,
+    session_id: String,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(untagged)]
+enum Command<'a> {
+    Input { input: Input<'a> },
+    Compact { mode: CompactMode, #[serde(skip)] target: &'a std::sync::Arc<CompactTarget> },
+}
+
+impl Command<'_> {
+    fn check(self, row: &SessionRow, destination: Destination<'_>) -> Result<(), InputError> {
+        match self {
+            Self::Input { .. } if !matches!(destination, Destination::Conversation(..)) => return Ok(()),
+            Self::Input { .. } => (),
+            Self::Compact { mode, .. } => {
+                use CompactMode::*;
+                let supported = match mode {
+                    Default => row.compact_modes.contains(&Default),
+                    Soft | SnapCompact => row.compact_modes.contains(&Soft) && row.compact_modes.contains(&SnapCompact),
+                };
+                if !supported { return Err(InputError::Unavailable); }
+                match row.registration.instance().status().state {
+                    Some(StateValue::Idle | StateValue::AwaitingInput) => (),
+                    Some(StateValue::Working) => return Err(InputError::Rejected),
+                    None => return Err(InputError::Unavailable),
+                }
+            }
+        }
+        if row.compact.status == Some(CompactStatus::Compacting) { return Err(InputError::Rejected); }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "status", rename_all = "lowercase")]
+pub(crate) enum CompactReceipt {
+    Submitted,
+    Rejected { #[serde(skip_serializing_if = "Option::is_none")] reason: Option<String> },
+    Unavailable { #[serde(skip_serializing_if = "Option::is_none")] reason: Option<String> },
+    Unknown,
 }
 
 #[derive(Deserialize)]
@@ -249,53 +296,34 @@ impl SessionsState {
         tokio::time::timeout(TIMEOUT, self.deliver(destination, &mut None, input, authorize)).await.unwrap_or(Err(InputError::Unknown))
     }
 
-    async fn deliver(&self, destination: Destination<'_>, selected: &mut Option<Selection>, input: Input<'_>, authorize: impl FnOnce() -> bool) -> Result<Receipt, InputError> {
-        use InputError::*;
-        let (address, stamp, key, target) = {
-            let inner = self.inner.lock().await;
-            let row = self.recipient(&inner, destination).ok_or(Unavailable)?;
-            let selection = selected.get_or_insert_with(|| Selection::new(row));
-            let port = self.input_port(row, selection.stamp).ok_or(Unavailable)?;
-            (SocketAddrV4::new(Ipv4Addr::LOCALHOST, port), row.stamp, Sha256::digest(&row.token), &*selection)
+    pub(crate) async fn compact(&self, harness: String, session_id: String, mode: CompactMode) -> CompactReceipt {
+        use CompactReceipt::*;
+        let target = std::sync::Arc::new(CompactTarget { harness, session_id });
+        let destination = Destination::Current(Recipient::Session { harness: &target.harness, session_id: &target.session_id });
+        let mut selected = None;
+        let send = self.exchange(destination, &mut selected, Command::Compact { mode, target: &target }, || true);
+        let (stamp, plain) = match tokio::time::timeout(TIMEOUT, send).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(InputError::Unavailable)) => return Unavailable { reason: None },
+            Ok(Err(InputError::Rejected)) => return Rejected { reason: None },
+            Ok(Err(InputError::Unknown)) | Err(_) => return Unknown,
         };
-        let cipher = Aes256Gcm::new(&key);
-        let mut nonce = [0; 12];
-        OsRng.try_fill_bytes(&mut nonce).map_err(|_| Rejected)?;
-        let mut envelope = Envelope(nonce.to_vec());
-        serde_json::to_writer(&mut envelope, &Message { target, input }).map_err(|_| Rejected)?;
-        let Envelope(mut body) = envelope;
-        let tag = cipher.encrypt_in_place_detached((&nonce).into(), b"connect-argo/input/v1", &mut body[12..])
-            .map_err(|_| Rejected)?;
-        body.extend_from_slice(&tag);
-        let request = Request::post("/input").header("host", address.to_string())
-            .header("content-type", "application/octet-stream").header("connection", "close")
-            .body(Body::from(body)).map_err(|_| Rejected)?;
-
-        // No pool, proxy, DNS lookup, redirects or retries. Drive this one
-        // connection in the caller's future so timeout also closes the socket.
-        let socket = TcpStream::connect(address).await.map_err(|_| Unavailable)?;
-        let (mut sender, connection) = http1::handshake(TokioIo::new(socket)).await.map_err(|_| Unavailable)?;
-        let pending = {
+        let Ok(mut receipt) = serde_json::from_slice(&plain) else { return Unknown; };
+        if let Rejected { reason: Some(text) } | Unavailable { reason: Some(text) } = &mut receipt {
             let inner = self.inner.lock().await;
-            if self.recipient(&inner, destination).and_then(|row| self.input_port(row, stamp)).is_none() || !authorize() {
-                return Err(Unavailable);
+            let row = inner.rows.get(&stamp.generation).filter(|row| row.stamp == stamp);
+            if text.trim().is_empty() || text.contains(['/', '\\']) || text.chars().any(char::is_control)
+                || row.is_none_or(|row| text.contains(&row.token) || row.input_port.is_some_and(|p| text.contains(&p.to_string())))
+            {
+                *text = "无法提供安全的压缩拒绝原因。".into();
             }
-            sender.send_request(request)
-        };
-        let receive = async {
-            let response = pending.await.map_err(|_| Unknown)?;
-            if response.status() != StatusCode::OK { return Err(Unknown); }
-            to_bytes(Body::new(response.into_body()), RESPONSE_LIMIT).await.map_err(|_| Unknown)
-        };
-        tokio::pin!(receive);
-        let bytes = tokio::select! {
-            result = &mut receive => result,
-            _ = connection => receive.await,
-        }?;
-        let (iv, ciphertext) = bytes.split_at_checked(12).ok_or(Unknown)?;
-        let aad = [b"connect-argo/result/v1".as_slice(), &nonce].concat();
-        let plain = cipher.decrypt(iv.into(), Payload { msg: ciphertext, aad: &aad }).map_err(|_| Unknown)?;
-        let mut receipt = serde_json::from_slice(&plain).map_err(|_| Unknown)?;
+        }
+        receipt
+    }
+
+    async fn deliver(&self, destination: Destination<'_>, selected: &mut Option<Selection>, input: Input<'_>, authorize: impl FnOnce() -> bool) -> Result<Receipt, InputError> {
+        let (stamp, plain) = self.exchange(destination, selected, Command::Input { input }, authorize).await?;
+        let mut receipt = serde_json::from_slice(&plain).map_err(|_| InputError::Unknown)?;
         if let Receipt::Rejected { reason, .. } = &mut receipt {
             let inner = self.inner.lock().await;
             let row = inner.rows.get(&stamp.generation);
@@ -304,5 +332,80 @@ impl SessionsState {
             }
         }
         Ok(receipt)
+    }
+
+    async fn exchange(&self, destination: Destination<'_>, selected: &mut Option<Selection>, command: Command<'_>, authorize: impl FnOnce() -> bool) -> Result<(AgentStamp, Vec<u8>), InputError> {
+        use InputError::*;
+        let (address, stamp, online_since, key, target) = {
+            let mut inner = self.inner.lock().await;
+            let row = self.recipient(&inner, destination).ok_or(Unavailable)?;
+            let selection = selected.get_or_insert_with(|| Selection::new(row));
+            let port = self.input_port(row, selection.stamp).ok_or(Unavailable)?;
+            command.check(row, destination)?;
+            let online_since = row.online_since;
+            let key = Sha256::digest(&row.token);
+            if let Command::Compact { target, .. } = command {
+                // A new registration can replace the row before the old request gets a receipt.
+                let pending = &mut inner.compact_submissions;
+                pending.retain(|entry| entry.strong_count() > 0);
+                if pending.iter().filter_map(std::sync::Weak::upgrade).any(|entry| entry == *target) {
+                    return Err(Rejected);
+                }
+                pending.push(std::sync::Arc::downgrade(target));
+            }
+            (SocketAddrV4::new(Ipv4Addr::LOCALHOST, port), selection.stamp, online_since, key, &*selection)
+        };
+        let cipher = Aes256Gcm::new(&key);
+        let mut nonce = [0; 12];
+        OsRng.try_fill_bytes(&mut nonce).map_err(|_| Rejected)?;
+        let mut envelope = Envelope(nonce.to_vec());
+        serde_json::to_writer(&mut envelope, &Message { target, command }).map_err(|_| Rejected)?;
+        let Envelope(mut body) = envelope;
+        let tag = cipher.encrypt_in_place_detached((&nonce).into(), b"connect-argo/input/v1", &mut body[12..])
+            .map_err(|_| Rejected)?;
+        body.extend_from_slice(&tag);
+        let path = match command { Command::Input { .. } => "/input", Command::Compact { .. } => "/compact" };
+        let request = Request::post(path).header("host", address.to_string())
+            .header("content-type", "application/octet-stream").header("connection", "close")
+            .body(Body::from(body)).map_err(|_| Rejected)?;
+
+        // No pool, proxy, DNS lookup, redirects or transport retries.
+        let socket = TcpStream::connect(address).await.map_err(|_| Unavailable)?;
+        let (mut sender, connection) = http1::handshake(TokioIo::new(socket)).await.map_err(|_| Unavailable)?;
+        let pending = {
+            let inner = self.inner.lock().await;
+            let row = self.recipient(&inner, destination).ok_or(Unavailable)?;
+            self.input_port(row, stamp).ok_or(Unavailable)?;
+            if matches!(command, Command::Compact { .. }) && row.online_since != online_since { return Err(Unavailable); }
+            command.check(row, destination)?;
+            if !authorize() { return Err(Unavailable); }
+            sender.send_request(request)
+        };
+        let receive = async move {
+            let response = pending.await.map_err(|_| Unknown)?;
+            if response.status() != StatusCode::OK { return Err(Unknown); }
+            to_bytes(Body::new(response.into_body()), RESPONSE_LIMIT).await.map_err(|_| Unknown)
+        };
+        let read = async move {
+            tokio::pin!(receive);
+            tokio::select! {
+                result = &mut receive => result,
+                _ = connection => receive.await,
+            }
+        };
+        let bytes = if let Command::Compact { target, .. } = command {
+            // A browser disconnect must not drop the committed request or release its slot early.
+            let guard = target.clone();
+            tokio::spawn(async move {
+                let _guard = guard;
+                tokio::time::timeout(TIMEOUT, read).await.unwrap_or(Err(Unknown))
+            }).await.map_err(|_| Unknown)??
+        } else {
+            read.await?
+        };
+        let (iv, ciphertext) = bytes.split_at_checked(12).ok_or(Unknown)?;
+        let aad = [b"connect-argo/result/v1".as_slice(), &nonce].concat();
+        let plain = cipher.decrypt(iv.into(), Payload { msg: ciphertext, aad: &aad }).map_err(|_| Unknown)?;
+        Ok((stamp, plain))
     }
 }

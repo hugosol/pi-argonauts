@@ -1,17 +1,23 @@
 import type { DockRegistration } from '../controllers/dockController'
-import { dockSections } from '../docks/dockGroups'
+import { LaunchPicker } from '../agents/LaunchPicker'
 
-export function dockOptionGroups(docks: readonly DockRegistration[] | null) {
-  // Ungrouped registrations are always last, so a flat list needs no headings.
-  if (!docks?.[0]?.group) return null
-  return dockSections(docks, dock => dock.group).map(({ group, items }) => ({
-    name: group ? `组：${group}` : '未分组', items,
-  }))
+type Props = {
+  docks: readonly DockRegistration[] | null
+  value: string
+  onChange: (id: string) => void
+  disabled?: boolean
+  prefilled?: boolean
+  id?: string
+  label: string
+  empty?: string
+  missing?: string
+  showPath?: boolean
+  invalid?: boolean
+  required?: boolean
+  title?: string
 }
 
-export function DockOptions({ docks, showPath }: { docks: readonly DockRegistration[] | null; showPath?: boolean }) {
-  const groups = dockOptionGroups(docks)
-  const option = (dock: DockRegistration) => <option key={dock.id} value={dock.id}>{dock.id}{showPath && ` · ${dock.path}`}</option>
-  if (!groups) return docks?.map(option)
-  return groups.map(({ name, items }) => <optgroup key={name} label={name}>{items.map(option)}</optgroup>)
+export function DockOptions({ docks, value, onChange, disabled = false, prefilled = false, ...field }: Props) {
+  return <LaunchPicker kind="dock" items={docks} value={value} onChange={onChange} disabled={disabled}
+    prefilled={prefilled} field={{ empty: '请选择已登记 Dock', missing: '（不可用）', ...field }} />
 }

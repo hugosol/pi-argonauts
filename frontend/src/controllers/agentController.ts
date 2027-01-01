@@ -6,6 +6,8 @@
  * 发起请求返回后端拥有的生命周期，页面只轮询同一次发起，不把“请求已发出”或“启动已排队”当成成功。
  */
 
+import { apiFetch } from '../security/client'
+import { openEventStream, type EventStream } from '../security/eventStream'
 import type { Task, TaskSelection } from './taskController'
 import type { MapLaunchInput, RunFileInput } from './workflowController'
 import type { MapFileInput } from './schedulerController'
@@ -66,7 +68,7 @@ export type AgentLaunch = {
  */
 export type AgentResult<T> =
   | { kind: 'ok'; value: T }
-  | { kind: 'rejected'; code: string; message: string }
+  | { kind: 'rejected'; code: string; message: string; model?: string }
   | { kind: 'unreachable' }
 
 function isString(value: unknown): value is string {
@@ -154,7 +156,7 @@ async function request<T>(
 ): Promise<AgentResult<T>> {
   let response: Response
   try {
-    response = await fetch(input, init)
+    response = await apiFetch(input, init)
   } catch {
     return { kind: 'unreachable' }
   }
@@ -231,7 +233,7 @@ export async function launchConsoleAgent(input: {
   sendInitialMessage?: boolean
 }): Promise<AgentResult<ConsoleAgent>> {
   try {
-    const response = await fetch('/api/agents/console', jsonInit('POST', input))
+    const response = await apiFetch('/api/agents/console', jsonInit('POST', input))
     const body = await response.json()
     if (body?.status === 'ready' && typeof body.agentId === 'string' && typeof body.runId === 'string' &&
         typeof body.name === 'string' && Number.isSafeInteger(body.conversationId) && body.conversationId > 0 &&
@@ -240,7 +242,8 @@ export async function launchConsoleAgent(input: {
     }
     if (!response.ok) {
       const error = body?.status === 'failed' ? body.failure : body
-      if (isErrorBody(error)) return { kind: 'rejected', code: error.code, message: error.message }
+      if (isErrorBody(error)) return { kind: 'rejected', code: error.code, message: error.message,
+        model: isString(body.model) ? body.model : input.model }
     }
   } catch { /* An absent or malformed response cannot confirm initialization. */ }
   return { kind: 'unreachable' }
@@ -596,14 +599,31 @@ type ConsoleHistoryMetadata = {
   status: ConsoleSnapshot['status'] | 'starting' | 'occupied'
 }
 
+export type HistoryTag = { name: string; color: string; count: number }
+export type HistoryQuery = { page: number; q: string; tags: string[] }
+export type SavedMemo = { agentId: string; memo: string; tags: string[]; tagLibrary: HistoryTag[] }
+
+function isTagLibrary(value: unknown): value is HistoryTag[] {
+  return Array.isArray(value) && value.every(tag => tag && isString(tag.name) && isString(tag.color) &&
+    /^#[0-9a-f]{6}$/i.test(tag.color) && Number.isSafeInteger(tag.count) && tag.count >= 0)
+}
+
+function historyParams({ page, q, tags }: HistoryQuery) {
+  const query = new URLSearchParams({ page: String(page) })
+  if (q) query.set('q', q)
+  if (tags.length) query.set('tags', JSON.stringify(tags))
+  return query
+}
+
 export type ConsoleHistoryItem = ConsoleHistoryMetadata & {
+  tags?: string[]
   memo?: string
   firstRecordedAt: number
   purpose?: 'chief' | 'manager'
   model: string
   thinking: string
 }
-export type ConsoleHistoryQuery = { page: number; q: string; purpose?: ConsoleHistoryItem['purpose'] | 'normal' }
+export type ConsoleHistoryQuery = HistoryQuery & { purpose?: ConsoleHistoryItem['purpose'] | 'normal' }
 export type ConsoleTranscript = Pick<ConsoleSnapshot, 'messages' | 'tools' | 'contextInfo' | 'cwd'>
 export type ConsoleHistoryTranscript = ConsoleHistoryMetadata & ConsoleTranscript & { transcriptConversationId?: number }
 
@@ -625,6 +645,7 @@ export function fetchActiveConsoleAgents() {
 }
 
 export type ConsoleHistoryPage = {
+  tagLibrary?: HistoryTag[]
   agents: ConsoleHistoryItem[]
   page: number
   pageSize: number
@@ -632,16 +653,17 @@ export type ConsoleHistoryPage = {
   totalPages: number
 }
 
-export function fetchConsoleHistory({ page, q, purpose }: ConsoleHistoryQuery, signal: AbortSignal) {
-  const query = new URLSearchParams({ page: String(page) })
-  if (q) query.set('q', q)
-  if (purpose) query.set('purpose', purpose)
+export function fetchConsoleHistory(selection: ConsoleHistoryQuery, signal: AbortSignal) {
+  const query = historyParams(selection)
+  if (selection.purpose) query.set('purpose', selection.purpose)
   return request(`${consoleHistoryUrl}?${query}`, { signal, cache: 'no-store' }, (value): value is ConsoleHistoryPage => {
     if (!value || typeof value !== 'object') return false
     const body = value as Record<string, unknown>
     return isPositiveInteger(body.page) && body.pageSize === 50 && (body.total === 0 || isPositiveInteger(body.total)) &&
       isPositiveInteger(body.totalPages) && body.page <= body.totalPages && Array.isArray(body.agents) &&
-      body.agents.every(agent => isHistoryItem(agent) && 'dockId' in agent && isString(agent.dockId) &&
+      (body.tagLibrary === undefined || isTagLibrary(body.tagLibrary)) &&
+      body.agents.every(agent => isHistoryItem(agent) && (!('tags' in agent) || (Array.isArray(agent.tags) && agent.tags.every(isString))) &&
+        'dockId' in agent && isString(agent.dockId) &&
         'model' in agent && isString(agent.model) && 'thinking' in agent && isString(agent.thinking) &&
         (!('purpose' in agent) || agent.purpose === 'chief' || agent.purpose === 'manager') &&
         (!('memo' in agent) || isString(agent.memo)) &&
@@ -675,7 +697,7 @@ export function fetchScriptOutputPreviews(agentId: string, attemptIds: string[],
 
 export async function resumeConsoleAgent(agentId: string): Promise<AgentResult<ConsoleAgent>> {
   try {
-    const response = await fetch(consoleAgentUrl(agentId) + '/resume', { method: 'POST' })
+    const response = await apiFetch(consoleAgentUrl(agentId) + '/resume', { method: 'POST' })
     const body = await response.json()
     if (isHistoryItem(body) && body.agentId === agentId && 'runId' in body && isString(body.runId)) {
       if ((response.status === 200 || response.status === 201) && (body.status === 'ready' || body.status === 'aborting')) {
@@ -776,7 +798,7 @@ export function observeConsoleAgents(agents: readonly ConsoleAgent[], receive: (
   const expectedRuns = new Map(agents.map(agent => [agent.agentId, agent.runId]))
   const query = new URLSearchParams({ ids: [...expectedRuns.keys()].join(',') })
   const url = consoleBase + '/events?' + query
-  let source: EventSource | undefined
+  let source: EventStream | undefined
   function pause() {
     source?.close()
     source = undefined
@@ -785,9 +807,9 @@ export function observeConsoleAgents(agents: readonly ConsoleAgent[], receive: (
     // Safari can silently lose an OPEN stream while the page is suspended.
     if (document.visibilityState === 'hidden') return pause()
     if (source) return
-    const current = new EventSource(url)
+    const current = openEventStream(url)
     source = current
-    // Both a fresh stream and a native reconnect need the missed transcript.
+    // Both a fresh stream and a reconnect need the missed transcript.
     current.addEventListener('open', () => { if (source === current) reconnect() })
     current.addEventListener('snapshot', event => {
       if (source !== current) return
@@ -830,8 +852,35 @@ export type SessionTarget = SessionIdentity & { displayName: string }
 export type SessionMessage = ConversationContent & {
   id: string
   timestamp?: string | number | null
+  kept?: true
 }
-export type SessionConversation = { messages: SessionMessage[]; hasMore: boolean; cwd: string }
+export type ConversationView = 'context' | 'full'
+export type CompactMarker = { id: string; timestamp?: string; beforeMessageId?: string }
+export type CurrentCompact = {
+  id: string
+  timestamp?: string
+  mode?: 'default' | 'soft' | 'snapcompact'
+  tokensBefore?: number
+  summary?: string
+  frames?: number
+  characters?: number
+  truncated?: number
+}
+type ConversationCompact = {
+  firstKeptMessageId?: string
+  lastKeptMessageId?: string
+  fallback?: string
+  current?: CurrentCompact
+  markers?: CompactMarker[]
+}
+export type SessionConversation = { messages: SessionMessage[]; hasMore: boolean; cwd: string; compact?: ConversationCompact }
+
+export async function focusSession({ harness, sessionId, focusId }: SessionIdentity & { focusId: string }): Promise<void> {
+  const result = await request('/api/sessions/focus', jsonInit('POST', { harness, sessionId, focusId }),
+    (body): body is { focused: true } => typeof body === 'object' && body !== null && 'focused' in body && body.focused === true)
+  if (result.kind === 'rejected') throw new Error(result.message)
+  if (result.kind !== 'ok') throw new Error('未能确认定位结果，请检查服务主机上的 Herdr。')
+}
 
 const conversationUrl = '/api/sessions/conversation'
 
@@ -852,25 +901,61 @@ function validImages(images: unknown, text: string) {
   return true
 }
 
-function isSessionConversation(value: unknown): value is SessionConversation {
+function isCompactTime(value: unknown): value is string {
+  return isString(value) && Number.isFinite(Date.parse(value))
+}
+
+function parseCompact(value: unknown, view: ConversationView): ConversationCompact | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const { current, markers, fallback, firstKeptMessageId, lastKeptMessageId } = value as Record<string, unknown>
+  if (!isNullableString(fallback) || !isNullableString(firstKeptMessageId) || !isNullableString(lastKeptMessageId)) return null
+  const compact: ConversationCompact = { fallback, firstKeptMessageId, lastKeptMessageId }
+  if (view === 'context' && !fallback) {
+    if (!current || typeof current !== 'object') return null
+    const { id, timestamp, mode, tokensBefore, summary, frames, characters, truncated } = current as Record<string, unknown>
+    if (!isString(id) || !id) return null
+    const info: CurrentCompact = { id }
+    if (isCompactTime(timestamp)) info.timestamp = timestamp
+    if (mode === 'default' || mode === 'soft' || mode === 'snapcompact') info.mode = mode
+    if (isTokenCount(tokensBefore)) info.tokensBefore = tokensBefore
+    if (isTokenCount(frames)) info.frames = frames
+    if (isTokenCount(characters)) info.characters = characters
+    if (isTokenCount(truncated)) info.truncated = truncated
+    if (mode !== 'snapcompact' && isString(summary) && summary.trim()) info.summary = summary
+    compact.current = info
+  } else if (markers !== undefined) {
+    if (!Array.isArray(markers)) return null
+    compact.markers = []
+    for (const marker of markers) {
+      if (!marker || !isString(marker.id) || !marker.id || !isNullableString(marker.beforeMessageId)) return null
+      compact.markers.push({ id: marker.id, beforeMessageId: marker.beforeMessageId,
+        timestamp: isCompactTime(marker.timestamp) ? marker.timestamp : undefined })
+    }
+  }
+  return compact
+}
+
+type ConversationResponse = Omit<SessionConversation, 'compact'> & { compact?: unknown }
+
+function isSessionConversation(value: unknown): value is ConversationResponse {
   if (typeof value !== 'object' || value === null || !('messages' in value) || !Array.isArray(value.messages) ||
       !('hasMore' in value) || typeof value.hasMore !== 'boolean' || !('cwd' in value) || !isString(value.cwd)) return false
   return value.messages.every(message => message && isString(message.id) && message.id !== '' &&
     (message.role === 'user' || message.role === 'assistant') && isString(message.text) &&
-    validImages(message.images, message.text) &&
+    (message.kept === undefined || message.kept === true) && validImages(message.images, message.text) &&
     (message.timestamp == null || isString(message.timestamp) || typeof message.timestamp === 'number'))
 }
 
-export function fetchSessionConversation({ harness, sessionId }: SessionIdentity, limit: number, from: string | undefined, signal: AbortSignal) {
-  const query = new URLSearchParams({ harness, sessionId, limit: String(limit) })
+export async function fetchSessionConversation({ harness, sessionId }: SessionIdentity, view: ConversationView,
+  limit: number, from: string | undefined, signal: AbortSignal): Promise<AgentResult<SessionConversation>> {
+  const query = new URLSearchParams({ harness, sessionId, view, limit: String(limit) })
   if (from !== undefined) query.set('from', from)
-  return request(`${conversationUrl}?${query}`, { signal, cache: 'no-store' }, isSessionConversation)
-}
-
-export function fetchAnnotatedBranch(id: string, signal: AbortSignal) {
-  return request('/api/sessions/viewer', { ...jsonInit('POST', { action: 'branch', id }), signal },
-    (body): body is { messageIds: string[] } => typeof body === 'object' && body !== null &&
-      'messageIds' in body && Array.isArray(body.messageIds) && body.messageIds.every(isString))
+  const result = await request(`${conversationUrl}?${query}`, { signal, cache: 'no-store' }, isSessionConversation)
+  if (result.kind !== 'ok') return result
+  const { messages, hasMore, cwd, compact } = result.value
+  const metadata = compact === undefined ? undefined : parseCompact(compact, view)
+  if (metadata === null) return { kind: 'unreachable' }
+  return { kind: 'ok', value: { messages, hasMore, cwd, compact: metadata } }
 }
 
 export type RetroSelector =
@@ -909,6 +994,7 @@ export type HistoryLaunchOptions = {
 }
 
 export type HistoryAgent = HistoryTimes & {
+  tags?: string[]
   agentId?: string
   root?: Pick<NativeSessionRecord, 'harness' | 'sessionId'>
   title: string
@@ -917,32 +1003,36 @@ export type HistoryAgent = HistoryTimes & {
   records: NativeSessionRecord[]
 }
 
-export type HistoryPage = { sessions: HistoryAgent[]; page: number; pageSize: number; total: number; totalPages: number }
+export type HistoryPage = { tagLibrary?: HistoryTag[]; sessions: HistoryAgent[]; page: number; pageSize: number; total: number; totalPages: number }
 
-export async function fetchAgentHistory(selection: { page: number; q: string } | { agentId: string }, signal: AbortSignal): Promise<HistoryPage> {
-  const query = new URLSearchParams()
-  if ('agentId' in selection) {
-    query.set('agentId', selection.agentId)
-  } else {
-    query.set('page', String(selection.page))
-    if (selection.q) query.set('q', selection.q)
-  }
-  const response = await fetch(`/api/agents/history?${query}`, { signal, cache: 'no-store' })
+export async function fetchAgentHistory(selection: HistoryQuery | { agentId: string }, signal: AbortSignal): Promise<HistoryPage> {
+  const query = 'agentId' in selection ? new URLSearchParams(selection) : historyParams(selection)
+  const response = await apiFetch(`/api/agents/history?${query}`, { signal, cache: 'no-store' })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   return await response.json() as HistoryPage
 }
 
 export type HistoryDirectory = 'agent' | 'console'
 
-export async function saveAgentMemo(directory: HistoryDirectory, agentId: string, memo: string): Promise<string> {
-  const history = directory === 'console' ? consoleHistoryUrl : '/api/agents/history'
-  const response = await fetch(history + '/memo', jsonInit('PUT', { agentId, memo }))
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  const body: unknown = await response.json()
-  if (typeof body !== 'object' || body === null || !('agentId' in body) || body.agentId !== agentId || !('memo' in body) || typeof body.memo !== 'string') {
-    throw new Error('unconfirmed memo response')
-  }
-  return body.memo
+function historyUrl(directory: HistoryDirectory) {
+  return directory === 'console' ? consoleHistoryUrl : '/api/agents/history'
+}
+
+export async function saveAgentMemo(directory: HistoryDirectory, agentId: string, memo: string, tags: string[]): Promise<SavedMemo> {
+  const result = await request(historyUrl(directory) + '/memo', jsonInit('PUT', { agentId, memo, tags }),
+    (body): body is SavedMemo => !!body && typeof body === 'object' && 'agentId' in body && body.agentId === agentId &&
+      'memo' in body && isString(body.memo) && 'tags' in body && Array.isArray(body.tags) && body.tags.every(isString) &&
+      'tagLibrary' in body && isTagLibrary(body.tagLibrary))
+  if (result.kind !== 'ok') throw new Error('unconfirmed memo response')
+  return result.value
+}
+
+export async function deleteHistoryTag(directory: HistoryDirectory, name: string): Promise<HistoryTag[]> {
+  const result = await request(historyUrl(directory) + '/tags', jsonInit('DELETE', { name }),
+    (body): body is { tagLibrary: HistoryTag[] } => !!body && typeof body === 'object' &&
+      'tagLibrary' in body && isTagLibrary(body.tagLibrary))
+  if (result.kind !== 'ok') throw new Error('unconfirmed tag deletion')
+  return result.value.tagLibrary
 }
 
 export type AgentResumeResult = {
@@ -951,7 +1041,7 @@ export type AgentResumeResult = {
 } & ({ failed: true } | { failed: false; sessionId: string })
 
 export async function resumeAgent(record: NativeRecordSelector): Promise<AgentResumeResult> {
-  const response = await fetch('/api/agents/resume', jsonInit('POST', record))
+  const response = await apiFetch('/api/agents/resume', jsonInit('POST', record))
   const body: unknown = await response.json()
   if (typeof body !== 'object' || body === null || !('message' in body) || typeof body.message !== 'string') {
     throw new Error('unconfirmed response')
@@ -986,7 +1076,7 @@ export type ChiefOpenResult =
 
 /** Resolve on every click; a different browser may have changed chief authority. */
 export async function openChiefAgent(): Promise<ChiefOpenResult> {
-  const response = await fetch('/api/chief', { cache: 'no-store' })
+  const response = await apiFetch('/api/chief', { cache: 'no-store' })
   if (!response.ok) throw new Error('unconfirmed authority')
   const body = await response.json()
   if (!body || !Object.hasOwn(body, 'current')) throw new Error('unconfirmed authority')
@@ -1001,7 +1091,7 @@ export async function openChiefAgent(): Promise<ChiefOpenResult> {
       : { kind: 'unavailable', agentId: body.current.target.agentId, message: '当前 chief 不在线，请从 Console 历史恢复。' }
   }
   if (typeof body.current.agentId === 'string') {
-    const reply = await fetch('/api/chief/locate', { method: 'POST' })
+    const reply = await apiFetch('/api/chief/locate', { method: 'POST' })
     const result: unknown = await reply.json()
     if (typeof result !== 'object' || result === null || !('message' in result) || typeof result.message !== 'string') {
       throw new Error('unconfirmed navigation')

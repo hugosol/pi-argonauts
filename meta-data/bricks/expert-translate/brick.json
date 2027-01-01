@@ -1,5 +1,6 @@
 {
   "name": "Expert Translate",
+  "icon": "scroll",
   "description": "翻译专业文本并提供双语对照。",
   "sources": [
     {

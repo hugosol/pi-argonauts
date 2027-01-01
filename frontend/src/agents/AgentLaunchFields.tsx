@@ -24,16 +24,8 @@ export function agentTaskSelection(task: Task, override?: Partial<TaskSelection>
 export function AgentDockField({ id, value, docks, disabled = false, prefilled, onChange }: {
   id: string; value: string; docks: DockRegistration[] | null; disabled?: boolean; prefilled?: boolean; onChange: (value: string) => void
 }) {
-  const unavailable = docks !== null && value !== '' && !docks.some(dock => dock.id === value)
-  return <>
-    <label className="dock-form__label" htmlFor={id}>Dock</label>
-    <select id={id} className="dock-form__input dock-form__select" data-testid={id} value={value} data-prefilled={prefilled || undefined}
-      onChange={event => onChange(event.target.value)} disabled={docks === null || disabled} aria-invalid={unavailable}>
-      <option value="">请选择已登记 Dock</option>
-      {value !== '' && (docks === null || unavailable) && <option value={value} disabled>{value}</option>}
-      <DockOptions docks={docks} />
-    </select>
-  </>
+  return <DockOptions label="Dock" id={id} docks={docks} value={value} prefilled={prefilled} missing=""
+    onChange={onChange} disabled={docks === null || disabled} />
 }
 
 type TextField = { id: string; value: string; disabled: boolean; onChange: (value: string) => void }

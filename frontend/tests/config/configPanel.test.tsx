@@ -2,7 +2,6 @@ import { render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
 import { ConfigPanel } from '../../src/config/ConfigPanel'
-import { loadConfigMode } from '../../src/controllers/configController'
 
 function mockConfig(response: Promise<Response>) {
   vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
@@ -22,18 +21,9 @@ async function openFiles() {
   return user
 }
 
-it.each([
-  { body: 'normal', status: 200 },
-  { body: { mode: 'unknown' }, status: 200 },
-  { body: { mode: 'normal' }, status: 503 },
-])('rejects an unconfirmed mode ($body, HTTP $status)', async ({ body, status }) => {
-  vi.stubGlobal('fetch', async () => Response.json(body, { status }))
-  await expect(loadConfigMode()).rejects.toThrow()
-})
-
 it('searches only full keys in the selected file and restores the read-only tree when cleared', async () => {
   mockConfig(Promise.resolve(Response.json({ diagnostics: [], files: [
-    { path: 'C:/bot/pi-argonauts.toml', entries: [{ key: 'mdns.enabled', value: false }, { key: 'tasks.limit', value: 0 }], error: null },
+    { path: 'C:/bot/pi-argonauts.toml', entries: [{ key: 'core.values.enabled', value: false }, { key: 'tasks.limit', value: 0 }], error: null },
     { path: 'C:/bot/config.toml', entries: [{ key: 'core.roots.project', value: 'C:/work/project with spaces' }, { key: 'core.values.note', value: 'first line\nsecond line' }, { key: 'core.values.extra', value: ['one', { nested: true }] }, { key: 'core.values.empty', value: {} }], error: null },
   ] })))
   const { container } = render(<ConfigPanel />)
@@ -137,7 +127,7 @@ it('places root values before groups without reordering mixed array members', as
       { key: 'core.values.mixed[0].id', value: 'first' },
       { key: 'local_file', value: 'config.toml' },
       { key: 'core.values.mixed[1]', value: 'second' },
-      { key: 'core.server.listen_addr', value: '127.0.0.1:18787' },
+      { key: 'core.server.port', value: 18787 },
     ],
   }] })))
   render(<ConfigPanel />)

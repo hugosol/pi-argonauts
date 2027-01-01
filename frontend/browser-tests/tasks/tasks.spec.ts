@@ -1,3 +1,4 @@
+import { apiRequest, fetchApi, openApp } from '../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -34,11 +35,11 @@ test.afterEach(async () => {
   server = null
 })
 
-test('Task 操作提示在列表和编辑弹窗中均可关闭，切换入口后不会重现', async ({ page }, testInfo) => {
+test('Task 编辑分组随草稿保存，列表操作提示可关闭且切换入口后不会重现', async ({ page }, testInfo) => {
   server = await startServer()
   const task = { name: '代码审查', harness: 'omp', taskType: 'normal', model: 'default', thinking: 'default', skill: null, prompt: '' }
   await jsonPost(server.baseURL, '/api/tasks', task)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'task')
   await switchToTaskList(page)
   const toast = page.getByTestId('task-feedback')
@@ -51,29 +52,48 @@ test('Task 操作提示在列表和编辑弹窗中均可关闭，切换入口后
   await close.click()
   await expect(toast).toHaveCount(0)
 
-  await page.getByTestId('task-edit').click()
-  await page.getByTestId('task-dialog').getByRole('button', { name: /group：发布巡检/ }).click()
+  await page.getByRole('button', { name: /group：发布巡检/ }).click()
   await page.getByLabel('新组名').fill('开发工具')
   await page.getByRole('button', { name: '保存新组名' }).click()
   await expect(toast).toHaveText('已将「发布巡检」移至「开发工具」')
   await close.hover()
-  await page.screenshot({ path: testInfo.outputPath('editor-toast.png') })
+  await page.screenshot({ path: testInfo.outputPath('group-toast.png') })
   await close.click()
-  await expect(page.getByTestId('task-dialog')).toBeVisible()
+  await expect(toast).toHaveCount(0)
+  const [grouped] = (await server.getTasks()).tasks
+  expect(grouped).toMatchObject({ name: '发布巡检', group: '开发工具' })
+
+  await page.getByTestId('task-edit').click()
+  const editor = page.getByTestId('task-dialog')
+  const group = editor.getByTestId('task-group')
+  const createGroup = editor.getByRole('button', { name: '新建分组', exact: true })
+  await expect(group).toHaveValue('开发工具')
+  await createGroup.click()
+  await editor.getByTestId('task-group-new').fill('放弃的组')
+  await editor.getByRole('button', { name: '取消新建', exact: true }).click()
+  await expect(group).toHaveValue('开发工具')
+  await createGroup.click()
+  await editor.getByTestId('task-group-new').fill('上线巡检')
+  expect((await server.getTasks()).tasks).toEqual([grouped])
+  await expect(toast).toHaveCount(0)
   await saveTask(page)
   await expect(toast).toHaveText('已保存 Task：发布巡检')
+  expect((await server.getTasks()).tasks).toEqual([{ ...grouped, group: '上线巡检' }])
   await clickMainTab(page, 'dock')
   await clickMainTab(page, 'task')
   await expect(toast).toHaveCount(0)
 
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.getByRole('button', { name: /group：发布巡检/ }).click()
+  const more = page.getByRole('button', { name: '更多操作：发布巡检' })
+  await more.click()
+  await page.getByRole('button', { name: '调整分组' }).click()
   await page.getByRole('combobox', { name: '选择分组' }).selectOption('')
   await expect(toast).toHaveText('已将「发布巡检」移至未分组')
   await close.hover()
   await expect(toast).toBeInViewport({ ratio: 1 })
   await page.screenshot({ path: testInfo.outputPath('mobile-toast.png') })
   await close.click()
+  await more.click()
   await page.getByTestId('task-delete').click()
   await page.getByTestId('task-delete-confirm').click()
   await expect(toast).toHaveText('已删除 Task：发布巡检')
@@ -107,7 +127,7 @@ test('根和两个 Suite 的 Task 先汇总再分组，原位写回并在重号�
   await jsonPost(server.baseURL, '/api/docks', { id: 'test/preview', path: previewDock })
 
   await page.setViewportSize({ width: 1440, height: 1500 })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'task')
   await switchToTaskList(page)
   const list = page.getByTestId('task-list')
@@ -121,9 +141,7 @@ test('根和两个 Suite 的 Task 先汇总再分组，原位写回并在重号�
   await expect(issues).toHaveCount(0)
   await createOpen(page)
   await page.getByTestId('task-name').fill('New root')
-  await page.getByTestId('task-next').click()
   await page.getByTestId('task-suite').selectOption('bundle-b')
-  await page.getByTestId('task-next').click()
   await page.getByTestId('save-task').click()
   await expect(page.getByTestId('task-dialog')).toBeHidden()
   const rootAfter = read(root)
@@ -139,7 +157,13 @@ test('根和两个 Suite 的 Task 先汇总再分组，原位写回并在重号�
     { label: '组：shared', names: ['Lower', 'Remove'] },
     { label: '未分组', names: ['New root'] },
   ]
-  await expect(list.locator(':scope > details > summary')).toHaveText(groups.map(({ label, names }) => `${label}（${names.length}）`))
+  const summaries = list.locator(':scope > details > summary')
+  await expect(summaries).toHaveCount(groups.length)
+  for (const [index, { label, names }] of groups.entries()) {
+    const summary = summaries.nth(index)
+    await expect(summary).toHaveAccessibleName(`${label}（${names.length}）`)
+    await expect(summary).toContainText(label.replace('组：', ''))
+  }
   await expect(headings).toHaveText(groups.flatMap(group => group.names))
   await list.screenshot({ path: testInfo.outputPath('bundle-task-groups.png') })
   await row('Z first').getByTestId('task-launch-agent').click()
@@ -264,13 +288,17 @@ test('Task default dock persists and is used only while registered', async ({ pa
     launchRequests++
     return route.abort()
   })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'task')
   await createOpen(page)
   const editor = page.getByTestId('task-dialog')
-  const defaultDock = editor.getByRole('combobox', { name: '默认 Dock' })
+  const defaultDock = editor.getByRole('combobox', { name: '默认 Dock', exact: true })
+  const dockOptions = page.getByRole('listbox', { name: '默认 Dock', exact: true })
   await editor.getByTestId('task-name').fill('默认 Dock 回归')
-  await defaultDock.selectOption(preferred)
+  await defaultDock.click()
+  await dockOptions.getByRole('option', { name: `${preferred} · ` }).click()
+  await expect(dockOptions).toBeHidden()
+  await expect(defaultDock).toHaveAttribute('value', preferred)
   await saveTask(page)
   await expect(editor).toBeHidden()
   expect((await server.getTasks()).tasks[0]).toMatchObject({ defaultDock: preferred })
@@ -278,8 +306,12 @@ test('Task default dock persists and is used only while registered', async ({ pa
   await switchToTaskList(page)
   const row = page.getByTestId('task-item')
   await row.getByTestId('task-edit').click()
-  await expect(defaultDock.locator('option', { hasText: alternative })).toHaveCount(1)
-  await expect(defaultDock).toHaveValue(preferred)
+  await expect(defaultDock).toHaveAttribute('value', preferred)
+  await defaultDock.click()
+  await expect(dockOptions.getByRole('option', { name: `${alternative} · ` })).toBeVisible()
+  await expect(dockOptions.getByRole('option', { name: preferred, selected: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dockOptions).toBeHidden()
   await editor.screenshot({ path: testInfo.outputPath('task-default-dock.png') })
   await editor.getByTestId('task-cancel').click()
 
@@ -290,7 +322,7 @@ test('Task default dock persists and is used only while registered', async ({ pa
   await launch.screenshot({ path: testInfo.outputPath('agent-default-dock.png') })
   await launch.getByTestId('agent-launch-close').click()
 
-  const unregistered = await page.request.delete(`${server.baseURL}/api/docks`, { data: { id: preferred } })
+  const unregistered = await apiRequest(page.request, 'DELETE', `${server.baseURL}/api/docks`, { data: { id: preferred } })
   expect(unregistered.ok()).toBe(true)
   expect((await server.getTasks()).tasks[0]).toMatchObject({ defaultDock: preferred })
   await row.getByTestId('task-launch-agent').click()
@@ -305,12 +337,18 @@ test('Task default dock persists and is used only while registered', async ({ pa
   await launch.getByTestId('agent-launch-close').click()
 
   await row.getByTestId('task-edit').click()
-  await expect(defaultDock).toHaveValue(preferred)
-  await defaultDock.selectOption('')
+  await expect(defaultDock).toHaveText(`${preferred}（未登记）`)
+  await expect(defaultDock).toHaveAttribute('value', preferred)
+  await defaultDock.click()
+  await expect(dockOptions.getByRole('option', { name: alternative })).toBeVisible()
+  await expect(dockOptions.getByRole('option', { name: preferred })).toHaveCount(0)
+  await dockOptions.getByRole('option', { name: '未配置', exact: true }).click()
+  await expect(defaultDock).toHaveAttribute('value', '')
   await saveTask(page)
   await expect(editor).toBeHidden()
   await row.getByTestId('task-edit').click()
-  await expect(defaultDock).toHaveValue('')
+  await expect(defaultDock).toHaveText('未配置')
+  await expect(defaultDock).toHaveAttribute('value', '')
   await editor.getByTestId('task-cancel').click()
   expect(launchRequests).toBe(0)
 })
@@ -325,7 +363,7 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
   thinking: 'max',
   skill: 'code-review', prompt: '第一行：检查登录\n第二行：保留 "引号" 与反斜杠 \\' }
 
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await expect(page.getByTestId('tab-tasks')).toHaveText('task')
 
   // 既有 tab 仍可操作。
@@ -365,7 +403,7 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
   expect(saved.id.length).toBeGreaterThan(0)
   expect(fieldsOf(saved)).toEqual(literal)
 
-  const selected = await fetch(
+  const selected = await fetchApi(
     `${server.baseURL}/api/tasks/${encodeURIComponent(saved.id)}`,
   )
   expect(selected.status).toBe(200)
@@ -432,7 +470,7 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
   await expect(page.getByTestId('task-empty')).toBeVisible()
   expect(deletes).toBe(1)
   expect((await server.getTasks()).tasks).toEqual([])
-  const unavailable = await fetch(
+  const unavailable = await fetchApi(
     `${server.baseURL}/api/tasks/${encodeURIComponent(saved.id)}`,
   )
   expect(unavailable.status).toBe(404)
@@ -444,7 +482,7 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
 
 test('真实浏览器按 harness/model 能力限制 thinking 并处理切换', async ({ page }) => {
   server = await startServer()
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'task')
   await expect(page.getByTestId('task-empty')).toBeVisible()
   await createOpen(page)
@@ -568,7 +606,7 @@ test('保存失败不表示已保存；预先写定的 Task 经真实进程重�
   model: 'gpt-6.1-sol',
   thinking: 'high',
   skill: 'teach', prompt: '重启前的第一行\n重启前的第二行' }
-  const created = await fetch(`${server.baseURL}/api/tasks`, {
+  const created = await fetchApi(`${server.baseURL}/api/tasks`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(old),
@@ -576,7 +614,7 @@ test('保存失败不表示已保存；预先写定的 Task 经真实进程重�
   expect(created.status).toBe(200)
   const saved = (await created.json()).tasks[0] as TaskView
 
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'task')
   await expect(page.getByTestId('task-item')).toContainText('重启保留')
 
@@ -597,7 +635,7 @@ test('保存失败不表示已保存；预先写定的 Task 经真实进程重�
   await page.getByTestId('task-cancel').click()
   await server.restart()
   // 新进程可能监听新的临时端口：按新的公开入口重新打开页面，而不是重载旧地址。
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'task')
   await expect(page.getByTestId('task-item')).toContainText('重启保留')
   await expect(page.getByTestId('task-item')).not.toContainText('不应保存')

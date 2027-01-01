@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../../support/auth'
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -22,12 +23,12 @@ test.afterEach(async () => {
   }
 })
 async function post(endpoint: string, body: unknown) {
-  const response = await fetch(`${server!.baseURL}${endpoint}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const response = await fetchApi(`${server!.baseURL}${endpoint}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
   expect(response.status).toBeGreaterThanOrEqual(200)
   expect(response.status).toBeLessThan(300)
   return response.json()
 }
-async function history() { return fetch(`${server!.baseURL}/api/agents/history`).then(r => r.json()) }
+async function history() { return fetchApi(`${server!.baseURL}/api/agents/history`).then(r => r.json()) }
 async function prepare() {
   const dock = path.join(root, 'dock'); fs.mkdirSync(dock)
   const docks = await post('/api/docks', { id: 'test/dock', path: dock })
@@ -61,11 +62,11 @@ test('OMP managed startup survives page closure and retirement keeps history', {
   expect((await currentSnapshot(server)).sessions).toMatchObject([{ agentId: connection.agentId, sessionId }])
   const fresh = await browser.newPage()
   try {
-    await fresh.goto(server.baseURL)
+    await openApp(fresh, server.baseURL)
     await clickMainTab(fresh, 'agent')
     await expect(fresh.getByTestId('session-board')).toContainText('OMP reported name')
-    await fresh.getByRole('button', { name: '查看 Agent 历史' }).click()
-    const title = fresh.getByRole('cell', { name, exact: true })
+    await fresh.getByRole('tab', { name: 'Agent 历史' }).click()
+    const title = fresh.getByRole('article', { name, exact: true }).locator('.history-name')
     const session = fresh.getByRole('listitem').locator('strong')
     await expect(title).toBeVisible()
     await expect(session).toHaveText('OMP reported name')
@@ -75,14 +76,19 @@ test('OMP managed startup survives page closure and retirement keeps history', {
     expect(rename.status).toBe(200)
     await expect(session).toHaveText('OMP auto title')
     await expect(title).toBeVisible()
-    await fresh.getByRole('button', { name: '查看当前会话' }).click()
+    await fresh.getByRole('tab', { name: '当前会话' }).click()
     await expect(fresh.getByTestId('session-name')).toHaveText('OMP auto title')
-    await fresh.getByRole('button', { name: '查看 Agent 历史' }).click()
+    await expect(fresh.getByTestId('session-board').getByText(name, { exact: true })).toBeVisible()
+    const focused = fresh.waitForResponse(response => response.url().endsWith('/api/sessions/focus'))
+    await fresh.getByTestId('session-focus').click()
+    expect(await (await focused).json()).toMatchObject({ focused: true })
+    expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
+    await fresh.getByRole('tab', { name: 'Agent 历史' }).click()
     await expect(fresh.getByRole('button', { name: 'Resume' })).toBeDisabled()
     await retireAgent(server, connection)
-    await fresh.getByRole('button', { name: '查看当前会话' }).click()
+    await fresh.getByRole('tab', { name: '当前会话' }).click()
     await expect(fresh.getByTestId('session-board')).not.toContainText('OMP auto title')
-    await fresh.getByRole('button', { name: '查看 Agent 历史' }).click()
+    await fresh.getByRole('tab', { name: 'Agent 历史' }).click()
     await expect(title).toBeVisible()
     await expect(session).toHaveText('OMP auto title')
     expect((await history()).sessions).toHaveLength(1)

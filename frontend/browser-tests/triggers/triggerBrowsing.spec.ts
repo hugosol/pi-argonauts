@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
@@ -54,7 +55,7 @@ test('browses configured Trigger definitions without changing files or executing
       if (new URL(request.url()).pathname.startsWith('/api/') && request.method() !== 'GET') writes.push(`${request.method()} ${request.url()}`)
     })
 
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'trigger')
     await expect(page.getByRole('tab', { name: 'trigger', exact: true })).toBeFocused()
     const panel = page.getByRole('tabpanel', { name: 'trigger', exact: true })
@@ -166,7 +167,7 @@ test('creates Trigger rules from an empty list using the inline editor without d
       id: 'review', name: 'Review Behavior', when: '', description: '', input_rule: '', output_rule: '', map_file: 'review.json',
     }))
     fs.writeFileSync(path.join(metadata, 'workflow-maps', 'review.json'), JSON.stringify({ title: 'Review', description: '', variables: [], nodes: {} }))
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'trigger')
     const panel = page.getByRole('tabpanel', { name: 'trigger', exact: true })
     const create = panel.getByRole('button', { name: '新增 Trigger', exact: true })
@@ -198,7 +199,7 @@ test('creates Trigger rules from an empty list using the inline editor without d
     await expect(page.getByRole('dialog')).toHaveCount(0)
     const input = panel.getByLabel('本次要求')
     await input.fill('first draft')
-    for (const field of [panel.getByLabel('管理者 Task'), panel.getByLabel('管理者 Dock'), input]) {
+    for (const field of [panel.getByLabel('管理者 Task'), panel.getByRole('combobox', { name: '管理者 Dock', exact: true }), input]) {
       await expect(field).toBeVisible()
       expect(await field.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44)
     }
@@ -314,7 +315,7 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     const triggerFile = path.join(root, 'meta-data', 'triggers.json')
     const dockPath = path.join(root, 'work')
     fs.mkdirSync(dockPath, { recursive: true })
-    const dockResponse = await request.post(`${server.baseURL}/api/docks`, { data: { id: 'work', path: dockPath } })
+    const dockResponse = await apiRequest(request, 'POST', `${server.baseURL}/api/docks`, { data: { id: 'work', path: dockPath } })
     expect(dockResponse.status()).toBe(200)
 
     const behaviorDirectory = path.join(server.cwd, 'meta-data', 'behaviors')
@@ -324,7 +325,7 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     const behaviorFields = { when: '', description: '', input_rule: '', output_rule: '' }
     const tasksByBehavior: Record<string, string> = {}
     for (const [id, name, prompt] of [['first', 'First Task', 'first default'], ['second', 'Second Task', 'second default']]) {
-      const response = await request.post(`${server.baseURL}/api/tasks`, { data: {
+      const response = await apiRequest(request, 'POST', `${server.baseURL}/api/tasks`, { data: {
         name, taskType: 'normal', harness: 'omp', model: 'default', thinking: 'default', skill: null, prompt,
         defaultDock: 'work',
       } })
@@ -350,14 +351,15 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     fs.writeFileSync(triggerFile, original)
     await server.restart()
 
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'trigger')
     const panel = page.getByRole('tabpanel', { name: 'trigger', exact: true })
     const button = (name: string) => panel.getByRole('button', { name, exact: true })
     const back = panel.getByRole('button', { name: /返回 Trigger 列表/ })
     const reload = button('重新加载规则')
     const target = panel.getByLabel('Behavior', { exact: true })
-    const dock = panel.getByLabel('Dock', { exact: true })
+    const dock = panel.getByRole('combobox', { name: 'Dock', exact: true })
+    const dockOptions = page.getByRole('listbox', { name: 'Dock', exact: true })
     const prompt = panel.getByLabel('Task 固定指示')
     const input = panel.getByLabel('初始输入')
     const advanced = panel.locator('summary').filter({ hasText: '高级配置' })
@@ -388,7 +390,8 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     page.once('dialog', dialog => dialog.accept())
     await button('Task').click()
     await target.selectOption('first')
-    await expect(dock).toHaveValue('work')
+    await expect(dock).toHaveText('work')
+    await expect(dock).toHaveAttribute('value', 'work')
     await advanced.click()
     await expect(prompt).toHaveValue('first default')
     await prompt.fill('discard on reselect')
@@ -406,11 +409,16 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     await expect(prompt).toHaveValue('second default')
     await prompt.fill('frozen instruction')
     await input.fill('frozen input')
-    await dock.selectOption('')
+    await dock.click()
+    await dockOptions.getByRole('option', { name: '请选择已登记 Dock', exact: true }).click()
+    await expect(dockOptions).toBeHidden()
+    await expect(dock).toHaveAttribute('value', '')
     await button('保存规则').click()
     await expect(panel.getByRole('alert')).toBeVisible()
     await expect(prompt).toHaveValue('frozen instruction')
-    await dock.selectOption('work')
+    await dock.click()
+    await dockOptions.getByRole('option', { name: 'work', exact: true }).click()
+    await expect(dock).toHaveText('work')
     await panel.screenshot({ path: testInfo.outputPath('trigger-launch-form.png'), animations: 'disabled' })
     expect(fs.readFileSync(triggerFile, 'utf8')).toBe(original)
 

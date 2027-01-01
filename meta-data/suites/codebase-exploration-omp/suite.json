@@ -1,6 +1,8 @@
 {
   "name": "代码库探索",
   "harness": "omp",
+  "icon": "ninja",
+  "description": "追踪跨文件调用，定位符号定义和引用。",
   "bricks": [
     "oh-my-wayfinder",
     "grill-me",

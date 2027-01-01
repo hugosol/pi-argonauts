@@ -8,7 +8,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 // authenticates the response and publishes the result over HTTP and SSE.
 export function launchReceiver(directory: string, registrations?: { agentId: string; token: string; sessionId: string; target?: string }[]): Parameters<typeof startLoopbackHttpServer>[0] {
   return async (request, response) => {
-    if (request.method !== 'POST' || request.url !== '/input') return response.writeHead(404).end()
+    const compact = request.url === '/compact'
+    if (request.method !== 'POST' || (!compact && request.url !== '/input')) return response.writeHead(404).end()
     const chunks: Buffer[] = []
     for await (const chunk of request) chunks.push(chunk)
     const packet = Buffer.concat(chunks)
@@ -26,7 +27,7 @@ export function launchReceiver(directory: string, registrations?: { agentId: str
       const message = JSON.parse(plain.toString())
       if (message.agentId !== agentId || message.sessionId !== sessionId) return response.writeHead(403).end()
       const settings = JSON.parse(fs.readFileSync(path.join(directory, 'behavior.json'), 'utf8'))
-      fs.appendFileSync(path.join(directory, 'calls.jsonl'), `${JSON.stringify({ ...message, kind: 'connect_input', target })}\n`)
+      fs.appendFileSync(path.join(directory, 'calls.jsonl'), `${JSON.stringify({ ...message, kind: compact ? 'connect_compact' : 'connect_input', target })}\n`)
       if (settings.prompt_delay_ms) await delay(settings.prompt_delay_ms)
       const gate = settings.prompt_gate
       if (gate) {

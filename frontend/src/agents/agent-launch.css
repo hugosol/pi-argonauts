@@ -33,24 +33,19 @@
 .agent-dialog > .dock-dialog__title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   padding-block: 7px;
   background: var(--nier-surface);
-  border-bottom: var(--nier-panel-edge);
-  color: var(--nier-muted);
-  font-size: 14px;
-  font-weight: 500;
+  border-bottom: 3px double var(--nier-line);
+  color: var(--nier-ink);
+  font-size: 20px;
+  font-weight: 600;
   line-height: 1.4;
   max-height: max(44px, min(3lh, var(--agent-height) * .18));
   overflow: auto;
 }
-.agent-dialog > .dock-dialog__title::before {
-  content: '';
-  flex: none;
-  width: 5px;
-  height: 1em;
-  background: var(--nier-muted);
-}
+.agent-standard, .agent-landscape { display: none; pointer-events: none; }
+.agent-name-preview:is([data-state='loading'], [data-state='unavailable']) { color: var(--nier-muted); font-size: 16px; font-weight: 500; }
 .agent-name-preview { font: inherit; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; margin-block: auto; }
 .agent-dialog input.agent-quick-title {
   flex: 1;
@@ -70,7 +65,75 @@
   border-bottom: 2px solid var(--nier-info);
   background: var(--nier-raised);
 }
-.agent-dialog > .dock-dialog__actions { border-top: var(--nier-panel-edge); }
+.agent-dialog > :is(.dock-dialog__actions, .delegation-actions) {
+  border-top: 3px double var(--nier-line);
+}
+@media (min-height: 500px) and (forced-colors: none) {
+  .agent-standard { display: block; flex: none; opacity: .75; }
+  /* The name takes its natural width first; the vista can shrink all the way to zero. */
+  .agent-landscape {
+    display: block;
+    flex: 1 1 0;
+    min-width: 0;
+    width: 0;
+    height: 62px;
+    align-self: end;
+    margin-block: -7px;
+    mask-image: linear-gradient(to left, black 0 75px, transparent 160px);
+  }
+  .agent-landscape:last-child { margin-inline-end: calc(-1 * var(--nier-panel-pad)); }
+  @media (max-width: 650px) {
+    .agent-standard { width: 21px; height: 26px; }
+    .agent-landscape { height: 34px; margin-block: -4px; mask-image: linear-gradient(to left, black 0 40px, transparent 88px); }
+  }
+}
+@media (min-width: 651px) and (min-height: 500px) and (forced-colors: none) {
+  .agent-dialog__body > label[for='agent-dock']::before,
+  .agent-dialog__body > label[for='task']::before,
+  .agent-dialog > :is(.dock-dialog__actions, .delegation-actions) > [data-variant='primary']::before {
+    content: '';
+    display: inline-block;
+    width: 18px;
+    height: 18px;
+    background-color: currentColor;
+    pointer-events: none;
+    vertical-align: -.22em;
+  }
+  .agent-dialog__body > label[for='agent-dock']::before {
+    margin-inline-end: 8px;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.7'%3E%3Ccircle cx='10' cy='3.5' r='2'/%3E%3Cpath d='M10 5.5V18M5.5 8H14.5M2 15V11L5.5 13M18 15V11L14.5 13M2 11Q3 16 10 18Q17 16 18 11'/%3E%3C/svg%3E");
+  }
+  .agent-dialog__body > label[for='task']::before {
+    margin-inline-end: 8px;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M3 19V2Q6 1 10 3T17 3L14 7 17 11Q14 13 10 11T3 10' fill='none' stroke='black' stroke-width='1.7'/%3E%3C/svg%3E");
+  }
+  .agent-dialog > :is(.dock-dialog__actions, .delegation-actions) > [data-variant='primary']::before {
+    flex: none;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M1 19 5 3Q8 1 12 3T20 2Q18 6 14 6L19 7Q16 11 11 10T5 10L3 19Z'/%3E%3C/svg%3E");
+  }
+  .agent-dialog > :is(.dock-dialog__actions, .delegation-actions) {
+    position: relative;
+    isolation: isolate;
+  }
+  .agent-dialog > :is(.dock-dialog__actions, .delegation-actions)::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+    left: calc(var(--nier-panel-pad) + 100px);
+    bottom: 0;
+    width: clamp(0px, 100% - 39rem, 240px);
+    height: 66px;
+    background: var(--nier-muted);
+    opacity: .26;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 66' fill='none' stroke='black'%3E\
+      %3Cg opacity='.6'%3E%3Cpath d='M2 46Q19 37 30 40T49 29M12 48Q31 43 42 47M111 32Q129 22 140 29T166 24 193 22 219 11M113 36Q127 27 142 34T169 29 197 26 230 13M128 66Q146 46 163 55T197 53 230 47'/%3E\
+      %3Cpath d='M117 51C146 24 159 59 184 42S218 29 238 37' stroke-dasharray='4 4'/%3E%3C/g%3E\
+      %3Cg transform='translate(79 51)'%3E%3Ccircle r='39'/%3E%3Ccircle r='36' stroke-dasharray='1 3' stroke-width='3'/%3E%3Ccircle r='33'/%3E%3Ccircle r='17'/%3E\
+      %3Cpath d='M-23-23-5-8 0-49 5-8 23-23 8-5 48 0 8 5 23 23 5 8 0 49-5 8-23 23-8 5-48 0-8-5Z'/%3E\
+      %3Cpath d='M0 0V-49L5-8ZM0 0H48L8 5ZM0 0V49L-5 8ZM0 0H-48L-8-5Z' fill='black'/%3E%3Ccircle r='4'/%3E%3C/g%3E%3C/svg%3E") left bottom / contain no-repeat;
+  }
+}
 .agent-dialog > .dock-dialog__title .dock-dialog__cancel { margin-left: auto; flex: none; }
 .agent-review-title { display: flex; align-items: center; gap: 16px; }
 .agent-dialog .agent-review-title input.agent-quick-title { margin-left: 0; }
@@ -88,9 +151,9 @@
 .agent-handoff__row label { display: grid; min-width: 0; flex: 1 1 8rem; gap: 4px; }
 .agent-handoff__row > label:nth-child(2) { flex: 3 1 16rem; }
 .agent-handoff__row [role='group'] { flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; }
-.agent-handoff__row ul { max-height: 25dvh; overflow: auto; padding-inline-start: 20px; }
-.agent-handoff__row button:not(.nier-button) {
-  min-height: 40px;
+.agent-handoff__row ul { max-height: 25dvh; overflow: auto; }
+.agent-handoff__row button:not(.nier-button, .launch-picker) {
+  min-height: 44px;
   max-width: 100%;
   border: var(--nier-control-edge);
   border-radius: var(--nier-control-radius);
@@ -259,7 +322,11 @@
 }
 .agent-settings[open] > summary > span:first-child::before { transform: translateY(-3px) rotate(45deg); }
 .agent-summary { display: grid; gap: 7px; color: var(--nier-ink); font-weight: 500; }
-.agent-settings[open] .agent-summary { display: none; }
+.agent-settings[open] :is(.agent-summary, summary > .suite-unit) { display: none; }
+.agent-settings .suite-unit { color: var(--nier-muted); }
+@media (min-width: 651px) {
+  .agent-settings > summary:has(> .suite-unit) { grid-template-columns: var(--label-width) auto minmax(0, 1fr); }
+}
 .agent-summary > span { display: flex; gap: 6px 24px; flex-wrap: wrap; }
 .agent-summary small { color: var(--nier-muted); margin-right: 8px; font-size: 12px; font-weight: 400; }
 .agent-summary [data-prefilled] small { color: var(--nier-prefill); font-weight: 600; }
@@ -273,6 +340,8 @@
 .agent-options .dock-form__label { color: var(--nier-muted); font-weight: 500; }
 .agent-dialog .agent-options select { background-color: transparent; border-color: var(--nier-line); font-size: 14px; }
 .agent-options #agent-suite { grid-column: 2 / -1; }
+.agent-options > .suite-unit { grid-area: 1 / 1; justify-self: end; width: 24px; height: 21px; }
+.agent-options > .suite-unit ~ label[for='agent-suite'] { grid-area: 1 / 1; padding-inline-end: 24px; }
 .agent-settings > details { margin-top: 8px; }
 .agent-settings > details summary span { margin-left: 12px; font-weight: 400; color: var(--nier-muted); }
 .agent-settings + details { margin-top: -12px; }
@@ -330,10 +399,12 @@
 @media (max-width: 650px) {
   .agent-modal { --agent-clearance: 1.5rem; }
   .agent-dialog__body { --label-width: 4.5rem; gap: 12px; padding-block: 14px 10px; }
-  .agent-dialog > .dock-dialog__title { gap: 6px; padding-block: 4px; }
+  .agent-dialog > .dock-dialog__title { gap: 6px; padding-block: 4px; font-size: 16px; }
   .agent-dialog input.agent-quick-title { font-size: 16px; }
   .agent-dialog textarea#agent-input { padding-inline: 12px; }
-  .agent-settings > summary { grid-template-columns: 1fr; gap: 7px; }
+  .agent-settings > summary { grid-template-columns: auto minmax(0, 1fr); gap: 7px; }
+  .agent-settings > summary > .suite-unit { width: 24px; height: 21px; }
+  .agent-summary { grid-column: 1 / -1; }
   .agent-summary > span { column-gap: 14px; }
   .agent-options { grid-template-columns: var(--label-width) minmax(0, 1fr); column-gap: 12px; }
   .agent-dialog .agent-options select { min-height: 44px; font-size: 16px; }

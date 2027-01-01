@@ -397,7 +397,16 @@ async fn native_path_matches_saved_id_and_focuses_only_the_admitted_pane() {
     assert_eq!(focuses.len(), 1);
     assert_eq!(focuses[0]["argv"], json!(["tab","focus",tab["tab_id"]]));
     assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(herdr.path().join("focused.json")).unwrap()).unwrap()["pane_id"], tab["pane_id"]);
-    assert_eq!(herdr.agent_registration("native-one").agent_id, "history-agent");
+    let owner = herdr.agent_registration("native-one");
+    assert_eq!(owner.agent_id, "history-agent");
+    assert_eq!(tab["label"], "Same name");
+    assert_eq!(owner.event(server.addr(), "heartbeat", Some(json!({"sessionName":"New native name"}))).await.status, 200);
+    let mut feed = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
+    let snapshot = feed.next_event("snapshot").await.json();
+    let view = &snapshot["sessions"][0];
+    assert_eq!(view["displayName"], "New native name");
+    assert_eq!(view["herdrTabTitle"], "Same name");
+    assert!(view["focusId"].is_string());
     assert_eq!(herdr.tabs().len(), 1);
 }
 

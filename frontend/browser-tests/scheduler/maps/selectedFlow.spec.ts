@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -24,7 +25,7 @@ test('selected creation Map is visible with only a textual business request', as
     ]) fs.copyFileSync(path.join(release, 'behaviors', file), path.join(behaviors, file))
     fs.copyFileSync(path.join(release, 'tasks.json'), path.join(path.dirname(server.configPath), 'tasks.json'))
     const original = fs.readFileSync(savedPath)
-    const readMap = await request.get(`${server.baseURL}/api/scheduler/maps/plan_workflow.json`)
+    const readMap = await apiRequest(request, 'GET', `${server.baseURL}/api/scheduler/maps/plan_workflow.json`)
     expect(readMap.ok()).toBe(true)
     const definition = await readMap.json()
     expect(definition.title).toBe('创建map')
@@ -33,7 +34,7 @@ test('selected creation Map is visible with only a textual business request', as
     expect(definition.nodes.optimize_map.inputs.outline).toBe(definition.nodes.outline.outputs.outline)
     expect(definition.nodes.optimize_map.blocked_by).toEqual(['generate_map'])
 
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'scheduler')
     await page.getByRole('button', { name: '创建map', exact: true }).click()
     for (const title of ['概要规划与用户确认', '概要方案转换为业务 Map', 'prompt优化者——Map维度']) {

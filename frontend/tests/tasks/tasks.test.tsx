@@ -1,6 +1,7 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { dockRegistry } from '../support/dockRegistry'
 
 import App from '../../src/app/App'
 import { clickMainTab } from '../support/navigation'
@@ -21,13 +22,15 @@ type RecordedCall = { url: string; method: string; body: string | null }
 /** 记录 Task 请求并按用例给定的答复返回。 */
 function mockTaskFetch(
   reply: (url: string, method: string, body: string | null) => Promise<Response> | Response,
-  loadDocks: () => Promise<Response> | Response = () => jsonResponse(200, { docks: [] }),
+  loadDocks: () => Promise<Response> | Response = () => jsonResponse(200, dockRegistry()),
   loadBehaviors: () => Promise<Response> | Response = () => jsonResponse(200, { behaviors: [] }),
 ) {
   const calls: RecordedCall[] = []
+  const loadBackgrounds = vi.fn(() => jsonResponse(200, { backgrounds: [], issues: [] }))
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? 'GET'
+    if (url === '/api/task-backgrounds' && method === 'GET') return loadBackgrounds()
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, method, body })
     if (url === '/api/agents/console' && method === 'GET') return jsonResponse(200, { agents: [] })
@@ -36,7 +39,7 @@ function mockTaskFetch(
     return url === '/api/docks' && method === 'GET' ? loadDocks() : reply(url, method, body)
   })
   vi.stubGlobal('fetch', fetchMock)
-  return { calls, fetchMock }
+  return { calls, loadBackgrounds }
 }
 
 /** 页面从后端读取的固定选项：与目标 harness 源码中的能力事实一致。 */
@@ -181,13 +184,15 @@ it.each([
 
 it('manager 卡片不提供独立 Agent 入口，仍可管理并打开编辑器', async () => {
   const user = userEvent.setup()
-  const manager = { ...TASK, id: 'manager', name: '流程管理', harness: 'pi-durable', taskType: 'manager' }
+  const manager = { ...TASK, id: 'manager', name: '流程管理', harness: 'pi-durable', taskType: 'manager', cardStyle: { front: 'forest' } }
   const options = { ...OPTIONS, harnesses: [...OPTIONS.harnesses, 'pi-durable'],
     thinking: { ...OPTIONS.thinking, 'pi-durable': { default: [] } } }
   mockTaskFetch(() => jsonResponse(200, { tasks: [TASK, manager], options }))
   render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
   await screen.findByRole('button', { name: '发起 Agent：审查' })
   const card = screen.getByRole('heading', { name: manager.name }).closest('li')!
+  expect(card.querySelector('.task-card__front')).toHaveAttribute('data-style', 'forest')
+  expect(card).toHaveTextContent('不可发起')
   await user.hover(card)
   const actions = within(card)
   expect(actions.queryByRole('button', { name: /发起 Agent/ })).not.toBeInTheDocument()
@@ -281,13 +286,14 @@ it('从创建 Behavior 窗口去管理 Task 后，另一条快捷发起不沿用
 
 it('切换 Task 视图保留搜索、Harness、可见性和分组折叠状态', async () => {
   const user = userEvent.setup()
-  const tasks = [{ ...TASK, group: '开发' }, SECOND_TASK, { ...TASK, id: 'pi-review', harness: 'pi', name: '代码审查' }]
+  const tasks = [{ ...TASK, group: '开发' }, { ...SECOND_TASK, group: '发布' }, { ...TASK, id: 'pi-review', harness: 'pi', name: '代码审查' }]
   mockTaskFetch(() => jsonResponse(200, { tasks, options: OPTIONS }))
   render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
-  await user.type(await screen.findByRole('searchbox', { name: '搜索 Task' }), '审查')
+  expect((await screen.findByTitle('第 2 幕')).closest('summary')).toHaveTextContent('开发')
+  await user.type(screen.getByRole('searchbox', { name: '搜索 Task' }), '审查')
   await user.selectOptions(screen.getByRole('combobox', { name: 'Harness' }), 'omp')
   await user.click(screen.getByRole('button', { name: '仅显示 visible Task' }))
-  await user.click(screen.getByText('组：开发', { selector: 'summary' }))
+  await user.click(screen.getByTitle('第 2 幕').closest('summary')!)
 
   for (const name of ['切换到列表视图', '切换到卡片视图']) {
     await user.click(screen.getByRole('button', { name }))
@@ -295,9 +301,11 @@ it('切换 Task 视图保留搜索、Harness、可见性和分组折叠状态', 
     expect(screen.getByRole('combobox', { name: 'Harness' })).toHaveValue('omp')
     expect(screen.getByRole('button', { name: '仅显示 visible Task' })).toHaveAttribute('aria-pressed', 'false')
     expect(screen.getByText('显示 1 / 3 个 Task')).toBeVisible()
-    expect(screen.getByText('组：开发', { selector: 'summary' }).closest('details')).not.toHaveAttribute('open')
+    const chapter = screen.getByTitle('第 2 幕').closest('summary')!
+    expect(chapter).toHaveTextContent('开发')
+    expect(chapter.closest('details')).not.toHaveAttribute('open')
   }
-  await user.click(screen.getByText('组：开发', { selector: 'summary' }))
+  await user.click(screen.getByTitle('第 2 幕').closest('summary')!)
   expect(screen.getByRole('button', { name: '发起 Agent：审查' })).toBeEnabled()
 })
 
@@ -359,7 +367,7 @@ it('改名和分组失败在原位提示，删除失败则在列表外提示并�
   expect(row.getByRole('heading')).toHaveTextContent(TASK.name)
 })
 
-it('编辑中的新组名只提交一次，等待回执时禁用操作，不推进 Task 步骤或覆盖草稿', async () => {
+it('从 Task 卡片直接调整分组只提交一次，等待回执时禁用操作', async () => {
   const user = userEvent.setup()
   const { promise: pending, resolve: resolveGroup } = Promise.withResolvers<Response>()
   const { calls } = mockTaskFetch((url, method) => {
@@ -367,11 +375,10 @@ it('编辑中的新组名只提交一次，等待回执时禁用操作，不推�
     return url === '/api/tasks' ? jsonResponse(200, { tasks: [TASK], options: OPTIONS }) : jsonResponse(404, {})
   })
   render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
-  await user.click(await screen.findByTestId('task-edit'))
-  const editor = within(await screen.findByRole('dialog', { name: '编辑 Task' }))
-  await user.type(editor.getByTestId('task-name'), '草稿')
-  await user.click(editor.getByRole('button', { name: /审查（未分组）/ }))
-  const group = within(screen.getByRole('dialog', { name: /审查/ }))
+  const card = await screen.findByTestId('task-item')
+  await user.hover(card)
+  await user.click(within(card).getByRole('button', { name: 'group：审查（未分组）' }))
+  const group = within(screen.getByRole('dialog', { name: '审查 · group' }))
   await user.type(group.getByLabelText('新组名'), '开发{Enter}')
   expect(group.getByRole('button', { name: '保存新组名' })).toBeDisabled()
   expect(group.getByRole('button', { name: '取消' })).toBeDisabled()
@@ -380,10 +387,56 @@ it('编辑中的新组名只提交一次，等待回执时禁用操作，不推�
   ])
   await act(async () => resolveGroup(jsonResponse(200, { tasks: [{ ...TASK, group: '开发' }], options: OPTIONS })))
   expect(screen.queryByLabelText('新组名')).not.toBeInTheDocument()
-  expect(editor.getByRole('button', { name: /审查（开发）/ })).toBeEnabled()
-  expect(editor.getByTestId('task-feedback')).toHaveTextContent('已将「审查」移至「开发」')
-  expect(editor.getByTestId('task-name')).toHaveValue('审查草稿')
-  expect(editor.getByTestId('task-step')).toHaveTextContent('1 / 3')
+  expect(screen.getByRole('button', { name: 'group：审查（开发）' })).toBeEnabled()
+  expect(screen.getByTestId('task-feedback')).toHaveTextContent('已将「审查」移至「开发」')
+})
+
+it('编辑时取消新建分组还原所选组，取消 Task 丢弃草稿，移出原组随其他字段一并保存', async () => {
+  const user = userEvent.setup()
+  const other = { ...SECOND_TASK, group: '发布' }
+  let current: typeof TASK & { group: string | null } = { ...TASK, group: '开发' }
+  const { calls } = mockTaskFetch((url, method) => {
+    if (url === '/api/tasks' && method === 'GET') return jsonResponse(200, { tasks: [current, other], options: OPTIONS })
+    if (url === '/api/tasks/tpl-review' && method === 'PUT') {
+      current = { ...TASK, name: '审查修订', group: null }
+      return jsonResponse(200, { tasks: [current, other], options: OPTIONS })
+    }
+    return jsonResponse(404, {})
+  })
+  render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
+  await user.click(await screen.findByRole('button', { name: '切换到列表视图' }))
+  async function edit() {
+    const row = (await screen.findByRole('heading', { name: TASK.name })).closest('li')!
+    await user.click(within(row).getByRole('button', { name: '编辑' }))
+    return within(await screen.findByRole('dialog', { name: '编辑 Task' }))
+  }
+  const draft = await edit()
+  await user.type(draft.getByTestId('task-name'), '草稿')
+  await user.selectOptions(draft.getByRole('combobox', { name: '分组' }), '发布')
+  await user.click(draft.getByRole('button', { name: '新建分组' }))
+  await user.type(draft.getByRole('textbox', { name: '新组名' }), '验收')
+  await user.click(draft.getByRole('button', { name: '取消新建' }))
+  expect(draft.getByRole('combobox', { name: '分组' })).toHaveValue('发布')
+  expect(draft.getByTestId('task-name')).toHaveValue('审查草稿')
+  await user.click(draft.getByTestId('task-cancel'))
+  expect(screen.queryByTestId('task-dialog')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'group：审查（开发）' })).toBeEnabled()
+
+  const editor = await edit()
+  expect(editor.getByTestId('task-name')).toHaveValue(TASK.name)
+  const group = editor.getByRole('combobox', { name: '分组' })
+  expect(group).toHaveValue('开发')
+  await user.selectOptions(group, '')
+  await user.type(editor.getByTestId('task-name'), '修订')
+  expect(calls.filter(call => call.method !== 'GET')).toEqual([])
+  await user.click(editor.getByTestId('save-task'))
+  expect(await screen.findByRole('button', { name: 'group：审查修订（未分组）' })).toBeEnabled()
+  expect(calls.filter(call => call.method !== 'GET').map(call => ({ ...call, body: JSON.parse(call.body!) }))).toEqual([{
+    url: '/api/tasks/tpl-review', method: 'PUT', body: {
+      name: '审查修订', group: null, harness: 'omp', taskType: 'normal', model: 'default', thinking: 'default',
+      skill: null, prompt: '', suite: null, defaultDock: null,
+    },
+  }])
 })
 
 it('Behavior 关联未读到或读取失败时不显示发起按钮，仍可取消筛选管理 Task', async () => {
@@ -412,7 +465,7 @@ async function openTaskLaunch(
 ) {
   const tasks = [{ ...TASK, ...preference }, SECOND_TASK]
   const tasksReply = jsonResponse(200, { tasks, options: OPTIONS })
-  const docksReply = jsonResponse(200, { docks: REGISTERED_DOCKS })
+  const docksReply = jsonResponse(200, dockRegistry(REGISTERED_DOCKS))
   let settle!: (response: Response) => void
   const pending = new Promise<Response>(resolve => { settle = resolve })
   let listLoaded = false
@@ -439,12 +492,6 @@ async function openTaskLaunch(
   await user.click(await screen.findByRole('button', { name: `发起 Agent：${TASK.name}` }))
   const dialog = within(screen.getByTestId('agent-launch-dialog'))
   return { dialog, calls, release: () => settle(delayed === 'tasks' ? tasksReply : docksReply) }
-}
-
-async function saveTask(user: UserEvent, dialog: HTMLElement) {
-  await user.click(within(dialog).getByTestId('task-next'))
-  await user.click(within(dialog).getByTestId('task-next'))
-  await user.click(within(dialog).getByTestId('save-task'))
 }
 
 afterEach(() => {
@@ -617,10 +664,10 @@ describe('从 Task 卡片发起 Agent：默认 Dock', () => {
 })
 
 describe('Task tab：读取与展示', () => {
-  it('切换步骤并更改背面样式时保留不可用的正面样式', async () => {
+  it('打开选择器重新读取背景，预览并保存背面时保留失效的正面标识', async () => {
     const user = userEvent.setup()
     const original = { ...TASK, cardStyle: { front: 'future/aurora' } }
-    const { calls } = mockTaskFetch((url, method, body) => {
+    const { calls, loadBackgrounds } = mockTaskFetch((url, method, body) => {
       if (url === '/api/tasks' && method === 'GET') return jsonResponse(200, { tasks: [original], options: OPTIONS })
       if (url === `/api/tasks/${TASK.id}` && method === 'PUT') {
         return jsonResponse(200, { tasks: [{ id: TASK.id, ...JSON.parse(body!) }], options: OPTIONS })
@@ -628,24 +675,128 @@ describe('Task tab：读取与展示', () => {
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
     })
     render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
-    await user.click(await screen.findByTestId('task-edit'))
-    const dialog = await screen.findByRole('dialog', { name: '编辑 Task' })
-    const editor = within(dialog)
-    const front = editor.getByRole('combobox', { name: '正面样式' })
-    const back = editor.getByRole('combobox', { name: '背面样式' })
-    expect(front).toHaveDisplayValue('future/aurora（不可用）')
-    expect(back).toHaveDisplayValue('浮光')
-    await user.selectOptions(back, '星空')
-    expect(editor.getByText('背面预览')).toBeVisible()
-    await user.click(front)
-    expect(editor.getByText('正面预览')).toBeVisible()
-    await user.click(editor.getByRole('button', { name: '下一步' }))
-    await user.click(editor.getByRole('button', { name: '上一步' }))
-    expect(editor.getByRole('combobox', { name: '背面样式' })).toHaveDisplayValue('星空')
-    expect(editor.getByRole('combobox', { name: '正面样式' })).toHaveValue('future/aurora')
-    await saveTask(user, dialog)
+    const card = await screen.findByTestId('task-item')
+    expect(card.querySelector('.task-card__front')).toHaveAttribute('data-style', 'default')
+    expect(within(card).getByRole('button', { name: '发起 Agent：审查' })).toBeEnabled()
+    await user.hover(card)
+    await user.click(within(card).getByRole('button', { name: '编辑' }))
+    const editor = within(await screen.findByRole('dialog', { name: '编辑 Task' }))
+    const open = editor.getByRole('button', { name: '选择卡面样式' })
+    expect(editor.getByText('正面 · future/aurora（背景不可用） 背面 · 默认')).toBeVisible()
+    expect(loadBackgrounds).toHaveBeenCalledTimes(1)
+    loadBackgrounds.mockReturnValue(jsonResponse(200, { backgrounds: [
+      { id: 'lights', name: '浮光', foreground: 'dark', css: '.background { background: white; }' },
+      { id: 'starfield', name: '星空', foreground: 'light', css: '.background { background: black; }' },
+    ], issues: [] }))
+    await user.click(open)
+    const dialog = await screen.findByRole('dialog', { name: '选择卡面样式' })
+    const picker = within(dialog)
+    await user.click(picker.getByRole('button', { name: '背面' }))
+    expect(picker.getByRole('button', { name: '默认', pressed: true })).toBeVisible()
+    await user.click(await picker.findByRole('button', { name: '星空' }))
+    expect(loadBackgrounds).toHaveBeenCalledTimes(2)
+    expect(dialog.querySelector('.task-card--preview .task-card__back')).toHaveAttribute('data-style', 'starfield')
+    await user.click(picker.getByRole('button', { name: '正面' }))
+    expect(dialog.querySelector('.task-card--preview .task-card__front')).toHaveAttribute('data-style', 'default')
+    await user.click(picker.getByRole('button', { name: '背面' }))
+    expect(picker.getByRole('button', { name: '星空', pressed: true })).toBeVisible()
+    await user.click(picker.getByRole('button', { name: '完成' }))
+    expect(screen.queryByRole('dialog', { name: '选择卡面样式' })).not.toBeInTheDocument()
+    expect(editor.getByText('正面 · future/aurora（背景不可用） 背面 · 星空')).toBeVisible()
+    expect(calls.filter(call => call.method !== 'GET')).toEqual([])
+    await user.click(editor.getByTestId('save-task'))
     expect(JSON.parse(calls.find(call => call.method === 'PUT')!.body!).cardStyle).toEqual({
       front: 'future/aurora', back: 'starfield',
+    })
+    const saved = screen.getByTestId('task-item')
+    expect(saved.querySelector('.task-card__back')).toHaveAttribute('data-style', 'starfield')
+    expect(saved.querySelector('.task-card__front')).toHaveAttribute('data-style', 'default')
+  })
+
+  it('背景库刷新后只展示现有自定义背景，内置景观可预览，取消编辑不修改原卡面', async () => {
+    const user = userEvent.setup()
+    const task = { ...TASK, cardStyle: { front: 'lights' } }
+    const { calls, loadBackgrounds } = mockTaskFetch(() => jsonResponse(200, { tasks: [task], options: OPTIONS }))
+    loadBackgrounds.mockReturnValue(jsonResponse(200, { backgrounds: [
+      { id: 'lights', name: '浮光', foreground: 'dark', css: '.background { background: white; }' },
+    ], issues: [] }))
+    render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
+    const card = await screen.findByTestId('task-item')
+    expect(card.querySelector('.task-card__front')).toHaveAttribute('data-style', 'lights')
+    await user.hover(card)
+    await user.click(within(card).getByRole('button', { name: '编辑' }))
+    const editor = within(await screen.findByRole('dialog', { name: '编辑 Task' }))
+    const open = editor.getByRole('button', { name: '选择卡面样式' })
+    await user.click(open)
+    const dialog = await screen.findByRole('dialog', { name: '选择卡面样式' })
+    const picker = within(dialog)
+    expect(picker.getByRole('button', { name: '浮光', pressed: true })).toBeVisible()
+    expect(picker.queryByRole('button', { name: '星空' })).not.toBeInTheDocument()
+    loadBackgrounds.mockReturnValue(jsonResponse(200, { backgrounds: [], issues: [] }))
+    await user.click(picker.getByRole('button', { name: '刷新背景库' }))
+    expect(picker.queryByRole('button', { name: '浮光' })).not.toBeInTheDocument()
+    expect(picker.getByText('正面 · lights（背景不可用）')).toBeVisible()
+    for (const name of ['要塞', '森林', '港湾', '山谷', '平原', '都城', '雪境', '荒漠']) {
+      expect(picker.getByRole('button', { name })).toBeEnabled()
+    }
+    await user.click(picker.getByRole('button', { name: '森林' }))
+    expect(dialog.querySelector('.task-card--preview .task-card__front')).toHaveAttribute('data-style', 'forest')
+    await user.click(picker.getByRole('button', { name: '完成' }))
+    expect(editor.getByText('正面 · 森林 背面 · 默认')).toBeVisible()
+    await user.click(editor.getByTestId('task-cancel'))
+    expect(calls.filter(call => call.method !== 'GET')).toEqual([])
+    expect(screen.getByTestId('task-item').querySelector('.task-card__front')).toHaveAttribute('data-style', 'default')
+    expect(screen.getByRole('button', { name: '发起 Agent：审查' })).toBeEnabled()
+  })
+
+  it('默认 Dock 按登记顺序跳过空组，概览未返回也能取消、键盘改选并保存 ID', async () => {
+    const user = userEvent.setup()
+    const original = { ...TASK, defaultDock: 'test/alpha' }
+    const [alpha, beta, gamma] = REGISTERED_DOCKS
+    const registry = dockRegistry([{ ...alpha, groupId: 'z' }, gamma, { ...beta, groupId: 'a' }], {
+      groups: [
+        { id: 'a', name: 'Alpha', style: 'diamond' },
+        { id: 'empty', name: 'Empty', style: 'corners' },
+        { id: 'z', name: 'Zulu', style: 'ring' },
+      ],
+      groupOrder: ['z', 'empty', null, 'a'],
+    })
+    let finish!: (response: Response) => void
+    const overview = new Promise<Response>(resolve => { finish = resolve })
+    const { calls } = mockTaskFetch((url, method, body) => {
+      if (url === '/api/tasks') return jsonResponse(200, { tasks: [original], options: OPTIONS })
+      if (url === '/api/docks/overview?offset=0') return overview
+      if (url === '/api/tasks/tpl-review' && method === 'PUT') {
+        return jsonResponse(200, { tasks: [{ id: TASK.id, ...JSON.parse(body!) }], options: OPTIONS })
+      }
+      throw new Error('Unexpected request: ' + url)
+    }, () => jsonResponse(200, registry))
+    render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
+    await user.click(await screen.findByTestId('task-edit'))
+    const editor = within(await screen.findByRole('dialog', { name: '编辑 Task' }))
+    const picker = editor.getByRole('combobox', { name: '默认 Dock' })
+    await user.type(editor.getByTestId('task-name'), '（修订）')
+    picker.focus()
+    await user.keyboard('{Enter}{ArrowDown}')
+    const list = within(screen.getByRole('listbox'))
+    expect(list.getAllByRole('group').map(group => group.getAttribute('aria-label'))).toEqual(['组：Zulu', '未分组', '组：Alpha'])
+    expect(list.getByRole('option', { selected: true })).toHaveAttribute('data-value', 'test/alpha')
+    const next = list.getByRole('option', { name: 'test/gamma · C:\\work\\gamma' })
+    expect(picker).toHaveAttribute('aria-activedescendant', next.id)
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(picker).toHaveFocus()
+    expect(picker).toHaveValue('test/alpha')
+    expect(calls.some(call => call.url === '/api/docks/overview?offset=0')).toBe(true)
+    await user.keyboard('{Enter}{ArrowDown}{Enter}')
+    expect(picker).toHaveFocus()
+    expect(picker).toHaveValue('test/gamma')
+    expect(calls.some(call => call.method === 'PUT')).toBe(false)
+    await act(async () => finish(jsonResponse(503, { message: '概览暂不可用' })))
+    await user.click(editor.getByTestId('save-task'))
+    expect(await screen.findByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
+    expect(JSON.parse(calls.find(call => call.method === 'PUT')?.body ?? 'null')).toMatchObject({
+      name: '审查（修订）', defaultDock: 'test/gamma',
     })
   })
 
@@ -658,18 +809,23 @@ describe('Task tab：读取与展示', () => {
         return jsonResponse(200, { tasks: [{ id: TASK.id, ...JSON.parse(body!) }], options: OPTIONS })
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
-    }, () => jsonResponse(200, { docks: REGISTERED_DOCKS }))
+    }, () => jsonResponse(200, dockRegistry(REGISTERED_DOCKS)))
 
     render(<App />)
     await clickMainTab(user, 'task')
     await user.click(await screen.findByTestId('task-edit'))
     const dialog = screen.getByTestId('task-dialog')
-    const select = within(dialog).getByRole('combobox', { name: '默认 Dock' })
-    await within(select).findByRole('option', { name: /test\/alpha/ })
-    expect(within(select).queryByRole('group')).not.toBeInTheDocument()
-    expect(select).toHaveValue('test/retired')
+    const picker = within(dialog).getByRole('combobox', { name: '默认 Dock' })
+    await vi.waitFor(() => expect(picker).toHaveTextContent('test/retired（未登记）'))
+    await user.click(picker)
+    const list = within(await screen.findByRole('listbox'))
+    expect(list.getAllByRole('group').map(group => group.getAttribute('aria-label'))).toEqual(['全部 Dock'])
+    expect(list.getByRole('option', { name: 'test/alpha · C:\\work\\alpha' })).toBeVisible()
+    expect(list.queryByRole('option', { name: /test\/retired/ })).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(picker).toHaveValue('test/retired')
     await user.type(within(dialog).getByTestId('task-name'), '（修订）')
-    await saveTask(user, dialog)
+    await user.click(within(dialog).getByTestId('save-task'))
 
     expect(await screen.findByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
     expect(JSON.parse(calls.find(call => call.method === 'PUT')?.body ?? 'null')).toMatchObject({
@@ -695,7 +851,7 @@ describe('Task tab：读取与展示', () => {
         })
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
-    }, () => jsonResponse(200, { docks: REGISTERED_DOCKS }))
+    }, () => jsonResponse(200, dockRegistry(REGISTERED_DOCKS)))
 
     render(<App />)
 
@@ -707,9 +863,14 @@ describe('Task tab：读取与展示', () => {
     expect(card).not.toHaveTextContent('第一行：检查登录')
     expect(within(card).queryByText('查看配置与提示词')).not.toBeInTheDocument()
     expect(within(card).queryByTestId('task-linked-behavior')).not.toBeInTheDocument()
-    await user.hover(card)
-    expect(card).toHaveTextContent('deepseek-flash')
-    expect(card).toHaveTextContent('max')
+    const flip = within(card).getByRole('button', { name: '翻转卡片：发布检查', pressed: false })
+    await user.click(flip)
+    expect(flip).toHaveAttribute('aria-pressed', 'true')
+    const back = card.querySelector('.task-card__back')
+    expect(back).toHaveAttribute('data-style', 'default')
+    expect(back).toHaveTextContent('deepseek-flash')
+    expect(back).toHaveTextContent('思考：max')
+    expect(screen.queryByTestId('agent-launch-dialog')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '切换到列表视图' }))
     const list = await screen.findByTestId('task-list')
@@ -749,10 +910,11 @@ describe('Task tab：读取与展示', () => {
     await screen.findByTestId('task-empty')
     await user.click(screen.getByTestId('task-create-open'))
     const dialog = screen.getByTestId('task-dialog')
-    const harness = within(dialog).getByTestId('task-harness') as HTMLSelectElement
-    const model = within(dialog).getByTestId('task-model') as HTMLSelectElement
-    const thinking = within(dialog).getByTestId('task-thinking') as HTMLSelectElement
-    const skill = within(dialog).getByTestId('task-skill') as HTMLSelectElement
+    const editor = within(dialog)
+    const harness = editor.getByRole('combobox', { name: 'Harness' }) as HTMLSelectElement
+    const model = editor.getByRole('combobox', { name: '模型' }) as HTMLSelectElement
+    const thinking = editor.getByRole('combobox', { name: '思考级别' }) as HTMLSelectElement
+    const skill = editor.getByRole('combobox', { name: '初始 Skill' }) as HTMLSelectElement
     const optionValues = (select: HTMLSelectElement) =>
       Array.from(select.options).map((option) => option.value)
 
@@ -858,11 +1020,11 @@ describe('Task tab：读取与展示', () => {
     expect(within(type).getByRole('option', { name: '流程管理者（manager）' })).toBeDisabled()
     expect(within(type).getByRole('option', { name: '需求分流者（chief）' })).toBeDisabled()
     expect(within(type).getByRole('option', { name: '普通（normal）' })).toBeEnabled()
-    await user.click(within(dialog).getByTestId('task-next'))
-    expect(within(dialog).getByTestId('task-suite')).toHaveValue(suite.id)
-    expect(within(dialog).queryByRole('option', { name: /OMP Common/ })).toBeNull()
-    await user.click(within(dialog).getByTestId('task-back'))
-    await saveTask(user, dialog)
+    const suiteField = within(dialog).getByTestId('task-suite')
+    expect(suiteField).toBeVisible()
+    expect(suiteField).toHaveValue(suite.id)
+    expect(within(suiteField).queryByRole('option', { name: /OMP Common/ })).toBeNull()
+    await user.click(within(dialog).getByTestId('save-task'))
     expect(JSON.parse(calls.find(call => call.method === 'PUT')!.body!)).toMatchObject({ taskType: 'normal', harness })
   })
 
@@ -882,26 +1044,21 @@ describe('Task tab：读取与展示', () => {
     await user.selectOptions(within(dialog).getByTestId('task-harness'), 'pi-durable')
     expect(within(dialog).getByTestId('task-skill')).toBeDisabled()
     expect(within(dialog).getByTestId('task-skill')).toHaveValue('teach')
-    await user.click(within(dialog).getByTestId('task-next'))
     expect(within(dialog).getByTestId('task-suite')).toBeDisabled()
     expect(within(dialog).getByTestId('task-suite')).toHaveValue('pi-tools')
     expect(within(dialog).getByText('pi-durable 不支持 Suite。')).toBeVisible()
     expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument()
-    await user.click(within(dialog).getByTestId('task-next'))
     expect(within(dialog).getByTestId('save-task')).toBeDisabled()
     expect(calls.some(call => call.method === 'PUT')).toBe(false)
   })
 
-  it('新增 Task 时保存选项与多行 prompt 原文', async () => {
+  it('新增 Task 时一次保存新分组、选项与多行 prompt 原文', async () => {
     const user = userEvent.setup()
     const prompt = '第一行\n第二行：保留 "引号" 与反斜杠 \\'
-    const saved = { id: 'tpl-created',
-    name: '审查',
-    harness: 'pi',
-    taskType: 'normal',
-    model: 'deepseek-flash',
-    thinking: 'max',
-    skill: 'code-review', prompt }
+    const saved = {
+      id: 'tpl-created', name: '审查', group: '开发', harness: 'pi', taskType: 'normal',
+      model: 'deepseek-flash', thinking: 'max', skill: 'code-review', prompt,
+    }
     const { calls } = mockTaskFetch((url, method) => {
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, { tasks: [], options: OPTIONS })
@@ -918,25 +1075,29 @@ describe('Task tab：读取与展示', () => {
     await user.click(screen.getByTestId('task-create-open'))
 
     const dialog = screen.getByTestId('task-dialog')
-    await user.type(within(dialog).getByTestId('task-name'), '审查')
-    await user.selectOptions(within(dialog).getByTestId('task-harness'), 'pi')
-    await user.selectOptions(within(dialog).getByTestId('task-model'), 'deepseek-flash')
-    await user.selectOptions(within(dialog).getByTestId('task-thinking'), 'max')
-    await user.selectOptions(within(dialog).getByTestId('task-skill'), 'code-review')
-    await user.type(within(dialog).getByTestId('task-prompt'), prompt)
-    await saveTask(user, dialog)
+    const editor = within(dialog)
+    await user.type(editor.getByTestId('task-name'), '审查')
+    await user.click(editor.getByRole('button', { name: '新建分组' }))
+    await user.type(editor.getByRole('textbox', { name: '新组名' }), '开发')
+    await user.selectOptions(editor.getByTestId('task-harness'), 'pi')
+    await user.selectOptions(editor.getByTestId('task-model'), 'deepseek-flash')
+    await user.selectOptions(editor.getByTestId('task-thinking'), 'max')
+    await user.selectOptions(editor.getByTestId('task-skill'), 'code-review')
+    await user.type(editor.getByTestId('task-prompt'), prompt)
+    expect(editor.getByTestId('task-suite')).toBeVisible()
+    expect(editor.getByTestId('save-task')).toBeVisible()
+    expect(calls.filter(call => call.method !== 'GET')).toEqual([])
+    await user.click(editor.getByTestId('save-task'))
 
     await screen.findByTestId('task-list')
     expect(screen.queryByTestId('task-dialog')).toBeNull()
-    const post = calls.find((call) => call.method === 'POST')
-    expect(post?.url).toBe('/api/tasks')
-    expect(post?.body).not.toBeNull()
-    expect(JSON.parse(post?.body ?? 'null')).toEqual({ name: '审查',
-    harness: 'pi',
-    taskType: 'normal',
-    model: 'deepseek-flash',
-    thinking: 'max',
-    skill: 'code-review', prompt, suite: null, defaultDock: null })
+    expect(calls.filter(call => call.method !== 'GET').map(call => ({ ...call, body: JSON.parse(call.body!) }))).toEqual([{
+      url: '/api/tasks', method: 'POST', body: {
+        name: '审查', group: '开发', harness: 'pi', taskType: 'normal', model: 'deepseek-flash',
+        thinking: 'max', skill: 'code-review', prompt, suite: null, defaultDock: null,
+      },
+    }])
+    expect(screen.getByRole('button', { name: 'group：审查（开发）' })).toBeEnabled()
     await user.click(screen.getByRole('button', { name: '切换到列表视图' }))
     const row = screen.getByTestId('task-item')
     expect(row).toHaveTextContent('审查')
@@ -945,7 +1106,7 @@ describe('Task tab：读取与展示', () => {
     expect(screen.getByTestId('task-feedback')).toHaveTextContent('已创建 Task：审查')
   })
 
-  it('编辑 Task，只有后端确认后才更新列表', async () => {
+  it('编辑 Task 只有后端确认后才更新列表，改名不改变默认景观', async () => {
     const user = userEvent.setup()
     const first = { id: 'tpl-a',
     name: '旧名字',
@@ -968,19 +1129,20 @@ describe('Task tab：读取与展示', () => {
     model: 'gpt-6.1-sol',
     thinking: 'medium',
     skill: 'code-review', prompt: '第一行\n第二行' }
+    const saving = Promise.withResolvers<Response>()
     const { calls } = mockTaskFetch((url, method) => {
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, { tasks: [first, second], options: OPTIONS })
       }
-      if (url === '/api/tasks/tpl-a' && method === 'PUT') {
-        return jsonResponse(200, { tasks: [edited, second], options: OPTIONS })
-      }
+      if (url === '/api/tasks/tpl-a' && method === 'PUT') return saving.promise
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
     })
 
     render(<App />)
     await clickMainTab(user, 'task')
-    await user.click(await screen.findByRole('button', { name: '切换到列表视图' }))
+    const card = (await screen.findByRole('heading', { name: first.name })).closest('li')!
+    const landscape = card.querySelector('.task-card__front [data-landscape]')!.getAttribute('data-landscape')
+    await user.click(screen.getByRole('button', { name: '切换到列表视图' }))
     const list = await screen.findByTestId('task-list')
     const rows = within(list).getAllByTestId('task-item')
     expect(rows.map((row) => row.getAttribute('data-task-id'))).toEqual(['tpl-a', 'tpl-b'])
@@ -1000,9 +1162,12 @@ describe('Task tab：读取与展示', () => {
     await user.selectOptions(within(dialog).getByTestId('task-skill'), 'code-review')
     await user.clear(within(dialog).getByTestId('task-prompt'))
     await user.type(within(dialog).getByTestId('task-prompt'), '第一行\n第二行')
-    await saveTask(user, dialog)
+    await user.click(within(dialog).getByTestId('save-task'))
 
-    await screen.findByTestId('task-list')
+    expect(within(dialog).getByTestId('save-task')).toBeDisabled()
+    expect(within(list).getByRole('heading', { name: first.name })).toBeVisible()
+    expect(within(list).queryByRole('heading', { name: edited.name })).not.toBeInTheDocument()
+    await act(async () => saving.resolve(jsonResponse(200, { tasks: [edited, second], options: OPTIONS })))
     const put = calls.find((call) => call.method === 'PUT')
     expect(put?.url).toBe('/api/tasks/tpl-a')
     expect(JSON.parse(put?.body ?? 'null')).toEqual({ name: '新名字',
@@ -1013,6 +1178,9 @@ describe('Task tab：读取与展示', () => {
     skill: 'code-review', prompt: '第一行\n第二行', suite: null, defaultDock: null })
     expect(screen.getAllByTestId('task-item')[0]).toHaveTextContent('新名字')
     expect(screen.getByTestId('task-feedback')).toHaveTextContent('已保存 Task：新名字')
+    await user.click(screen.getByRole('button', { name: '切换到卡片视图' }))
+    const renamed = screen.getByRole('heading', { name: edited.name }).closest('li')!
+    expect(renamed.querySelector('.task-card__front [data-landscape]')).toHaveAttribute('data-landscape', landscape)
   })
 
   it('保存失败不表示已保存，列表保持此前读取到的值', async () => {
@@ -1043,7 +1211,7 @@ describe('Task tab：读取与展示', () => {
     await user.click(screen.getByTestId('task-create-open'))
     const dialog = screen.getByTestId('task-dialog')
     await user.type(within(dialog).getByTestId('task-name'), '不应保存')
-    await saveTask(user, dialog)
+    await user.click(within(dialog).getByTestId('save-task'))
 
     expect(await within(dialog).findByTestId('task-form-error')).toHaveTextContent(
       '保存 Task 失败：磁盘不可写；此前已保存的 Task 保持不变。',
@@ -1079,7 +1247,7 @@ describe('Task tab：读取与展示', () => {
     await user.type(within(dialog).getByTestId('task-name'), '空 prompt Bot')
     expect((within(dialog).getByTestId('task-prompt') as HTMLTextAreaElement).value).toBe('')
     expect((within(dialog).getByTestId('task-skill') as HTMLSelectElement).value).toBe('')
-    await saveTask(user, dialog)
+    await user.click(within(dialog).getByTestId('save-task'))
 
     await screen.findByTestId('task-list')
     const post = calls.find((call) => call.method === 'POST')

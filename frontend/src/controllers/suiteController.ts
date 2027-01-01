@@ -1,6 +1,10 @@
+import { apiFetch } from '../security/client'
+
 export type SuiteType = 'system' | 'common' | 'feature'
 type Definition<Mode extends 'on' | 'only' | undefined> = {
   name: string
+  icon?: string
+  description?: string
   bricks?: string[]
   skills: string[]
   extensions: string[]
@@ -33,6 +37,7 @@ export type Brick = Resources<string, NativeConfig> & {
   brickType: 'builtin' | 'feature'
   condition?: string
   description?: string
+  icon?: string
   sources: BrickSource[]
   harnesses: Suite['harness'][]
   suites: string[]
@@ -75,6 +80,7 @@ function isBrick(value: unknown): value is Brick {
     && typeof value.name === 'string' && !!value.name.trim()
     && (value.brickType === 'builtin' || value.brickType === 'feature') && isCondition(value.condition)
     && (value.description === undefined || typeof value.description === 'string')
+    && (value.icon === undefined || typeof value.icon === 'string')
     && Array.isArray(value.sources) && value.sources.every(isBrickSource)
     && Array.isArray(value.harnesses) && value.harnesses.length > 0
     && value.harnesses.every(host => host === 'pi' || host === 'omp')
@@ -101,7 +107,7 @@ export async function readDefinitionIssues(): Promise<DefinitionIssues> {
 }
 
 export async function readBricks(): Promise<BrickList> {
-  const response = await fetch('/api/bricks')
+  const response = await apiFetch('/api/bricks')
   if (!response.ok) throw new Error('无法读取 Brick 清单。')
   const result: unknown = await response.json()
   if (!isObject(result) || !Array.isArray(result.bricks) || !result.bricks.every(isBrick) || !isBrickErrors(result.errors)) {
@@ -121,6 +127,7 @@ function isDefinition(value: Record<string, unknown>, type: SuiteType, withId = 
   if (harness !== 'omp' && harness !== 'pi') return false
   if (harness === 'pi' && (!isStringArray(prompts) || (type === 'feature' ? codemode !== 'on' && codemode !== 'only' : 'codemode' in value))) return false
   return Object.keys(value).every(key => key === 'name' || key === 'harness' || key === 'skills' || key === 'extensions' || key === 'bricks'
+    || (type === 'feature' && (key === 'icon' || key === 'description') && typeof value[key] === 'string')
     || (withId && (key === 'id' || key === 'suiteType')) || (harness === 'pi' && (key === 'prompts' || key === 'codemode')))
 }
 
@@ -167,7 +174,7 @@ export async function readSuiteRemoval(id: string): Promise<SuiteRemovalPreview>
 }
 
 async function request(method: string, path: string, changes?: SuiteChanges | { revision: string } | Record<string, never>) {
-  const response = await fetch(path, {
+  const response = await apiFetch(path, {
     method,
     ...(changes && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changes) }),
   })

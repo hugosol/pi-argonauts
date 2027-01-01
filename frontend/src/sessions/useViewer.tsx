@@ -1,10 +1,13 @@
+import { apiFetch } from '../security/client'
 import { createContext, useMemo, useSyncExternalStore } from 'react'
 import { NierButton } from '../app/NierButton'
 import type { ResendStatus, SessionTarget } from '../controllers/agentController'
 import type { Annotations, QuestionActions } from './ReaderQuestion'
 import type { SessionFeed } from './sessionFeed'
 import { ViewerItem, type ViewerField } from './viewerItem'
+import { createViewerList, type ViewerSection } from './viewerList'
 import { isViewerSnapshot, type ViewerCommand, type ViewerEntry, type ViewerResult, type ViewerSnapshot } from './viewerState'
+import { CommandIcon } from '../agents/AgentArt'
 
 export function findSession<T extends { harness?: string; sessionId: string }>(sessions: T[], target: SessionTarget) {
   return sessions.find(item => item.harness === target.harness && item.sessionId === target.sessionId)
@@ -12,12 +15,14 @@ export function findSession<T extends { harness?: string; sessionId: string }>(s
 
 export type Viewer = {
   sessions: SessionTarget[]
+  sections: ViewerSection[]
   selected: SessionTarget | null
   id: string | undefined
   contextUsage: ViewerEntry['contextUsage']
   draft: { text: string; annotations: Annotations; receipt?: ResendStatus | 'pending'; sent?: number }
   status: string | undefined
-  open: (target: SessionTarget, mode?: 'foreground' | 'background') => void
+  add: (target: SessionTarget) => Promise<SessionTarget | undefined>
+  select: (target: SessionTarget) => void
   remove: (target: SessionTarget, action: 'remove' | 'close') => Promise<string | undefined>
   edit: (text: string) => void
   quote: (text: string) => void
@@ -32,7 +37,7 @@ const emptyDraft: Viewer['draft'] = { text: '', annotations: new Map() }
 
 async function request(command: ViewerCommand, keepalive: boolean) {
   try {
-    const response = await fetch('/api/sessions/viewer', {
+    const response = await apiFetch('/api/sessions/viewer', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(command),
       cache: 'no-store', keepalive, signal: AbortSignal.timeout(30000),
     })
@@ -56,15 +61,14 @@ function createViewer(feed: SessionFeed) {
   let items: ViewerItem[] = []
   let sessions: SessionTarget[] = []
   let selected: ViewerItem | undefined
-  let selectionRequest = 0
-  let opening = false
-  let error: string | undefined
   let notify: (() => void) | undefined
   let view: Viewer
+  const list = createViewerList()
+  let sections: ViewerSection[] = []
 
   const client = { live: () => frame.connection === 'live', post, publish }
   const actions = {
-    open, remove,
+    add, select, remove,
     edit(text: string) { selected?.change({ action: 'draft', id: selected.entry.id, text }) },
     quote(value: string) {
       if (!selected) return
@@ -83,21 +87,26 @@ function createViewer(feed: SessionFeed) {
       return !!item && await item.run('collect') && selected === item
     },
     send() { void selected?.run('send') },
-  } satisfies Omit<Viewer, 'sessions' | 'selected' | 'id' | 'contextUsage' | 'draft' | 'status'>
+  } satisfies Omit<Viewer, 'sessions' | 'sections' | 'selected' | 'id' | 'contextUsage' | 'draft' | 'status'>
 
   function publish() {
-    view = { ...actions, sessions, selected: opening ? null : selected?.target ?? null, id: selected?.entry.id,
-      contextUsage: opening ? undefined : selected?.entry.contextUsage,
-      draft: selected?.draft ?? emptyDraft, status: opening ? '正在打开会话…' : error ?? selected?.status }
+    view = { ...actions, sessions, sections, selected: selected?.target ?? null, id: selected?.entry.id,
+      contextUsage: selected?.entry.contextUsage, draft: selected?.draft ?? emptyDraft, status: selected?.status }
     notify?.()
   }
 
-  function apply(snapshot: ViewerSnapshot | undefined) {
-    if (snapshot && server?.epoch === snapshot.epoch && server.revision >= snapshot.revision) return
-    if (!snapshot || (server && server.epoch !== snapshot.epoch)) {
-      generation++
-      error = undefined
+  function apply(snapshot: ViewerSnapshot | undefined, registrationsChanged = false) {
+    if (snapshot && server?.epoch === snapshot.epoch && server.revision >= snapshot.revision) {
+      if (registrationsChanged) {
+        const next = list(items, frame.sessions)
+        if (next !== sections) {
+          sections = next
+          publish()
+        }
+      }
+      return
     }
+    if (!snapshot || (server && server.epoch !== snapshot.epoch)) generation++
     server = snapshot
     const entries = snapshot?.entries ?? []
     if (entries.length === items.length && entries.every((entry, i) => items[i].entry.id === entry.id)) {
@@ -120,7 +129,9 @@ function createViewer(feed: SessionFeed) {
       items = next
       sessions = items.map(item => item.target)
       selected ??= items[0]
+      registrationsChanged = true
     }
+    if (registrationsChanged) sections = list(items, frame.sessions)
     publish()
   }
 
@@ -135,49 +146,27 @@ function createViewer(feed: SessionFeed) {
     return response.ok ? 'ok' : 'conflict'
   }
 
-  function select(item: ViewerItem) {
-    if (selected !== item) {
-      selected?.focus(null)
-      actions.flush()
-      selected = item
-    }
+  function select(target: SessionTarget) {
+    const item = items[sessions.indexOf(target)]
+    if (!item || item === selected) return
+    selected?.focus(null)
+    actions.flush()
+    selected = item
     publish()
   }
 
-  async function open(target: SessionTarget, mode: 'foreground' | 'background' = 'foreground') {
-    const foreground = mode === 'foreground'
-    const ticket = foreground ? ++selectionRequest : selectionRequest
-    error = undefined
+  async function add(target: SessionTarget) {
     const existing = findSession(sessions, target)
-    if (existing) {
-      if (foreground) {
-        opening = false
-        select(items[sessions.indexOf(existing)])
-      }
-      return
-    }
-    if (foreground) {
-      opening = true
-      publish()
-    }
+    if (existing) return existing
     const { harness, sessionId, displayName } = target
     await post({ action: 'open', harness, sessionId, displayName })
-    if (foreground && ticket !== selectionRequest) return
-    if (foreground) opening = false
-    const opened = findSession(sessions, target)
-    if (opened) {
-      if (foreground) select(items[sessions.indexOf(opened)])
-    } else {
-      error = `无法将 ${displayName} 加入 viewer，请检查连接后重试。`
-      publish()
-    }
+    return findSession(sessions, target)
   }
 
   async function remove(target: SessionTarget, action: 'remove' | 'close') {
     const item = items[sessions.indexOf(target)]
     if (!item) return
     const { id } = item.entry
-    error = undefined
     const result = await post(action === 'close' ? { action, id } : { action, id, confirmed: true })
     if (result === 'ok' || !items.includes(item)) return
     if (typeof result === 'object') return result.closeError
@@ -189,13 +178,14 @@ function createViewer(feed: SessionFeed) {
     const previous = frame
     frame = feed.getSnapshot()
     const reconnected = previous.connection !== frame.connection
-    if (!reconnected && previous.viewer === frame.viewer) return
+    const registrationsChanged = previous.sessions !== frame.sessions
+    if (!reconnected && previous.viewer === frame.viewer && (!registrationsChanged || !items.length)) return
     if (!client.live()) {
       for (const item of items) item.interrupt()
       publish()
       return
     }
-    apply(frame.viewer)
+    apply(frame.viewer, registrationsChanged)
     if (reconnected) for (const item of items) if (item.dirty) void item.flush('reconnect')
   }
 
@@ -231,13 +221,16 @@ export function useViewer(feed: SessionFeed): Viewer {
   return useSyncExternalStore(client.subscribe, client.getSnapshot)
 }
 
-export type ViewActions = { viewer: Viewer; onView: () => void }
+export type ViewActions = {
+  sessions: SessionTarget[]
+  onView: (target: SessionTarget, mode?: 'foreground' | 'background') => void
+}
 export const LaunchView = createContext<ViewActions | null>(null)
 
 export function ViewButton({ view, target }: { view: ViewActions; target: SessionTarget }) {
-  const viewed = !!findSession(view.viewer.sessions, target)
-  return <NierButton aria-pressed={viewed} variant={viewed ? 'primary' : 'secondary'} onClick={() => {
-    view.viewer.open(target)
-    view.onView()
-  }}>view</NierButton>
+  const viewed = !!findSession(view.sessions, target)
+  return <NierButton className="agent-view-button" aria-label="view" aria-pressed={viewed}
+    title={viewed ? '已加入 viewer，点击查看' : '加入 viewer 并查看'} onClick={() => view.onView(target)}>
+    <CommandIcon action="view" /><span>view</span>
+  </NierButton>
 }

@@ -1,4 +1,4 @@
-//! 服务端配置：监听地址、会话登记的两个窗口与关机倒计时时长。
+//! 服务端配置：本机监听端口、会话登记的两个窗口与关机倒计时时长。
 //!
 //! 会话登记的两个窗口（`[sessions] online_timeout_seconds` / `offline_retention_seconds`）与关机倒计时
 //! 时长（`[shutdown] countdown_seconds`）是启动期配置：配置在进程启动时读取一次，运行中改写文件
@@ -6,6 +6,9 @@
 
 pub(crate) mod keys;
 mod migration;
+mod model_login;
+pub use model_login::AuthMode;
+pub(crate) use model_login::ModelLoginConfig;
 pub(crate) mod setup;
 mod startup;
 mod view;
@@ -15,7 +18,7 @@ pub(crate) use view::{ConfigFile, StartupView};
 
 use crate::{files::FileStore, paths::Roots};
 use std::collections::BTreeSet;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -49,20 +52,20 @@ pub struct Config {
     /// 启动时解析的 core.roots.data，所有运行数据位置以此为准。
     #[serde(skip)]
     pub data_directory: PathBuf,
-    /// Axum 监听地址，例如 `0.0.0.0:8787`（非回环，局域网可达）。
-    pub listen_addr: String,
+    /// 本机入口固定使用 IPv4 回环；配置文件只读写端口。
+    #[serde(rename = "port", default = "default_listener", deserialize_with = "deserialize_port", serialize_with = "serialize_port")]
+    pub listen_addr: SocketAddr,
     /// Optional proxy URL supplied to trusted TypeScript scripts and pi-durable hosts.
     #[serde(default, deserialize_with = "deserialize_proxy")]
     pub proxy: Option<String>,
-    /// mDNS 发布设置；整个 `[mdns]` 段可缺省，缺省等于默认（启用、地址自动选择）。
-    #[serde(default)]
-    pub mdns: MdnsConfig,
     /// 关机倒计时设置；整个 `[shutdown]` 段可缺省，缺省等于默认（10 秒）。
     #[serde(default)]
     pub shutdown: ShutdownConfig,
     /// 会话登记的两个窗口；整个 `[sessions]` 段可缺省，缺省等于默认（在线 10 秒、离线保留 30 秒）。
     #[serde(default)]
     pub sessions: SessionsConfig,
+    #[serde(default)]
+    pub viewer: Arc<ViewerConfig>,
     /// Dock 设置；登记列表固定保存在运行数据根目录下。
     #[serde(default)]
     pub docks: DocksConfig,
@@ -128,6 +131,13 @@ pub struct BunToolchain {
     pub version: semver::Version,
 }
 
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ViewerConfig {
+    #[serde(default)]
+    pub context_budget: std::collections::BTreeMap<String, std::num::NonZeroU64>,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentHostConfig {
@@ -150,6 +160,8 @@ pub struct HostImplementation {
 pub struct PiDurableConfig {
     #[serde(skip)]
     pub node: PathBuf,
+    #[serde(default)]
+    pub auth_mode: AuthMode,
     pub auth_file: PathBuf,
     #[serde(skip)]
     pub data_directory: PathBuf,
@@ -169,6 +181,7 @@ pub struct ConfigSource {
     pub(crate) host_entry_error: Option<String>,
     files: Arc<[ConfigFile]>,
     local_keys: BTreeSet<String>,
+    login: model_login::Source,
     extra: Arc<toml::Table>,
     pub(crate) diagnostics: Vec<Diagnostic>,
 }
@@ -197,7 +210,7 @@ fn merge_local(main: &mut toml::Table, local: toml::Table, parent: &str, keys: &
 }
 
 const DIRECT_ENTRY: &str = "agent-host/direct/index.mts";
-const APP_ENTRY: &str = "agent-host/herdr-app/index.mts";
+pub(crate) const APP_ENTRY: &str = "agent-host/herdr-app/index.mts";
 const HOST_COMMANDS: [&str; 3] = ["executable", "app_executable", "core_executable"];
 pub(crate) const TUI_ENTRY: &str = "agent-host/herdr-tui/index.mts";
 
@@ -779,30 +792,20 @@ impl<'de> Deserialize<'de> for SessionWindowSeconds {
     }
 }
 
-/// mDNS 发布设置（`[mdns]` 段）。
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct MdnsConfig {
-    /// 是否在启动时发布 mDNS 主机名与服务记录；缺省为 `true`。
-    #[serde(default = "mdns_enabled_by_default")]
-    pub enabled: bool,
-    /// 覆盖要发布的 IPv4；缺省时由后端自动选择主路由 IPv4。
-    #[serde(default)]
-    pub address: Option<Ipv4Addr>,
+fn loopback(port: u16) -> SocketAddr {
+    SocketAddr::from((Ipv4Addr::LOCALHOST, port))
 }
 
-impl Default for MdnsConfig {
-    fn default() -> Self {
-        Self {
-            enabled: mdns_enabled_by_default(),
-            address: None,
-        }
-    }
+fn default_listener() -> SocketAddr {
+    loopback(18787)
 }
 
-/// `[mdns] enabled` 的缺省值：发布默认开启。
-fn mdns_enabled_by_default() -> bool {
-    true
+fn deserialize_port<'de, D: Deserializer<'de>>(deserializer: D) -> Result<SocketAddr, D::Error> {
+    u16::deserialize(deserializer).map(loopback)
+}
+
+fn serialize_port<S: serde::Serializer>(address: &SocketAddr, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_u16(address.port())
 }
 
 impl Config {
@@ -846,6 +849,10 @@ impl Config {
             Some(migration::Source { path, original: local_raw, table: local })
         } else { None };
         let changes = migration::prepare(&mut main, local.as_mut())?;
+        let login = model_login::Source {
+            main: model_login::Settings::read(&main.table),
+            local: local.as_ref().map(|s| model_login::Settings::read(&s.table)).unwrap_or_default(),
+        };
         let mut merged = main.table;
         let mut files = vec![ConfigFile::from_source(source, &merged)];
         let mut sources = vec![(main.path, raw)];
@@ -948,7 +955,7 @@ impl Config {
         }
         config.local_file = local_file;
         config.base_directory = base.to_path_buf();
-        config.source = ConfigSource { host_entry_error, files: files.into(), local_keys, extra: Arc::new(extra), diagnostics };
+        config.source = ConfigSource { host_entry_error, files: files.into(), local_keys, login, extra: Arc::new(extra), diagnostics };
         Ok(config)
     }
 
@@ -961,6 +968,11 @@ impl Config {
             anyhow::bail!("未注册选中的实现：{}", view::field_key("core.agent_host.implementations", &host.active));
         }
         Ok(())
+    }
+
+    pub fn tailscale_executable(&self) -> Option<PathBuf> {
+        let entry = self.roots.environment_entry("core.tailscale").ok()??;
+        crate::environment::locate(&entry)
     }
 
     pub fn feature_error(&self, key: &str) -> Option<&str> {
@@ -987,11 +999,7 @@ impl Config {
 mod tests {
     use super::*;
 
-    /// 旧配置（没有任何 `[mdns]` 段）必须仍能解析，且缺段等于默认启用、地址自动选择。
-    const LEGACY_CONFIG: &str = r#"
-core.server.listen_addr = "0.0.0.0:8787"
-
-"#;
+    const LEGACY_CONFIG: &str = "core.server.port = 8787\n\n";
 
     #[test]
     fn native_workflow_belongs_to_the_deployment_not_the_configured_project() {
@@ -1018,6 +1026,16 @@ core.server.listen_addr = "0.0.0.0:8787"
         ] {
             let raw = format!("toolchain.{key} = {value}\n{LEGACY_CONFIG}");
             assert!(Config::from_toml(&raw).is_err(), "{key} = {value}");
+        }
+    }
+
+    #[test]
+    fn viewer_context_budget_requires_positive_integer_token_counts() {
+        let source = std::env::current_dir().unwrap().join("owned/pi-argonauts.toml");
+        for value in ["0", "-1", "1.5", "'1000'", "true", "'/*unset*/'"] {
+            let raw = format!("{LEGACY_CONFIG}[core.viewer.context_budget]\ncustom = {value}");
+            let error = Config::from_toml_at(&raw, &source).unwrap_err();
+            assert!(error.to_string().contains("core.viewer.context_budget.custom"), "{value}: {error}");
         }
     }
 
@@ -1155,36 +1173,16 @@ core.server.listen_addr = "0.0.0.0:8787"
     }
 
     #[test]
-    fn legacy_config_without_mdns_section_parses_with_publishing_enabled_by_default() {
-        let config = Config::from_toml(LEGACY_CONFIG).expect("旧配置必须仍可解析");
-        assert!(config.mdns.enabled, "缺省 [mdns] 段等于默认启用发布");
-        assert_eq!(config.mdns.address, None, "缺省时不指定覆盖地址");
-    }
-
-    #[test]
-    fn mdns_enabled_and_address_are_read_when_present() {
-        let raw = format!("{LEGACY_CONFIG}\n[mdns]\nenabled = false\naddress = \"192.168.5.4\"\n");
-        let config = Config::from_toml(&raw).expect("带 [mdns] 段的新配置必须可解析");
-        assert!(!config.mdns.enabled);
-        assert_eq!(config.mdns.address, Some(Ipv4Addr::new(192, 168, 5, 4)));
-    }
-
-    #[test]
-    fn mdns_section_with_only_address_keeps_publishing_enabled_by_default() {
-        let raw = format!("{LEGACY_CONFIG}\n[mdns]\naddress = \"10.0.0.7\"\n");
-        let config = Config::from_toml(&raw).expect("只写 address 的 [mdns] 段必须可解析");
-        assert!(config.mdns.enabled, "只写 address 时 enabled 仍取默认 true");
-        assert_eq!(config.mdns.address, Some(Ipv4Addr::new(10, 0, 0, 7)));
-    }
-
-    #[test]
-    fn misspelled_mdns_field_name_is_rejected() {
-        let raw = format!("{LEGACY_CONFIG}\n[mdns]\nenable = false\n");
-        let error = Config::from_toml(&raw).expect_err("写错的字段名必须导致解析失败");
-        assert!(
-            error.to_string().contains("enable"),
-            "解析错误应指出未知字段名，实际：{error}"
-        );
+    fn only_a_numeric_port_is_configurable() {
+        for (raw, port) in [("", 18787), ("core.server.port = 0", 0), ("core.server.port = 65535", 65535)] {
+            let config = Config::from_toml(raw).unwrap();
+            assert_eq!(config.listen_addr, SocketAddr::from(([127, 0, 0, 1], port)));
+            let document = config.to_document().unwrap();
+            assert_eq!(document["core"]["server"]["port"].as_integer(), Some(i64::from(port)));
+        }
+        for invalid in ["-1", "65536", "42.0", "'8080'", "'0.0.0.0:80'", "false"] {
+            assert!(Config::from_toml(&format!("core.server.port = {invalid}")).is_err(), "{invalid}");
+        }
     }
 
     #[test]

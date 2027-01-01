@@ -1,5 +1,6 @@
 {
   "name": "Pyright",
+  "icon": "shield",
   "description": "为 Python 项目提供类型检查和代码导航。",
   "sources": [
     {

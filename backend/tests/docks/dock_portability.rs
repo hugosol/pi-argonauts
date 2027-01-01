@@ -1,7 +1,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 use common::TempDir;
-use pi_argonauts::docks::Docks;
+use pi_argonauts::docks::{Docks, GroupTarget, NewGroup};
 
 #[tokio::test]
 async fn stable_ids_can_share_a_display_name_but_not_a_directory() {
@@ -31,10 +31,15 @@ async fn rebinding_changes_only_existing_id_and_never_creates_directories() {
     let new = data.path().join("new");
     std::fs::create_dir(&old).unwrap();
     std::fs::create_dir(&new).unwrap();
-    docks.register("plain ID without namespace restriction", old.to_str().unwrap(), Some("Team".into())).await.unwrap();
+    let team = GroupTarget::New(NewGroup { name: "Team".into(), style: None });
+    let registered = docks.register("plain ID without namespace restriction", old.to_str().unwrap(), Some(team)).await.unwrap();
+    let group_id = &registered.groups[0].id;
+    assert_eq!(registered.groups[0].name, "Team");
     let before = docks.resolve("plain ID without namespace restriction").await.unwrap();
     let rebound = docks.rebind("plain ID without namespace restriction", new.to_str().unwrap()).await.unwrap();
-    assert_eq!(rebound[0].group.as_deref(), Some("Team"));
+    assert_eq!(rebound.docks[0].group_id.as_ref(), Some(group_id));
+    assert_eq!(rebound.groups[0].id, *group_id);
+    assert_eq!(rebound.group_order, registered.group_order);
     assert_ne!(docks.resolve("plain ID without namespace restriction").await.unwrap(), before);
     let missing = data.path().join("not-created");
     assert!(docks.rebind("plain ID without namespace restriction", missing.to_str().unwrap()).await.is_err());
@@ -44,25 +49,29 @@ async fn rebinding_changes_only_existing_id_and_never_creates_directories() {
 
 #[tokio::test]
 async fn invalid_persisted_groups_are_never_rewritten() {
-    let data = TempDir::new("dock invalid persisted group");
-    let docks = Docks::new(common::runtime_connection(data.path()).into());
-    for groups in [
-        [Some(" A"), Some("B"), Some("C")],
-        [Some("A"), Some(""), None],
-        [Some("A"), Some("B"), Some("A")],
-        [Some("A"), None, Some("C")],
+    for damage in [
+        "UPDATE dock_groups SET name = ' padded' WHERE id = 'a'",
+        "UPDATE dock_groups SET name = '' WHERE id = 'b'",
+        "UPDATE dock_groups SET style = 'unknown' WHERE id = 'b'",
+        "UPDATE dock_groups SET position = 0 WHERE id = 'b'",
+        "UPDATE dock_groups SET position = 2 WHERE id = 'b'",
+        "INSERT INTO settings VALUES ('dockUngroupedPosition', '3')",
+        "INSERT INTO settings VALUES ('dockUngroupedPosition', '1.5')",
+        "PRAGMA foreign_keys = OFF; UPDATE docks SET group_id = 'missing'",
     ] {
-        let entries: Vec<_> = groups.into_iter().enumerate().map(|(index, group)| {
-            let id = index.to_string();
-            let mut entry = serde_json::json!({"id":id, "path":data.path().join(&id)});
-            if let Some(group) = group { entry["group"] = group.into(); }
-            entry
-        }).collect();
-        let original = serde_json::Value::Array(entries);
-        common::seed_docks(data.path(), original.clone());
-        assert_eq!(docks.list().await.unwrap_err().code(), "registry-corrupt");
-        assert_eq!(docks.unregister("0").await.unwrap_err().code(), "registry-corrupt");
+        let data = TempDir::new("dock invalid persisted group");
+        let db = common::runtime_connection(data.path());
+        db.execute_batch("INSERT INTO dock_groups VALUES ('a', 'Alpha', 'diamond', 0), ('b', 'Beta', 'ring', 1)").unwrap();
+        common::seed_docks(data.path(), serde_json::json!([{"id":"one", "path":data.path(), "groupId":"a"}]));
+        db.execute_batch(damage).unwrap();
+        let original = common::dock_snapshot(data.path());
+        let version = || db.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0)).unwrap();
+        let before = version();
+        let docks = Docks::new(common::runtime_connection(data.path()).into());
+        assert_eq!(docks.list().await.unwrap_err().code(), "registry-corrupt", "{damage}");
+        assert_eq!(docks.unregister("one").await.unwrap_err().code(), "registry-corrupt", "{damage}");
         assert_eq!(common::dock_snapshot(data.path()), original);
+        assert_eq!(version(), before, "{damage}");
     }
 }
 
@@ -72,10 +81,10 @@ async fn invalid_persisted_bindings_are_never_rewritten() {
     let docks = Docks::new(common::runtime_connection(data.path()).into());
     let path = data.path().join("project");
     for original in [
-        serde_json::json!([{"id":"", "path":path}]),
-        serde_json::json!([{"id":"one", "path":" "}]),
-        serde_json::json!([{"id":"one", "path":path, "sourceDockId":" invalid"}]),
-        serde_json::json!([{"id":"one", "path":path}, {"id":"two", "path":path}]),
+        serde_json::json!([{"id":"", "path":path, "groupId":null}]),
+        serde_json::json!([{"id":"one", "path":" ", "groupId":null}]),
+        serde_json::json!([{"id":"one", "path":path, "sourceDockId":" invalid", "groupId":null}]),
+        serde_json::json!([{"id":"one", "path":path, "groupId":null}, {"id":"two", "path":path, "groupId":null}]),
     ] {
         common::seed_docks(data.path(), original.clone());
         assert_eq!(docks.list().await.unwrap_err().code(), "registry-corrupt");

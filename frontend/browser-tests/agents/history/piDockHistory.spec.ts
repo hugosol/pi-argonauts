@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../../support/auth'
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -21,11 +22,11 @@ test.afterEach(async () => {
   }
 })
 async function post(endpoint: string, body: unknown) {
-  const response = await fetch(`${server!.baseURL}${endpoint}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const response = await fetchApi(`${server!.baseURL}${endpoint}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
   expect(response.ok, await response.clone().text()).toBe(true)
   return response.json()
 }
-async function history() { return fetch(`${server!.baseURL}/api/agents/history`).then(r => r.json()) }
+async function history() { return fetchApi(`${server!.baseURL}/api/agents/history`).then(r => r.json()) }
 async function prepare(behavior: Record<string, unknown>, monitor = false) {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-dock-history-'))
   server = await startServer({ safeShutdown: monitor, herdr: { behavior: { ...behavior, manual_launch_events: true } } })
@@ -61,18 +62,18 @@ test('Pi managed startup survives page close and retains history after retiremen
   expect((await currentSnapshot(server!)).sessions).toMatchObject([{ agentId: connection.agentId, sessionId }])
   const reopened = await browser.newPage()
   try {
-    await reopened.goto(server!.baseURL)
+    await openApp(reopened, server!.baseURL)
     await clickMainTab(reopened, 'agent')
     await expect(reopened.getByTestId('session-board')).toContainText('Connect display name')
-    await reopened.getByRole('button', { name: '查看 Agent 历史' }).click()
-    await expect(reopened.getByRole('row').filter({ hasText: 'Connect display name' })).toBeVisible()
+    await reopened.getByRole('tab', { name: 'Agent 历史' }).click()
+    await expect(reopened.getByRole('article').filter({ hasText: 'Connect display name' })).toBeVisible()
     await expect(reopened.getByRole('button', { name: 'Resume' })).toBeDisabled()
     await reopened.screenshot({ path: testInfo.outputPath('pi-history-managed.png'), fullPage: true })
     await retireAgent(server!, connection)
-    await reopened.getByRole('button', { name: '查看当前会话' }).click()
+    await reopened.getByRole('tab', { name: '当前会话' }).click()
     await expect(reopened.getByTestId('session-board')).not.toContainText('Connect display name')
-    await reopened.getByRole('button', { name: '查看 Agent 历史' }).click()
-    await expect(reopened.getByRole('row').filter({ hasText: 'Connect display name' })).toBeVisible()
+    await reopened.getByRole('tab', { name: 'Agent 历史' }).click()
+    await expect(reopened.getByRole('article').filter({ hasText: 'Connect display name' })).toBeVisible()
     expect(server!.herdrCalls().filter(c => c.kind === 'connect_input')).toHaveLength(1)
   } finally { await reopened.close() }
 })
@@ -152,7 +153,7 @@ test('Pi history save failure does not admit the launch or trigger a write retry
     await report('launch_ready')
     await report.expectHistoryWriteFailure()
     await expect(dialog).toBeVisible()
-    const response = await fetch(`${server!.baseURL}/api/agents/history`)
+    const response = await fetchApi(`${server!.baseURL}/api/agents/history`)
     expect(response.status).toBe(200)
     expect((await response.json()).sessions).toEqual([])
     expect(historySnapshot(server!)).toEqual({ agents: [], sessions: [] })

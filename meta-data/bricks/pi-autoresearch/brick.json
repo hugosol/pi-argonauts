@@ -1,5 +1,6 @@
 {
   "name": "pi-autoresearch",
+  "icon": "orb",
   "description": "在 Pi 中运行和继续以指标为目标的自动优化实验。",
   "sources": [
     {

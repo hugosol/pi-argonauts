@@ -17,6 +17,7 @@
  * （P42、P43）——独立通道的迟到回执无法覆盖较新的观察结果。
  */
 
+import { apiFetch } from '../security/client'
 import { SHUTDOWN_RESPONSE_TIMEOUT_MS } from '../server/shutdown/config'
 
 /** 开始意图的请求路径。 */
@@ -126,7 +127,7 @@ async function send(url: string, body?: unknown): Promise<Response | null> {
   const abort = new AbortController()
   const timer = window.setTimeout(() => abort.abort(), SHUTDOWN_RESPONSE_TIMEOUT_MS)
   try {
-    return await fetch(url, {
+    return await apiFetch(url, {
       method: 'POST',
       signal: abort.signal,
       // 只有携带命令内容的那一条命令才有请求体：目标会话与目标选中值只来自请求体。

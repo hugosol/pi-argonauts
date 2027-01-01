@@ -4,6 +4,8 @@ export function emptyTaskCatalog(input: RequestInfo | URL, init?: RequestInit): 
   switch (String(input)) {
     case '/api/suite-definitions/issues':
       return Response.json({ suites: [], bricks: [] })
+    case '/api/task-backgrounds':
+      return Response.json({ backgrounds: [], issues: [] })
     case '/api/tasks':
       return Response.json({ tasks: [], options: { harnesses: ['omp'], models: ['default'], thinking: { omp: { default: [] } }, skills: [], suites: [] } })
     case '/api/scheduler/behaviors':

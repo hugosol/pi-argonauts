@@ -1,3 +1,4 @@
+import { apiRequest, openApp, signInRelay } from '../../support/auth'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import fs from 'node:fs'
@@ -70,7 +71,7 @@ test('console:history_resume opens persisted history, restores the same conversa
       fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.agent.pi-durable]' + "\nauth_file = 'auth.json'\n")
       await server.restart()
       await jsonPost(server.baseURL, '/api/docks', { id: 'history-dock', path: dock })
-      const launch = await page.request.post(server.baseURL + AGENTS, { data: {
+      const launch = await apiRequest(page.request, 'POST', server.baseURL + AGENTS, { data: {
         dockId: 'history-dock', name: 'Browser history Agent', model: 'fixture/mechanical',
       } })
       expect(launch.status(), await launch.text()).toBe(201)
@@ -95,7 +96,7 @@ test('console:history_resume opens persisted history, restores the same conversa
         await expect(agentTab).toHaveCount(0)
       }
 
-      await page.goto(server.baseURL)
+      await openApp(page, server.baseURL)
       await clickMainTab(page, 'console')
       await page.getByRole('tab', { name: '历史', exact: true }).click()
       const row = history.getByRole('list', { name: '历史 Agent' }).getByRole('listitem')
@@ -198,7 +199,7 @@ test('console:history_resume opens persisted history, restores the same conversa
       expect(captured).toEqual([[text]])
 
       await server.restart()
-      await page.goto(server.baseURL)
+      await openApp(page, server.baseURL)
       await clickMainTab(page, 'console')
       await page.getByRole('tab', { name: '历史', exact: true }).click()
       await expect(title).toHaveText(name)
@@ -322,7 +323,7 @@ test('console:interaction follows two real Agents across tab switches, streamed 
         name, harness: 'pi-durable', defaultDock: dock, model: 'gpt-6.2-sol', thinking: 'medium', skill: null, prompt: '',
       })
       const { tasks } = await server.getTasks()
-      await page.goto(server.baseURL)
+      await openApp(page, server.baseURL)
       await clickMainTab(page, 'console')
       const title = (name: string) => `Agent · Parallel ${name}`
       const tab = (name: string) => page.getByRole('tab', { name: title(name), exact: true })
@@ -372,7 +373,7 @@ test('console:interaction follows two real Agents across tab switches, streamed 
       await expect(tab('Alpha')).toContainText('处理中')
       allowAlphaPartial.resolve()
       await expect.poll(async () => {
-        const observed = await page.request.get(server.baseURL + AGENTS + '/' + alphaId)
+        const observed = await apiRequest(page.request, 'GET', server.baseURL + AGENTS + '/' + alphaId)
         return (await observed.json()).streamingText
       }).toBe('Alpha partial')
       await expect(tab('Beta')).toHaveAttribute('aria-selected', 'true')
@@ -410,7 +411,7 @@ test('console:interaction follows two real Agents across tab switches, streamed 
       try {
         const touch = await mobile.newPage()
         touch.on('request', recordFocus)
-        await touch.goto(server.baseURL)
+        await openApp(touch, server.baseURL)
         await clickMainTab(touch, 'console', true)
         await touch.getByRole('button', { name: '切换会话' }).tap()
         await touch.getByRole('tab', { name: title('Alpha'), exact: true }).tap()
@@ -529,6 +530,7 @@ test('console:reconnect refreshes, reconnects and reopens a real page without re
           }
           const headers = new Headers()
           if (request.headers['content-type']) headers.set('content-type', request.headers['content-type'])
+          if (request.headers.authorization) headers.set('authorization', request.headers.authorization)
           const buffers: Buffer[] = []
           if (request.method === 'POST') for await (const buffer of request) buffers.push(buffer)
           const body = buffers.length ? Buffer.concat(buffers) : undefined
@@ -555,13 +557,14 @@ test('console:reconnect refreshes, reconnects and reopens a real page without re
       })
       let current = page
       try {
+        await signInRelay(server.baseURL, relay.baseURL)
         const panel = () => current.getByRole('tabpanel', { name: /^Agent · [0-9a-f]{6}$/ })
         const screenshot = async (stage: string) => {
           const output = testInfo.outputPath(stage + '.png')
           await current.screenshot({ path: output, fullPage: true })
           await testInfo.attach(stage, { path: output, contentType: 'image/png' })
         }
-        await current.goto(relay.baseURL)
+        await openApp(current, relay.baseURL)
         await clickMainTab(current, 'console')
         await current.getByRole('button', { name: '发起 Agent' }).click()
         const dialog = current.getByTestId('agent-launch-dialog')
@@ -575,13 +578,13 @@ test('console:reconnect refreshes, reconnects and reopens a real page without re
         const identity = { agentId, runId, conversationId, pid }
         const agentUrl = server.baseURL + AGENTS + '/' + agentId
         const expectRun = async () => {
-          const active = await context.request.get(agentUrl)
+          const active = await apiRequest(context.request, 'GET', agentUrl)
           expect(active.ok(), await active.text()).toBe(true)
           expect(await active.json()).toMatchObject(identity)
           expect([launches, resumes]).toEqual([1, 0])
         }
         const history = async () => {
-          const result = await context.request.get(server.baseURL + AGENTS + '/history/' + agentId)
+          const result = await apiRequest(context.request, 'GET', server.baseURL + AGENTS + '/history/' + agentId)
           expect(result.ok(), await result.text()).toBe(true)
           return await result.json() as { messages: { role: string; text: string }[]; tools?: { path: string; status: string }[] }
         }
@@ -641,7 +644,7 @@ test('console:reconnect refreshes, reconnects and reopens a real page without re
         }, `${agentId}:${runId}:${conversationId}`)
         await current.close()
         current = await context.newPage()
-        await current.goto(relay.baseURL)
+        await openApp(current, relay.baseURL)
         await clickMainTab(current, 'console')
         await expect(panel().getByText(firstReply)).toBeVisible()
         await expect(panel().getByText(toolReply)).toBeVisible()

@@ -57,7 +57,7 @@ async fn brick_catalog_includes_unused_and_damaged_entries_and_reports_actual_re
         {"role":"adaptation","url":"http://localhost:8080/fork?ref=main"},
         {"role":"upstream","url":"https://example.org/another"}
     ]);
-    write_brick(&root, "free", json!({"name":"Unused","harnesses":["pi"],"sources":sources,"description":"Not selected"}), Value::Null);
+    write_brick(&root, "free", json!({"name":"Unused","harnesses":["pi"],"sources":sources,"description":"Not selected","icon":"staff"}), Value::Null);
     write_brick(&root, "tool", json!({"name":"Tool","harnesses":["omp"]}), json!({"search":{"command":"shared"}}));
     write_brick(&root, "broken", json!({"name":"Broken","harnesses":["omp"],"bricks":["tool"]}), Value::Null);
     for id in ["user", "copy"] {
@@ -68,7 +68,7 @@ async fn brick_catalog_includes_unused_and_damaged_entries_and_reports_actual_re
     let server = TestServer::start(&config).await;
     let list = get(&server, "/api/bricks").await;
     assert_eq!(external_bricks(&list), json!([
-        {"id":"free","brickType":"feature","name":"Unused","harnesses":["pi"],"sources":sources,"description":"Not selected","skills":[],"extensions":[],"prompts":[],"lspServers":{},"dapAdapters":{},"mcpServers":{},"suites":[]},
+        {"id":"free","brickType":"feature","name":"Unused","harnesses":["pi"],"sources":sources,"description":"Not selected","icon":"staff","skills":[],"extensions":[],"prompts":[],"lspServers":{},"dapAdapters":{},"mcpServers":{},"suites":[]},
         {"id":"tool","brickType":"feature","name":"Tool","harnesses":["omp"],"sources":[],"skills":[],"extensions":[],"prompts":[],"lspServers":{},"dapAdapters":{},"mcpServers":{"search":{"command":"shared"}},"suites":["user"]}
     ]));
     assert_eq!(list["errors"][0]["id"], "broken");
@@ -211,11 +211,15 @@ async fn invalid_brick_sources_only_block_suites_that_reference_them() {
 async fn brick_resources_are_composed_but_not_copied_into_the_editable_suite() {
     let root = TempDir::new("shared brick");
     let config = config(&root);
-    write_brick(&root, "ok-use", json!({"name":"Desktop", "harnesses":["pi","omp"],"skills":["./desktop"]}),
+    write_brick(&root, "ok-use", json!({"name":"Desktop", "icon":"future-compass", "harnesses":["pi","omp"],"skills":["./desktop"]}),
         json!({"ok-use":{"command":"python","args":["-m","ok_use"]}}));
     let raw = json!({"name":"Tools", "harness":"omp", "bricks":["ok-use"]});
     write_suite(&config.suites.directory, "work", raw.clone());
     let server = TestServer::start(&config).await;
+    let catalog = get(&server, "/api/bricks").await;
+    let bricks = external_bricks(&catalog);
+    assert_eq!(bricks[0]["icon"], "future-compass", "{catalog}");
+    assert_eq!(bricks[0]["suites"], json!(["work"]));
     let editor = get(&server, "/api/suites/work").await;
     assert_eq!(editor["composition"], json!({
         "skills":[{"path":"./desktop","brickId":"ok-use","suiteId":"work"}],
@@ -281,6 +285,8 @@ async fn bricks_reject_host_specific_resources_duplicates_and_suite_only_options
     let root = TempDir::new("Brick validation");
     let config = config(&root);
     let cases = [
+        ("null-icon", json!(["pi"]), "icon", Value::Null),
+        ("multiple-icons", json!(["omp"]), "icon", json!(["staff", "orb"])),
         ("omp-prompts", json!(["omp"]), "prompts", json!(["p.md"])),
         ("dual-prompts", json!(["pi","omp"]), "prompts", json!(["p.md"])),
         ("pi-lsp", json!(["pi"]), "lsp.json", json!({"servers":{"x":{}}})),
@@ -712,6 +718,41 @@ async fn suite_ids_are_harness_independent_but_validated_on_reads_and_writes() {
 }
 
 #[tokio::test]
+async fn feature_metadata_survives_composition_edits_and_reload_without_changing_resources() {
+    let root = TempDir::new("Feature metadata");
+    let config = config(&root);
+    write_brick(&root, "shared", json!({
+        "name":"Shared", "harnesses":["pi","omp"], "icon":"staff", "description":"Brick", "skills":["shared"]
+    }), Value::Null);
+    let server = TestServer::start(&config).await;
+    for (id, icon) in [("pi", "samurai"), ("omp", "future-class")] {
+        let path = format!("/api/suites/{id}");
+        let mut value = json!({
+            "name":"Review", "harness":id, "icon":icon, "description":"  代码审查\n<本地>  ", "bricks":["shared"]
+        });
+        if id == "pi" { value["codemode"] = json!("on"); }
+        let created = api(&server, "POST", "/api/suites", Some(definition(id, value.clone(), &Value::Null)), 200).await;
+        let suite = created["suites"].as_array().unwrap().iter().find(|s| s["id"] == id).unwrap();
+        assert_eq!(suite["icon"], icon);
+        assert_eq!(suite["description"], value["description"]);
+        assert_eq!(suite["skills"], json!(["shared"]));
+        let before = get(&server, &path).await;
+        value["description"] = json!("更新场景");
+        let edit = definition(id, value.clone(), &before["files"]["suite.json"]["hash"]);
+        api(&server, "PUT", &path, Some(edit), 200).await;
+        definitions::reload(&server).await;
+        let after = get(&server, &path).await;
+        assert_eq!(after["files"]["suite.json"]["text"], value.to_string());
+        assert_eq!(after["composition"], before["composition"]);
+        assert_eq!(after["effectiveComposition"], before["effectiveComposition"]);
+        let tasks = get(&server, "/api/tasks").await;
+        let option = tasks["options"]["suites"].as_array().unwrap().iter().find(|s| s["id"] == id).unwrap();
+        assert_eq!(option["description"], value["description"]);
+        assert_eq!(option["icon"], icon);
+    }
+}
+
+#[tokio::test]
 async fn suite_rejects_wrong_harness_fields_and_legacy_wire_shape() {
     let root = TempDir::new("strict portable definitions");
     let config = config(&root);
@@ -732,6 +773,8 @@ async fn suite_rejects_wrong_harness_fields_and_legacy_wire_shape() {
         ("omp", "skills", json!([{"kind":"skill", "path":"file"}])), ("pi", "skills", json!([""])),
         ("pi", "skills", json!({"pi":[]})), ("omp", "extensions", json!([42])),
         ("omp", "prompts", json!([])), ("omp", "codemode", json!("on")),
+        ("omp", "description", json!({})), ("pi", "description", Value::Null),
+        ("omp", "icon", Value::Null), ("pi", "icon", json!(["knight"])),
         ("pi", "codemode", json!(null)), ("pi", "codemode", json!("off")), ("pi", "codemode", json!(false)),
         ("pi", "prompts", json!([{}])), ("pi", "lsp", json!([])), ("omp", "dap", json!([])),
         ("omp", "mcp", json!(["central"])), ("omp", "harnesses", json!(["omp"])),

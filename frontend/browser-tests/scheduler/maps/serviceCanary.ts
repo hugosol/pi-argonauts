@@ -1,3 +1,4 @@
+import { fetchApi } from '../../support/auth'
 import path from 'node:path'
 import { expect } from '@playwright/test'
 import type { E2EServer } from '../../support/support'
@@ -9,7 +10,7 @@ export async function registerServiceCanary(server: E2EServer) {
     name: 'Scheduler canary', description: '', workingDirectory: server.cwd, useProxy: false,
     startCommand: command, stopCommand: command, urlMode: 'none', urls: [], urlCommand: '', urlPattern: '',
   })
-  const response = await fetch(`${server.baseURL}/api/services`)
+  const response = await fetchApi(`${server.baseURL}/api/services`)
   expect(response.ok).toBe(true)
   const { services } = await response.json()
   expect(services).toEqual([expect.objectContaining({ id: expect.any(String), name: 'Scheduler canary' })])

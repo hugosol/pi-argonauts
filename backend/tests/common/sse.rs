@@ -94,6 +94,9 @@ impl SseConnection {
             "GET {path} HTTP/1.1\r\nHost: {addr}\r\n\
              Accept: text/event-stream\r\nConnection: keep-alive\r\n"
         );
+        if let Some(header) = super::process::authorization(addr, "GET", path).await {
+            request.push_str(&header);
+        }
         for (name, value) in extra_headers {
             request.push_str(&format!("{name}: {value}\r\n"));
         }

@@ -1,8 +1,8 @@
-//! pi-argonauts 主界面后端。同一 Axum 服务向本机和局域网设备提供 React 页面与业务接口。
+//! 主界面业务路由。监听前由 `security` 在业务路由与静态资源外统一执行准入检查。
 //!
 //! 会话事件接口（见 [`sessions`]）的写入侧是 `POST /api/sessions/events`：扩展上报会话的
 //! register / heartbeat / state / session / unregister。登记和 token 只存在进程内；后续 agent 请求必须
-//! 来自本机并携带有效 Agent 凭据。浏览器通过同一路径的只读长连接订阅公开状态，不读取 token。
+//! 来自本机并携带有效 Agent 凭据。已授权浏览器通过同一路径的只读长连接订阅状态，不读取 Agent token。
 //! 在线与否只由服务端按**两个窗口**判定
 //! （缺省在线有效期 10 秒、离线保留期 30 秒，见 [`sessions::SessionPolicy`]）：后台维护把超过在线
 //! 有效期的会话翻为离线、把超过两个窗口之和的登记清除，两者都作为可见变化推给浏览器。
@@ -33,7 +33,7 @@ pub mod config;
 mod environment;
 mod database;
 pub mod paths;
-pub mod mdns;
+pub mod security;
 #[cfg(windows)]
 mod services;
 pub mod sessions;
@@ -66,7 +66,7 @@ use tower_http::services::ServeDir;
 
 pub use config::{
     TasksConfig, CommandTimeoutSeconds, Config, CountdownSeconds, GitConfig,
-    MdnsConfig, SessionWindowSeconds, SessionsConfig, ShutdownConfig,
+    SessionWindowSeconds, SessionsConfig, ShutdownConfig,
     StatusCacheTtlSeconds, DocksConfig, SchedulerConfig, CollectWaitSeconds,
 };
 use agents::{history, resume};
@@ -310,7 +310,7 @@ pub fn try_prepared_app(
             None => Ok(config.proxy.as_deref().map(Arc::from)),
         },
         agent: None,
-        viewer: Arc::new(sessions::viewer::Viewer::new(sessions.observation())?),
+        viewer: Arc::new(sessions::viewer::Viewer::new(sessions.observation(), Arc::clone(&config.viewer))?),
         history: Arc::new(history::History::new(database.clone(), sessions.clock())),
         chief,
         delegations: Arc::new(chief_delegation::Delegations::new(&config.data_directory)),
@@ -382,12 +382,15 @@ pub fn try_prepared_app(
             "/api/sessions/events",
             get(controllers::sessions_controller::sse_observation).post(controllers::sessions_controller::post_session_event),
         )
-        // 历史与备注沿用浏览器局域网读写边界；不使用扩展上报的本机来源限制。
+        // 历史与备注沿用主界面读写边界；不使用扩展上报的本机来源限制。
         .route("/api/sessions/conversation", get(controllers::sessions_controller::conversation).post(controllers::sessions_controller::reply))
         .route("/api/sessions/viewer", post(controllers::sessions_controller::viewer))
+        .route("/api/sessions/focus", post(controllers::sessions_controller::focus))
+        .route("/api/sessions/compact", post(controllers::sessions_controller::compact))
         .route("/api/conversation-images", get(controllers::conversation_images_controller::read))
         .route("/api/agents/history", get(controllers::agents_controller::get_history))
         .route("/api/agents/history/memo", axum::routing::put(controllers::agents_controller::put_memo))
+        .route("/api/agents/history/tags", axum::routing::delete(controllers::agents_controller::delete_tag))
         // Dock 登记列表：同一条路径读取与登记，取消登记是另一条明确命令。
         // 请求只携带服务器上的目录路径；执行目标仍只来自服务端配置。
         .route("/api/docks", get(controllers::docks_controller::list_docks).post(controllers::docks_controller::register_dock).put(controllers::docks_controller::rebind_dock).delete(controllers::docks_controller::unregister_dock))
@@ -439,8 +442,16 @@ pub fn try_prepared_app(
         .route("/api/docks/create", post(controllers::docks_controller::create_dock))
         .route("/api/docks/order", axum::routing::put(controllers::docks_controller::reorder_docks))
         .route("/api/docks/group", axum::routing::put(controllers::docks_controller::set_dock_group))
+        .route(
+            "/api/docks/groups",
+            post(controllers::docks_controller::create_group)
+                .put(controllers::docks_controller::edit_group)
+                .delete(controllers::docks_controller::delete_group),
+        )
+        .route("/api/docks/groups/order", axum::routing::put(controllers::docks_controller::order_groups))
         .route("/api/docks/worktree", post(controllers::docks_controller::create_worktree).delete(controllers::docks_controller::delete_worktree))
         .route("/api/docks/worktree/source", axum::routing::put(controllers::docks_controller::set_worktree_source))
+        .route("/api/task-backgrounds", get(controllers::tasks_controller::list_backgrounds))
         // Task：同一条路径读取列表与新增；单个 Task 按标识读取、编辑与删除。
         // Task 只写入后端存储文件，不执行脚本、不发起 Agent。
         .route(

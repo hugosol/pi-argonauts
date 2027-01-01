@@ -1,7 +1,8 @@
 import type { ResendStatus, SessionIdentity } from '../../src/controllers/agentController'
 import type { ViewerCommand, ViewerEntry, ViewerSnapshot } from '../../src/sessions/viewerState'
 
-export function fakeViewer({ branch, send, close }: {
+export function fakeViewer({ branch, send, close, open }: {
+  open?: () => Promise<Response | void>
   branch?: (entry: ViewerEntry) => string[]
   send?: () => ResendStatus | Promise<ResendStatus> | Response
   close?: () => Promise<void> | { closeError: string }
@@ -17,9 +18,13 @@ export function fakeViewer({ branch, send, close }: {
     if (entry.receipt !== 'pending') delete entry.receipt
   }
 
-  async function post(command: ViewerCommand | { action: 'branch'; id: string }) {
+  async function post(command: ViewerCommand) {
     const { entries } = snapshot
     if (command.action === 'open') {
+      if (open) {
+        const failure = await open()
+        if (failure) return failure
+      }
       const { harness, sessionId, displayName } = command
       if (entries.some(item => item.harness === harness && item.sessionId === sessionId)) return Response.json(snapshot)
       entries.unshift({ id: `view-${snapshot.revision + 1}`, harness, sessionId, displayName, text: '', draftVersion: 0, annotations: [] })
@@ -50,28 +55,28 @@ export function fakeViewer({ branch, send, close }: {
           const index = entry.annotations.findIndex(note => note.messageId === messageId && note.label === label)
           if (expected !== undefined && expected !== (entry.annotations[index]?.text ?? '')) return Response.json(snapshot, { status: 409 })
           if (index >= 0) entry.annotations.splice(index, 1)
-          if (text.trim()) {
+          if (text.trim() && (!branch || branch(entry).includes(messageId))) {
             const next = entry.annotations.findIndex(note => note.messageId === messageId && order.indexOf(note.label) > order.indexOf(label))
             entry.annotations.splice(next < 0 ? entry.annotations.length : next, 0, { messageId, label, text })
           }
           break
         }
-        case 'branch':
         case 'collect': {
-          if (!branch) throw new Error('Unexpected branch lookup')
+          if (!branch) throw new Error('Unexpected collection')
           const ids = branch(entry)
-          if (command.action === 'branch') return Response.json({ messageIds: ids.filter(id => entry.annotations.some(note => note.messageId === id)) })
           const notes = ids.flatMap(id => entry.annotations.filter(note => note.messageId === id))
           if (!notes.length) return Response.json(snapshot)
           const separator = entry.text && !entry.text.endsWith('\n') ? '\n' : ''
           updateDraft(entry, entry.text + separator + notes.map(note => `${note.label} ${note.text}\n`).join(''))
-          entry.annotations = entry.annotations.filter(note => !ids.includes(note.messageId))
+          entry.annotations = []
           break
         }
         case 'send': {
           sends.push({ harness: entry.harness, sessionId: entry.sessionId, text: entry.text })
           if (!send) throw new Error('Unexpected send')
-          if (entry.draftVersion !== command.draftVersion || entry.receipt === 'pending') return Response.json(snapshot, { status: 409 })
+          if (entry.draftVersion !== command.draftVersion || entry.receipt === 'pending' || entry.annotations.some(note => note.text.trim())) {
+            return Response.json(snapshot, { status: 409 })
+          }
           const result = send()
           if (result instanceof Response) return result
           entry.receipt = 'pending'

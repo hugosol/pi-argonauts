@@ -61,6 +61,7 @@ pub(super) fn message(entry: &Value, harness: &str, file: &Path) -> Option<Messa
         text: text.into_owned(),
         images,
         timestamp,
+        kept: false,
     })
 }
 

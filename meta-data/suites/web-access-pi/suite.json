@@ -1,6 +1,8 @@
 {
   "name": "网页访问",
   "harness": "pi",
+  "icon": "wyvern-rider",
+  "description": "搜索网络资料，阅读网页原文。",
   "bricks": [
     "pi-web-access"
   ],

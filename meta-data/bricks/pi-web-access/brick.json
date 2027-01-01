@@ -1,5 +1,6 @@
 {
   "name": "pi-web-access",
+  "icon": "winged-boots",
   "description": "在 Pi 中搜索网页并读取网页内容。",
   "sources": [
     {

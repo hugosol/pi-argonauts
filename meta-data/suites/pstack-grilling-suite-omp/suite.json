@@ -1,6 +1,8 @@
 {
   "name": "pstack",
   "harness": "omp",
+  "icon": "summoner",
+  "description": "通过追问明确规格，分派子代理协作开发。",
   "bricks": [
     "pstack",
     "grill-me",

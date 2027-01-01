@@ -31,7 +31,7 @@ impl Drop for Fixture {
 }
 
 fn config(extra: &str) -> String {
-    format!(r#"core.server.listen_addr = '127.0.0.1:0'
+    format!(r#"core.server.port = 0
 docks.create_parent_directory = '${{core.agent.toolkit}}/projects'
 {extra}
 [core.herdr]
@@ -48,7 +48,7 @@ async fn declaration_comparisons_keep_typed_local_choices_and_redact_resolved_al
     let fixture = Fixture::new();
     let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let main = fixture.write("config.toml", &format!(r#"local_file = 'machine/settings.toml'
-core.server.listen_addr = '127.0.0.1:0'
+core.server.port = 0
 core.roots.project = '{}'
 core.roots.data = 'data'
 suites.directory = 'meta-data/suites'
@@ -138,7 +138,7 @@ retained = 'retained'
 "#, Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display());
     let file = fixture.write("deployment/config.toml", &main);
     fixture.write("machine/local.toml", r#"
-core.server.listen_addr = '127.0.0.1:4321'
+core.server.port = 4321
 core.roots.data = 'local-state'
 [core.agent]
 toolkit = '${core.roots.checkout}/tools'
@@ -170,8 +170,8 @@ label = '${core.values.retained}'
     fixture.write("machine/local.toml", "invalid after loading");
     let parent = dictionary.render(TaskPrompt, "${docks.create_parent_directory}").unwrap();
     assert_eq!(Path::new(parent.as_ref()), fixture.0.join("deployment/project/tools/projects"));
-    assert_eq!(dictionary.render(TaskPrompt, "${core.server.listen_addr} ${mdns.enabled} ${shutdown.countdown_seconds} ${core.values.retained} ${core.values.message} ${core.values.parameters[0]} $${unknown}").unwrap(),
-        "127.0.0.1:4321 true 10 retained literal $HOME 42 ${unknown}");
+    assert_eq!(dictionary.render(TaskPrompt, "${core.server.port} ${shutdown.countdown_seconds} ${core.values.retained} ${core.values.message} ${core.values.parameters[0]} $${unknown}").unwrap(),
+        "4321 10 retained literal $HOME 42 ${unknown}");
     assert_eq!(dictionary.render(TaskPrompt, "${features.translate.label} ${features.translate.number}").unwrap(), "retained 42");
     let error = dictionary.render(TaskPrompt, "${features.translate.child}").unwrap_err().to_string();
     assert!(error.contains("features.translate.root") && error.contains("未设置"), "{error}");
@@ -187,7 +187,6 @@ fn feature_aliases_keep_their_literal_source_and_consumer_type() {
 core.roots.checkout = '.'
 core.agent.toolkit = 'tools'
 core.values.enabled = false
-mdns.enabled = '${core.values.enabled}'
 features.translate.skills = '${features.translate.alias}/skills'
 features.translate.command = '${features.translate.binary}'
 features.translate.script = '${features.translate.scripts[0]}'
@@ -203,7 +202,6 @@ scripts = ['./commands/translate']
 defaults = [1, '${features.translate.count}']
 count = 2"#);
     let loaded = Config::load(&file).unwrap();
-    assert!(!loaded.mdns.enabled);
     assert!(loaded.proxy.is_none());
     let args = loaded.to_document().unwrap();
     assert_eq!(args["features"]["translate"]["args"][1].as_integer(), Some(2));
@@ -365,6 +363,8 @@ fn merged_config_rejects_unknown_fields_and_nested_local_file() {
         ("[shutdown]\ncountdown_seconds = 0", "countdown_seconds"),
         ("core.values = 'not a table'", "values"),
         ("listen_addr = '127.0.0.1:0'", "listen_addr"),
+        ("core.server.listen_addr = '0.0.0.0:8080'", "core.server.listen_addr"),
+        ("[mdns]\nenabled = true", "mdns"),
         ("proxy = 'http://127.0.0.1:10808'", "proxy"),
         ("[herdr]\nworkspace_name = 'old'", "herdr"),
         ("[values]\ntext = 'old'", "values"),
@@ -405,20 +405,18 @@ async fn bound_api_url_reaches_each_service_without_changing_local_settings() {
     let original = "core.values.api_url = 'http://127.0.0.1:1'\ncore.values.label = 'local'\n";
     let local = fixture.write("local.toml", original);
     fixture.write("host.mjs", "export default { launch() { throw Error('unexpected launch'); } };");
-    // Keep the first port occupied while starting the second instance. Even with a
-    // wildcard in the configuration, TestServer only binds numeric loopback.
+    // Keep the first port occupied while starting the second instance.
     let mut servers = Vec::new();
-    for (index, configured) in ["0.0.0.0:0", "127.0.0.1:0"].into_iter().enumerate() {
+    for index in 0..2 {
         let main = fixture.write(&format!("instance-{index}.toml"), &format!(r#"
 local_file = 'local.toml'
-core.server.listen_addr = '{configured}'
+core.server.port = 0
 core.roots.data = 'instance-{index}'
 core.agent_host.active = 'isolated'
 core.agent_host.implementations.isolated.entry = 'host.mjs'
-mdns.enabled = false
 "#));
         let config = Config::load(&main).unwrap();
-        assert_eq!(config.listen_addr, configured);
+        assert_eq!(config.listen_addr, SocketAddr::from(([127, 0, 0, 1], 0)));
         assert!(!config.values.contains_key("api_url"));
         assert!(config.roots.resolve(Path::new("${core.values.api_url}"), &fixture.0).is_err());
         let (app, state) = pi_argonauts::app_with_state(

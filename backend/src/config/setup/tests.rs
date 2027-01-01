@@ -73,6 +73,7 @@ fn shipped_setup_keeps_toolkit_optional_and_preserves_local_choices() {
     assert_eq!(agent["toolkit"].as_str(), Some("tools"));
     assert_eq!(agent["harnesses"]["pi"].as_str(), Some("pi"));
     assert_eq!(agent["harnesses"]["omp"].as_str(), Some("/*unset*/"));
+    assert_eq!(agent["pi-durable"]["auth_mode"].as_str(), Some("borrowed"));
     assert_eq!(agent["pi-durable"]["auth_file"].as_str(), Some("${core.agent.harnesses.pi}/auth.json"));
     let sources = keys(&report, "source");
     assert!(local["core"].get("operations").is_none());
@@ -87,6 +88,134 @@ fn shipped_setup_keeps_toolkit_optional_and_preserves_local_choices() {
         .map(|item| item.key.as_str()).collect();
     assert_eq!(marked, ["core.agent.harnesses.pi"]);
     assert!(!raw.contains("required") && !raw.contains("dependencies") && !raw.contains("environment"));
+}
+
+fn login_config(d: &Deployment) -> crate::config::Config {
+    use crate::config::{Config, Startup};
+    let Startup::Normal(config) = Config::load_for_startup(&d.0.join("main.toml")).unwrap() else {
+        panic!("login configuration blocked startup");
+    };
+    *config
+}
+
+#[tokio::test]
+async fn login_upgrades_even_empty_local_files_without_requiring_pi() {
+    use crate::config::{AuthMode, ModelLoginConfig};
+    let d = Deployment::new();
+    d.write("main.toml", "local_file = 'local.toml'\ncore.roots.data = 'runtime'\n");
+    d.write("local.toml", "");
+    d.write("setup.toml", include_str!("../../../../setup.toml"));
+    let config = login_config(&d);
+    let login = ModelLoginConfig::new(&config);
+    assert_eq!(login.mode, AuthMode::Borrowed);
+    assert!(config.pi_durable.is_none() && config.node.is_some());
+    assert!(config.feature_error("core.agent.pi-durable.auth_file").unwrap().contains("core.agent.harnesses.pi"));
+    assert!(login.can_switch());
+    login.save_mode(AuthMode::Managed).await.unwrap();
+    login.save_mode(AuthMode::Borrowed).await.unwrap();
+    assert!(login_config(&d).pi_durable.is_none());
+    login.save_mode(AuthMode::Managed).await.unwrap();
+    let managed = login_config(&d);
+    assert_eq!(managed.pi_durable.as_ref().unwrap().auth_file, d.0.join("runtime/pi-durable/auth.json"));
+    let login = ModelLoginConfig::new(&managed);
+    assert_eq!(login.mode, AuthMode::Managed);
+    login.check_path().unwrap();
+    assert!(!login.can_switch());
+    assert!(login.save_mode(AuthMode::Borrowed).await.is_err());
+    assert!(!d.0.join("runtime").exists());
+}
+
+#[tokio::test]
+async fn login_preserves_custom_expression_and_unrelated_edits_and_rejects_stale_mode_changes() {
+    use crate::config::{AuthMode, ModelLoginConfig};
+    let d = Deployment::new();
+    d.write("main.toml", "local_file = 'machine/local.toml'\ncore.roots.custom = 'external'\n");
+    d.write("setup.toml", include_str!("../../../../setup.toml"));
+    d.write("machine/local.toml", "[core.agent.pi-durable]\r\nauth_file = '${core.roots.custom}/own.json' # keep\r\n");
+    d.write("external/own.json", "{}\n");
+    let local = d.0.join("machine/local.toml");
+    let config = login_config(&d);
+    let login = ModelLoginConfig::new(&config);
+    assert_eq!(login.mode, AuthMode::Borrowed);
+    let upgraded = fs::read_to_string(&local).unwrap();
+    assert!(upgraded.contains("auth_file = '${core.roots.custom}/own.json' # keep\r\n"));
+    let edit = "shutdown.countdown_seconds = 12 # independent edit\r\n";
+    fs::write(&local, format!("{edit}{upgraded}")).unwrap();
+    login.save_mode(AuthMode::Managed).await.unwrap();
+    assert_eq!(config.pi_durable.as_ref().unwrap().auth_file, d.0.join("external/own.json"));
+    let managed = login_config(&d);
+    let active = ModelLoginConfig::new(&managed);
+    assert_eq!(active.mode, AuthMode::Managed);
+    assert!(active.can_switch());
+    active.check_path().unwrap();
+    active.save_mode(AuthMode::Borrowed).await.unwrap();
+    let restored = fs::read_to_string(&local).unwrap();
+    assert!(restored.contains(edit) && restored.contains(" # keep\r\n"));
+    let document: toml::Table = toml::from_str(&restored).unwrap();
+    assert_eq!(document["core"]["agent"]["pi-durable"]["auth_file"].as_str(), Some("${core.roots.custom}/own.json"));
+    assert_eq!(login_config(&d).pi_durable.unwrap().auth_file, d.0.join("external/own.json"));
+    assert!(login.save_mode(AuthMode::Managed).await.is_err());
+    assert_eq!(fs::read_to_string(&local).unwrap(), restored);
+    assert_eq!(fs::read_to_string(d.0.join("external/own.json")).unwrap(), "{}\n");
+    assert!(!d.0.join(".data/pi-durable/auth.json").exists());
+}
+
+#[tokio::test]
+async fn login_restores_main_relative_file_when_local_settings_live_elsewhere() {
+    use crate::config::{AuthMode, ModelLoginConfig};
+    let d = Deployment::new();
+    d.write("main.toml", "local_file = 'machine/local.toml'\ncore.agent.pi-durable.auth_file = 'custom.json'\n");
+    d.write("setup.toml", include_str!("../../../../setup.toml"));
+    let config = login_config(&d);
+    let login = ModelLoginConfig::new(&config);
+    assert_eq!(login.mode, AuthMode::Borrowed);
+    assert_eq!(config.pi_durable.unwrap().auth_file, d.0.join("custom.json"));
+    login.save_mode(AuthMode::Managed).await.unwrap();
+    ModelLoginConfig::new(&login_config(&d)).save_mode(AuthMode::Borrowed).await.unwrap();
+    assert_eq!(login_config(&d).pi_durable.unwrap().auth_file, d.0.join("custom.json"));
+}
+
+#[tokio::test]
+async fn login_can_revert_a_pending_switch_without_a_setup_manifest() {
+    use crate::config::{AuthMode, ModelLoginConfig};
+    let d = Deployment::new();
+    d.write("main.toml", "local_file = 'local.toml'\ncore.agent.harnesses.pi = 'pi'\n");
+    d.write("local.toml", "core.agent.pi-durable = { auth_mode = 'managed', auth_file = '${core.roots.data}/pi-durable/auth.json' }\n");
+    let login = ModelLoginConfig::new(&login_config(&d));
+    assert!(login.can_switch());
+    login.save_mode(AuthMode::Borrowed).await.unwrap();
+    assert_eq!(login.mode, AuthMode::Managed);
+    assert_eq!(login_config(&d).pi_durable.unwrap().auth_file, d.0.join("pi/auth.json"));
+    login.save_mode(AuthMode::Managed).await.unwrap();
+    let restored = login_config(&d).pi_durable.unwrap();
+    assert_eq!(restored.auth_mode, AuthMode::Managed);
+    assert_eq!(restored.auth_file, d.0.join(".data/pi-durable/auth.json"));
+}
+
+#[tokio::test]
+async fn login_rejects_pi_aliases_and_remembered_hard_links_before_credential_access() {
+    use crate::config::{AuthMode, ModelLoginConfig};
+    let d = Deployment::new();
+    d.write("main.toml", "local_file = 'local.toml'\n");
+    let managed = "[core.agent.pi-durable]\nauth_mode = 'managed'\nauth_file = '${core.roots.data}/pi-durable/auth.json'\n";
+    for alias in [".data/sub/../pi-durable", #[cfg(windows)] ".DATA/PI-DURABLE"] {
+        d.write("local.toml", &format!("core.agent.harnesses.pi = '{alias}'\n{managed}"));
+        assert!(ModelLoginConfig::new(&login_config(&d)).check_path().is_err(), "{alias}");
+    }
+    d.write("local.toml", "[core.agent.pi-durable]\nauth_mode = 'managed'\nauth_file = 'arbitrary.json'\n");
+    assert!(ModelLoginConfig::new(&login_config(&d)).check_path().is_err());
+    d.write("local.toml", &format!("{managed}borrowed_auth_file = 'external.json'\n"));
+    let login = ModelLoginConfig::new(&login_config(&d));
+    login.check_path().unwrap();
+    d.write("external.json", "{}");
+    fs::create_dir_all(d.0.join(".data/pi-durable")).unwrap();
+    fs::hard_link(d.0.join("external.json"), d.0.join(".data/pi-durable/auth.json")).unwrap();
+    assert!(login.check_path().is_err());
+    login.save_mode(AuthMode::Borrowed).await.unwrap();
+    let borrowed = ModelLoginConfig::new(&login_config(&d));
+    borrowed.check_path().unwrap();
+    assert!(borrowed.save_mode(AuthMode::Managed).await.is_err());
+    assert_eq!(login_config(&d).pi_durable.unwrap().auth_mode, AuthMode::Borrowed);
 }
 
 #[test]

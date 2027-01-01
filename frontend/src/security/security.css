@@ -1,0 +1,49 @@
+.login-page { margin-block: min(14dvh, 9rem); line-height: 1.65; }
+.login-page section { padding: var(--nier-panel-pad); }
+.login-page p:last-child { margin-bottom: 0; color: var(--nier-muted); }
+.login-page code { font: 600 1em var(--nier-code-font); }
+
+.security-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 16px;
+}
+.security-stack, .security-content, .security-secret, .security-status {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.security-content { padding: 16px; }
+.security-content .security-content { padding: 0; }
+.security-content p, .security-credentials { margin: 0; }
+.security-content p:not([role]) { color: var(--nier-muted); }
+.security-actions, .security-times { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.security-content label { display: grid; min-width: 0; gap: 5px; font-weight: 600; }
+.security-actions label { flex: 1 1 12rem; }
+.security-actions.nier-form { align-items: end; }
+.security-content :is(input, select):focus-visible { outline: 2px solid var(--nier-info); outline-offset: 2px; }
+.security-content svg { display: block; margin-top: 8px; max-width: 100%; height: auto; }
+.security-content code { user-select: all; font: 14px/1.5 var(--nier-code-font); }
+.security-secret, .security-status { padding: 12px; background: var(--nier-surface); }
+.security-secret { border-inline-start: 3px solid var(--nier-warning); }
+.security-status { gap: 6px; }
+.security-status[data-state='on'] strong { color: var(--nier-positive); }
+.security-status[data-state='unavailable'] strong { color: var(--nier-negative); }
+.security-credentials { padding: 0; list-style: none; }
+.security-credentials li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-block: 12px;
+  border-top: var(--nier-panel-edge);
+}
+.security-credentials li:last-child { padding-bottom: 0; }
+.security-credentials .nier-button { flex: none; }
+.security-credentials b { color: var(--nier-positive); }
+.security-times { gap: 4px 16px; margin-top: 4px; color: var(--nier-muted); font-size: 13px; }
+@media (max-width: 900px) {
+  .security-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .security-content { padding: 12px; }
+}

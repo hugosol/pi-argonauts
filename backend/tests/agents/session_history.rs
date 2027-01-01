@@ -509,7 +509,7 @@ async fn session_identity_fork_groups_keeps_same_id_on_different_harnesses_separ
     assert_eq!(pi["records"][0]["cwd"], "C:/pi");
     assert_eq!(pi["title"], "same-id");
 
-    let memo = json!({"agentId":"newer-agent","memo":"updated memo"});
+    let memo = json!({"agentId":"newer-agent","memo":"updated memo","tags":[]});
     let response = request_json_over_tcp(server.addr(), "PUT", "/api/agents/history/memo", Some(&memo.to_string())).await;
     assert_eq!(response.status, 200, "{}", response.body);
     drop(server);
@@ -532,7 +532,7 @@ async fn session_identity_fork_groups_runtime_never_imports_or_updates_pending_j
     std::fs::write(&source, bytes).unwrap();
     let server = start(&config).await;
     assert_eq!(history(&server).await["total"], 0);
-    let memo = json!({"agentId":"old","memo":"must not be written"});
+    let memo = json!({"agentId":"old","memo":"must not be written","tags":[]});
     let response = request_json_over_tcp(server.addr(), "PUT", "/api/agents/history/memo", Some(&memo.to_string())).await;
     assert_eq!(response.status, 404, "{}", response.body);
     let agent = AgentCredentials::from_registration(&register(&server, "new", "pi", owns_root("new")).await);

@@ -1,6 +1,7 @@
 use crate::common::{HerdrFixture, HttpResponse, TempDir, get_over_tcp, post_json_over_tcp, read_json_lines, wait_until};
 use serde_json::{Value, json};
-use std::{fs, net::SocketAddr, path::Path, process::{Child, Command, Stdio}, time::Duration};
+use std::{fs, path::Path, process::{Command, Stdio}, time::Duration};
+pub(super) use crate::common::process::Process as Backend;
 
 #[path = "scheduled.rs"]
 mod scheduled;
@@ -8,11 +9,6 @@ mod scheduled;
 const FIRST: &str = "  首次 input\r\n\tkeep blanks  ";
 const NEXT: &str = "  新定义\n第二行  ";
 pub(super) const DEADLINE: Duration = Duration::from_secs(8);
-
-pub(super) struct Backend {
-    child: Child,
-    pub(super) addr: SocketAddr,
-}
 
 impl Backend {
     pub(super) async fn save(&self, definition: &Value, index: Option<usize>) -> HttpResponse {
@@ -22,18 +18,6 @@ impl Backend {
         post_json_over_tcp(self.addr, "/api/triggers/save", &body.to_string()).await
     }
 
-    #[cfg(windows)]
-    pub(super) fn stop(&mut self) -> std::process::ExitStatus {
-        self.child.kill().expect("request exit of owned backend");
-        self.child.wait().expect("observe owned backend exit")
-    }
-}
-
-impl Drop for Backend {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
 }
 
 pub(super) struct Fixture {
@@ -46,10 +30,8 @@ impl Fixture {
         let root = TempDir::new("startup trigger data");
         let host = HerdrFixture::new("startup trigger external host");
         crate::common::install_product_extensions(root.path());
-        let config = format!(r#"core.server.listen_addr = '127.0.0.1:0'
+        let config = format!(r#"core.server.port = 0
 static_directory = 'page'
-[mdns]
-enabled = false
 [core.agent_host]
 active = 'tui'
 implementations.tui.entry = '{}'
@@ -87,21 +69,10 @@ metadata_file = '{}'
         if gate.exists() { fs::remove_file(&gate).unwrap(); }
         behavior["tab_create_gate"] = json!({"wait_for_file":gate,"timeout_ms":8000});
         self.host.set_behavior(behavior);
-        let stdout = self.path().join("backend.stdout");
-        let stderr = self.path().join("backend.stderr");
-        let child = self.command().stdout(fs::File::create(&stdout).unwrap())
-            .stderr(fs::File::create(&stderr).unwrap()).spawn().unwrap();
-        let mut backend = Backend { child, addr: "127.0.0.1:0".parse().unwrap() };
-        backend.addr = tokio::time::timeout(DEADLINE, async {
-            loop {
-                let log = fs::read_to_string(&stdout).unwrap();
-                if let Some(addr) = log.lines().find_map(|line| {
-                    line.strip_prefix("[pi-argonauts] Listening on http://")?.strip_suffix('/')?.parse().ok()
-                }) { break addr; }
-                assert!(backend.child.try_wait().unwrap().is_none(), "{log}\n{}", fs::read_to_string(&stderr).unwrap());
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        }).await.expect("production listener started");
+        let backend = Backend::launch(
+            self.command().stderr(fs::File::create(self.path().join("backend.stderr")).unwrap()),
+            DEADLINE,
+        );
         fs::write(self.host.path().join("launch_endpoint.txt"), backend.addr.to_string()).unwrap();
         fs::write(gate, "").unwrap();
         backend
@@ -189,15 +160,18 @@ async fn startup_uses_one_snapshot_per_backend_run_without_a_browser() {
     fs::rename(&database, &saved).unwrap();
     fs::create_dir(&database).unwrap();
     let stderr = fixture.path().join("failed.stderr");
-    let child = fixture.command().stdout(Stdio::null())
+    let mut failed = fixture.command().stdout(Stdio::null())
         .stderr(fs::File::create(&stderr).unwrap()).spawn().unwrap();
-    let mut failed = Backend { child, addr: "127.0.0.1:0".parse().unwrap() };
     let status = tokio::time::timeout(DEADLINE, async {
         loop {
-            if let Some(status) = failed.child.try_wait().unwrap() { break status; }
+            if let Some(status) = failed.try_wait().unwrap() { break status; }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-    }).await.expect("startup must reject an invalid database path");
+    }).await.unwrap_or_else(|_| {
+        let _ = failed.kill();
+        let _ = failed.wait();
+        panic!("startup must reject an invalid database path");
+    });
     assert!(!status.success());
     assert!(fs::read_to_string(stderr).unwrap().contains("pi-argonauts.db"));
     assert!(fixture.host.calls().is_empty(), "zero host calls before successful initialization");

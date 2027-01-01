@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../support/auth'
 import { managedArgs, setCommonExtensions } from '../support/fixedSuites'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -10,7 +11,7 @@ let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 const task = { name: '扩展启动', harness: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '固定指示' }
 async function post(endpoint: string, body: unknown) {
-  return fetch(`${server!.baseURL}${endpoint}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  return fetchApi(`${server!.baseURL}${endpoint}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 }
 async function setup() {
   server = await startServer({ herdr: {} })
@@ -40,11 +41,11 @@ async function launchAgent(dock: string, id: string, extra = {}) {
 async function finish(response: Response) {
   expect(response.status).toBe(202)
   const job = await response.json()
-  await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/agents/${job.launchId}`)).json()).stage).toBe('succeeded')
-  return (await (await fetch(`${server!.baseURL}/api/agents/${job.launchId}`)).json())
+  await expect.poll(async () => (await (await fetchApi(`${server!.baseURL}/api/agents/${job.launchId}`)).json()).stage).toBe('succeeded')
+  return (await (await fetchApi(`${server!.baseURL}/api/agents/${job.launchId}`)).json())
 }
 async function dialog(page: Page, dock: string) {
-  await page.goto(server!.baseURL)
+  await openApp(page, server!.baseURL)
   await clickMainTab(page, 'dock')
   await dockRowFor(page, dock).getByTestId('dock-launch-agent').click()
   await expect(page.getByTestId('agent-name-preview')).toHaveAttribute('data-state', 'ready')

@@ -7,13 +7,14 @@
  */
 
 import { READER_ROUTE } from '../../controllers/dockReaderController'
+import { rewriteReaderResources } from './readerResources'
 
 const CONTENT_SECURITY_POLICY = [
   "default-src 'none'",
-  "img-src 'self' data: blob:",
-  "media-src 'self' data: blob:",
-  "font-src 'self' data:",
-  "style-src 'self' 'unsafe-inline'",
+  "img-src data: blob:",
+  "media-src data: blob:",
+  "font-src data: blob:",
+  "style-src blob: 'unsafe-inline'",
   "script-src 'none'",
   "object-src 'none'",
   "frame-src 'none'",
@@ -23,7 +24,7 @@ const CONTENT_SECURITY_POLICY = [
   "base-uri 'self'",
 ].join('; ')
 
-const REMOVED_TAGS = 'script, iframe, frame, frameset, object, embed, applet, form, base'
+const REMOVED_TAGS = 'script, iframe, frame, frameset, object, embed, applet, form, base, template, noscript'
 
 const REMOVED_ATTRIBUTES: Record<string, true> = {
   srcdoc: true,
@@ -63,21 +64,6 @@ function withoutPrefix(url: URL, documentUrl: string): string | null {
   }
 }
 
-function allowedResourceUrl(raw: string, documentUrl: string): boolean {
-  const value = raw.trim()
-  if (value === '' || value.startsWith('#')) return true
-  if (value.startsWith('data:')) return true
-  try {
-    return withoutPrefix(new URL(value, documentUrl), documentUrl) !== null
-  } catch {
-    return false
-  }
-}
-
-function allowedSrcset(raw: string): boolean {
-  return !/(?:^|,)\s*(?:https?:)?\/\//i.test(raw) && !/file:/i.test(raw)
-}
-
 /**
  * 清洗 HTML，并加入 base/CSP。
  *
@@ -85,16 +71,15 @@ function allowedSrcset(raw: string): boolean {
  * 使“不自动加载外网资源”同时由净化结果、CSP 与 sandbox 三层保证。外部 `<a>` 仍保留，由父页面
  * 的点击拦截改为新标签页打开。
  */
-export function buildHtmlReaderDocument(html: string, documentUrl: string): string {
-  const parser = new DOMParser()
-  const document = parser.parseFromString(html, 'text/html')
+export function buildHtmlReaderDocument(html: string, documentUrl: string, signal: AbortSignal) {
+  // Parse without a browsing context so untrusted resources cannot load before sanitization.
+  const document = window.document.implementation.createHTMLDocument()
+  document.documentElement.innerHTML = html
 
   for (const element of document.querySelectorAll(REMOVED_TAGS)) element.remove()
-  for (const meta of document.querySelectorAll('meta[http-equiv]')) {
-    const equivalent = meta.getAttribute('http-equiv')?.toLowerCase()
-    if (equivalent === 'refresh' || equivalent === 'content-security-policy') {
-      meta.remove()
-    }
+  for (const meta of document.querySelectorAll('meta[http-equiv]')) meta.remove()
+  for (const link of document.querySelectorAll('link')) {
+    if (link.getAttribute('rel')?.trim().toLowerCase() !== 'stylesheet') link.remove()
   }
 
   for (const element of document.querySelectorAll('*')) {
@@ -109,7 +94,7 @@ export function buildHtmlReaderDocument(html: string, documentUrl: string): stri
         continue
       }
 
-      if (isLink && name === 'target') {
+      if (isLink && (name === 'target' || name === 'xlink:href')) {
         element.removeAttribute(name)
         continue
       }
@@ -120,25 +105,10 @@ export function buildHtmlReaderDocument(html: string, documentUrl: string): stri
         continue
       }
 
-      if (name === 'srcset' || name === 'imagesrcset') {
-        if (!allowedSrcset(value)) element.removeAttribute(attribute.name)
-        continue
-      }
-      if (
-        name === 'src' ||
-        name === 'href' ||
-        name === 'xlink:href' ||
-        name === 'poster' ||
-        name === 'background' ||
-        name === 'data'
-      ) {
-        if (!allowedResourceUrl(value, documentUrl)) {
-          element.removeAttribute(attribute.name)
-        }
-      }
     }
   }
 
+  const pending = rewriteReaderResources(document, documentUrl, routePrefixFromDocument(documentUrl), signal)
   const head = document.head
   const charset = document.createElement('meta')
   charset.setAttribute('charset', 'utf-8')
@@ -151,7 +121,8 @@ export function buildHtmlReaderDocument(html: string, documentUrl: string): stri
   base.setAttribute('target', '_blank')
   head.prepend(charset, csp, base)
 
-  return `<!doctype html>${document.documentElement.outerHTML}`
+  const serialize = () => `<!doctype html>${document.documentElement.outerHTML}`
+  return pending ? pending.then(serialize) : serialize()
 }
 
 export type HtmlReaderLink =

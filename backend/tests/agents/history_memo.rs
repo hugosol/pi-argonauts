@@ -29,7 +29,7 @@ async fn read(server: &TestServer) -> Value {
 }
 async fn save(server: &TestServer, id: &str, memo: &str) -> common::HttpResponse {
     request_json_over_tcp(server.addr(), "PUT", "/api/agents/history/memo",
-        Some(&json!({"agentId":id,"memo":memo}).to_string())).await
+        Some(&json!({"agentId":id,"memo":memo,"tags":[]}).to_string())).await
 }
 #[tokio::test]
 async fn session_identity_fork_groups_memo_is_shared_without_changing_native_membership() {
@@ -50,10 +50,10 @@ async fn session_identity_fork_groups_memo_is_shared_without_changing_native_mem
     let text = "  第一行\nsecond line\r\n  ";
     let response = lan.oneshot(Request::builder().method("PUT").uri("/api/agents/history/memo")
         .header("content-type", "application/json")
-        .body(Body::from(json!({"agentId":"agent-one","memo":text}).to_string())).unwrap()).await.unwrap();
+        .body(Body::from(json!({"agentId":"agent-one","memo":text,"tags":[]}).to_string())).unwrap()).await.unwrap();
     assert_eq!(response.status(), 200);
     let result: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
-    assert_eq!(result, json!({"agentId":"agent-one","memo":text}));
+    assert_eq!(result, json!({"agentId":"agent-one","memo":text,"tags":[],"tagLibrary":[]}));
     drop(server);
     let restarted = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
     fn group_mut<'a>(history: &'a mut Value, id: &str) -> &'a mut Value {
@@ -68,6 +68,66 @@ async fn session_identity_fork_groups_memo_is_shared_without_changing_native_mem
     group_mut(&mut expected, "agent-one")["memo"] = json!("");
     assert_eq!(read(&restarted).await, expected);
 }
+#[tokio::test]
+async fn history_tags_save_atomically_and_keep_unused_colors_until_explicit_deletion() {
+    async fn put(server: &TestServer, id: &str, memo: &str, tags: Value, status: u16) -> Value {
+        let draft = json!({"agentId":id, "memo":memo, "tags":tags});
+        let reply = request_json_over_tcp(server.addr(), "PUT", "/api/agents/history/memo", Some(&draft.to_string())).await;
+        assert_eq!(reply.status, status, "{}", reply.body);
+        serde_json::from_str(&reply.body).unwrap()
+    }
+    async fn delete(server: &TestServer, status: u16) -> Value {
+        let reply = request_json_over_tcp(server.addr(), "DELETE", "/api/agents/history/tags", Some(r#"{"name":" blue SKY "}"#)).await;
+        assert_eq!(reply.status, status, "{}", reply.body);
+        serde_json::from_str(&reply.body).unwrap()
+    }
+    let root = TempDir::new("history tag lifecycle");
+    let herdr = HerdrFixture::new("history tag lifecycle");
+    let config = config(&root, &herdr);
+    let server = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    let long = "界".repeat(32);
+    let first = put(&server, "agent-one", "memo", json!(["  Blue Sky  ", "blue SKY", long]), 200).await;
+    assert_eq!(first["tags"], json!(["Blue Sky", long]));
+    let library = first["tagLibrary"].as_array().unwrap();
+    assert_eq!(library.len(), 2);
+    for tag in library {
+        let color = tag["color"].as_str().unwrap();
+        assert_eq!(color.len(), 7);
+        assert!(color.starts_with('#') && color[1..].bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(tag["count"], 1);
+    }
+    assert_ne!(library[0]["color"], library[1]["color"]);
+    let second = put(&server, "agent-two", "", json!(["BLUE sky"]), 200).await;
+    assert_eq!(second["tags"], json!(["Blue Sky"]));
+    assert_eq!(second["tagLibrary"][0]["count"], 2);
+    drop(server);
+    let server = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    let before = read(&server).await;
+    assert_eq!(before["tagLibrary"], second["tagLibrary"]);
+    assert_eq!(before["sessions"][1]["tags"], first["tags"]);
+    for invalid in ["  ", "line\nbreak", "a\u{2028}b", &"界".repeat(33)] {
+        put(&server, "agent-one", "lost", json!(["new", invalid]), 400).await;
+    }
+    put(&server, "native-one", "lost", json!(["new"]), 404).await;
+    let db = rusqlite::Connection::open(config.data_directory.join("pi-argonauts.db")).unwrap();
+    db.execute_batch("CREATE TRIGGER fail_link BEFORE INSERT ON agent_tag_links BEGIN SELECT RAISE(ABORT,'blocked'); END;").unwrap();
+    put(&server, "agent-one", "lost", json!(["new"]), 500).await;
+    db.execute_batch("DROP TRIGGER fail_link").unwrap();
+    assert_eq!(read(&server).await, before);
+    put(&server, "agent-one", "edited", json!([long]), 200).await;
+    delete(&server, 409).await;
+    let cleared = put(&server, "agent-two", "", json!([]), 200).await;
+    assert_eq!(cleared["tags"], json!([]));
+    let unused = &cleared["tagLibrary"][1];
+    assert_eq!(unused["name"], "Blue Sky");
+    assert_eq!(unused["count"], 0);
+    assert_eq!(unused["color"], second["tagLibrary"][0]["color"]);
+    let removed = delete(&server, 200).await;
+    assert_eq!(removed, json!({"tagLibrary":[cleared["tagLibrary"][0]]}));
+    delete(&server, 404).await;
+    assert_eq!(read(&server).await["tagLibrary"], removed["tagLibrary"]);
+}
+
 #[tokio::test]
 async fn missing_identity_and_failed_writes_preserve_existing_history() {
     let root = TempDir::new("memo persistence failure");

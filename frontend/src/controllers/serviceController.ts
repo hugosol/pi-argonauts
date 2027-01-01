@@ -1,3 +1,6 @@
+import { apiFetch } from '../security/client'
+import { openEventStream } from '../security/eventStream'
+
 export type ServiceConfig = {
   name: string
   description: string
@@ -37,7 +40,7 @@ const base = '/api/services'
 const path = (id: string) => `${base}/${encodeURIComponent(id)}`
 
 export async function fetchServices(signal: AbortSignal): Promise<Service[]> {
-  const response = await fetch(base, { signal, cache: 'no-store' })
+  const response = await apiFetch(base, { signal, cache: 'no-store' })
   if (!response.ok) throw new Error('服务列表读取失败')
   const body: unknown = await response.json()
   if (!body || typeof body !== 'object' || !('services' in body) ||
@@ -46,11 +49,7 @@ export async function fetchServices(signal: AbortSignal): Promise<Service[]> {
 }
 
 export function watchServices(onChange: () => void, onError: () => void) {
-  if (typeof EventSource === 'undefined') {
-    onError()
-    return
-  }
-  const source = new EventSource(`${base}/events`)
+  const source = openEventStream(`${base}/events`)
   source.addEventListener('message', onChange)
   source.addEventListener('error', onError)
   return () => source.close()
@@ -59,7 +58,7 @@ export function watchServices(onChange: () => void, onError: () => void) {
 export class ServiceError extends Error {}
 
 async function send(url: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', body?: object) {
-  const response = await fetch(url, {
+  const response = await apiFetch(url, {
     method, cache: 'no-store',
     ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   })

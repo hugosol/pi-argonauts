@@ -42,6 +42,9 @@ impl<S: Send + Sync> FromRequestParts<S> for LocalBrowser {
     type Rejection = std::convert::Infallible;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        if let Some(entry) = parts.extensions.get::<crate::security::Entry>() {
+            return Ok(Self(entry.local));
+        }
         let allowed = ConnectInfo::<SocketAddr>::from_request_parts(parts, state)
             .await
             .is_ok_and(|ConnectInfo(peer)| local(peer, &parts.headers));
@@ -63,7 +66,7 @@ fn local(peer: SocketAddr, headers: &HeaderMap) -> bool {
         let Ok(host) = host.to_str() else { return false };
         let Ok(authority) = host.parse::<axum::http::uri::Authority>() else { return false };
         let name = authority.host().trim_matches(['[', ']']);
-        if !matches!(name, "localhost" | "pi-argonauts.local")
+        if name != "localhost"
             && !name.parse().is_ok_and(crate::sessions::is_local_source)
         {
             return false;

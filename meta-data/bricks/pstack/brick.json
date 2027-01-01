@@ -1,5 +1,6 @@
 {
   "name": "pstack",
+  "icon": "shield",
   "description": "加载工程工作流、持续模式和 OMP 子代理。",
   "sources": [
     {

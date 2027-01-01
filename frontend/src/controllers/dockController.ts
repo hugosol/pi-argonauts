@@ -4,13 +4,22 @@
  * 登记列表由后端持久保存，电脑与手机读取同一份；页面不缓存列表，也不使用客户端文件选择器。
  */
 
+import { apiFetch } from '../security/client'
+
 /** 一个已登记的 Dock：稳定 ID 与服务器上的绝对目录绑定。 */
 export type DockRegistration = {
   id: string
   path: string
   sourceDockId?: string
-  group?: string
+  groupId: string | null
+  group?: DockGroup
 }
+
+export const dockStyles = ['diamond', 'chevron', 'ring', 'corners', 'checker'] as const
+export type DockStyle = typeof dockStyles[number]
+export type DockGroup = { id: string; name: string; style: DockStyle }
+export type NewDockGroup = { name: string; style?: DockStyle }
+export type DockTarget = { groupId: string | null } | { newGroup: NewDockGroup }
 
 /** 后端配置是否允许新建 Dock，以及创建父目录的展示值。 */
 export type DockCreation = {
@@ -31,7 +40,12 @@ export type DockResult =
   | ({ kind: 'rejected' } & DockError)
   | { kind: 'unreachable' }
 
-export type DockList = { docks: DockRegistration[]; creation: DockCreation }
+export type DockList = {
+  docks: DockRegistration[]
+  creation: DockCreation
+  groups: DockGroup[]
+  groupOrder: (string | null)[]
+}
 type DockError = { code: string; message: string; existingId?: string }
 
 /** 单个登记项的形状检查。 */
@@ -44,7 +58,7 @@ function isDockRegistration(value: unknown): value is DockRegistration {
     'path' in value &&
     typeof value.path === 'string' &&
     (!('sourceDockId' in value) || typeof value.sourceDockId === 'string') &&
-    (!('group' in value) || (typeof value.group === 'string' && value.group.length > 0 && value.group.trim() === value.group))
+    !('group' in value) && 'groupId' in value && (value.groupId === null || typeof value.groupId === 'string')
   )
 }
 
@@ -61,17 +75,35 @@ function isDockCreation(value: unknown): value is DockCreation {
   )
 }
 
-/** 列表响应的形状检查：形状不对的响应不能被当作成功。 */
-function isDockList(
-  value: unknown,
-): value is { docks: DockRegistration[]; creation?: DockCreation } {
-  if (typeof value !== 'object' || value === null || !('docks' in value)) {
-    return false
+function isDockGroup(value: unknown): value is DockGroup {
+  return typeof value === 'object' && value !== null &&
+    'id' in value && typeof value.id === 'string' && !!value.id &&
+    'name' in value && typeof value.name === 'string' && !!value.name && value.name.trim() === value.name &&
+    'style' in value && dockStyles.some(style => style === value.style)
+}
+
+// Resolve each registration against this response only. Pickers can retain a filtered slice
+// without having to reconstruct names or ordering from other clients' snapshots.
+function isDockList(value: unknown): value is DockList {
+  if (typeof value !== 'object' || !value || !('creation' in value) || !isDockCreation(value.creation) ||
+    !('docks' in value) || !Array.isArray(value.docks) || !value.docks.every(isDockRegistration) ||
+    !('groups' in value) || !Array.isArray(value.groups) || !value.groups.every(isDockGroup) ||
+    !('groupOrder' in value) || !Array.isArray(value.groupOrder)) return false
+  const groups = new Map(value.groups.map(group => [group.id, group]))
+  const ranks = new Map(value.groupOrder.map((id, i) => [id, i]))
+  if (groups.size !== value.groups.length || ranks.size !== value.groupOrder.length ||
+    ranks.size !== groups.size + 1 || !ranks.has(null) || value.groups.some(group => !ranks.has(group.id))) return false
+  let last = -1
+  const ids = new Set<string>()
+  for (const dock of value.docks) {
+    const rank = ranks.get(dock.groupId)
+    if (rank === undefined || rank < last || ids.has(dock.id)) return false
+    last = rank
+    ids.add(dock.id)
+    if (dock.groupId !== null) dock.group = groups.get(dock.groupId)
   }
-  if (!Array.isArray(value.docks) || !value.docks.every(isDockRegistration)) {
-    return false
-  }
-  return !('creation' in value) || value.creation === undefined || isDockCreation(value.creation)
+  value.groups.sort((a, b) => ranks.get(a.id)! - ranks.get(b.id)!)
+  return true
 }
 
 /** 明确失败响应的形状检查。 */
@@ -99,7 +131,7 @@ async function dockRequest(
 ): Promise<DockResult> {
   let response: Response
   try {
-    response = await fetch(input, init)
+    response = await apiFetch(input, init)
   } catch {
     return { kind: 'unreachable' }
   }
@@ -113,11 +145,7 @@ async function dockRequest(
 
   if (response.ok) {
     return isDockList(payload)
-      ? {
-          kind: 'ok',
-          docks: payload.docks,
-          creation: payload.creation ?? { available: false },
-        }
+      ? { ...payload, kind: 'ok' }
       : { kind: 'unreachable' }
   }
 
@@ -145,12 +173,12 @@ function changeDocks(url: string, method: 'POST' | 'DELETE' | 'PUT', body: objec
   })
 }
 
-export function registerDock(id: string, path: string, group?: string): Promise<DockResult> {
-  return changeDocks('/api/docks', 'POST', { id, path, group })
+export function registerDock(id: string, path: string, target?: DockTarget): Promise<DockResult> {
+  return changeDocks('/api/docks', 'POST', { id, path, ...target })
 }
 
-export function createDock(id: string, name: string, group?: string): Promise<DockResult> {
-  return changeDocks('/api/docks/create', 'POST', { id, name, group })
+export function createDock(id: string, name: string, target?: DockTarget): Promise<DockResult> {
+  return changeDocks('/api/docks/create', 'POST', { id, name, ...target })
 }
 
 export function unregisterDock(id: string): Promise<DockResult> {
@@ -169,12 +197,24 @@ export function deleteWorktree({ id, path }: DockRegistration): Promise<DockResu
   return changeDocks('/api/docks/worktree', 'DELETE', { id, path })
 }
 
-type DockMembership = { id: string; group: string | null }
+type DockMembership = { id: string; groupId: string | null }
 
-export function saveDockGroup(change: DockMembership): Promise<DockResult> {
+export function saveDockGroup(change: { id: string } & DockTarget): Promise<DockResult> {
   return changeDocks('/api/docks/group', 'PUT', change)
 }
 
 export function saveDockOrder(ids: string[], move?: DockMembership): Promise<DockResult> {
   return changeDocks('/api/docks/order', 'PUT', { ids, move })
+}
+
+export function writeDockGroup(group: DockGroup | NewDockGroup) {
+  return changeDocks('/api/docks/groups', 'id' in group ? 'PUT' : 'POST', group)
+}
+
+export function deleteDockGroup(id: string) {
+  return changeDocks('/api/docks/groups', 'DELETE', { id })
+}
+
+export function saveGroupOrder(groupOrder: DockList['groupOrder']) {
+  return changeDocks('/api/docks/groups/order', 'PUT', { groupOrder })
 }

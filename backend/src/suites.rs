@@ -29,23 +29,27 @@ pub enum Codemode { On, Only }
 pub enum Definition {
     Omp {
         name: String,
+        #[serde(default, deserialize_with = "crate::agents::present_value", skip_serializing_if = "Option::is_none")]
+        description: Option<Arc<str>>,
+        #[serde(default, deserialize_with = "crate::agents::present_value", skip_serializing_if = "Option::is_none")]
+        icon: Option<Arc<str>>,
         #[serde(default)] skills: Vec<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")] bricks: Vec<String>,
         #[serde(default)] extensions: Vec<String>,
     },
     Pi {
         name: String,
+        #[serde(default, deserialize_with = "crate::agents::present_value", skip_serializing_if = "Option::is_none")]
+        description: Option<Arc<str>>,
+        #[serde(default, deserialize_with = "crate::agents::present_value", skip_serializing_if = "Option::is_none")]
+        icon: Option<Arc<str>>,
         #[serde(default)] skills: Vec<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")] bricks: Vec<String>,
         #[serde(default)] extensions: Vec<String>,
         #[serde(default)] prompts: Vec<String>,
-        #[serde(default, deserialize_with = "present_mode", skip_serializing_if = "Option::is_none")]
+        #[serde(default, deserialize_with = "crate::agents::present_value", skip_serializing_if = "Option::is_none")]
         codemode: Option<Codemode>,
     },
-}
-
-fn present_mode<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Codemode>, D::Error> {
-    Codemode::deserialize(input).map(Some)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -129,9 +133,9 @@ impl Suite {
         Ok(())
     }
     fn validate(&self) -> Result<(), SuiteError> {
-        let name = match &self.definition {
-            Definition::Omp { name, .. } => name,
-            Definition::Pi { name, prompts, codemode, .. } => {
+        let (name, description, icon) = match &self.definition {
+            Definition::Omp { name, description, icon, .. } => (name, description, icon),
+            Definition::Pi { name, description, icon, prompts, codemode, .. } => {
                 if codemode.is_some() != (self.suite_type == SuiteType::Feature) {
                     return Err(SuiteError::invalid("仅 Pi Feature Suite 必须声明 codemode。"));
                 }
@@ -139,9 +143,12 @@ impl Suite {
                     return Err(SuiteError::invalid("Pi Suite 不支持 lsp.json 或 dap.json。"));
                 }
                 validate_entries("suite.json", "prompts", prompts)?;
-                name
+                (name, description, icon)
             }
         };
+        if self.suite_type != SuiteType::Feature && (description.is_some() || icon.is_some()) {
+            return Err(SuiteError::invalid("仅 Feature Suite 可设置 description 和 icon。"));
+        }
         if self.suite_type == SuiteType::Common {
             let fixed = fixed::host(self.harness());
             if self.id != fixed.common || name != fixed.common_name {

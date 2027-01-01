@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import { registerServiceCanary } from './serviceCanary'
 import fs from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -17,18 +18,18 @@ test('P7 Map default directory is created empty and preserves user files', async
   server = await startServer()
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
   expect(fs.existsSync(maps)).toBe(false)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'scheduler')
   await expect(page.getByTestId('scheduler-empty')).toBeVisible()
   expect(fs.readdirSync(maps)).toEqual([])
-  const firstRead = await page.request.get(`${server.baseURL}/api/scheduler/maps`)
+  const firstRead = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps`)
   expect(firstRead.status()).toBe(200)
   expect(await firstRead.json()).toEqual({ files: [], groups: {} })
   const bytes = '{"user":"keep this exact content"}\n'
   fs.writeFileSync(path.join(maps, 'personal.json'), bytes)
   await page.getByRole('button', { name: '刷新全部' }).click()
   await expect(page.getByTestId('scheduler-map-list').getByRole('listitem')).toHaveText(['personal.json'])
-  const response = await page.request.get(`${server.baseURL}/api/scheduler/maps`)
+  const response = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps`)
   expect(response.status()).toBe(200)
   expect(await response.json()).toEqual({ files: ['personal.json'], groups: {} })
   expect(fs.readFileSync(path.join(maps, 'personal.json'), 'utf8')).toBe(bytes)
@@ -38,7 +39,7 @@ test('P7 Map default directory is created empty and preserves user files', async
 // creation order, including filename ties and an explicit refresh after retiming.
 test('Maps list newest modifications first with filename ties and refresh after timestamp changes', async ({ page }) => {
   server = await startServer()
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'scheduler')
   await expect(page.getByTestId('scheduler-empty')).toBeVisible()
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
@@ -58,14 +59,14 @@ test('Maps list newest modifications first with filename ties and refresh after 
   }
   await page.getByRole('button', { name: '刷新全部', exact: true }).click()
   await expect(page.getByTestId('scheduler-map-list').getByRole('listitem')).toHaveText(['beta', 'zeta', 'alpha'])
-  const initial = await page.request.get(`${server.baseURL}/api/scheduler/maps`)
+  const initial = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps`)
   expect(initial.status()).toBe(200)
   expect(await initial.json()).toEqual({ files: ['beta.JSON', 'zeta.json', 'alpha.json'], groups: {}, titles: { 'alpha.json': 'alpha', 'beta.JSON': 'beta', 'zeta.json': 'zeta' } })
 
   fs.utimesSync(path.join(maps, 'alpha.json'), newest, newest)
   await page.getByRole('button', { name: '刷新全部', exact: true }).click()
   await expect(page.getByTestId('scheduler-map-list').getByRole('listitem')).toHaveText(['alpha', 'beta', 'zeta'])
-  const refreshed = await page.request.get(`${server.baseURL}/api/scheduler/maps`)
+  const refreshed = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps`)
   expect(refreshed.status()).toBe(200)
   expect(await refreshed.json()).toEqual({ files: ['alpha.json', 'beta.JSON', 'zeta.json'], groups: {}, titles: { 'alpha.json': 'alpha', 'beta.JSON': 'beta', 'zeta.json': 'zeta' } })
   for (const [name, bytes] of originals) expect(fs.readFileSync(path.join(maps, name), 'utf8')).toBe(bytes)
@@ -88,11 +89,11 @@ test('Map titles display and filter independently of filenames with duplicate se
     fs.writeFileSync(file, bytes)
     fs.utimesSync(file, modified, modified)
   }
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'scheduler')
   const list = page.getByTestId('scheduler-map-list')
   await expect(list.locator('[data-map-file]')).toHaveText(['empty.json', 'Shared itinerary', 'invalid.json', 'Shared itinerary', 'whitespace.json'])
-  const response = await page.request.get(`${server.baseURL}/api/scheduler/maps`)
+  const response = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps`)
   expect(response.status()).toBe(200)
   expect(await response.json()).toEqual({
     files: ['empty.json', 'first.json', 'invalid.json', 'second.json', 'whitespace.json'],
@@ -128,7 +129,7 @@ test('Map titles display and filter independently of filenames with duplicate se
   await expect(second).toHaveAttribute('aria-pressed', 'true')
   await expect(preview.getByRole('heading', { name: 'Updated itinerary', exact: true })).toBeVisible()
   await expect(preview).toContainText('Second file identity')
-  const refreshed = await page.request.get(`${server.baseURL}/api/scheduler/maps`)
+  const refreshed = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps`)
   expect(await refreshed.json()).toEqual({
     files: ['empty.json', 'first.json', 'invalid.json', 'second.json', 'whitespace.json'],
     groups: {}, titles: { 'first.json': 'Shared itinerary', 'second.json': 'Updated itinerary' },
@@ -168,17 +169,17 @@ test('P5 P6 P9 two browsers share only configured top-level Maps regardless of d
     const a = await first.newPage()
     const b = await second.newPage()
     for (const page of [a, b]) {
-      await page.goto(server.baseURL)
+      await openApp(page, server.baseURL)
       await clickMainTab(page, 'scheduler')
       await expect(page.getByTestId('scheduler-map-list').getByRole('listitem')).toHaveText(['alpha.json', 'beta.JSON'])
-      const response = await page.request.get(`${server.baseURL}/api/scheduler/maps`)
+      const response = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps`)
       expect(await response.json()).toEqual({ files: ['alpha.json', 'beta.JSON'], groups: {} })
     }
     for (const name of ['dock-one', 'dock-two']) {
       const dock = path.join(server.cwd, name)
       fs.mkdirSync(dock)
       fs.writeFileSync(path.join(dock, 'dock-only.json'), '{}')
-      const registered = await a.request.post(`${server.baseURL}/api/docks`, { data: { id: `test/${name}`, path: dock } })
+      const registered = await apiRequest(a.request, 'POST', `${server.baseURL}/api/docks`, { data: { id: `test/${name}`, path: dock } })
       expect(registered.status()).toBe(200)
       await clickMainTab(a, 'dock')
       await dockRowFor(a, `test/${name}`).getByTestId('open-dock').click()
@@ -202,9 +203,9 @@ test('P7 P8 missing parents are created and an obstructing file produces a visib
   // Independent catalog scopes may initialize their shared missing parents at
   // the same time. Neither request may turn the other's mkdir into a 500.
   const initialCatalogs = await Promise.all(Array.from({ length: 8 }, (_, index) =>
-    page.request.get(`${server.baseURL}/api/scheduler/${index % 2 === 0 ? 'maps' : 'behaviors'}`)))
+    apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/${index % 2 === 0 ? 'maps' : 'behaviors'}`)))
   for (const response of initialCatalogs) expect(response.status()).toBe(200)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'scheduler')
   await expect(page.getByTestId('scheduler-empty')).toBeVisible()
   expect(fs.readdirSync(maps)).toEqual([])
@@ -213,7 +214,7 @@ test('P7 P8 missing parents are created and an obstructing file produces a visib
   await page.getByRole('button', { name: '刷新全部' }).click()
   await expect(page.getByTestId('scheduler-error')).toContainText('创建失败')
   await expect(page.getByTestId('scheduler-empty')).toHaveCount(0)
-  const failed = await page.request.get(`${server.baseURL}/api/scheduler/maps`)
+  const failed = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps`)
   expect(failed.status()).toBe(500)
   expect(await failed.json()).toMatchObject({ code: 'map-directory-create-failed' })
   expect(fs.readFileSync(maps, 'utf8')).toBe('DO NOT OVERWRITE THIS FILE')
@@ -222,7 +223,7 @@ test('P7 P8 missing parents are created and an obstructing file produces a visib
   fs.writeFileSync(path.join(maps, 'readme.txt'), 'not JSON')
   await page.getByRole('button', { name: '刷新全部' }).click()
   await expect(page.getByTestId('scheduler-empty')).toBeVisible()
-  const empty = await page.request.get(`${server.baseURL}/api/scheduler/maps`)
+  const empty = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps`)
   expect(empty.status()).toBe(200)
   expect(await empty.json()).toEqual({ files: [], groups: {} })
 })
@@ -233,7 +234,7 @@ test('P7 P8 missing parents are created and an obstructing file produces a visib
 test('P8 actual unreadable directory reports a read error and can recover', async ({ page }) => {
   server = await startServer()
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'scheduler')
   await expect(page.getByTestId('scheduler-empty')).toBeVisible()
   fs.writeFileSync(path.join(maps, 'before-denial.json'), '{}')
@@ -247,7 +248,7 @@ test('P8 actual unreadable directory reports a read error and can recover', asyn
     await expect(page.getByTestId('scheduler-error')).toContainText('读取失败')
     await expect(page.getByTestId('scheduler-empty')).toHaveCount(0)
     await expect(page.getByTestId('scheduler-map-list')).toHaveCount(0)
-    const failed = await page.request.get(`${server.baseURL}/api/scheduler/maps`)
+    const failed = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps`)
     expect(failed.status()).toBe(500)
     expect(await failed.json()).toMatchObject({ code: 'map-directory-read-failed' })
   } finally {
@@ -267,7 +268,7 @@ test('Map listing rejects path injection and real directory junctions without wr
   const outside = path.join(server.cwd, 'outside')
   fs.mkdirSync(outside)
   fs.writeFileSync(path.join(outside, 'outside-secret.json'), 'PRIVATE OUTSIDE BYTES')
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'scheduler')
   await expect(page.getByTestId('scheduler-empty')).toBeVisible()
   fs.writeFileSync(path.join(maps, 'inside.json'), 'KEEP INSIDE BYTES')
@@ -275,19 +276,19 @@ test('Map listing rejects path injection and real directory junctions without wr
   await page.getByRole('button', { name: '刷新全部' }).click()
   await expect(page.getByTestId('scheduler-map-list').getByRole('listitem')).toHaveText(['inside.json'])
   for (const query of [`path=${encodeURIComponent(outside)}`, 'dock=anything', 'path=..%2Foutside', 'path=C%3A%5CWindows']) {
-    const rejected = await page.request.get(`${server.baseURL}/api/scheduler/maps?${query}`)
+    const rejected = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps?${query}`)
     expect(rejected.status()).toBe(400)
     expect(await rejected.json()).toMatchObject({ code: 'invalid-request' })
   }
-  const body = await page.request.get(`${server.baseURL}/api/scheduler/maps`, { data: { path: outside } })
+  const body = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps`, { data: { path: outside } })
   expect(body.status()).toBe(400)
-  expect((await page.request.post(`${server.baseURL}/api/scheduler/maps`, { data: { path: outside } })).status()).toBe(405)
+  expect((await apiRequest(page.request, 'POST', `${server.baseURL}/api/scheduler/maps`, { data: { path: outside } })).status()).toBe(405)
   fs.renameSync(maps, `${maps}-saved`)
   try {
     fs.symlinkSync(outside, maps, 'junction')
     await page.getByRole('button', { name: '刷新全部' }).click()
     await expect(page.getByTestId('scheduler-error')).toContainText('不能经过')
-    const rejected = await page.request.get(`${server.baseURL}/api/scheduler/maps`)
+    const rejected = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps`)
     expect(rejected.status()).toBe(500)
     const rejection = await rejected.json()
     expect(rejection).toMatchObject({ code: 'map-directory-link-rejected' })
@@ -304,7 +305,7 @@ test('Map listing rejects path injection and real directory junctions without wr
   await page.reload()
   await clickMainTab(page, 'scheduler')
   await expect(page.getByTestId('scheduler-error')).toContainText('不能经过')
-  const ancestor = await page.request.get(`${server.baseURL}/api/scheduler/maps`)
+  const ancestor = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/maps`)
   expect(ancestor.status()).toBe(500)
   expect(await ancestor.json()).toMatchObject({ code: 'map-directory-link-rejected' })
   expect(fs.existsSync(path.join(outside, 'maps'))).toBe(false)

@@ -1,3 +1,4 @@
+import { apiRequest, openApp, signInRelay } from '../../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -42,6 +43,7 @@ test('native candidate approval survives page and execution reopen without a sec
     try {
       const headers = new Headers()
       if (request.headers['content-type']) headers.set('content-type', request.headers['content-type'])
+      if (request.headers.authorization) headers.set('authorization', request.headers.authorization)
       const chunks: Buffer[] = []
       if (request.method === 'POST') for await (const chunk of request) chunks.push(chunk)
       const upstream = await fetch(server.baseURL + request.url, { method: request.method, headers,
@@ -76,21 +78,22 @@ test('native candidate approval survives page and execution reopen without a sec
     const project = fileURLToPath(new URL('../../../../', import.meta.url))
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.agent.pi-durable]\nauth_file = "auth.json"\n')
     await server.restart()
-    const dockReply = await page.request.post(relay.baseURL + '/api/docks', { data: { id: 'native-dock', path: dock } })
+    await signInRelay(server.baseURL, relay.baseURL)
+    const dockReply = await apiRequest(page.request, 'POST', relay.baseURL + '/api/docks', { data: { id: 'native-dock', path: dock } })
     expect(dockReply.ok(), await dockReply.text()).toBe(true)
     await registerMapWorker(page.request, relay.baseURL, behaviors)
-    const managerReply = await page.request.post(relay.baseURL + '/api/tasks', { data: {
+    const managerReply = await apiRequest(page.request, 'POST', relay.baseURL + '/api/tasks', { data: {
       name: 'Native approval manager', taskType: 'manager', harness: 'pi-durable',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(managerReply.ok(), await managerReply.text()).toBe(true)
     managerTaskId = (await managerReply.json()).tasks.find((task: { name: string }) => task.name === 'Native approval manager').id
-    const taskReply = await page.request.post(relay.baseURL + '/api/tasks', { data: {
+    const taskReply = await apiRequest(page.request, 'POST', relay.baseURL + '/api/tasks', { data: {
       name: 'Native chief', taskType: 'chief', harness: 'pi-durable', defaultDock: 'native-dock',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(taskReply.ok(), await taskReply.text()).toBe(true)
-    await page.goto(relay.baseURL)
+    await openApp(page, relay.baseURL)
     await clickMainTab(page, 'console')
     await page.getByRole('button', { name: 'chief', exact: true }).click()
     const chiefTask = (await taskReply.json()).tasks.find((item: { name: string }) => item.name === 'Native chief')
@@ -113,7 +116,7 @@ test('native candidate approval survives page and execution reopen without a sec
       operations.push({ operation, runId, approved })
     })
     const current = async () => {
-      const response = await page.request.get(agentUrl)
+      const response = await apiRequest(page.request, 'GET', agentUrl)
       expect(response.ok(), await response.text()).toBe(true)
       return response.json()
     }
@@ -126,7 +129,7 @@ test('native candidate approval survives page and execution reopen without a sec
     await expect(page.getByRole('button', { name: '查看待审核操作' })).toBeHidden()
     await expect(page.getByRole('textbox', { name: '消息', exact: true })).toBeEditable()
     await page.screenshot({ path: info.outputPath('07-aborted.png') })
-    const stale = await page.request.post(agentUrl + '/confirm', { data: { runId: identity.runId, confirmationId: cancelled, approved: true } })
+    const stale = await apiRequest(page.request, 'POST', agentUrl + '/confirm', { data: { runId: identity.runId, confirmationId: cancelled, approved: true } })
     expect(stale.status()).toBe(409)
     expect((await current()).workflow.calls).toEqual([])
     await page.getByRole('textbox', { name: '消息', exact: true }).fill('NATIVE-DELEGATE-REFUSE')
@@ -141,7 +144,7 @@ test('native candidate approval survives page and execution reopen without a sec
     await expect(page.getByRole('dialog')).toBeHidden()
     await expect.poll(async () => (await current()).confirmations).toEqual([])
     expect((await current()).workflow.calls).toEqual([])
-    const repeatRefusal = await page.request.post((await refusal).url(), { data: (await refusal).postDataJSON() })
+    const repeatRefusal = await apiRequest(page.request, 'POST', (await refusal).url(), { data: (await refusal).postDataJSON() })
     expect(repeatRefusal.ok(), await repeatRefusal.text()).toBe(true)
 
     await page.getByRole('textbox', { name: '消息', exact: true }).fill('NATIVE-DELEGATE-2')
@@ -181,7 +184,7 @@ test('native candidate approval survives page and execution reopen without a sec
     await expect(page.getByRole('button', { name: '确认发起', exact: true })).toBeVisible()
     expect((await current()).confirmations[0].confirmationId).toBe(pending.confirmationId)
     expect(captured).toHaveLength(parkedRequests)
-    const wrongRun = await page.request.post(agentUrl + '/confirm', { data: { runId: oldRun, confirmationId: pending.confirmationId, approved: true } })
+    const wrongRun = await apiRequest(page.request, 'POST', agentUrl + '/confirm', { data: { runId: oldRun, confirmationId: pending.confirmationId, approved: true } })
     expect(wrongRun.status()).toBe(409)
     expect((await current()).workflow.calls).toEqual([])
     const committed = page.waitForRequest('**/api/workflow/launches/*/commit')
@@ -189,9 +192,9 @@ test('native candidate approval survives page and execution reopen without a sec
     await expect.poll(async () => (await current()).workflow.calls.length).toBe(1)
     const accepted = (await committed).postDataJSON()
     expect(accepted).toMatchObject({ runId: identity.runId, confirmationId: pending.confirmationId, approved: true })
-    const duplicate = await page.request.post((await committed).url(), { data: accepted })
+    const duplicate = await apiRequest(page.request, 'POST', (await committed).url(), { data: accepted })
     expect(duplicate.ok(), await duplicate.text()).toBe(true)
-    const opposite = await page.request.post((await committed).url(), { data: { agentId: identity.agentId, runId: identity.runId, confirmationId: pending.confirmationId, approved: false } })
+    const opposite = await apiRequest(page.request, 'POST', (await committed).url(), { data: { agentId: identity.agentId, runId: identity.runId, confirmationId: pending.confirmationId, approved: false } })
     expect(opposite.status()).toBe(409)
     expect((await current()).workflow.calls).toHaveLength(1)
     await page.screenshot({ path: info.outputPath('native-single-delegation.png'), fullPage: true })

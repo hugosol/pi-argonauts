@@ -1,18 +1,15 @@
-import { StrictMode } from 'react'
+import { lazy, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 
-import App from './app/App'
+import { StartupStatus } from './app/StartupStatus'
 import { bindViewport } from './app/viewport'
-import { ConfigPanel } from './config/ConfigPanel'
-import { loadConfigMode } from './controllers/configController'
-import { createSseSessionFeed } from './sessions/sseSessionFeed'
-import { createDockWatchFeed } from './docks/dockWatch'
+import { observeLogin } from './security/login'
 import './app/styles.css'
-import './sessions/sessions.css'
-import './tasks/tasks.css'
 import './app/nier.css'
-import './app/workbench.css'
-import './agents/agent-launch.css'
+import './app/inspector.css'
+import './security/security.css'
+
+const AuthenticatedApp = lazy(() => import('./app/AuthenticatedApp'))
 
 const root = document.getElementById('root')
 if (!root) {
@@ -32,18 +29,27 @@ function migrateConsoleStorage() {
   } catch { /* Storage may be blocked or full. Keep unmoved entries for the next load. */ }
 }
 
-migrateConsoleStorage()
 bindViewport()
 const page = createRoot(root)
-page.render(<main className="panel"><p role="status">正在读取启动模式……</p></main>)
-void loadConfigMode().then(mode => {
-  page.render(<StrictMode>
-    {mode === 'normal'
-      ? <App sessionFeed={createSseSessionFeed()} dockWatchFeed={createDockWatchFeed()} />
-      : <main className="panel panel--wide layout-content"><ConfigPanel configOnly /></main>}
-  </StrictMode>)
-}, () => {
-  page.render(<main className="panel">
-    <p className="inspector-note" role="alert">无法确认启动模式。请检查服务连接后刷新页面。</p>
+const loading = <StartupStatus progress={{ kind: 'checking' }} message="正在加载主界面……" />
+observeLogin(state => {
+  if (state.kind === 'ready') {
+    migrateConsoleStorage()
+    page.render(<Suspense fallback={loading}>
+      <AuthenticatedApp key={state.login.id} login={state.login} />
+    </Suspense>)
+    return
+  }
+  if (state.kind !== 'out') {
+    page.render(<StartupStatus progress={state} message="正在确认登录状态……" />)
+    return
+  }
+  page.render(<main className="panel login-page">
+    <section className="nier-sheet">
+      <h1>登录 Pi-Argonauts</h1>
+      {state.message && <p className="inspector-note" role="alert">{state.message}</p>}
+      <p>请打开本机终端提供的一次性登录链接。链接在 10 分钟内有效，只能使用一次。</p>
+      <p>需要新链接？在运行 Pi-Argonauts 的终端输入 <code>login</code>，或在已登录浏览器的「安全」页面生成。</p>
+    </section>
   </main>)
 })

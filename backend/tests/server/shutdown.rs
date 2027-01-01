@@ -567,7 +567,7 @@ async fn the_configured_three_seconds_drives_the_actual_expiry_output() {
 #[tokio::test]
 async fn a_legacy_config_without_a_shutdown_section_arranges_the_default_ten_seconds() {
     let legacy = format!(r#"
-core.server.listen_addr = "0.0.0.0:0"
+core.server.port = 0
 
 [core.roots]
 project = '{}'

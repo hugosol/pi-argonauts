@@ -1,5 +1,6 @@
 {
   "name": "codebase-memory-mcp",
+  "icon": "staff",
   "description": "索引和查询代码图谱，追踪符号之间的关系。",
   "sources": [
     {

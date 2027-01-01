@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../../support/auth'
 import { managedArgs, setCommonExtensions } from '../../support/fixedSuites'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -17,7 +18,7 @@ type Scenario = {
 }
 
 async function post(endpoint: string, body: unknown) {
-  return fetch(`${server!.baseURL}${endpoint}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  return fetchApi(`${server!.baseURL}${endpoint}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 }
 async function accepted(endpoint: string, body: unknown) {
   const response = await post(endpoint, body)
@@ -50,8 +51,8 @@ async function prepare(harness: 'omp' | 'pi', policy: Policy): Promise<Scenario>
     const taskId = saved.tasks[0].id
     const preview = await accepted('/api/agents/preview', { dock: 'test/dock', taskId: taskId })
     const job = await accepted('/api/agents', { dock: 'test/dock', taskId: taskId, agentNo: preview.agentNo, input: 'SEED ONLY' })
-    await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/agents/${job.launchId}`)).json()).stage).toBe('succeeded')
-    await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/agents/history`)).json()).total).toBe(1)
+    await expect.poll(async () => (await (await fetchApi(`${server!.baseURL}/api/agents/${job.launchId}`)).json()).stage).toBe('succeeded')
+    await expect.poll(async () => (await (await fetchApi(`${server!.baseURL}/api/agents/history`)).json()).total).toBe(1)
     fs.unlinkSync(optional)
   } else {
     // Independently seeded history; no source is invented by reads.
@@ -63,10 +64,10 @@ async function prepare(harness: 'omp' | 'pi', policy: Policy): Promise<Scenario>
   return { harness, policy, root, cwd, fixed, connect, optional, id, agentId, native, identity, name }
 }
 async function openHistory(page: Page, scenario: Scenario) {
-  await page.goto(server!.baseURL)
+  await openApp(page, server!.baseURL)
   await clickMainTab(page, 'agent')
-  await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-  return page.getByRole('row').filter({ hasText: scenario.name })
+  await page.getByRole('tab', { name: 'Agent 历史' }).click()
+  return page.getByRole('article').filter({ hasText: scenario.name })
 }
 async function clickResume(page: Page, row: Locator) {
   const response = page.waitForResponse(r => r.url().endsWith('/api/agents/resume') && r.request().method() === 'POST')
@@ -215,7 +216,7 @@ for (const harness of ['pi', 'omp'] as const) {
       await expect.poll(() => server!.herdrCalls().slice(offset).filter(c => c.kind === 'agent_start').length).toBe(1)
       await expect(row.getByRole('button', { name: '正在恢复…' })).toBeDisabled()
       await expect(row.getByRole('status')).toHaveCount(0)
-      const duplicate = await fetch(`${server!.baseURL}/api/agents/resume`, {
+      const duplicate = await fetchApi(`${server!.baseURL}/api/agents/resume`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ agentId: s.agentId, sessionId: s.id, harness: s.harness }), signal: AbortSignal.timeout(3000),
       })

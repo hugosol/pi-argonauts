@@ -203,7 +203,7 @@ async fn unavailable_service_proxy_blocks_start_and_link_commands_but_not_stop_o
 }
 
 #[tokio::test]
-async fn link_context_distinguishes_browsers_using_the_same_lan_hostname() {
+async fn link_context_distinguishes_peers_using_the_same_loopback_hostname() {
     use axum::extract::ConnectInfo;
     use std::net::SocketAddr;
 
@@ -218,8 +218,8 @@ async fn link_context_distinguishes_browsers_using_the_same_lan_hostname() {
     for (peer, local) in [("127.0.0.1:51001", true), ("192.0.2.1:51002", false)] {
         let request = Request::post(&route)
             .extension(ConnectInfo(peer.parse::<SocketAddr>().unwrap()))
-            .header("host", "pi-argonauts.local:51003")
-            .header("origin", "http://pi-argonauts.local:51003")
+            .header("host", "localhost:51003")
+            .header("origin", "http://localhost:51003")
             .header("content-type", "application/json")
             .body(Body::from("{}"))
             .unwrap();

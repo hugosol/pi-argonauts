@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { dockRegistry } from '../support/dockRegistry'
 
 import App from '../../src/app/App'
 import { clickMainTab } from '../support/navigation'
@@ -101,7 +102,7 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
     const { feed } = sessionFeed(sessions, countingDown(30, Date.now()))
     const calls = mockFetch((url, method) => {
       if (url.pathname === '/api/docks' && method === 'GET') {
-        return jsonResponse(200, { docks: [] })
+        return jsonResponse(200, dockRegistry())
       }
       if (url.pathname === '/api/docks/overview' && method === 'GET') {
         return jsonResponse(200, { docks: [] })
@@ -150,7 +151,7 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
     })
     const calls = mockFetch((url, method) => {
       if (url.pathname === '/api/docks' && method === 'GET') {
-        return jsonResponse(200, { docks: [{ id: 'test/dock', path: DOCK }] })
+        return jsonResponse(200, dockRegistry([{ id: 'test/dock', path: DOCK }]))
       }
       if (url.pathname === '/api/docks/overview' && method === 'GET') {
         return jsonResponse(200, {

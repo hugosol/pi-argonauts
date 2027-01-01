@@ -1,7 +1,7 @@
 use std::{collections::HashMap, sync::{Arc, Mutex}};
 
 use serde::{Deserialize, Serialize};
-use crate::{AppState, agent_host::launch::ContextUsage};
+use crate::{AppState, agent_host::launch::ContextUsage, config::ViewerConfig};
 use super::{conversation::{self, Receipt}, observation::{Hub, Observation}};
 
 #[derive(Deserialize)]
@@ -15,7 +15,6 @@ pub(crate) enum Command {
         id: String, message_id: Arc<str>, label: String, text: String,
         order: Vec<String>, expected: Option<String>,
     },
-    Branch { id: String },
     Collect { id: String },
     Send { id: String, draft_version: u64 },
 }
@@ -29,6 +28,14 @@ struct Note {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct ViewerContextUsage {
+    #[serde(flatten)]
+    reading: ContextUsage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    budget: Option<std::num::NonZeroU64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Entry {
     id: Arc<str>,
@@ -36,7 +43,9 @@ struct Entry {
     session_id: Arc<str>,
     display_name: Arc<str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    context_usage: Option<ContextUsage>,
+    history_cwd: Option<Arc<str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_usage: Option<ViewerContextUsage>,
     text: Arc<String>,
     draft_version: u64,
     annotations: Arc<Vec<Arc<Note>>>,
@@ -86,14 +95,12 @@ impl Entry {
     }
 
     fn collect(&mut self, ids: &[Arc<str>]) -> bool {
-        if ids.is_empty() { return false; }
+        let notes = std::mem::take(&mut self.annotations);
+        if ids.is_empty() { return !notes.is_empty(); }
         let order: HashMap<_, _> = ids.iter().enumerate().map(|(i, id)| (id.as_ref(), i)).collect();
-        let mut answers = Vec::new();
-        Arc::make_mut(&mut self.annotations).retain(|note| {
-            let Some(&rank) = order.get(note.message_id.as_ref()) else { return true; };
-            answers.push((rank, Arc::clone(note)));
-            false
-        });
+        let mut answers: Vec<_> = notes.iter().filter_map(|note| {
+            order.get(note.message_id.as_ref()).map(|&rank| (rank, note))
+        }).collect();
         answers.sort_by_key(|(rank, _)| *rank);
         let mut text = self.text.to_string();
         if !text.is_empty() && !text.ends_with('\n') { text.push('\n'); }
@@ -132,7 +139,6 @@ impl ViewerSnapshot {
 #[serde(untagged, rename_all_fields = "camelCase")]
 pub(crate) enum Response {
     Snapshot(Arc<ViewerSnapshot>),
-    Branch { message_ids: Vec<Arc<str>> },
     CloseError { close_error: &'static str },
 }
 
@@ -145,10 +151,11 @@ struct ViewerState {
 pub(crate) struct Viewer {
     state: Mutex<ViewerState>,
     hub: Arc<Hub>,
+    config: Arc<ViewerConfig>,
 }
 
 impl Viewer {
-    pub(crate) fn new(hub: Arc<Hub>) -> std::io::Result<Self> {
+    pub(crate) fn new(hub: Arc<Hub>, config: Arc<ViewerConfig>) -> std::io::Result<Self> {
         let epoch = crate::agent_host::secure_id()?.into();
         Ok(Self {
             state: Mutex::new(ViewerState {
@@ -156,6 +163,7 @@ impl Viewer {
                 usage: HashMap::from([("pi", HashMap::new()), ("omp", HashMap::new())]),
             }),
             hub,
+            config,
         })
     }
 
@@ -178,9 +186,17 @@ impl Viewer {
         Ok(Arc::clone(current))
     }
 
+    fn viewer_usage(&self, reading: &ContextUsage) -> ViewerContextUsage {
+        let budget = reading.provider.as_deref()
+            .and_then(|provider| self.config.context_budget.get(provider))
+            .map(|&limit| limit.min(reading.context_window));
+        ViewerContextUsage { reading: reading.clone(), budget }
+    }
+
     pub(super) fn set_context_usage(&self, harness: &str, session_id: &str, usage: Option<ContextUsage>) {
         let mut state = self.state.lock().unwrap();
-        let readings = state.usage.get_mut(harness).expect("validated native harness");
+        let ViewerState { current, usage: readings } = &mut *state;
+        let readings = readings.get_mut(harness).expect("validated native harness");
         match usage {
             Some(value) => match readings.get_mut(session_id) {
                 Some(old) if *old == value => return,
@@ -189,22 +205,34 @@ impl Viewer {
             },
             None => if readings.remove(session_id).is_none() { return; },
         }
-        let Some(index) = state.current.position(harness, session_id) else { return; };
-        let snapshot = Arc::make_mut(&mut state.current);
-        Arc::make_mut(&mut snapshot.entries[index]).context_usage = usage;
-        self.publish(&mut state.current);
+        let Some(index) = current.position(harness, session_id) else { return; };
+        let snapshot = Arc::make_mut(current);
+        Arc::make_mut(&mut snapshot.entries[index]).context_usage = readings.get(session_id).map(|reading| self.viewer_usage(reading));
+        self.publish(current);
     }
 
-    fn open(&self, harness: String, session_id: String, display_name: String) -> Result<Arc<ViewerSnapshot>, Arc<ViewerSnapshot>> {
+    async fn open(
+        &self, history: &crate::agents::history::History, harness: String, session_id: String, display_name: String,
+    ) -> Result<Arc<ViewerSnapshot>, Arc<ViewerSnapshot>> {
+        {
+            let state = self.state.lock().unwrap();
+            if !state.usage.contains_key(harness.as_str()) || session_id.trim().is_empty() {
+                return Err(Arc::clone(&state.current));
+            }
+            if state.current.position(&harness, &session_id).is_some() { return Ok(Arc::clone(&state.current)); }
+        }
+        let harness: Arc<str> = harness.into();
+        let session_id: Arc<str> = session_id.into();
+        // History is only a display hint. Another client may open the session during the lookup.
+        let history_cwd = history.native_cwd(Arc::clone(&harness), Arc::clone(&session_id)).await
+            .unwrap_or_default().filter(|cwd| !cwd.trim().is_empty());
         let mut state = self.state.lock().unwrap();
-        let Some(readings) = state.usage.get(harness.as_str()) else { return Err(Arc::clone(&state.current)); };
-        if session_id.trim().is_empty() { return Err(Arc::clone(&state.current)); }
         if state.current.position(&harness, &session_id).is_some() { return Ok(Arc::clone(&state.current)); }
-        let context_usage = readings.get(&session_id).copied();
+        let context_usage = state.usage[harness.as_ref()].get(session_id.as_ref()).map(|reading| self.viewer_usage(reading));
         let snapshot = Arc::make_mut(&mut state.current);
         snapshot.entries.insert(0, Arc::new(Entry {
             id: format!("{}-{}", snapshot.epoch, snapshot.revision + 1).into(),
-            harness: harness.into(), session_id: session_id.into(), display_name: display_name.into(), context_usage,
+            harness, session_id, display_name: display_name.into(), history_cwd, context_usage,
             text: Arc::default(), draft_version: 0, annotations: Arc::default(), receipt: None, closing: false,
         }));
         self.publish(&mut state.current);
@@ -235,38 +263,43 @@ impl Viewer {
         }).map(Response::Snapshot)
     }
 
-    async fn branch(&self, state: &AppState, id: &str, collect: bool) -> Result<Response, Arc<ViewerSnapshot>> {
+    pub(super) fn view_id(&self, harness: &str, session_id: &str) -> Option<Arc<str>> {
+        let current = &self.state.lock().unwrap().current;
+        current.position(harness, session_id).map(|i| Arc::clone(&current.entries[i].id))
+    }
+
+    pub(super) fn reconcile(&self, id: &str, read: &super::reader::Verified<super::reader::Page>) {
+        let current = &mut self.state.lock().unwrap().current;
+        let Some(entry) = current.entry(id) else { return; };
+        if entry.annotations.iter().all(|note| read.contains(&note.message_id)) { return; }
+        let target = Arc::make_mut(current).edit(id).unwrap();
+        Arc::make_mut(&mut target.annotations).retain(|note| read.contains(&note.message_id));
+        self.publish(current);
+    }
+
+    async fn collect(&self, state: &AppState, id: &str) -> Result<Arc<ViewerSnapshot>, Arc<ViewerSnapshot>> {
         let entry = {
             let current = self.snapshot();
-            current.entry(id).cloned().ok_or(current)?
+            let Some(entry) = current.entry(id) else { return Err(current); };
+            if entry.annotations.is_empty() { return Ok(current); }
+            Arc::clone(entry)
         };
-        let message_ids = if entry.annotations.is_empty() {
-            Vec::new()
-        } else {
-            let ids = entry.annotations.iter().map(|note| Arc::clone(&note.message_id)).collect();
-            conversation::annotated(state, entry.harness.to_string(), entry.session_id.to_string(), ids)
-                .await.map_err(|_| self.snapshot())?
-        };
-        // A concurrent draft edit is safe to append to. A different set of notes needs a fresh branch lookup.
-        if !collect {
-            let current = self.snapshot();
-            if current.entry(id).is_none_or(|target| !Arc::ptr_eq(&entry.annotations, &target.annotations)) {
-                return Err(current);
-            }
-            return Ok(Response::Branch { message_ids });
-        }
+        let ids = entry.annotations.iter().map(|note| Arc::clone(&note.message_id)).collect();
+        let read = conversation::annotated(state, entry.harness.to_string(), entry.session_id.to_string(), ids)
+            .await.map_err(|_| self.snapshot())?;
+        // Append to the latest draft, but never consume edits made during the lookup.
         self.update(|snapshot| {
             let target = snapshot.edit(id)?;
             if !Arc::ptr_eq(&entry.annotations, &target.annotations) { return Err(()); }
-            Ok(target.collect(&message_ids))
-        }).map(Response::Snapshot)
+            Ok(target.collect(&read.value))
+        })
     }
 }
 
 pub(crate) async fn execute(state: AppState, command: Command) -> Result<Response, Arc<ViewerSnapshot>> {
     let viewer = &state.viewer;
     let snapshot = match command {
-        Command::Open { harness, session_id, display_name } => viewer.open(harness, session_id, display_name),
+        Command::Open { harness, session_id, display_name } => viewer.open(&state.history, harness, session_id, display_name).await,
         Command::Remove { id, confirmed } => viewer.update(|snapshot| {
             let position = snapshot.entries.iter().position(|entry| entry.id.as_ref() == id).ok_or(())?;
             let entry = &snapshot.entries[position];
@@ -283,16 +316,29 @@ pub(crate) async fn execute(state: AppState, command: Command) -> Result<Respons
             if expected.is_some_and(|old| old != entry.text.as_str()) { return Err(()); }
             Ok(entry.draft(text))
         }),
-        Command::Annotate { id, message_id, label, text, order, expected } => viewer.update(|snapshot| {
-            if message_id.trim().is_empty() || label.trim().is_empty() { return Err(()); }
-            snapshot.edit(&id)?.annotate(Note { message_id, label, text }, &order, expected)
-        }),
-        Command::Branch { id } => return viewer.branch(&state, &id, false).await,
-        Command::Collect { id } => return viewer.branch(&state, &id, true).await,
+        Command::Annotate { id, message_id, label, text, order, expected } => {
+            if message_id.trim().is_empty() || label.trim().is_empty() { return Err(viewer.snapshot()); }
+            let current = viewer.snapshot();
+            let Some(entry) = current.entry(&id) else { return Err(current); };
+            let known = entry.annotations.iter().any(|note| note.message_id == message_id);
+            let branch = if known { None } else {
+                conversation::branch(&state, &entry.harness, &entry.session_id).await.map_err(|_| viewer.snapshot())?
+            };
+            drop(current);
+            viewer.update(|snapshot| {
+                let target = snapshot.edit(&id)?;
+                if branch.as_ref().is_some_and(|read| !read.contains(&message_id)) { return Ok(false); }
+                if known && !target.annotations.iter().any(|note| note.message_id == message_id) { return Err(()); }
+                target.annotate(Note { message_id, label, text }, &order, expected)
+            })
+        }
+        Command::Collect { id } => viewer.collect(&state, &id).await,
         Command::Send { id, draft_version } => {
             let pending = viewer.update(|snapshot| {
                 let entry = snapshot.edit(&id)?;
-                if entry.draft_version != draft_version || entry.receipt == Some(Receipt::Pending) { return Err(()); }
+                if entry.draft_version != draft_version || !entry.annotations.is_empty() || entry.receipt == Some(Receipt::Pending) {
+                    return Err(());
+                }
                 entry.receipt = Some(Receipt::Pending);
                 Ok(true)
             })?;

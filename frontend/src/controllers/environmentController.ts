@@ -1,3 +1,5 @@
+import { apiFetch } from '../security/client'
+
 export type CheckState = 'unchecked' | 'passed' | 'failed' | 'blocked' | 'invalid'
 export const brickCheckLabels: Record<CheckState, string> = {
   unchecked: '未检测', passed: '已知检查项通过', failed: '检测失败', blocked: '依赖未满足', invalid: '检查项有误',
@@ -71,7 +73,7 @@ export async function requestEnvironment(request: { signal: AbortSignal } | { co
   const check = 'confirmation' in request
   let response: Response
   try {
-    response = await fetch(check ? '/api/config/environment/check' : '/api/config/environment', {
+    response = await apiFetch(check ? '/api/config/environment/check' : '/api/config/environment', {
       cache: 'no-store', redirect: 'error',
       ...(check ? {
         method: 'POST', headers: { 'Content-Type': 'application/json' },

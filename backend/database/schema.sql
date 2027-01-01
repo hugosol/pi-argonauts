@@ -78,12 +78,45 @@ INSERT INTO common_suites (harness, files) VALUES
     ('pi', json_object('suite.json', '{"name":"Pi Common","harness":"pi","bricks":["pi-model-cost"],"skills":[],"extensions":[],"prompts":[]}')),
     ('omp', json_object('suite.json', '{"name":"OMP Common","harness":"omp","bricks":["omp-model-cost"],"skills":[],"extensions":[]}'));
 
+CREATE TABLE dock_groups (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    style TEXT NOT NULL,
+    position INTEGER NOT NULL
+) STRICT;
+
 CREATE TABLE docks (
     id TEXT PRIMARY KEY,
     path TEXT NOT NULL,
     source_dock_id TEXT,
-    group_name TEXT,
+    group_id TEXT REFERENCES dock_groups(id),
     position INTEGER NOT NULL
 ) STRICT;
 
-PRAGMA user_version = 11;
+CREATE TABLE agent_tags (
+    name TEXT PRIMARY KEY COLLATE NOCASE,
+    color TEXT NOT NULL UNIQUE
+) STRICT;
+
+CREATE TABLE agent_tag_links (
+    agent_id TEXT NOT NULL REFERENCES agents(agent_id),
+    tag_name TEXT NOT NULL COLLATE NOCASE REFERENCES agent_tags(name),
+    PRIMARY KEY (agent_id, tag_name)
+) STRICT;
+
+CREATE INDEX agent_tag_links_by_tag ON agent_tag_links(tag_name);
+
+CREATE TABLE inner_agent_tags (
+    name TEXT PRIMARY KEY COLLATE NOCASE,
+    color TEXT NOT NULL UNIQUE
+) STRICT;
+
+CREATE TABLE inner_agent_tag_links (
+    agent_id TEXT NOT NULL REFERENCES inner_agents(agent_id),
+    tag_name TEXT NOT NULL COLLATE NOCASE REFERENCES inner_agent_tags(name),
+    PRIMARY KEY (agent_id, tag_name)
+) STRICT;
+
+CREATE INDEX inner_agent_tag_links_by_tag ON inner_agent_tag_links(tag_name);
+
+PRAGMA user_version = 13;

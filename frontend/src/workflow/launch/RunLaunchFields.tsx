@@ -46,12 +46,12 @@ export function LaunchEnvironment({ input, onChange, tasks, docks, loading, busy
       {input.managerTaskId && !tasks.some(task => task.id === input.managerTaskId) && <option value={input.managerTaskId} disabled>{input.managerTaskId}（不可用）</option>}
       <GroupOptions items={tasks} groupOf={task => task.group}>{task => <option key={task.id} value={task.id}>{task.name}</option>}</GroupOptions>
     </select></label>
+    <div className="launch-dock-field">
+      <DockOptions label="管理者 Dock" id={invalid && idPrefix + 'run-dock'} invalid={invalid?.has('run-dock')}
+        required={!!invalid} value={input.dock} disabled={loading || busy} onChange={dock => onChange({ dock })}
+        docks={loading && !docks.length ? null : docks} showPath />
+    </div>
     {!loading && tasks.length === 0 && <p>没有可选的 manager 类型 Task。{manageTasks && <button type="button" onClick={manageTasks}>管理 Task</button>}</p>}
-    <label>管理者 Dock<select aria-label="管理者 Dock" id={invalid && `${idPrefix}run-dock`} aria-invalid={invalid?.has('run-dock')} required={!!invalid} value={input.dock} disabled={loading || busy} onChange={event => onChange({ dock: event.target.value })}>
-      <option value="">请选择已登记 Dock</option>
-      {input.dock && !docks.some(dock => dock.id === input.dock) && <option value={input.dock} disabled>{input.dock}（不可用）</option>}
-      <DockOptions docks={docks} showPath />
-    </select></label>
     {!loading && docks.length === 0 && <p>尚未登记 Dock。{manageDocks && <button type="button" onClick={manageDocks}>管理 Dock 登记</button>}</p>}
   </>
 }

@@ -1,6 +1,8 @@
 {
   "name": "Impeccable",
   "harness": "omp",
+  "icon": "cleric",
+  "description": "审查现有界面，改善视觉层次和交互细节。",
   "bricks": [
     "impeccable",
     "codebase-memory-mcp",

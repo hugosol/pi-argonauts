@@ -1,5 +1,6 @@
 {
   "name": "Zephinel",
+  "icon": "grimoire",
   "description": "加载 Zephinel 仓库提供的技能集合。",
   "sources": [
     {

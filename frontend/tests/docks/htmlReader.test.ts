@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { setToken } from '../../src/security/client'
+import { pictureResponse, stubObjectUrls } from '../support/media'
 
 import {
   buildHtmlReaderDocument,
@@ -6,6 +8,11 @@ import {
   isHtmlPath,
 } from '../../src/docks/reader/htmlReader'
 import { readerAssetUrl } from '../../src/controllers/dockReaderController'
+
+afterEach(() => {
+  setToken(null)
+  vi.unstubAllGlobals()
+})
 
 const DOCK = 'C:\\work\\project'
 const ORIGIN = 'http://localhost:8787'
@@ -18,17 +25,20 @@ describe('HTML 阅读模式文档', () => {
     )
   })
 
-  it('移除可执行、嵌入、表单与外部资源，只保留 Dock 内的相对资源', () => {
+  it('移除可执行、嵌入、表单与外部资源，只保留 Dock 内的相对资源', async () => {
     const source = `<!doctype html>
 <html><head>
   <meta http-equiv="refresh" content="0;url=https://outside.example">
   <link rel="stylesheet" href="https://outside.example/theme.css">
   <link rel="stylesheet" href="../assets/style.css">
+  <link rel="stylesheet" href="../assets/fonts/theme.css">
 </head><body onload="window.__pwned=1">
   <script>window.__pwned=1</script>
   <iframe src="https://outside.example"></iframe>
   <form action="https://outside.example"><input name="x"></form>
-  <img id="local" src="../assets/pixel.png">
+  <img id="local" src="../assets/pixel.png" srcset="../assets/pixel.png 1x, ../../outside.png 2x">
+  <img src="/api/security/me"><img src="/api/docks/reader/other/file.png">
+  <div style="background:url(../assets/pixel.png)"></div>
   <img id="external" src="https://outside.example/pixel.png">
   <a id="external-link" href="https://example.com/article">external</a>
   <a id="file-link" href="file:///C:/secret.html">file</a>
@@ -37,8 +47,23 @@ describe('HTML 阅读模式文档', () => {
   <div onclick="window.__pwned=1" style="background-image:url(https://outside.example/a.png)">text</div>
 </body></html>`
 
-    const output = buildHtmlReaderDocument(source, PAGE_URL)
+    const blobs = stubObjectUrls()
+    const controller = new AbortController()
+    setToken('web_reader')
+    const page = readerAssetUrl(DOCK, 'lessons/page.html')
+    const prefix = new URL('../', page).pathname
+    const reads: string[] = []
+    vi.stubGlobal('fetch', (path: string, init: RequestInit) => {
+      reads.push(path)
+      expect(new Headers(init.headers).get('Authorization')).toBe('Bearer web_reader')
+      if (path === prefix + 'assets/style.css') return new Response(`@import './fonts/theme.css'; p { background:url(../images/bg.png) }`, { headers: { 'Content-Type': 'text/css' } })
+      if (path === prefix + 'assets/fonts/theme.css') return new Response(`@import '../style.css'; @font-face { font-family: custom; src:url(./example.woff2) }`, { headers: { 'Content-Type': 'text/css' } })
+      return pictureResponse()
+    })
+    const output = await buildHtmlReaderDocument(source, page, controller.signal)
     const document = new DOMParser().parseFromString(output, 'text/html')
+    expect(reads.sort()).toEqual(['assets/fonts/example.woff2', 'assets/fonts/theme.css', 'assets/pixel.png', 'assets/style.css', 'images/bg.png'].map(asset => prefix + asset))
+    expect(output).not.toContain('web_reader')
 
     expect(document.querySelector('script')).toBeNull()
     expect(document.querySelector('iframe')).toBeNull()
@@ -46,24 +71,29 @@ describe('HTML 阅读模式文档', () => {
     expect(document.querySelector('meta[http-equiv="refresh"]')).toBeNull()
     expect(document.querySelector('[onload]')).toBeNull()
     expect(document.querySelector('[onclick]')).toBeNull()
-    expect(document.querySelector('#local')?.getAttribute('src')).toBe(
-      '../assets/pixel.png',
-    )
+    const local = document.querySelector('#local')!
+    const imageUrl = local.getAttribute('src')!
+    expect(blobs.get(imageUrl)?.type).toBe('image/png')
+    expect(local.getAttribute('srcset')).toBe(imageUrl + ' 1x')
+    expect(document.querySelector('div[style]')?.getAttribute('style')).toContain(imageUrl)
     expect(document.querySelector('#external')?.hasAttribute('src')).toBe(false)
     expect(document.querySelector('link[href^="https://"]')).toBeNull()
-    expect(document.querySelector('link[href="../assets/style.css"]')).not.toBeNull()
+    const href = document.querySelector('link[href]')!.getAttribute('href')!
+    expect(blobs.get(href)?.type).toBe('text/css')
     expect(document.querySelector('#external-link')?.getAttribute('href')).toBe(
       'https://example.com/article',
     )
     expect(document.querySelector('#file-link')?.hasAttribute('href')).toBe(false)
     expect(document.querySelector('#script-link')?.hasAttribute('href')).toBe(false)
     expect(document.querySelector('#anchor')?.getAttribute('href')).toBe('#section')
-    expect(document.querySelector('base')?.getAttribute('href')).toBe(PAGE_URL)
+    expect(document.querySelector('base')?.getAttribute('href')).toBe(page)
     expect(
       document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute(
         'content',
       ),
     ).toContain("script-src 'none'")
+    controller.abort()
+    expect(blobs.size).toBe(0)
   })
 
   it('按大小写不敏感后缀识别 HTML 文件', () => {

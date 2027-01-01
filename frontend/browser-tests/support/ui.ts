@@ -1,3 +1,4 @@
+import { fetchApi } from './auth'
 /**
  * 真实浏览器用例共用的小工具：点按/点击、公开 HTTP 请求与窄屏布局断言。
  *
@@ -85,10 +86,12 @@ export async function activate(locator: Locator, touch: boolean) {
 async function activateMainTab(page: Page, name: string, select: (target: Locator) => Promise<void>) {
   const navigation = page.getByRole('navigation', { name: '主导航', exact: true })
   const menu = page.getByRole('button', { name: '展开导航', exact: true })
+  await expect(menu.or(navigation).first()).toBeVisible()
   if (await menu.isVisible()) await select(menu)
   await expect(navigation).toHaveJSProperty('inert', false)
   const tab = navigation.getByRole('tab', { name, exact: true })
-  if (!await tab.count()) await select(page.getByRole('button', { name: '展开更多入口', exact: true }))
+  // viewer 等待首帧会话列表，展开更多入口不会使它出现。
+  if (name !== 'viewer' && !await tab.count()) await select(page.getByRole('button', { name: '展开更多入口', exact: true }))
   await select(tab)
 }
 
@@ -120,10 +123,7 @@ export async function switchToTaskList(page: Page, touch = false) {
   await activate(page.getByRole('button', { name: '切换到列表视图', exact: true }), touch)
 }
 
-/** 从 Task 预设逐步确认，再明确保存；每一步均操作真实页面。 */
 export async function saveTask(page: Page, touch = false) {
-  await activate(page.getByTestId('task-next'), touch)
-  await activate(page.getByTestId('task-next'), touch)
   await activate(page.getByTestId('save-task'), touch)
 }
 
@@ -177,7 +177,7 @@ export async function reloadSuiteDefinitions(baseURL: string) {
 
 /** 通过公开 HTTP 接口提交 JSON；不经页面缓存或页面状态。 */
 export async function jsonPost(baseURL: string, endpoint: string, body: unknown) {
-  const response = await fetch(`${baseURL}${endpoint}`, {
+  const response = await fetchApi(`${baseURL}${endpoint}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),

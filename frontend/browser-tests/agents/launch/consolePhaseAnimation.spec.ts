@@ -1,3 +1,4 @@
+import { openApp } from '../../support/auth'
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
 import { startServer } from '../../support/support'
@@ -89,7 +90,7 @@ test('console:phase locates the first failed branch only on request and keeps a 
     const refresh = allowRefresh.promise.then(() => ({ ...frame('failed'),
       messages: [{ entryId: 2, role: 'assistant', text: '构建检查已刷新。' }] }))
     const { focusBodies } = await routeAgent(page, agent, () => frames.shift() ?? refresh)
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'console')
     const tree = page.getByRole('region', { name: '会话树' })
     const toggle = page.getByRole('button', { name: '会话树', exact: true })
@@ -157,7 +158,7 @@ test('console:phase conversation edges animate only while generating or using to
   let snapshot = initial.snapshot
   try {
     const { focusBodies, abortRequests } = await routeAgent(page, initial.agent, () => snapshot)
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'console')
     const tree = page.getByRole('region', { name: '会话树' })
     const root = tree.getByRole('button', { name: 'conversation', exact: true })

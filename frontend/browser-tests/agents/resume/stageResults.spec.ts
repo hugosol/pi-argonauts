@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import { fixtureAgentConnection, postAsAgent, registerAgent, retireAgent, startServer } from '../../support/support'
@@ -25,10 +26,10 @@ for (const [scenario, behavior, start, admission, stage] of [
     try {
       const original = await registerAgent(server, sessionId, { cwd: server.cwd, harness: 'omp', sessionName: 'Selected record' })
       await retireAgent(server, original)
-      await page.goto(server.baseURL)
+      await openApp(page, server.baseURL)
       await clickMainTab(page, 'agent')
-      await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-      const row = page.getByRole('row').filter({ hasText: 'Selected record' })
+      await page.getByRole('tab', { name: 'Agent 历史' }).click()
+      const row = page.getByRole('article').filter({ hasText: 'Selected record' })
       const response = page.waitForResponse(r => r.url().endsWith('/api/agents/resume'), { timeout: 45_000 })
       const resume = row.getByRole('button', { name: 'Resume', exact: true })
       await resume.click()
@@ -48,12 +49,12 @@ for (const [scenario, behavior, start, admission, stage] of [
       if (admitted) await expect(resume).toBeDisabled()
       else await expect(resume).toBeEnabled()
       await page.screenshot({ path: info.outputPath('resume.png'), fullPage: true })
-      await page.getByRole('button', { name: '查看当前会话' }).click()
+      await page.getByRole('tab', { name: '当前会话' }).click()
       const card = page.getByTestId('session-card')
       const { sessions } = await currentSnapshot(server)
       if (admitted) {
         expect(sessions).toMatchObject([{ agentId: original.agentId, sessionId, online: true, deliverable: true }])
-        await expect(card).toContainText(sessionId)
+        await expect(card).toHaveAttribute('data-session-id', sessionId)
         if (scenario === 'focus') await expect(card).toContainText('定位失败')
         else await expect(card).not.toContainText('定位失败')
       } else {
@@ -61,7 +62,7 @@ for (const [scenario, behavior, start, admission, stage] of [
         await expect(card).toHaveCount(0)
       }
       await page.screenshot({ path: info.outputPath('current.png'), fullPage: true })
-      const history = await (await page.request.get(server.baseURL + '/api/agents/history')).json()
+      const history = await (await apiRequest(page.request, 'GET', server.baseURL + '/api/agents/history')).json()
       expect(history.sessions).toMatchObject([{ agentId: original.agentId, records: [{ sessionId }] }])
       expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
       expect(server.herdrCalls().filter(call => call.kind === 'connect_input')).toHaveLength(0)
@@ -76,12 +77,14 @@ for (const [scenario, behavior, start, admission, stage] of [
         const change = await postAsAgent(server, '/api/sessions/events', owner, { kind: 'session',
           data: { cwd: server.cwd, harness: 'omp', sessionId, pid: 43128 } })
         expect(change.status).toBe(200)
-        const lost = card.filter({ hasText: sessionId })
+        const lost = page.locator(`[data-testid="session-card"][data-session-id="${sessionId}"]`)
         const observer = card.filter({ hasText: 'reporting-only' })
         await expect(lost).toContainText('定位和关闭已不可用')
+        await expect(lost.getByTestId('session-focus')).toHaveCount(0)
+        await observer.getByTestId('session-details-toggle').click()
         await expect(observer).toContainText('未提供输入接收能力')
         await expect(observer).not.toContainText(/定位失败|定位和关闭已不可用/)
-        await expect(observer.getByRole('img', { name: '在线' })).toBeVisible()
+        await expect(observer).toHaveAttribute('data-keepalive', 'online')
         await page.screenshot({ path: info.outputPath('controls.png'), fullPage: true })
         fs.writeFileSync(info.outputPath('controls.json'), JSON.stringify({ sessions: (await currentSnapshot(server)).sessions,
           actions: { managed: '进程变化，原终端控制不可用', observer: '仅上报，无接收能力' } }, null, 2))

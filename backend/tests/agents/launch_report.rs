@@ -2,6 +2,20 @@ use super::*;
 use super::initial_input::{INPUT, LaunchFixture, SESSION};
 
 const EVENTS: &str = "/api/sessions/events";
+const FOCUS: &str = "/api/sessions/focus";
+
+async fn focus(f: &LaunchFixture, target: &Value, status: u16) -> Value {
+    let reply = post_json_over_tcp(f.server.addr(), FOCUS, &target.to_string()).await;
+    assert_eq!(reply.status, status, "{}", reply.body);
+    let result: Value = serde_json::from_str(&reply.body).unwrap();
+    if status == 200 {
+        assert_eq!(result, json!({"focused":true}));
+    } else {
+        assert!(result["message"].as_str().is_some_and(|message| !message.trim().is_empty()));
+        assert!(result["code"].is_string());
+    }
+    result
+}
 
 fn full(f: &LaunchFixture, port: u16, ready: bool) -> Value {
     let native = &f.report["data"];
@@ -82,17 +96,140 @@ async fn full_report_retains_ready_but_only_the_owners_compact_report_releases_i
 
     let mut feed = SseConnection::open(addr, EVENTS, &[]).await;
     let before = feed.next_event("snapshot").await.json();
-    assert!(before["sessions"].as_array().unwrap().iter().all(|row| row.get("canClose").is_none()));
+    assert!(before["sessions"].as_array().unwrap().iter().all(|row| row.get("canClose").is_none() && row.get("focusId").is_none()));
+    assert_eq!(before["sessions"][0]["herdrTabTitle"], f.host.tabs()[0]["label"]);
+    assert!(before["sessions"][1].get("herdrTabTitle").is_none());
     compact(&f, &owner, json!({"value":"idle", "roundSequence":0, "timestamp":2, "ready":false})).await;
     let admitted = feed.next_event("upsert").await.json();
     assert_eq!(admitted["session"]["sessionId"], SESSION);
     assert_eq!(admitted["session"]["canClose"], true);
+    assert!(admitted["session"]["focusId"].is_string());
     assert_eq!(receiver.next().await.accept(&owner)["input"], INPUT);
     assert_eq!(f.stage("succeeded").await["agentId"], owner.agent_id);
     deny_replay(&f, &report).await;
     compact(&f, &owner, json!({"value":"working", "roundSequence":2, "timestamp":3, "ready":true})).await;
     assert_eq!(session(&f, &owner).await["roundSequence"], 2);
     receiver.assert_empty();
+    f.assert_one_launch();
+}
+
+#[tokio::test]
+async fn viewer_compact_uses_the_managed_registration_without_relaunching_or_replaying_input() {
+    let f = LaunchFixture::start(false, "pi", json!({})).await;
+    let mut receiver = input_receiver::Receiver::start().await;
+    let mut report = full(&f, receiver.port(), true);
+    report["data"]["compactModes"] = json!(["default"]);
+    let agent = grant(&f, &report).await;
+    compact(&f, &agent, json!({"value":"idle","roundSequence":0,"ready":true,"timestamp":2})).await;
+    assert_eq!(receiver.next().await.accept(&agent)["input"], INPUT);
+    assert_eq!(f.stage("succeeded").await["agentId"], agent.agent_id);
+    let before = session(&f, &agent).await;
+    let request = json!({"harness":"pi","sessionId":SESSION,"mode":"default"}).to_string();
+    let (response, packet) = tokio::join!(
+        post_json_over_tcp(f.server.addr(), "/api/sessions/compact", &request),
+        async { receiver.next_at("/compact").await.accept(&agent) }
+    );
+    assert_eq!(packet, json!({"agentId":agent.agent_id,"harness":"pi","sessionId":SESSION,"mode":"default"}));
+    assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap(), json!({"status":"submitted"}));
+    assert_eq!(session(&f, &agent).await, before);
+    receiver.assert_empty();
+    f.assert_one_launch();
+}
+
+#[tokio::test]
+async fn herdr_focus_uses_the_created_tab_after_rename_and_checks_the_current_host_owner() {
+    for (app, harness) in [(false, "omp"), (true, "pi")] {
+        let f = LaunchFixture::start(app, harness, json!({})).await;
+        let mut receiver = input_receiver::Receiver::start().await;
+        let agent = f.ready(receiver.port()).await;
+        receiver.next().await.accept(&agent);
+        f.stage("succeeded").await;
+        let tab = if app { common::read_json_lines(&f.host.path().join("app-tabs.jsonl")).remove(0) }
+            else { f.host.tabs().remove(0) };
+        let title = if app { &tab["options"]["name"] } else { &tab["label"] };
+        assert!(title.as_str().is_some_and(|name| name.starts_with("[审查] alpha")));
+        let original = session(&f, &agent).await;
+        let calls = f.host.calls();
+        assert_eq!(agent.event(f.server.addr(), "heartbeat", Some(json!({"sessionName":"renamed"}))).await.status, 200);
+        let view = session(&f, &agent).await;
+        assert_eq!(f.host.calls(), calls, "renaming or observing must not poll the host");
+        assert_eq!(view["displayName"], "renamed");
+        assert_eq!(view["herdrTabTitle"], *title);
+        assert_eq!(view["focusId"], original["focusId"]);
+        assert!(view["focusId"].is_string());
+        let command = json!({"harness":harness,"sessionId":SESSION,"focusId":view["focusId"]});
+        let mut invalid = command.clone();
+        invalid["tab"] = json!("another-tab");
+        focus(&f, &invalid, 400).await;
+        let mut other = command.clone();
+        other["harness"] = json!(if app { "omp" } else { "pi" });
+        focus(&f, &other, 409).await;
+        f.clock.advance(Duration::from_secs(11));
+        let offline = session(&f, &agent).await;
+        assert_eq!(offline["herdrTabTitle"], *title);
+        assert!(offline.get("focusId").is_none());
+        assert_eq!(focus(&f, &command, 409).await["code"], "session-offline");
+        assert_eq!(agent.event(f.server.addr(), "heartbeat", None).await.status, 200);
+        if app {
+            f.host.set_behavior(json!({"change_app_core":true}));
+            focus(&f, &command, 502).await;
+            assert!(!f.host.path().join("app-focused.json").exists());
+            f.host.set_behavior(json!({}));
+        }
+        focus(&f, &command, 200).await;
+        if app {
+            let focused: Value = serde_json::from_slice(&fs::read(f.host.path().join("app-focused.json")).unwrap()).unwrap();
+            assert_eq!(focused["pane"], tab["pane"]);
+        } else {
+            let focuses = calls_of_kind(&f.host, "agent_focus");
+            assert_eq!(focuses.len(), 1);
+            assert_eq!(focuses[0]["argv"], json!(["tab", "focus", tab["tab_id"]]));
+        }
+        f.assert_one_launch();
+        receiver.assert_empty();
+    }
+}
+
+#[tokio::test]
+async fn herdr_focus_cannot_follow_a_switch_or_replacement_of_the_same_native_session() {
+    let mut f = LaunchFixture::start(false, "omp", json!({})).await;
+    let file = f.host.path().join("focus.jsonl");
+    let header = |id: &str| fs::write(&file, format!("{}\n", json!({"type":"session", "id":id, "cwd":"C:/work"}))).unwrap();
+    header(SESSION);
+    f.report["data"]["sessionFile"] = json!(file);
+    let mut receiver = input_receiver::Receiver::start().await;
+    let agent = f.ready(receiver.port()).await;
+    receiver.next().await.accept(&agent);
+    f.stage("succeeded").await;
+    let addr = f.server.addr();
+    let original = session(&f, &agent).await;
+    let command = json!({"harness":"omp","sessionId":SESSION,"focusId":original["focusId"]});
+    header("different");
+    assert_eq!(focus(&f, &command, 409).await["code"], "focus-unverified");
+    header(SESSION);
+    let gate = common::file_gate::Gate::new(&file);
+    let pending = common::OpenJsonRequest::submit(addr, FOCUS, &command.to_string()).await;
+    assert!(wait_until(Duration::from_secs(3), || gate.reached()).await);
+    assert_eq!(agent.event(addr, "unregister", None).await.status, 200);
+    let native = json!({"harness":"omp", "cwd":f.report["data"]["cwd"], "pid":f.report["data"]["pid"]});
+    let switched = AgentCredentials::register(addr, "switched", native.clone()).await;
+    assert_eq!(switched.event(addr, "heartbeat", None).await.status, 200);
+    drop(gate);
+    assert_eq!(pending.response().await.status, 409);
+    let current = session(&f, &switched).await;
+    assert_eq!(current["herdrTabTitle"], original["herdrTabTitle"]);
+    assert!(current["focusId"].is_string());
+    assert_ne!(current["focusId"], original["focusId"]);
+    focus(&f, &command, 409).await;
+    assert_eq!(switched.event(addr, "unregister", None).await.status, 200);
+    let replacement = AgentCredentials::register(addr, SESSION, native).await;
+    assert_eq!(replacement.event(addr, "heartbeat", None).await.status, 200);
+    let fresh = session(&f, &replacement).await;
+    assert_ne!(fresh["focusId"], original["focusId"]);
+    focus(&f, &command, 409).await;
+    assert!(calls_of_kind(&f.host, "agent_focus").is_empty());
+    focus(&f, &json!({"harness":"omp", "sessionId":SESSION, "focusId":fresh["focusId"]}), 200).await;
+    assert_eq!(calls_of_kind(&f.host, "agent_focus").len(), 1);
     f.assert_one_launch();
 }
 

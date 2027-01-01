@@ -1,20 +1,30 @@
-import { memo, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
-import { ChevronDown, ChevronUp } from 'lucide-react'
+import { Fragment, memo, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { ArrowDownToLine } from 'lucide-react'
 import { ConversationBody } from '../agents/ConversationBody'
 import { CodeExpansion } from '../agents/ReaderCode'
 import { NierButton } from '../app/NierButton'
 import { useIsMobile } from '../app/viewport'
-import type { SessionConversation, SessionMessage } from '../controllers/agentController'
+import type { CompactMarker, ConversationView, SessionConversation, SessionMessage } from '../controllers/agentController'
+import { ReaderCompact } from './ReaderCompact'
 import { MessageActions, Outline, SelectionActions, type QuoteText } from './ReaderActions'
 import { MessageNotes, ReaderAnswer, ReaderProse, useQuestionEnds, type Annotations, type Editing, type QuestionActions } from './ReaderQuestion'
 import './reader-transcript.css'
+
+const LATEST_REPLY = '最近用户回复'
+
+function ReplyJumpIcon({ size }: { size: number }) {
+  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round">
+    <path d="M11 17H7l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2M7 8h6M7 12h3M18 21V11l-4 4m4-4 4 4" />
+  </svg>
+}
 
 type Expansion = { blocks: Map<string, boolean>; outlines: Set<string> }
 
 export type Bookmark = {
   limit: number
   from?: string
-  anchor?: { id: string; offset: number; scrollTop: number }
+  anchor?: { id: string; offset: number }
   expansion?: Expansion
   latest?: string | null
   unread?: boolean
@@ -22,10 +32,12 @@ export type Bookmark = {
 
 type TranscriptProps = QuestionActions & {
   page?: SessionConversation
+  changeView: (view: ConversationView) => void
+  loadFrom: (id: string) => void
   bookmark: Bookmark
   loading: boolean
   failed: boolean
-  working: boolean
+  workingIndicator: ReactNode
   contextMeter: ReactNode
   quote: QuoteText
   loadEarlier: () => void
@@ -44,7 +56,8 @@ function dismissKeyboard(event: MouseEvent<HTMLDivElement>) {
 }
 
 export const Transcript = memo(function Transcript({
-  page, bookmark, loading, failed, working, contextMeter, quote, loadEarlier, onTop, bottomRequest, annotations, editing, navigate, annotate, finish,
+  page, bookmark, loading, failed, workingIndicator, contextMeter, quote, loadEarlier, loadFrom, changeView, onTop, bottomRequest,
+  annotations, editing, navigate, annotate, finish,
 }: TranscriptProps) {
   const mobile = useIsMobile()
   const expansion = useMemo(() => mobile ? bookmark.expansion ?? {
@@ -52,7 +65,18 @@ export const Transcript = memo(function Transcript({
   } : undefined, [bookmark, mobile])
   useLayoutEffect(() => { if (expansion) bookmark.expansion = expansion }, [bookmark, expansion])
 
-  const [seeking, setSeeking] = useState(false)
+  const compact = page?.compact
+  const markers = useMemo(() => {
+    if (!compact?.markers?.length) return
+    const groups = new Map<string | undefined, CompactMarker[]>()
+    for (const marker of compact.markers) {
+      const group = groups.get(marker.beforeMessageId)
+      if (group) group.push(marker)
+      else groups.set(marker.beforeMessageId, [marker])
+    }
+    return groups
+  }, [compact])
+  const [seeking, setSeeking] = useState<'turn' | 'kept' | null>(null)
   const [jumps, setJumps] = useState<'none' | 'turn' | 'away' | 'unread'>('none')
   const lastUser = useMemo(() => {
     if (page) {
@@ -62,11 +86,13 @@ export const Transcript = memo(function Transcript({
     }
     return -1
   }, [page])
-  const jumpAfter = seeking && !loading ? lastUser : -1
+  const jumpTo = !seeking || loading || failed || !page ? -1 : seeking === 'kept'
+    ? page.messages.findIndex(message => message.id === compact?.firstKeptMessageId)
+    : lastUser < 0 ? -1 : lastUser + 1
   useLayoutEffect(() => {
     if (!seeking || loading) return
-    if (!failed && lastUser < 0 && page?.hasMore) loadEarlier()
-    else setSeeking(false)
+    if (!failed && seeking === 'turn' && lastUser < 0 && page?.hasMore) loadEarlier()
+    else setSeeking(null)
   }, [seeking, loading, failed, lastUser, page, loadEarlier])
 
   const viewport = useRef<HTMLDivElement>(null)
@@ -78,8 +104,9 @@ export const Transcript = memo(function Transcript({
     if (!page || !previous || previous === previousLast.current) return
     const last = page.messages.findIndex(message => message.id === previous)
     if (last < 0 || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    const rows = content.current!.getElementsByClassName('console-message')
     for (let i = last + 1; i < page.messages.length; i++) {
-      content.current!.children[i].animate?.([{ opacity: 0, transform: 'translateY(5px)' }, { opacity: 1, transform: 'none' }],
+      rows[i].animate?.([{ opacity: 0, transform: 'translateY(5px)' }, { opacity: 1, transform: 'none' }],
         { duration: 180, easing: 'ease-out' })
     }
   }, [page])
@@ -105,7 +132,7 @@ export const Transcript = memo(function Transcript({
     const { messages, hasMore } = page
     const region = viewport.current!
     const list = content.current!
-    const rows = list.children
+    const rows = list.getElementsByClassName('console-message')
     const title = question && list.querySelector('.reader-question-title button[aria-expanded=true]')?.parentElement
     const wasSent = sent.current !== bottomRequest
     sent.current = bottomRequest
@@ -139,7 +166,7 @@ export const Transcript = memo(function Transcript({
         if (rows[middle].getBoundingClientRect().bottom <= top) low = middle + 1
         else high = middle
       }
-      bookmark.anchor = { id: messages[low].id, offset: rows[low].getBoundingClientRect().top - top, scrollTop: region.scrollTop }
+      bookmark.anchor = { id: messages[low].id, offset: rows[low].getBoundingClientRect().top - top }
     }
     function interrupt() { alignQuestion.current = false }
     function scrolled() {
@@ -173,7 +200,7 @@ export const Transcript = memo(function Transcript({
         const row = rows[messages.findIndex(message => message.id === anchor.id)]
         if (row) region.scrollTop += row.getBoundingClientRect().top - region.getBoundingClientRect().top - anchor.offset
         else {
-          region.scrollTop = anchor.scrollTop
+          region.scrollTop = region.scrollHeight
           remember()
         }
       }
@@ -181,8 +208,8 @@ export const Transcript = memo(function Transcript({
       updateJumps()
     }
     if (mobile && wasSent) bookmark.anchor = undefined
-    else if (jumpAfter >= 0 && !composing) {
-      const answer = rows[jumpAfter + 1]
+    else if (jumpTo >= 0 && !composing) {
+      const answer = rows[jumpTo]
       // Let the browser clamp short rounds to the bottom and resume following new messages.
       if (answer) region.scrollTop += answer.getBoundingClientRect().top - region.getBoundingClientRect().top
       else region.scrollTop = region.scrollHeight
@@ -205,17 +232,35 @@ export const Transcript = memo(function Transcript({
       region.removeEventListener('wheel', interrupt)
       observer.disconnect()
     }
-  }, [bookmark, page, jumpAfter, mobile, question, bottomRequest])
+  }, [bookmark, page, jumpTo, mobile, question, bottomRequest])
 
   const canSeek = lastUser >= 0 || page?.hasMore
   function bottom() { viewport.current!.scrollTop = viewport.current!.scrollHeight }
+  function locate() {
+    const start = compact?.firstKeptMessageId
+    if (!start) return
+    setSeeking('kept')
+    if (!page?.messages.some(message => message.id === start)) loadFrom(start)
+  }
+  function markersBefore(id?: string) {
+    return markers?.get(id)?.map(marker => <div key={marker.id} className="reader-compact-marker" data-compact-id={marker.id}>
+      上下文压缩{marker.timestamp && <time dateTime={marker.timestamp}>{new Date(marker.timestamp).toLocaleString('zh-CN')}</time>}
+    </div>)
+  }
   return <>
+    {compact && <ReaderCompact compact={compact} loading={loading} changeView={changeView} locate={locate} />}
     <div className="session-reader-messages" tabIndex={0} role="region" aria-label="对话正文" aria-busy={loading}
       ref={viewport} onClick={mobile ? dismissKeyboard : undefined}>
       <div className="session-reader-list" ref={content} data-turn={mobile && canSeek && jumps !== 'none' ? '' : undefined}>
-        {page?.messages.map(message => <Message key={message.id} quote={quote} {...message} cwd={page.cwd} expansion={expansion}
-          answers={annotations.get(message.id)} editing={editing?.id === message.id ? editing : undefined}
-          navigate={navigate} annotate={annotate} finish={finish} />)}
+        {page?.messages.map(message => <Fragment key={message.id}>
+          {markersBefore(message.id)}
+          <Message quote={quote} {...message} cwd={page.cwd} expansion={expansion}
+            kept={compact && !compact.current && !compact.fallback ? message.kept : undefined}
+            keptStart={message.id === compact?.firstKeptMessageId}
+            answers={annotations.get(message.id)} editing={editing?.id === message.id ? editing : undefined}
+            navigate={navigate} annotate={annotate} finish={finish} />
+        </Fragment>)}
+        {markersBefore()}
       </div>
       {page?.messages.length === 0 && <p className="console-transcript-empty">暂无对话消息。</p>}
       {!page && loading && <p className="console-transcript-empty">正在读取对话…</p>}
@@ -223,33 +268,29 @@ export const Transcript = memo(function Transcript({
     <SelectionActions viewport={viewport} quote={quote} />
     {mobile ? !editing && jumps !== 'none' && <div className="reader-jump-slot">
       <div className="reader-jumps">
-        {canSeek && <NierButton variant="quiet" aria-label="回到上次用户回复" disabled={loading} onClick={() => setSeeking(true)}>
-          <ChevronUp size={20} aria-hidden="true" />
+        {canSeek && <NierButton className="reader-turn" aria-label={LATEST_REPLY} title={LATEST_REPLY} disabled={loading} onClick={() => setSeeking('turn')}>
+          <ReplyJumpIcon size={20} />
         </NierButton>}
-        {jumps !== 'turn' && <NierButton variant="quiet" onClick={bottom} aria-label={jumps === 'unread' ? '有新消息，回到底部' : '回到底部'}>
-          {jumps === 'unread' && <span role="status">新消息</span>}<ChevronDown size={20} aria-hidden="true" />
+        {jumps !== 'turn' && <NierButton onClick={bottom} aria-label={jumps === 'unread' ? '有新消息，回到底部' : '回到底部'}>
+          {jumps === 'unread' && <span role="status">新消息</span>}<ArrowDownToLine size={20} aria-hidden="true" />
         </NierButton>}
       </div>
     </div> : <div className="session-reader-navigation">
-      {working && <span className="session-reader-working" role="status" aria-label="会话工作中">
-        <span /><span /><span />
-        <span /><span /><span />
-        <span /><span /><span />
-      </span>}
+      {workingIndicator}
       {contextMeter}
-      <NierButton variant="quiet" aria-label="回到上次用户回复" onClick={() => setSeeking(true)} disabled={loading || !canSeek}>
-        <ChevronUp size={15} aria-hidden="true" /><span>回到上次用户回复</span>
+      <NierButton className="reader-turn" aria-label={LATEST_REPLY} title={LATEST_REPLY} onClick={() => setSeeking('turn')} disabled={loading || !canSeek}>
+        <ReplyJumpIcon size={17} /><span>{LATEST_REPLY}</span>
       </NierButton>
-      <NierButton variant="quiet" aria-label="回到底部" onClick={bottom}>
-        <span>回到底部</span><ChevronDown size={15} aria-hidden="true" />
+      <NierButton aria-label="回到底部" title="回到底部" onClick={bottom}>
+        <span>回到底部</span><ArrowDownToLine size={17} aria-hidden="true" />
       </NierButton>
     </div>}
   </>
 })
 
-type MessageProps = SessionMessage & MessageNotes & { cwd: string; quote: QuoteText; expansion?: Expansion }
+type MessageProps = SessionMessage & MessageNotes & { cwd: string; quote: QuoteText; expansion?: Expansion; keptStart: boolean }
 
-const Message = memo(function Message({ answers, editing, navigate, annotate, finish, quote, expansion, ...message }: MessageProps) {
+const Message = memo(function Message({ answers, editing, navigate, annotate, finish, quote, expansion, kept, keptStart, ...message }: MessageProps) {
   const [raw, setRaw] = useState(false)
   const body = useRef<HTMLDivElement>(null)
   const { id, role, timestamp } = message
@@ -261,7 +302,8 @@ const Message = memo(function Message({ answers, editing, navigate, annotate, fi
     if (editing) navigate(null)
     setRaw(!raw)
   }} />
-  return <article className="console-message" data-role={role} data-message-id={id} aria-label={label}>
+  return <article className="console-message" data-role={role} data-message-id={id} aria-label={label}
+    data-kept={kept} data-kept-start={keptStart ? kept : undefined}>
     <header>
       <strong>{label}</strong>
       {date && Number.isFinite(date.getTime()) && <time dateTime={date.toISOString()}>{date.toLocaleString('zh-CN')}</time>}

@@ -33,6 +33,7 @@ describe('Suite package HTTP responses', () => {
     { ...list, nativeNames: { 'tools-pi': { lsp: [null] } } },
     ...[
       { ...pi, suiteType: undefined }, { ...pi, suiteType: 'fixed' }, { ...pi, suiteType: 'common' }, { ...pi, suiteType: 'system' },
+      { ...omp, icon: [] }, { ...pi, description: null }, { ...omp, suiteType: 'common', icon: 'mage' },
       { ...omp, skills: [{ kind: 'skill', path: '../legacy' }] }, { ...omp, skills: undefined },
       { ...pi, skills: [false] }, { ...omp, extensions: { omp: [] } }, { ...omp, harnesses: ['omp'] },
       { ...omp, prompts: [] }, { ...omp, codemode: 'on' }, { ...omp, lsp: [] },

@@ -17,9 +17,10 @@ type Props = {
   ticks?: ReactNode
   icon?: ReactNode
   children?: ReactNode
+  onDetails?: () => void
 }
 
-export function ContextMeter({ tokens, contextWindow, title, hideLabel, placeholder, caption = '当前占用', status, warning, ticks, icon, children }: Props) {
+export function ContextMeter({ tokens, contextWindow, title, hideLabel, placeholder, caption = '当前占用', status, warning, ticks, icon, children, onDetails }: Props) {
   const used = tokens !== undefined && contextWindow !== undefined ? tokens / contextWindow * 100 : undefined
   const counts = used === undefined && placeholder ? '' : `${compact(tokens)} / ${compact(contextWindow)}`
   const usage = counts ? `上下文 ${counts}` : '上下文'
@@ -60,12 +61,13 @@ export function ContextMeter({ tokens, contextWindow, title, hideLabel, placehol
   }, [open])
 
   return <>
-    <button type="button" className="context-meter" ref={trigger} aria-expanded={!!open}
+    <button type="button" className="context-meter" ref={trigger} aria-expanded={onDetails ? undefined : !!open}
+      aria-haspopup={onDetails ? 'dialog' : undefined}
       aria-label={`${usage} ${percentage}${status ? ' ' + status : ''}`} aria-description={warning} aria-describedby={open ? id : undefined}
-      onMouseEnter={() => setOpen(current => current ?? 'preview')}
+      onMouseEnter={onDetails ? undefined : () => setOpen(current => current ?? 'preview')}
       onMouseLeave={() => { if (open === 'preview' && document.activeElement !== trigger.current) setOpen(undefined) }}
-      onFocus={() => setOpen(current => current ?? 'preview')} onBlur={() => setOpen(undefined)}
-      onClick={() => setOpen(current => current === 'pinned' ? undefined : 'pinned')}>
+      onFocus={onDetails ? undefined : () => setOpen(current => current ?? 'preview')} onBlur={() => setOpen(undefined)}
+      onClick={onDetails ?? (() => setOpen(current => current === 'pinned' ? undefined : 'pinned'))}>
       {(!hideLabel || counts) && <span className="context-meter-usage">{hideLabel ? counts : usage}</span>}
       <span className="context-meter-track" aria-hidden="true">
         {used !== undefined && <span className="context-meter-fill" style={{ width: `${Math.min(used, 100)}%` }} />}

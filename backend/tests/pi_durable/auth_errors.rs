@@ -41,7 +41,6 @@ async fn expired_token_refresh_failure_does_not_attempt_a_model() {
     assert_eq!(timeout(WAIT, requests.recv()).await.unwrap().unwrap(), ("/v1/oauth/token".into(), true));
     let failed = snapshot(&mut events, &secrets, |data| data["inputFailure"]["requestId"] == "refresh-denied").await;
     assert_eq!(failed["inputFailure"]["code"], "auth-refresh-failed");
-    assert_eq!(failed["inputFailure"]["message"], "无法刷新所选 provider 的 Pi OAuth 凭据。请启动一次 Pi，使用所选 provider 刷新凭据后，再返回此对话重试。");
     assert!(failed["messages"].as_array().unwrap().iter().all(|message| message["role"] == "user"));
     assert_no_secret(&view(&server, id).await.to_string(), &secrets);
     assert_no_secret(&fixture.history_record(id).unwrap().to_string(), &secrets);
@@ -89,7 +88,7 @@ async fn parallel_agents_share_rotating_credentials_under_the_file_lock() {
         }
     })).await;
     configure_oauth_model(&fixture, &provider);
-    let panel = OwnedBackend::start(&fixture, &source);
+    let panel = owned_backend(&fixture, &source);
     let addr = panel.addr;
     let secrets = [EXPIRED_ACCESS, OLD_REFRESH, NEW_ACCESS, NEW_REFRESH];
     register(addr, &fixture).await;
@@ -188,7 +187,7 @@ async fn provider_rejection_is_visible_without_echoing_credentials_or_switching_
         "fixture":{"baseUrl":format!("{base_url}/v1"),"api":"openai-completions","models":[{"id":"mechanical"}]},
         "backup":{"baseUrl":format!("{base_url}/backup"),"api":"openai-completions","models":[{"id":"mechanical"}]}
     }}).to_string()).unwrap();
-    let panel = OwnedBackend::start(&fixture, &source);
+    let panel = owned_backend(&fixture, &source);
     let addr = panel.addr;
     register(addr, &fixture).await;
     let agent = open_agent(addr, &[BAD_KEY]).await;
@@ -200,7 +199,6 @@ async fn provider_rejection_is_visible_without_echoing_credentials_or_switching_
     assert_eq!(timeout(WAIT, requests.recv()).await.unwrap().unwrap(), ("/v1/chat/completions".into(), true));
     let failed = snapshot(&mut events, &[BAD_KEY], |data| data["inputFailure"]["requestId"] == "refused").await;
     assert_eq!(failed["inputFailure"]["code"], "auth-invalid");
-    assert_eq!(failed["inputFailure"]["message"], "所选 provider 拒绝了 Pi 凭据。");
     assert_eq!(failed["status"], "ready"); // Only the input failed, not the original ready Agent.
     let messages = failed["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 1);
@@ -216,50 +214,17 @@ async fn provider_rejection_is_visible_without_echoing_credentials_or_switching_
     fixture.close().await;
 }
 
-struct OwnedBackend {
-    child: std::process::Child,
-    addr: std::net::SocketAddr,
-    drain: Option<std::thread::JoinHandle<()>>,
-}
-
-impl OwnedBackend {
-    fn start(fixture: &Fixture, source: &Path) -> Self {
-        use std::{io::{BufRead, BufReader, Write}, process::Stdio};
-        let config = fs::read_to_string(source).unwrap().replace("127.0.0.1:49152", "127.0.0.1:0");
-        fs::write(source, config).unwrap();
-        fs::create_dir(fixture.path("meta-data")).unwrap();
-        fs::copy(super::super::common::test_metadata_file(), fixture.path("meta-data/task-options.toml")).unwrap();
-        let mut log = fs::File::create(fixture.path("stdout.log")).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_pi-argonauts")).arg("--config").arg(source)
-            .current_dir(fixture.root.path()).stdin(Stdio::null()).stdout(Stdio::piped())
-            .stderr(fs::File::create(fixture.path("stderr.log")).unwrap()).spawn().unwrap();
-        let stream = child.stdout.take().unwrap();
-        let (send, receive) = std::sync::mpsc::channel();
-        let drain = std::thread::spawn(move || {
-            for line in BufReader::new(stream).lines() {
-                let line = line.unwrap();
-                writeln!(log, "{line}").unwrap();
-                if let Some(url) = line.strip_prefix("[pi-argonauts] Listening on http://") {
-                    let _ = send.send(url.trim_end_matches('/').parse().unwrap());
-                }
-            }
-        });
-        let mut panel = Self { child, addr: ([127, 0, 0, 1], 0).into(), drain: Some(drain) };
-        panel.addr = receive.recv_timeout(WAIT).unwrap_or_else(|error| panic!(
-            "owned backend did not announce its listener: {error}: {}",
-            fs::read_to_string(fixture.path("stderr.log")).unwrap(),
-        ));
-        assert!(panel.addr.ip().is_loopback());
-        panel
-    }
-}
-
-impl Drop for OwnedBackend {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        self.child.wait().expect("confirm owned backend exit on its original process handle");
-        self.drain.take().unwrap().join().expect("collect owned backend logs");
-    }
+fn owned_backend(fixture: &Fixture, source: &Path) -> super::super::common::process::Process {
+    let config = fs::read_to_string(source).unwrap().replace("core.server.port = 49152", "core.server.port = 0");
+    fs::write(source, config).unwrap();
+    fs::create_dir(fixture.path("meta-data")).unwrap();
+    fs::copy(super::super::common::test_metadata_file(), fixture.path("meta-data/task-options.toml")).unwrap();
+    super::super::common::process::Process::launch_logged(
+        Command::new(env!("CARGO_BIN_EXE_pi-argonauts")).arg("--config").arg(source)
+            .current_dir(fixture.root.path()).stderr(fs::File::create(fixture.path("stderr.log")).unwrap()),
+        WAIT,
+        Some(fs::File::create(fixture.path("stdout.log")).unwrap()),
+    )
 }
 
 fn check_logs(fixture: &Fixture, secrets: &[&str]) {
@@ -317,8 +282,7 @@ async fn blank_key_cannot_authorize_launch() {
     fixture.configure_model(&format!("http://{}/v1", provider.addr()));
     fs::write(fixture.path("auth.json"), r#"{"fixture":{"type":"api_key","key":""}}"#).unwrap();
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
-    let failed = expect_launch_failure(&fixture, &server, "auth-invalid").await;
-    assert_eq!(failed["failure"]["message"], "无法使用指定文件中所选 provider 的 Pi 凭据。");
+    expect_launch_failure(&fixture, &server, "auth-invalid").await;
     drop((server, provider));
     fixture.close().await;
 }

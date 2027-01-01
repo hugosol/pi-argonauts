@@ -131,6 +131,36 @@ async fn empty_full_and_multiple_pages_expose_every_record() {
 }
 
 #[tokio::test]
+async fn history_tags_filter_whole_groups_before_pagination_and_keep_global_counts() {
+    let root = TempDir::new("history-tag-pages");
+    let config = seed(&root, 52, false);
+    let server = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    for (id, tags, memo) in [
+        (1, json!(["First"]), "pin"), (2, json!(["Second"]), "pin"),
+        (3, json!(["first", "second"]), ""), (4, json!(["Other"]), "pin"),
+    ] {
+        let draft = json!({"agentId":format!("agent-{id:03}"), "memo":memo, "tags":tags});
+        let response = common::request_json_over_tcp(server.addr(), "PUT", "/api/agents/history/memo", Some(&draft.to_string())).await;
+        assert_eq!(response.status, 200, "{}", response.body);
+    }
+    let filter = "tags=%5B%22FIRST%22%2C%22second%22%5D&page=2";
+    let tagged = query(&server, filter).await;
+    assert_eq!(tagged["total"], 3);
+    assert_eq!(ids(&tagged), ["agent-003", "agent-002", "agent-001"]);
+    assert_eq!(tagged["sessions"][0]["tags"], json!(["First", "Second"]));
+    let matches = query(&server, &format!("{filter}&q=PIN")).await;
+    assert_eq!(matches["page"], 1);
+    assert_eq!(ids(&matches), ["agent-002", "agent-001"]);
+    assert_eq!(matches["tagLibrary"], tagged["tagLibrary"]);
+    assert_eq!(matches["tagLibrary"][0]["count"], 2);
+    assert_eq!(matches["tagLibrary"][2]["name"], "Other");
+    assert_eq!(query(&server, "q=first").await["total"], 0);
+    assert_eq!(query(&server, "tags=%5B%5D").await["total"], 52);
+    assert_eq!(ids(&query(&server, &format!("{filter}&q=pin&agentId=agent-052")).await), ["agent-052"]);
+    assert_eq!(get_over_tcp(server.addr(), "/api/agents/history?tags=first").await.status, 400);
+}
+
+#[tokio::test]
 async fn keyword_matches_the_whole_catalog_before_pagination() {
     let root = TempDir::new("history-global-search");
     let config = seed(&root, 153, false);
@@ -196,6 +226,12 @@ async fn search_counts_complete_groups_and_individual_ungrouped_sessions_without
         assert_eq!(query(&server, keyword).await["total"], 0, "{keyword}");
     }
     assert_eq!(ids(&query(&server, "agentId=id-only").await), ["id-only"]);
+    let draft = json!({"agentId":"topic", "memo":"", "tags":["Shared"]});
+    assert_eq!(common::request_json_over_tcp(server.addr(), "PUT", "/api/agents/history/memo", Some(&draft.to_string())).await.status, 200);
+    let tagged = query(&server, "q=shared&tags=%5B%22shared%22%5D").await;
+    assert_eq!(ids(&tagged), ["topic"]);
+    assert_eq!(tagged["sessions"][0]["records"], rows[2]["records"]);
+    assert_eq!(tagged["tagLibrary"][0]["count"], 1);
 }
 
 // P12: all rows have the same independently supplied timestamp. Do not freeze
@@ -236,7 +272,7 @@ async fn only_successful_registration_promotes_a_group_and_its_selected_record()
     clock.advance(Duration::from_secs(1));
     assert_eq!(first.event(addr, "heartbeat", Some(json!({"sessionName":"Edited"}))).await.status, 200);
     assert_eq!(first.event(addr, "state", Some(json!({"value":"working"}))).await.status, 200);
-    let memo = json!({"agentId":first.agent_id,"memo":"Keep this"});
+    let memo = json!({"agentId":first.agent_id,"memo":"Keep this","tags":[]});
     assert_eq!(common::request_json_over_tcp(addr, "PUT", "/api/agents/history/memo", Some(&memo.to_string())).await.status, 200);
     let edited = page(&server, 1).await;
     assert_eq!(ids(&edited), [second.agent_id.as_str(), first.agent_id.as_str()]);

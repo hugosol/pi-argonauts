@@ -29,17 +29,22 @@ pub(crate) fn same_launch_path(left: &str, right: &str) -> bool {
 
 pub(crate) const READY_TIMEOUT: Duration = Duration::from_secs(30);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ContextUsage {
     tokens: u64,
-    context_window: std::num::NonZeroU64,
+    pub(crate) context_window: std::num::NonZeroU64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) provider: Option<Arc<str>>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ReportSnapshot {
     pub(crate) context_usage: Option<ContextUsage>,
+    pub(crate) compact_status: Option<crate::sessions::CompactStatus>,
+    #[serde(default)]
+    pub(crate) compact_sequence: u64,
     value: crate::sessions::StateValue,
     round_sequence: u64,
     ready: bool,
@@ -203,7 +208,7 @@ impl ExpectedSession {
 
 pub(crate) struct Admission {
     pending: Arc<Pending>,
-    target: Option<Arc<dyn AgentTarget>>,
+    proof: Arc<dyn LaunchProof>,
     owner: Owner,
     native: NativeSession,
 }
@@ -213,11 +218,19 @@ pub(crate) struct InstanceRegistration {
     startup: Weak<Pending>,
     acknowledged: bool,
     last_report: Option<f64>,
+    pub(crate) herdr_tab_title: Option<Arc<str>>,
+    focus_id: Option<Arc<str>>,
 }
 
 impl InstanceRegistration {
-    pub(crate) fn attached(target: Option<Arc<dyn AgentTarget>>) -> Self {
+    pub(crate) fn attached(proof: Option<Arc<dyn LaunchProof>>) -> Self {
+        let herdr_tab_title = proof.as_ref().and_then(|proof| proof.herdr_tab_title());
+        let target = proof.and_then(|proof| proof.target());
+        // Public stale-click guard, never an admission credential or a host address.
+        let focus_id = target.as_ref().filter(|target| herdr_tab_title.is_some() && target.supports_focus())
+            .and_then(|_| super::secure_id().ok()).map(Arc::from);
         Self {
+            herdr_tab_title, focus_id,
             instance: AgentInstance { observer: Default::default(), target },
             startup: Weak::new(),
             acknowledged: false,
@@ -231,8 +244,16 @@ impl InstanceRegistration {
         (self.acknowledged && self.instance.target.is_some()).then_some(&self.instance)
     }
 
-    pub(crate) fn discard_ended_target(&mut self) {
-        if self.instance.target.as_ref().is_some_and(|target| target.ended()) { self.instance.target = None; }
+    pub(crate) fn focus_id(&self) -> Option<&Arc<str>> {
+        let id = self.focus_id.as_ref()?;
+        (self.acknowledged && !self.instance.target.as_ref()?.ended()).then_some(id)
+    }
+
+    pub(crate) fn discard_ended_target(&mut self) -> bool {
+        if !self.instance.target.as_ref().is_some_and(|target| target.ended()) { return false; }
+        self.instance.target = None;
+        self.focus_id = None;
+        self.acknowledged
     }
 
     pub(crate) fn release_target(self) -> Option<Arc<dyn AgentTarget>> {
@@ -259,6 +280,7 @@ impl InstanceRegistration {
             StatusUpdate::Report(snapshot) => self.observe(snapshot),
         };
         if matches!(update, StatusUpdate::Legacy(..)) && (self.acknowledged || self.last_report.is_some()) { return changed; }
+        let controls_changed = !self.acknowledged && (self.focus_id.is_some() || self.instance.supports_close());
         self.acknowledged = true;
         if let Some(pending) = self.startup.upgrade() {
             pending.state.send_if_modified(|state| {
@@ -275,7 +297,7 @@ impl InstanceRegistration {
                 confirmed
             });
         }
-        changed
+        changed || controls_changed
     }
 
     pub(crate) fn revoke(&self) {
@@ -358,7 +380,7 @@ impl Launches {
             }
             native
         };
-        Ok(Admission { pending, target: proof.target(), owner, native })
+        Ok(Admission { pending, proof, owner, native })
     }
 
     pub(crate) async fn accept(
@@ -497,7 +519,7 @@ impl Admission {
                 awaiting_file: self.native.awaiting_file,
             });
             true
-        }).then(|| InstanceRegistration { startup: Arc::downgrade(&self.pending), ..InstanceRegistration::attached(self.target) })
+        }).then(|| InstanceRegistration { startup: Arc::downgrade(&self.pending), ..InstanceRegistration::attached(Some(self.proof)) })
     }
 }
 

@@ -1,3 +1,4 @@
+import { fetchApi } from './auth'
 import path from 'node:path'
 import { expect } from '@playwright/test'
 import type { E2EServer } from './support'
@@ -6,7 +7,7 @@ export async function setCommonExtensions(server: E2EServer, harness: string, ex
   const id = `${harness}-common`
   const definition = { name: harness === 'pi' ? 'Pi Common' : 'OMP Common', harness, bricks: [], skills: [], extensions,
     ...(harness === 'pi' && { prompts: [] }) }
-  const response = await fetch(`${server.baseURL}/api/suites/${id}`, {
+  const response = await fetchApi(`${server.baseURL}/api/suites/${id}`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id, files: { 'suite.json': { text: JSON.stringify(definition), hash: null } } }),
   })

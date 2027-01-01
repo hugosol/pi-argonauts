@@ -1,6 +1,8 @@
 # 首次启动与本机设置
 
-源码版和发布版首次启动时，都在 `pi-argonauts.toml` 旁生成 `config.toml`。自定义部署以主配置中的 `local_file` 为准。启动后打开 `http://127.0.0.1:18787`。
+源码版和发布版首次启动时，都在 `pi-argonauts.toml` 旁生成 `config.toml`。自定义部署以主配置中的 `local_file` 为准。首次打开终端打印的一次性登录链接（10 分钟内有效）。在运行中的终端输入 `login` 可重新生成，后续直接打开 `http://127.0.0.1:18787`。
+
+可选的 `core.tailscale` 用于在本机「安全」中启用远程 HTTPS 访问。先安装并登录 Tailscale，开启 MagicDNS 和 HTTPS Certificates。「检查依赖」只验证 `tailscale version`，不创建转发。找不到程序时可在 `config.toml` 的 `[environment.core.tailscale.executable]` 下设置 `type = 'file'` 和 `entry = 'C:/Program Files/Tailscale/tailscale.exe'`，保存后重启。不使用 Tailscale 时不必安装。
 
 已有安装请先停服，备份 `config.toml`、定义和运行数据。发布版的更新步骤见 `GETTING-STARTED.md` 的“升级并保留数据”。
 
@@ -18,7 +20,7 @@ pi = 'D:/Agents/pi/agent'
 
 受管接入和 Herdr TUI 状态扩展随产品交付，不需要单独安装 Pi-Babel 或指定状态脚本。Console 的 chief 和 Map 使用主配置目录下的 `lib/extensions/durable-workflow.mjs`，不加载 Pi 或 OMP 的 Suite。缺少该文件时请恢复对应版本的产品文件。
 
-`core.agent.pi-durable.auth_file` 默认从 Pi 目录派生为 `${core.agent.harnesses.pi}/auth.json`。只填写路径，不要把凭据内容放进 TOML。
+使用 Console 时，在本机打开 **Login**。新安装默认自管，在这里添加 API Key 或通过浏览器登录 Codex 订阅。凭据保存在 `${core.roots.data}/pi-durable/auth.json`。升级保留已有 `core.agent.pi-durable.auth_file`，默认借用原文件。切换模式后重启服务。不要把密钥或令牌写入 TOML。
 
 保存后重启，再看 **Config**。启动只补缺，不覆盖已填值。相对路径以填写它的配置文件所在目录为基准。要改端口、宿主或数据目录，在本机文件覆盖 `pi-argonauts.toml` 中对应的键。提示词使用的 `core.values.api_url` 随实际监听地址变化，无需填写。
 

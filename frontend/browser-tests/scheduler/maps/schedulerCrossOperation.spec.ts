@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import { registerServiceCanary } from './serviceCanary'
 import fs from 'node:fs'
 import { clickMainTab, openNodeJson } from '../../support/ui'
@@ -72,7 +73,7 @@ test('P32 complete behavior and node CRUD sequence survives a real service resta
   expect(JSON.parse(fs.readFileSync(path.join(behaviors, files.retained), 'utf8'))).toEqual({ ...retained, id: 'retained' })
   expect(fs.existsSync(path.join(behaviors, files.removed))).toBe(false)
   expect(fs.readdirSync(behaviors).sort()).toEqual(['business-name.JSON', files.retained].sort())
-  await page.goto(server!.baseURL)
+  await openApp(page, server!.baseURL)
   await clickMainTab(page, 'scheduler')
   await page.getByRole('button', { name: plan.title, exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '保留核对工作 retainedNode', exact: true }).click()
@@ -92,7 +93,7 @@ async function prepare(nodes: Record<string, unknown> = {}) {
   fs.writeFileSync(path.join(behaviors, 'business-name.JSON'), JSON.stringify({ ...capability, id: 'audit' }))
   return { maps, behaviors }
 }
-const post = (client: APIRequestContext, endpoint: string, data: unknown) => client.post(`${server!.baseURL}${endpoint}`, { data })
+const post = (client: APIRequestContext, endpoint: string, data: unknown) => apiRequest(client, 'POST', `${server!.baseURL}${endpoint}`, { data })
 async function accepted(client: APIRequestContext, endpoint: string, data: unknown) {
   const response = await post(client, endpoint, data)
   expect(response.ok(), await response.text()).toBe(true)
@@ -104,7 +105,7 @@ async function evidence(info: TestInfo, name: string, value: unknown) {
   await info.attach(name, { path: file, contentType: 'application/json' })
 }
 async function read(client: APIRequestContext, endpoint: string) {
-  const response = await client.get(`${server!.baseURL}${endpoint}`)
+  const response = await apiRequest(client, 'GET', `${server!.baseURL}${endpoint}`)
   expect(response.ok(), await response.text()).toBe(true)
   return response.json()
 }
@@ -139,8 +140,8 @@ test('P33 direct read save and delete requests cannot escape through paths or li
   const names = [mapFile, '../outside/secret-map.json', '..\\outside\\secret-map.json', 'quarter.JSON:stream', 'linked.json', 'linked.json/secret-map.json', 'linked.json\\secret-map.json']
   for (const name of names) {
     const endpoint = `/api/scheduler/maps/${encodeURIComponent(name)}`
-    await rejected(await client.get(`${server!.baseURL}${endpoint}`))
-    await rejected(await client.get(`${server!.baseURL}${endpoint}/nodes/new`))
+    await rejected(await apiRequest(client, 'GET', `${server!.baseURL}${endpoint}`))
+    await rejected(await apiRequest(client, 'GET', `${server!.baseURL}${endpoint}/nodes/new`))
     for (const operation of ['edit', 'check-delete', 'save', 'delete']) {
       const data = operation === 'save' ? { id: 'A', content: JSON.stringify({ ...work, title: 'must not overwrite outside' }), revision: { file: name, original: originals.get(mapFile) }, create: false }
         : operation === 'delete' ? { id: 'A', revision: { file: name, original: originals.get(mapFile) } } : { id: 'A' }
@@ -153,7 +154,7 @@ test('P33 direct read save and delete requests cannot escape through paths or li
     await rejected(await post(client, `${behaviorsAPI}/delete`, { id: 'audit', revision: { file: name, original: behaviorBefore } }))
   }
   for (const endpoint of [behaviorsAPI, mapAPI]) {
-    await rejected(await client.get(`${server!.baseURL}${endpoint}?path=${encodeURIComponent(behaviorFile)}`))
+    await rejected(await apiRequest(client, 'GET', `${server!.baseURL}${endpoint}?path=${encodeURIComponent(behaviorFile)}`))
   }
   for (const operation of ['edit', 'check-delete', 'delete']) {
     await rejected(await post(client, `${behaviorsAPI}/${operation}`, operation === 'delete' ? { id: 'outside-only', revision: { file: behaviorFile, original: originals.get(behaviorFile) } } : { id: 'outside-only' }))
@@ -194,7 +195,7 @@ test('P33 file symbolic links cannot expose or mutate outside definitions', asyn
   expect(fs.readFileSync(path.join(maps, 'alias.json'), 'utf8')).toBe(mapBytes)
   expect(fs.readFileSync(path.join(behaviors, 'alias.json'), 'utf8')).toBe(behaviorBytes)
   const endpoint = '/api/scheduler/maps/alias.json'
-  const rejected: APIResponse[] = [await client.get(`${server!.baseURL}${endpoint}`), await client.get(`${server!.baseURL}${endpoint}/nodes/new`)]
+  const rejected: APIResponse[] = [await apiRequest(client, 'GET', `${server!.baseURL}${endpoint}`), await apiRequest(client, 'GET', `${server!.baseURL}${endpoint}/nodes/new`)]
   for (const operation of ['edit', 'check-delete', 'save', 'delete']) {
     rejected.push(await post(client, `${endpoint}/nodes/${operation}`, operation === 'save'
       ? { id: 'A', content: JSON.stringify(work), revision: { file: 'alias.json', original: mapBytes }, create: false }
@@ -234,8 +235,8 @@ for (const kind of ['maps', 'behaviors'] as const) {
       const draft = await accepted(client, `${endpoint}/edit`, { id })
       configureScheduler(server!, { [kind === 'maps' ? 'map_directory' : 'behavior_directory']: `linked-root${location === 'ancestor' ? '/missing/definitions' : ''}` })
       await server!.restart()
-      const receipts: APIResponse[] = [await client.get(`${server!.baseURL}${kind === 'maps' ? mapAPI : behaviorsAPI}`)]
-      if (kind === 'maps') receipts.push(await client.get(`${server!.baseURL}${nodesAPI}/new`))
+      const receipts: APIResponse[] = [await apiRequest(client, 'GET', `${server!.baseURL}${kind === 'maps' ? mapAPI : behaviorsAPI}`)]
+      if (kind === 'maps') receipts.push(await apiRequest(client, 'GET', `${server!.baseURL}${nodesAPI}/new`))
       for (const operation of ['edit', 'check-delete', 'save', 'delete']) {
         receipts.push(await post(client, `${endpoint}/${operation}`, operation === 'save'
           ? { id, content: JSON.stringify(kind === 'maps' ? work : capability), revision: draft.revision, ...(kind === 'maps' ? { create: false } : {}) }
@@ -253,7 +254,7 @@ for (const kind of ['maps', 'behaviors'] as const) {
 }
 
 async function openScheduler(page: Page) {
-  await page.goto(server!.baseURL)
+  await openApp(page, server!.baseURL)
   await clickMainTab(page, 'scheduler')
 }
 

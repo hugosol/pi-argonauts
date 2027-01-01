@@ -1,6 +1,8 @@
 {
   "name": "Scrapling",
   "harness": "pi",
+  "icon": "pirate",
+  "description": "搜索并抓取网页，提取结构化数据。",
   "bricks": [
     "scrapling",
     "pi-web-access"

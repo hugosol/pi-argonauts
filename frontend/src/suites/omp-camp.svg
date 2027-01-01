@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 48" fill="none" stroke="#3f3d36" stroke-linejoin="round" stroke-width="1.4">
+  <path d="M3 45H108M18 42H76M233 45H317M269 42H302" />
+  <g stroke-width="1.1">
+    <path d="M33 42Q47 36 53 25Q60 36 73 42M53 21V26M53 25L48 40M53 25L59 40" />
+    <path d="M62 42Q82 33 91 16Q99 31 120 41M91 12V16M91 16Q90 29 80 42M91 16Q97 32 100 42M78 32L60 44M105 31L127 45" />
+    <path d="M238 43Q256 34 267 18Q276 32 298 43M267 14V18M267 18L260 41M267 18L277 41" />
+  </g>
+  <path d="M222 47V6M218 9H226" stroke-width="2" />
+  <path d="M222 1L225 5 222 8 219 5ZM226 8C235 4 240 12 249 8V19L238 26 226 21Z" fill="#3f3d36" />
+  <path d="M229 11Q234 10 238 12T246 12M229 18L238 22 246 17" stroke="#dad4bb" stroke-width="1" />
+  <path d="M126 27L104 47M203 27L219 47M124 40L114 47M206 39L213 47" />
+  <path d="M164 4V10M160 6H168" stroke-width="2" />
+  <path d="M124 28Q147 24 164 9Q181 24 205 28L208 47H120Z" fill="#dad4bb" stroke-width="2" />
+  <path d="M164 9Q158 22 142 28L140 46M164 9Q171 22 187 28L189 46M164 12V28M129 32L126 45M199 32L202 45" />
+  <path d="M122 27H207V32L199 35 190 32 181 35 172 32 164 35 156 32 147 35 138 32 129 35 122 32Z" fill="#dad4bb" />
+  <path d="M164 33L154 47H175Z" fill="#3f3d36" />
+  <path d="M158 34Q157 42 147 47M170 34Q172 42 182 47M122 30H207" />
+  <g id="fence" fill="#dad4bb">
+    <path d="M0 47V36L3 32 6 36V47M12 47V35L15 31 18 35V47M24 47V36L27 32 30 36V47M36 47V34L39 30 42 34V47M48 47V36L51 32 54 36V47" />
+    <path d="M-3 38H57V41H-3Z" />
+  </g>
+  <use href="#fence" x="60" />
+  <use href="#fence" x="230" />
+</svg>

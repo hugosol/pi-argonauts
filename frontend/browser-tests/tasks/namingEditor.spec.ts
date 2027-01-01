@@ -1,3 +1,4 @@
+import { openApp } from '../support/auth'
 
 
 import { expect, test } from '@playwright/test'
@@ -33,7 +34,7 @@ test.afterEach(async () => {
 
 test('顶层标签、Task 预设选择和下拉文字对比度', async ({ page }) => {
   server = await startServer()
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
 
   await expect(page.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByTestId('task-empty')).toBeVisible()

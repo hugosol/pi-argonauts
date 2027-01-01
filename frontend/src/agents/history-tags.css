@@ -1,0 +1,118 @@
+.history-tags, .history-tag-input__tokens {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.history-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 2px 7px;
+  font: 500 13px/1.4 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: left;
+  color: var(--nier-ink);
+  border: 1px solid color-mix(in srgb, var(--tag-color, var(--nier-border)) 52%, var(--nier-raised));
+  border-radius: var(--history-radius);
+  background: color-mix(in srgb, var(--tag-color, var(--nier-border)) 18%, var(--nier-raised));
+}
+.history-tag svg, .history-tag-menu svg { flex: none; }
+button.history-tag:enabled, .history-tag-action:enabled, .history-tag-menu [role='option'] { cursor: pointer; }
+button.history-tag:enabled:hover { border-color: currentColor; }
+.history-tag-input {
+  min-width: 0;
+  max-width: 100%;
+  width: fit-content;
+  color: var(--nier-ink);
+  font-size: 14px;
+  font-weight: 400;
+  white-space: normal;
+}
+.history-tag-input[data-mode='search'], .history-tag-input__tokens { flex: 1; }
+.history-tag-input__field {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 38px;
+  padding: 3px 2px 3px 7px;
+  border: var(--nier-control-edge);
+  border-radius: var(--history-radius);
+  background: color-mix(in srgb, var(--nier-raised) 75%, white);
+}
+.history-tag-input[data-mode='search'] .history-tag-input__field { min-height: 44px; }
+.history-tag-input__field:focus-within { outline: 2px solid var(--nier-info); outline-offset: 1px; }
+.history-tag-input__field:has(input:disabled) { opacity: .65; }
+.history-tag-input input {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  width: 3.5em;
+  min-width: min(3.5em, 100%);
+  max-width: 100%;
+  min-height: 30px;
+  padding: 2px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.history-tag-input input[type='search'] { width: 9em; }
+.history-tag-input input::-webkit-search-cancel-button { display: none; }
+.history-tag-input [role='alert'] { font-size: 13px; color: var(--nier-negative); margin-top: 4px; }
+.history-tag-action {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  min-height: 30px;
+  padding: 0;
+  color: var(--nier-muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--history-radius);
+}
+.history-tag-action:enabled:hover { background: var(--nier-ground); }
+.history-tag-menu {
+  position: fixed;
+  z-index: 60;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  background: var(--nier-raised);
+  border: var(--nier-control-edge);
+  border-radius: var(--history-radius);
+  box-shadow: 0 6px 18px rgb(63 61 54 / 18%);
+}
+.history-tag-menu__row, .history-tag-menu [role='option'] { display: flex; align-items: center; }
+.history-tag-menu__row[data-unused='false'] + [data-unused='true'] { border-top: var(--nier-panel-edge); }
+.history-tag-menu [role='option'] {
+  flex: 1;
+  min-width: 0;
+  gap: 8px;
+  min-height: 34px;
+  padding-inline: 8px;
+  border-radius: var(--history-radius);
+}
+.history-tag-menu [role='option']:hover { background: var(--nier-surface); }
+.history-tag-menu [data-active='true'] { background: var(--nier-info-bg); outline: 1px solid var(--nier-info); }
+.history-tag-menu__dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.history-tag-menu__name { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.history-tag-menu__count { font-size: 13px; color: var(--nier-muted); font-variant-numeric: tabular-nums; }
+.history-tag-menu__empty { padding: 8px; color: var(--nier-muted); }
+.history-tag-menu .history-tag-action:enabled:hover { color: var(--nier-negative); background: var(--nier-negative-bg); }
+@media (max-width: 960px), (pointer: coarse) {
+  .history-tag-input input { font-size: 16px; }
+  .history-tag-input__field, .history-tag-menu [role='option'] { min-height: 44px; }
+  .history-tag-action { width: 36px; min-height: 36px; }
+  button.history-tag { min-height: 32px; }
+}

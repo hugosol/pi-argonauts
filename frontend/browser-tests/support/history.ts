@@ -40,11 +40,18 @@ export function createHistory(directory: string, records: HistoryFixture[]) {
   })
 }
 
-export function seedDocks(server: E2EServer, docks: { id: string; path: string; sourceDockId?: string; group?: string }[]) {
+export function seedDocks(server: E2EServer, docks: { id: string; path: string; sourceDockId?: string; groupId: string | null }[]) {
   usingDatabase(server.dataDirectory, db => {
-    const insert = db.prepare('INSERT INTO docks (id, path, source_dock_id, group_name, position) VALUES (?, ?, ?, ?, ?)')
-    db.exec('BEGIN IMMEDIATE; DELETE FROM docks')
-    docks.forEach((dock, index) => insert.run(dock.id, dock.path, dock.sourceDockId ?? null, dock.group ?? null, index))
+    const insert = db.prepare('INSERT INTO docks (id, path, source_dock_id, group_id, position) VALUES (?, ?, ?, ?, ?)')
+    db.exec('BEGIN IMMEDIATE; DELETE FROM docks; DELETE FROM dock_groups')
+    const positions = new Map<string | null, number>()
+    let index = 0
+    for (const dock of docks) {
+      const n = positions.get(dock.groupId) ?? 0
+      if (!n && dock.groupId) db.prepare('INSERT INTO dock_groups VALUES (?, ?, ?, ?)').run(dock.groupId, dock.groupId, 'diamond', index++)
+      insert.run(dock.id, dock.path, dock.sourceDockId ?? null, dock.groupId, n)
+      positions.set(dock.groupId, n + 1)
+    }
     db.exec('COMMIT')
   })
 }

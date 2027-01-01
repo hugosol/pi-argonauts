@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../support/auth'
 import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -34,7 +35,7 @@ for (const mode of ['normal', 'config-only']) {
         if (request.url() === `${environment}/check`) checks.push(request.postDataJSON())
       })
       async function open(target: Page) {
-        await target.goto(server.baseURL)
+        await openApp(target, server.baseURL)
         if (!configOnly) await clickMainTab(target, 'config')
         const panel = target.getByRole('region', { name: '环境依赖' })
         await expect(panel.getByText('尚未检测')).toBeVisible()
@@ -85,7 +86,7 @@ for (const mode of ['normal', 'config-only']) {
         await expect(dialog).not.toBeVisible()
         await expect(start).toBeFocused()
       }
-      const initial = await (await page.request.get(environment)).json()
+      const initial = await (await apiRequest(page.request, 'GET', environment)).json()
       expect(initial).toMatchObject({ checkedAt: null, running: false })
       expect(initial.dependencies).toContainEqual(expect.objectContaining({
         key: 'features.node', state: 'unchecked', checkParams: args, expectPattern: null, stdout: '', stderr: '',
@@ -110,7 +111,7 @@ for (const mode of ['normal', 'config-only']) {
       await expect(row.getByLabel('标准错误')).toBeVisible()
       expect(await row.getByLabel('标准输出').textContent()).toBe('first\n  second\n')
       expect(await row.getByLabel('标准错误').textContent()).toBe('notice\n')
-      const completed = await (await page.request.get(environment)).json()
+      const completed = await (await apiRequest(page.request, 'GET', environment)).json()
       expect(completed.checkedAt).toBeGreaterThan(0)
       expect(completed.running).toBe(false)
       const timestamp = new Date(completed.checkedAt).toISOString()
@@ -182,7 +183,7 @@ for (const mode of ['normal', 'config-only']) {
       if (!configOnly) {
         await page.setViewportSize({ width: 1280, height: 900 })
         await server.restart()
-        await page.goto(server.baseURL)
+        await openApp(page, server.baseURL)
         await clickMainTab(page, 'brick')
         await page.getByRole('button', { name: 'Repaired · broken', exact: true }).click()
         const detail = page.getByRole('region', { name: 'Brick 详情' })

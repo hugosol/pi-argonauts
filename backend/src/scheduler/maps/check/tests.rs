@@ -22,7 +22,7 @@ impl Fixture {
         let root = Root(directory);
         fs::write(root.0.join("setup.toml"), "[core.node.executable]\ntype = 'command'\ncommand = 'node'\n").unwrap();
         let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let config = crate::Config::from_toml_at(&format!(r#"core.server.listen_addr = '127.0.0.1:0'
+        let config = crate::Config::from_toml_at(&format!(r#"core.server.port = 0
 core.roots.project = '{}'
 core.roots.data = 'data'
 "#, project.display()), &root.0.join("check.toml")).unwrap();

@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import fs from 'node:fs'
 import { clickMainTab, expectNoHorizontalOverflow, openNodeJson, pressMainTab, showMapDirectory, showMapNodes } from '../../support/ui'
 import path from 'node:path'
@@ -21,26 +22,26 @@ async function setup(page: Page, source: unknown = original) {
   fs.mkdirSync(root, { recursive: true })
   fs.writeFileSync(path.join(root, 'work.JSON'), JSON.stringify(source))
   fs.writeFileSync(path.join(root, 'untouched.json'), '  ' + JSON.stringify(original) + '\n')
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'scheduler')
   await page.locator('[data-map-file="work.JSON"]').click()
   await expect(page.getByRole('region', { name: 'Map 预览', exact: true })).toBeVisible()
   return root
 }
 async function readMap(page: Page, name = 'work.JSON') {
-  const response = await page.request.get(`${server!.baseURL}/api/scheduler/maps/${name}`)
+  const response = await apiRequest(page.request, 'GET', `${server!.baseURL}/api/scheduler/maps/${name}`)
   expect(response.ok()).toBe(true)
   return response.json()
 }
 async function draft(page: Page, id: string | null = null, name = 'work.JSON') {
   const response = id === null
-    ? await page.request.get(`${server!.baseURL}/api/scheduler/maps/${name}/nodes/new`)
-    : await page.request.post(`${server!.baseURL}/api/scheduler/maps/${name}/nodes/edit`, { data: { id } })
+    ? await apiRequest(page.request, 'GET', `${server!.baseURL}/api/scheduler/maps/${name}/nodes/new`)
+    : await apiRequest(page.request, 'POST', `${server!.baseURL}/api/scheduler/maps/${name}/nodes/edit`, { data: { id } })
   expect(response.ok()).toBe(true)
   return response.json()
 }
 async function save(page: Page, id: string, content: unknown, revision: unknown, create = true, name = 'work.JSON') {
-  return page.request.post(`${server!.baseURL}/api/scheduler/maps/${name}/nodes/save`, { data: { id, content: typeof content === 'string' ? content : JSON.stringify(content), revision, create } })
+  return apiRequest(page.request, 'POST', `${server!.baseURL}/api/scheduler/maps/${name}/nodes/save`, { data: { id, content: typeof content === 'string' ? content : JSON.stringify(content), revision, create } })
 }
 
 test('public Map variables, defaults and in-place delivery survive save and reload', async ({ page }) => {
@@ -451,7 +452,7 @@ test('same-Map duplicates and concurrent creates are rejected without overwrite 
 
 test('node saves preserve unknown, self and cyclic dependencies until explicitly repaired', async ({ page }) => {
   const root = await setup(page), before = inventory(root)
-  const inspect = async () => (await page.request.post(server!.baseURL + '/api/scheduler/maps/work.JSON/check')).json()
+  const inspect = async () => (await apiRequest(page.request, 'POST', server!.baseURL + '/api/scheduler/maps/work.JSON/check')).json()
   for (const [index, parent] of ['missing', 'A'].entries()) {
     const edit = await draft(page, index ? 'A' : null)
     const response = await save(page, 'A', { ...audit, blocked_by: [parent] }, edit.revision, !index)
@@ -517,7 +518,7 @@ test('another node or external editor changing the whole Map rejects old drafts 
     await (await openNodeJson(page)).fill(raw)
     if (mode === 'other-node-client') {
       const other = await context.newPage()
-      await other.goto(server!.baseURL)
+      await openApp(other, server!.baseURL)
       await clickMainTab(other, 'scheduler')
       await other.locator('[data-map-file="work.JSON"]').click()
       await other.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '保留的工作 B', exact: true }).click()

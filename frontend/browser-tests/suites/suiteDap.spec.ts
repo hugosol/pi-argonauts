@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
@@ -21,7 +22,7 @@ test('OMP edits only the changed native file and can clear it without deleting s
   fs.writeFileSync(file('dap.json'), before)
   await reloadSuiteDefinitions(server.baseURL)
 
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'suite')
   await page.getByRole('button', { name: '调试工具 · debug', exact: true }).click()
   const edit = page.getByRole('button', { name: '编辑 Suite', exact: true })
@@ -42,7 +43,7 @@ test('OMP edits only the changed native file and can clear it without deleting s
   const concurrent = '{"servers":{"go":{"command":"gopls"}}}\n'
   fs.writeFileSync(file('lsp.json'), concurrent)
   const endpoint = `${server.baseURL}/api/suites/debug`
-  const current = await (await page.request.get(endpoint)).json()
+  const current = await (await apiRequest(page.request, 'GET', endpoint)).json()
   const saved = page.waitForResponse(r => r.url() === endpoint && r.request().method() === 'PUT')
   await save.click()
   const response = await saved
@@ -71,7 +72,7 @@ test('OMP edits only the changed native file and can clear it without deleting s
   await page.getByRole('button', { name: '调试工具 · debug · LSP', exact: true }).click()
   await edit.click()
   await expect(lspEditor).toHaveValue(concurrent)
-  const reloaded = await (await page.request.get(endpoint)).json()
+  const reloaded = await (await apiRequest(page.request, 'GET', endpoint)).json()
   await collapse.click()
   await page.getByRole('button', { name: 'DAP', exact: true }).click()
   await page.getByRole('button', { name: '删除 dap.json', exact: true }).click()
@@ -84,7 +85,7 @@ test('OMP edits only the changed native file and can clear it without deleting s
   await save.click()
   await expect(edit).toBeVisible()
   expect(fs.existsSync(file('dap.json'))).toBe(false)
-  const detail = await (await page.request.get(endpoint)).json()
+  const detail = await (await apiRequest(page.request, 'GET', endpoint)).json()
   expect(detail.files).toEqual({
     'suite.json': current.files['suite.json'], 'mcp.json': current.files['mcp.json'], 'lsp.json': reloaded.files['lsp.json'],
   })
@@ -99,7 +100,7 @@ test('same-file conflict keeps the draft and the newer disk version until explic
   const draft = '{"adapters":{"local":{"command":"draft"}}}'
   fs.writeFileSync(target, original)
   await reloadSuiteDefinitions(server.baseURL)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'suite')
   await page.getByRole('button', { name: '并发编辑 · race', exact: true }).click()
   const edit = page.getByRole('button', { name: '编辑 Suite', exact: true })

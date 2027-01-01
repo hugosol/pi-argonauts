@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { NierButton } from '../app/NierButton'
 import { resumeAgent, type AgentResumeResult, type NativeRecordSelector } from '../controllers/agentController'
+import { CommandIcon } from './AgentArt'
 
 export function ResumeAgent({ record, disabled = false, onRestored }: {
   record: NativeRecordSelector
@@ -22,7 +23,7 @@ export function ResumeAgent({ record, disabled = false, onRestored }: {
     } finally { setPending(false) }
   }
   return <>
-    <NierButton className="history-resume" disabled={pending || disabled} onClick={() => void resume()}>{pending ? '正在恢复…' : 'Resume'}</NierButton>
+    <NierButton className="history-resume" disabled={pending || disabled} onClick={() => void resume()}><CommandIcon action="resume" />{pending ? '正在恢复…' : 'Resume'}</NierButton>
     {result?.stages && <p>{result.stages}</p>}
     {result && <p role={result.failed ? 'alert' : 'status'}>{result.message}</p>}
   </>

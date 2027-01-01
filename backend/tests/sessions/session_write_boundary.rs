@@ -1,21 +1,12 @@
 //! 会话事件写入端点的来源边界（`POST /api/sessions/events`）。
 //!
-//! 写入只接受**本机来源**——回环，或本机网卡地址集合里的地址；其余一律 `403 forbidden` 且不建行。
-//! 读取（页面 + SSE）不受这一校验影响：对局域网全开，也不要求任何 token（本文件的读请求都不带凭据）。
-//!
-//! 来源经 `ConnectInfo` 这一接缝驱动，两侧各用一半：
-//! - **真 TCP**：用例起一个真实监听端口，连接它的源地址由内核决定——回环地址一份、本机网卡地址一份
-//!   （正是扩展经 `pi-argonauts.local` 接入时服务端看到的样子），断言同机来源通过校验。
-//! - **受控来源**：在应用上套 axum 的 `MockConnectInfo`，把对端地址设成 RFC 5737 的文档地址（本机
-//!   不可能拥有），代表局域网设备，断言写入被拒、读取照常。
-//!
-//! 覆盖：回环来源写入 `200`、本机网卡地址写入 `200`、局域网来源写入 `403 forbidden` 且不建行、
-//! 局域网来源读页面与 SSE 都是 `200`（且读到本机写入的会话）。
+//! 只在回环地址上启动测试服务。使用 `MockConnectInfo` 注入 RFC 5737 的文档地址，
+//! 核对非同机来源的会话写入会被拒绝且不建行。
 
 #[path = "../common/mod.rs"]
 mod common;
 
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -55,19 +46,6 @@ fn from_source(app: &Router, source: &str) -> Router {
     app.clone().layer(MockConnectInfo(
         source.parse::<SocketAddr>().expect("受控来源地址"),
     ))
-}
-
-/// 本机某个可发布的 IPv4（与 mDNS 发布同一枚举口径）；本机只有回环时不构造网卡地址用例。
-fn local_nic_ipv4() -> Option<Ipv4Addr> {
-    if_addrs::get_if_addrs()
-        .ok()?
-        .into_iter()
-        .find_map(|interface| match interface.addr {
-            if_addrs::IfAddr::V4(address) if pi_argonauts::mdns::is_publishable_ipv4(address.ip) => {
-                Some(address.ip)
-            }
-            _ => None,
-        })
 }
 
 /// 一条 `register` 事件；展示字段只需一个必填的 `cwd`。
@@ -236,39 +214,6 @@ async fn loopback_source_write_is_accepted() {
     assert_eq!(
         response.status, 200,
         "回环来源的写入应被接受：{} {}",
-        response.status, response.body
-    );
-    assert_eq!(
-        body_of(response.status, &response.body)["outcome"],
-        "registered"
-    );
-}
-
-/// 同机经本机网卡地址接入（扩展连 `pi-argonauts.local:8787` 时的真实形态）能通过校验，不被误拒。
-#[tokio::test]
-#[ignore = "真实网卡验收：通过 scripts/run-mdns-tests.ps1 手动运行"]
-async fn same_host_access_via_local_nic_address_is_accepted() {
-    let Some(address) = local_nic_ipv4() else {
-        eprintln!("跳过：本机没有可发布的局域网 IPv4，无法构造经网卡地址的同机访问");
-        return;
-    };
-
-    let storage = common::TempDir::new("session write boundary history");
-    let sessions = Arc::new(SessionsState::new());
-    // 监听在网卡地址上：同机连这个地址时，TCP 源地址就是那个网卡地址（不是 127.0.0.1）。
-    let server =
-        TestServer::start_manual_app_on(SocketAddr::from((address, 0)), app_with(&sessions, &storage)).await;
-
-    let response = post_json_over_tcp(
-        server.addr(),
-        "/api/sessions/events",
-        &register("nic-1", "C:\\work"),
-    )
-    .await;
-
-    assert_eq!(
-        response.status, 200,
-        "源 IP 为本机网卡地址的同机访问应通过校验（{address}）：{} {}",
         response.status, response.body
     );
     assert_eq!(

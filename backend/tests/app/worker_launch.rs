@@ -22,8 +22,7 @@ export default {
 
 fn configure_host(root: &Path, selection: &str) {
     fs::write(root.join("pi-argonauts.toml"), format!(r#"
-        core.server.listen_addr = '127.0.0.1:0'
-        mdns.enabled = false
+        core.server.port = 0
         [core.agent_host]
         {selection}
     "#)).unwrap();
@@ -495,9 +494,8 @@ async fn direct_accepts_the_supervised_omp_process_but_not_its_tool() {
     "#).unwrap();
     let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     fs::write(root.join("pi-argonauts.toml"), format!(r#"
-        core.server.listen_addr = '127.0.0.1:0'
+        core.server.port = 0
         core.roots.project = '{}'
-        mdns.enabled = false
     "#, project.display())).unwrap();
     let path = std::env::var_os("PATH").unwrap();
     let paths = std::env::join_paths(std::iter::once(root.to_owned()).chain(std::env::split_paths(&path))).unwrap();
@@ -520,6 +518,12 @@ async fn direct_accepts_the_supervised_omp_process_but_not_its_tool() {
     let receipt = root.join("dock/pi.json");
     assert!(common::wait_until(Duration::from_secs(8), || receipt.exists()).await, "Direct did not launch the owned Pi CLI");
     let pi_view = stage(&panel, &pi_launch, "succeeded").await;
+    let current = snapshot(&panel).await;
+    let rows = current["sessions"].as_array().unwrap();
+    assert!(rows.iter().any(|row| row["sessionId"] == "owned-pi"));
+    for row in rows {
+        assert!(row.get("herdrTabTitle").is_none() && row.get("focusId").is_none());
+    }
     panel.finish();
     assert_eq!(pi_view["stage"], "succeeded", "{pi_view}");
     let pi: Value = serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();

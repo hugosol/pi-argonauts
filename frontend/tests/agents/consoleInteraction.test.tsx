@@ -1,12 +1,16 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
+import { dockRegistry } from '../support/dockRegistry'
 import App from '../../src/app/App'
 import { clickMainTab } from '../support/navigation'
 import type { ScriptOutputObservation } from '../../src/controllers/agentController'
 import { pickLaunchOption, showLaunchOptions } from '../support/agentLaunch'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
+import { pictureResponse, stubObjectUrls } from '../support/media'
 import { fakeViewer } from '../support/fakeViewer'
+
+vi.mock('../../src/security/eventStream', () => ({ openEventStream: (url: string) => new FakeSessionEventSource(url) }))
 
 const base = '/api/agents/console'
 const alpha = { agentId: 'alpha', runId: 'run-alpha', conversationId: 1, name: 'Alpha', model: 'fixture/alpha-model', thinking: 'high', status: 'ready', messages: [] }
@@ -23,10 +27,10 @@ function historyPage(agents: object[], page = 1, total = agents.length) {
 
 function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined) {
   window.history.replaceState(null, '', '/')
-  vi.stubGlobal('EventSource', FakeSessionEventSource)
   let launch = 0
   vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
+    if (url === '/api/task-backgrounds' && (init?.method ?? 'GET') === 'GET') return Response.json({ backgrounds: [], issues: [] })
     const custom = onFetch?.(url, init)
     if (custom) return custom
     if (url === '/api/tasks') return Response.json({
@@ -35,7 +39,7 @@ function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promi
       options: { harnesses: ['pi-durable'], models: ['fixture/model'], thinking: { 'pi-durable': { 'fixture/model': ['medium'] } }, skills: [], suites: [] },
     })
     if (url === '/api/scheduler/behaviors') return Response.json({ behaviors: [] })
-    if (url === '/api/docks') return Response.json({ docks: [{ id: 'dock', path: 'C:\\owned' }] })
+    if (url === '/api/docks') return Response.json(dockRegistry([{ id: 'dock', path: 'C:\\owned' }]))
     if (url === '/api/agents/preview') return Response.json({ agentNo: 'a7f3c2', name: 'Agent · a7f3c2', dock: 'C:\\owned',
       taskId: 'preset', harness: 'pi-durable', taskName: 'Preset', dockName: 'dock' })
     if (url === base && !init?.method) return Response.json({ agents: [] })
@@ -270,7 +274,7 @@ it('console:history_retro opens a manual launch for the chosen conversation with
       { ...beta, purpose: 'manager', dockId: 'source', conversationId: 37 },
       { ...alpha, agentId: 'chat', name: 'Chat', status: 'released', dockId: 'dock' },
     ])
-    if (url === '/api/docks') return Response.json({ docks: [{ id: 'dock', path: 'C:\\owned' }, { id: 'source', path: 'C:\\source' }] })
+    if (url === '/api/docks') return Response.json(dockRegistry([{ id: 'dock', path: 'C:\\owned' }, { id: 'source', path: 'C:\\source' }]))
     if (url === '/api/tasks') return Response.json({ tasks: [alternateTask, retroTask], options: retroOptions })
     if (url === '/api/agents/preview') {
       const { taskId, dock, harness } = JSON.parse(String(init?.body))
@@ -376,7 +380,7 @@ it('console:history_resume reads released history and focuses the right run with
   expect(row.getByText('· high')).toBeVisible()
   expect(row.queryByText('已释放')).toBeNull()
   expect(row.getByRole('button', { name: 'Resume Alpha' })).toBeVisible()
-  expect(row.getByRole('button', { name: '新增备注' })).toBeVisible()
+  expect(row.getByRole('button', { name: '新增备注与标签' })).toBeVisible()
   expect(screen.queryByRole('textbox', { name: '消息' })).not.toBeInTheDocument()
   const resume = () => section.getByRole('button', { name: 'Resume Alpha' })
   await user.click(resume())
@@ -416,13 +420,13 @@ it('saves multiline Console remarks in place and keeps the draft until the right
     if (url === base + '/history/memo' && init?.method === 'PUT') {
       const body = JSON.parse(String(init.body))
       writes.push(body)
-      return writes.length === 1 ? receipt.promise : Response.json(body)
+      return writes.length === 1 ? receipt.promise : Response.json({ ...body, tagLibrary: [] })
     }
   })
   await user.click(screen.getByRole('tab', { name: '历史' }))
   const log = within(screen.getByRole('region', { name: 'Console 历史' }))
   const row = within(await log.findByRole('listitem'))
-  await user.click(row.getByRole('button', { name: '新增备注' }))
+  await user.click(row.getByRole('button', { name: '新增备注与标签' }))
   const editor = row.getByRole('textbox', { name: 'Alpha的备注' })
   const memo = '  第一行\n第二行  '
   fireEvent.change(editor, { target: { value: memo } })
@@ -430,21 +434,21 @@ it('saves multiline Console remarks in place and keeps the draft until the right
   expect(editor).toBeDisabled()
   expect(row.getByRole('button', { name: '取消' })).toBeDisabled()
   await act(async () => receipt.resolve(Response.json({ agentId: 'beta', memo })))
-  expect(await row.findByRole('alert')).toHaveTextContent('保存备注失败，草稿已保留')
+  expect(await row.findByRole('alert')).toHaveTextContent('保存备注与标签失败，草稿已保留')
   expect(editor).toHaveValue(memo)
   await user.click(row.getByRole('button', { name: '保存' }))
   expect((await row.findByText('第一行 第二行')).textContent).toBe(memo)
-  await user.click(row.getByRole('button', { name: '编辑备注' }))
+  await user.click(row.getByRole('button', { name: '编辑备注与标签' }))
   expect(row.getByRole('textbox')).toHaveValue(memo)
   await user.clear(row.getByRole('textbox'))
   await user.click(row.getByRole('button', { name: '取消' }))
   expect(row.getByText('第一行 第二行')).toBeVisible()
-  await user.click(row.getByRole('button', { name: '编辑备注' }))
+  await user.click(row.getByRole('button', { name: '编辑备注与标签' }))
   await user.clear(row.getByRole('textbox'))
   await user.click(row.getByRole('button', { name: '保存' }))
-  expect(await row.findByRole('button', { name: '编辑备注' })).toBeVisible()
+  expect(await row.findByRole('button', { name: '编辑备注与标签' })).toBeVisible()
   expect(row.queryByText('第一行 第二行')).toBeNull()
-  expect(writes).toEqual([{ agentId: 'alpha', memo }, { agentId: 'alpha', memo }, { agentId: 'alpha', memo: '' }])
+  expect(writes).toEqual([{ agentId: 'alpha', memo, tags: [] }, { agentId: 'alpha', memo, tags: [] }, { agentId: 'alpha', memo: '', tags: [] }])
   expect(reads).toBe(1)
 })
 
@@ -456,17 +460,17 @@ it('rechecks the filtered search on save, keeping displaced drafts through late 
   const user = openApp((url, init) => {
     if (url === firstPage || url === firstPage + '&purpose=chief') return historyPage([])
     if (url === firstPage + '&q=old&purpose=chief') return responses.shift()
-    if (url === base + '/history/memo') return Response.json(JSON.parse(String(init?.body)))
+    if (url === base + '/history/memo') return Response.json({ ...JSON.parse(String(init?.body)), tagLibrary: [] })
   })
   await user.click(screen.getByRole('tab', { name: '历史' }))
   const log = within(screen.getByRole('region', { name: 'Console 历史' }))
   await user.click(log.getByRole('button', { name: 'Chief' }))
-  fireEvent.change(log.getByPlaceholderText('搜索会话名称或备注'), { target: { value: 'old' } })
+  fireEvent.change(log.getByRole('searchbox', { name: '查找历史' }), { target: { value: 'old' } })
   const [first, other] = (await log.findAllByRole('listitem')).map(node => within(node))
-  await user.click(other.getByRole('button', { name: '编辑备注' }))
+  await user.click(other.getByRole('button', { name: '编辑备注与标签' }))
   fireEvent.change(other.getByRole('textbox'), { target: { value: '保留草稿' } })
   async function saveFirst(memo: string) {
-    await user.click(first.getByRole('button', { name: '编辑备注' }))
+    await user.click(first.getByRole('button', { name: '编辑备注与标签' }))
     fireEvent.change(first.getByRole('textbox'), { target: { value: memo } })
     await user.click(first.getByRole('button', { name: '保存' }))
   }
@@ -501,7 +505,7 @@ it('drops Console memo drafts when navigating even when the same Agent appears a
   await history()
   const log = within(screen.getByRole('region', { name: 'Console 历史' }))
   async function edit() {
-    await user.click(await log.findByRole('button', { name: '编辑备注' }))
+    await user.click(await log.findByRole('button', { name: '编辑备注与标签' }))
     expect(log.getByRole('textbox')).toHaveValue('persisted')
     fireEvent.change(log.getByRole('textbox'), { target: { value: 'draft' } })
   }
@@ -684,7 +688,9 @@ it('combines purpose with name search without fetching transcripts or resuming o
 it('console:images keeps history and live pictures in order when tool details are hidden or shown', async () => {
   const src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
   const tool = { conversationId: 1, entryId: 2, callId: 'open', name: 'read', path: 'private.gif', status: 'done', isError: false }
+  const blobs = stubObjectUrls()
   const user = openApp(url => {
+    if (url === '/api/conversation-images?src=result.gif&cwd=C%3A%5Coriginal') return pictureResponse()
     if (url === base + '/history/alpha') return Response.json({ ...alpha, dockId: 'dock', cwd: 'C:\\original', tools: [tool],
       messages: [{ entryId: 1, role: 'user', text: 'see this', images: [{ offset: 4, src }] }] })
   })
@@ -698,7 +704,9 @@ it('console:images keeps history and live pictures in order when tool details ar
   expect(input.getByText('see')).toAppearBefore(input.getByRole('img'))
   expect(input.getByRole('img')).toAppearBefore(input.getByText('this'))
   const pictures = () => body.getAllByRole('img').map(image => image.getAttribute('src'))
-  const ordered = [src, '/api/conversation-images?src=result.gif&cwd=C%3A%5Coriginal']
+  await vi.waitFor(() => expect(pictures()).toHaveLength(2))
+  const ordered = [src, pictures()[1]]
+  expect(blobs.has(ordered[1]!)).toBe(true)
   expect(pictures()).toEqual(ordered)
   expect(body.queryByText('read')).not.toBeInTheDocument()
   expect(body.queryByText('private.gif')).not.toBeInTheDocument()
@@ -1060,7 +1068,23 @@ it('console:interaction surfaces progress, background success and background fai
   expect(betaTab).toHaveTextContent('失败')
   await user.click(betaTab)
   expect(screen.getByRole('alert')).toHaveTextContent('Beta model declined')
+  expect(screen.queryByRole('button', { name: '前往 Login' })).toBeNull()
   expect(screen.queryByText('Wrong run text')).not.toBeInTheDocument()
+})
+
+it('console:auth_errors offers Login for the affected provider without resending the input', async () => {
+  const sends: string[] = []
+  const user = openApp(url => {
+    if (url.endsWith('/input')) sends.push(url)
+    return undefined
+  })
+  await launch(user, 'Alpha')
+  emitSnapshot(alpha, { working: false, inputFailure: { requestId: 'a-1', code: 'auth-refresh-failed', message: '无法刷新模型服务授权。' } })
+  expect(screen.getByRole('alert')).toHaveTextContent('服务商：fixture')
+  await user.click(screen.getByRole('button', { name: '前往 Login' }))
+  expect(screen.getByRole('heading', { name: 'Login' })).toBeVisible()
+  await clickMainTab(user, 'console')
+  expect(sends).toEqual([])
 })
 
 it('console:composer sends the selected conversation target while the root keeps its own input and body', async () => {

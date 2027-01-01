@@ -51,10 +51,8 @@ $config = Join-Path $demo 'preview.toml'
 $metadata = (Get-Content -Raw "$repo/meta-data/task-options.toml") -replace '(?m)^entrypoint = .*$', "entrypoint = '$demo/preview-extension.ts'"
 $metadata | Set-Content -Encoding utf8 (Join-Path $demo 'task-options.toml')
 @"
-core.server.listen_addr = '127.0.0.1:0'
+core.server.port = 0
 static_directory = '$repo/backend/static'
-[mdns]
-enabled = false
 [core.roots]
 project = '$repo'
 data = '.data'
@@ -74,7 +72,7 @@ try {
 }
 ```
 
-打开日志中实际打印的 `http://127.0.0.1:<动态端口>/`，保持控制台运行；Ctrl+C 结束。上面用独立安全壳，不要换成生产二进制做关机体验。清理时先结束服务，保留截图和需要的反馈后，只删除本轮打印的 `$demo` 目录。
+使用终端打印的 `Sign in` 一次性链接登录，保持控制台运行；Ctrl+C 结束。上面用独立安全壳，不要换成生产二进制做关机体验。清理时先结束服务，保留截图和需要的反馈后，只删除本轮打印的 `$demo` 目录。
 
 ### 依次操作
 

@@ -4,6 +4,8 @@ import {
 
 type Fields = {
   name: string
+  icon?: string
+  description?: string
   harness: Suite['harness']
   bricks: string[]
   skills: string
@@ -21,7 +23,7 @@ export type Editor = {
 
 function fieldsOf(suite: SuiteDefinition): Fields {
   return {
-    name: suite.name, harness: suite.harness, bricks: suite.bricks ?? [],
+    name: suite.name, icon: suite.icon, description: suite.description, harness: suite.harness, bricks: suite.bricks ?? [],
     skills: suite.skills.join('\n'), extensions: suite.extensions.join('\n'),
     prompts: suite.harness === 'pi' ? suite.prompts.join('\n') : '',
     codemode: suite.harness === 'pi' ? suite.codemode : undefined,
@@ -55,13 +57,14 @@ export function updateFile(editor: Editor, name: SuiteFile, text: string): Edito
 
 function fieldsChanged({ fields, original }: Editor) {
   return fields !== null && fields !== original && (!original || fields.name !== original.name ||
+    fields.icon !== original.icon || fields.description !== original.description ||
     fields.bricks.length !== original.bricks.length || fields.bricks.some((id, index) => id !== original.bricks[index]) ||
     fields.skills !== original.skills || fields.extensions !== original.extensions ||
     fields.prompts !== original.prompts || fields.codemode !== original.codemode)
 }
 
 export function hasChanges(editor: Editor) {
-  if (!editor.source) return !!(editor.id || editor.fields?.name)
+  if (!editor.source) return !!(editor.id || editor.fields?.name || editor.fields?.icon || editor.fields?.description)
   return fieldsChanged(editor) || Object.keys(editor.edits).length > 0
 }
 
@@ -75,7 +78,8 @@ function serialize(fields: Fields, original: Fields | null) {
     return text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
   }
   const definition = {
-    name, harness, ...(fields.bricks.length && { bricks: fields.bricks }), skills: paths('skills'), extensions: paths('extensions'),
+    name, icon: fields.icon, description: fields.description, harness,
+    ...(fields.bricks.length && { bricks: fields.bricks }), skills: paths('skills'), extensions: paths('extensions'),
     ...(harness === 'pi' && { prompts: paths('prompts'), codemode }),
   }
   return JSON.stringify(definition, null, 2) + '\n'

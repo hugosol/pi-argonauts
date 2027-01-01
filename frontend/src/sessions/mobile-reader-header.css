@@ -9,14 +9,15 @@
 }
 .mobile-reader-state .reader-context { grid-area: 1 / 1; }
 .mobile-reader-state .context-meter {
+  position: relative;
   height: 44px;
   padding: 0 0 19px;
   gap: 5px;
   font-size: 11px;
 }
 .mobile-reader-state .reader-context .context-meter-track { flex-basis: 32px; height: 5px; }
-.mobile-reader-state .context-meter-usage { display: none; }
-.mobile-reader-state .context-meter-status { order: -1; }
+.mobile-reader-state .context-meter-status { position: absolute; left: 0; bottom: 2px; line-height: 17px; }
+.mobile-reader-state:has(.context-meter-status) [aria-live] { padding-inline-start: 50px; }
 .mobile-reader-state [aria-live] {
   grid-area: 1 / 1;
   align-self: end;
@@ -31,14 +32,17 @@
 .mobile-reader-status::before { content: ''; width: 7px; height: 7px; background: currentColor; border-radius: 50%; }
 .mobile-reader-status[data-online='true']::before { background: var(--nier-positive); }
 .mobile-reader-status:is([data-state='working'], [data-state='awaiting-input'])::before { background: currentColor; }
-.mobile-reader-sheet .session-reader-item > .nier-button[data-harness] {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  padding-right: 52px;
+.mobile-reader-sheet .mobile-sheet-bar h2 { display: flex; align-items: center; gap: 6px; }
+@media (max-width: 319px) {
+  .mobile-reader-sheet h2 svg { display: none; }
 }
-.mobile-reader-sheet .session-reader-item strong { grid-column: 1 / -1; max-width: 100%; }
-.mobile-reader-sheet .session-reader-item > .nier-button:last-child { min-width: 44px; top: 50%; translate: 0 -50%; }
+.mobile-reader-sheet .session-reader-item > button[aria-current='page']::before {
+  clip-path: polygon(0 0, 2px 0, 2px 3px, 4px 3px, 4px 5px, 6px 5px, 6px 7px, 8px 7px, 8px 11px, 6px 11px, 6px 13px, 4px 13px, 4px 15px, 2px 15px, 2px 18px, 0 18px);
+}
+.mobile-header-title .suite-flag { width: 15px; height: 18px; }
+.mobile-reader-sheet .session-reader-item > .nier-button[data-harness] { padding-right: 48px; }
+.mobile-reader-sheet .session-reader-item strong { max-width: 100%; }
+.mobile-reader-sheet .session-reader-item > .nier-button:last-child { min-width: 44px; min-height: 44px; top: 50%; translate: 0 -50%; }
 .mobile-reader-details {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

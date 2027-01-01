@@ -1,10 +1,42 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useState } from 'react'
+import { MobileSheet } from '../app/MobileSheet'
+import { useIsMobile } from '../app/viewport'
+import { SuiteDialog } from './SuiteDialog'
+import { professionIndex, professions, SuiteUnit } from './SuiteUnit'
 import { NierButton } from '../app/NierButton'
 import { harnessLabels, type SuiteFile } from '../controllers/suiteController'
 import { updateFile, visibleNativeFiles, type Editor } from './suiteDraft'
 
 const JsonEditor = lazy(() => import('./SuiteDocuments').then(module => ({ default: module.JsonEditor })))
 export type EditProps = { editor: Editor; onChange: (editor: Editor) => void }
+
+export function SuiteProfile({ editor, onChange }: EditProps) {
+  const mobile = useIsMobile()
+  const [open, setOpen] = useState(false)
+  const fields = editor.fields!
+  const selected = professionIndex(fields.icon)
+  const Picker = mobile ? MobileSheet : SuiteDialog
+  return <div className="suite-profile">
+    <button type="button" className="suite-unit-trigger" aria-haspopup="dialog" aria-expanded={open}
+      aria-label={`选择 Suite 图标，当前${professions[selected][1]}`} onClick={() => setOpen(true)}>
+      <SuiteUnit host={fields.harness} icon={fields.icon} />
+      <span>{professions[selected][1]} ▾</span>
+    </button>
+    <label>Suite 描述<textarea className="suite-input" rows={2} placeholder="这份 Suite 适合什么工作？（可选）"
+      value={fields.description ?? ''} onChange={event => onChange({ ...editor, fields: { ...fields, description: event.target.value || undefined } })} /></label>
+    {open && <Picker title="选择 Suite 图标" onClose={() => setOpen(false)}>
+      <div className="suite-unit-grid">
+        {professions.map(([id, name], index) => <button type="button" key={id} className="suite-unit-choice"
+          aria-pressed={selected === index} onClick={() => {
+            onChange({ ...editor, fields: { ...fields, icon: id } })
+            setOpen(false)
+          }}>
+          <SuiteUnit host={fields.harness} icon={id} />{name}
+        </button>)}
+      </div>
+    </Picker>}
+  </div>
+}
 
 export function SuiteIdentity({ editor, onChange }: EditProps) {
   const fields = editor.fields!
@@ -18,6 +50,7 @@ export function SuiteIdentity({ editor, onChange }: EditProps) {
       const harness = event.target.value
       if (harness === 'omp' || harness === 'pi') onChange({ ...editor, fields: { ...fields, harness } })
     }}><option value="omp">OMP</option><option value="pi">Pi</option></select></div>
+    <SuiteProfile editor={editor} onChange={onChange} />
     <p id="suite-id-note">ID 只能包含英文字母、数字、连字符和下划线。保存后 ID 和宿主不可更改，名称可以修改、重复。</p>
   </div>
 }

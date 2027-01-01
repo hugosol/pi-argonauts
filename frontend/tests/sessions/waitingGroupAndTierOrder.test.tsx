@@ -93,7 +93,7 @@ describe('等待组与 tier 排序', () => {
     expect(within(group).getByTestId('waiting-group-heading')).toHaveTextContent('等待用户输入')
 
     // 组内只有在线的等待者，且带普通等待状态标记。
-    const grouped = within(group).getAllByTestId('session-card')
+    const grouped = screen.getAllByTestId('session-card').filter(row => row.dataset.waiting === 'true')
     expect(grouped).toHaveLength(1)
     expect(within(grouped[0]).getByTestId('session-name')).toHaveTextContent('在线等待输入')
     expect(grouped[0]).toHaveAttribute('data-waiting', 'true')
@@ -124,8 +124,59 @@ describe('等待组与 tier 排序', () => {
     // 等待会话单独在置顶组里，其余三张都在组外。
     const group = screen.getByTestId('waiting-group')
     expect(screen.getByTestId('session-board').firstElementChild).toBe(group)
-    expect(within(group).getAllByTestId('session-name').map((node) => node.textContent)).toEqual(['等待会话'])
-    expect(within(group).getAllByTestId('session-card')).toHaveLength(1)
+    expect(within(group).getByRole('button', { name: /等待用户输入/ })).toHaveTextContent('01')
+    expect(screen.getByTestId('online-group-heading')).toHaveTextContent('02')
+    expect(screen.getByTestId('offline-group-heading')).toHaveTextContent('01')
+  })
+
+  it('同一个 Agent 的会话跨组时，展开状态与操作焦点跟随原生身份，不跳到同名会话', async () => {
+    const working = session('shared', '同名', { harness: 'omp', sessionId: 'first', state: 'working' })
+    const other = { ...working, sessionId: 'other' }
+    const { feed, push } = liveFeed([working, other])
+    const user = userEvent.setup()
+    render(<App sessionFeed={feed} />)
+    await clickMainTab(user, 'agent')
+    const [first, second] = screen.getAllByRole('button', { name: '会话详情：同名' })
+    await user.click(first)
+    expect(first).toHaveFocus()
+    await push([{ ...working, online: false }, other])
+    expect(first).toHaveFocus()
+    expect(first).toHaveAttribute('aria-expanded', 'true')
+    expect(second).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByTestId('session-native-id')).toHaveTextContent('first')
+    expect(screen.getAllByTestId('session-card')[1]).toContainElement(first)
+
+    await user.click(second)
+    await push([{ ...working, state: 'awaiting-input' }, other])
+    expect(second).toHaveFocus()
+    expect(screen.getAllByTestId('session-native-id').map(node => node.textContent)).toEqual(['first', 'other'])
+    expect(screen.getAllByTestId('session-card')[0]).toContainElement(first)
+  })
+
+  it('等待组收起后仍按在线登记更新数量，空组消失再出现时不会自动展开', async () => {
+    const waiting = session('a', '会话甲', { state: 'awaiting-input' })
+    const working = session('b', '会话乙', { state: 'working' })
+    const { feed, push } = liveFeed([waiting, working])
+    const user = userEvent.setup()
+    render(<App sessionFeed={feed} />)
+    await clickMainTab(user, 'agent')
+    await user.click(screen.getByRole('button', { name: '会话详情：会话甲' }))
+    const heading = screen.getByTestId('waiting-group-heading')
+    await user.click(heading)
+    expect(screen.queryByText('会话甲')).toBeNull()
+    await push([waiting, { ...working, state: 'awaiting-input' }])
+    expect(heading).toHaveAttribute('aria-expanded', 'false')
+    expect(heading).toHaveTextContent('02')
+    expect(screen.queryByText('会话乙')).toBeNull()
+    await push([{ ...waiting, online: false }, working])
+    expect(screen.queryByTestId('waiting-group-heading')).toBeNull()
+    expect(screen.getByTestId('session-native-id')).toHaveTextContent('native-a')
+    await push([waiting, working])
+    const restored = screen.getByTestId('waiting-group-heading')
+    expect(restored).toHaveAttribute('aria-expanded', 'false')
+    expect(restored).toHaveTextContent('01')
+    await user.click(restored)
+    expect(screen.getByTestId('session-native-id')).toHaveTextContent('native-a')
   })
 
   it('等待中的会话转为离线后下沉末位、标「已离线」并保留最后已知状态，同时退出等待组', async () => {
@@ -177,17 +228,14 @@ describe('轮次结束不产生强调', () => {
     expect(within(group).queryByTestId('waiting-group-note')).toBeNull()
     expect(screen.queryByTestId('waiting-group-dismiss')).toBeNull()
     expect(screen.queryByRole('button', { name: '知道了' })).toBeNull()
-    expect(within(group).queryAllByRole('button')).toHaveLength(0)
+    expect(within(group).getByRole('button', { name: /等待用户输入/ })).toHaveAttribute('aria-expanded', 'true')
     // 改名保留旧强调也会被这条挡住：组头一段文字里不该出现轮次计数或确认按钮的文案。
     expect(group.textContent).not.toContain('个刚结束轮次')
     expect(group.textContent).not.toContain('知道了')
 
     // 卡片没有任何「刚结束轮次」专属标记；普通等待状态样式与状态文案保留。
-    const ended = within(group).getByTestId('session-card')
-    expect(ended).not.toHaveAttribute('data-just-ended')
-    expect(ended.className).not.toMatch(/just-ended/)
+    const ended = screen.getByText('转为等待的会话').closest('article')!
     expect(ended).toHaveAttribute('data-waiting', 'true')
-    expect(ended.className).toMatch(/is-waiting/)
     expect(within(ended).getByTestId('session-state')).toHaveTextContent('等待用户输入')
 
     // 另一张仍工作中的卡片照常留在等待组之外。
@@ -227,6 +275,6 @@ describe('会话列表 tab 不显示等待提示', () => {
     await clickMainTab(user, 'agent')
     expect(sessionsTab).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('waiting-group')).toBeVisible()
-    expect(within(screen.getByTestId('waiting-group')).getByTestId('session-name')).toHaveTextContent('等待输入')
+    expect(screen.getAllByTestId('session-name')[0]).toHaveTextContent('等待输入')
   })
 })

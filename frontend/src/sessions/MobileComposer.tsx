@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { ArrowUp, Maximize2 } from 'lucide-react'
 import { NierButton } from '../app/NierButton'
 import { answerShortcut, enterQuestion, type Annotations, type Editing, type QuestionActions } from './ReaderQuestion'
@@ -9,24 +9,23 @@ import './mobile-composer.css'
 
 type Props = QuestionActions & Pick<Viewer, 'focus' | 'flush' | 'status'> & {
   reply: RefObject<HTMLTextAreaElement | null>
-  summary: RefObject<HTMLButtonElement | null>
+  collectButton: ReactElement | null
   text: string
   edit: (text: string) => void
   editing: Editing | null
   annotations: Annotations
-  count: number
-  collect: () => void
   canSend: boolean
   send: () => void
   receipt?: string
   reason: string | null
+  workingIndicator: ReactNode
   offline: boolean
   showDraft: boolean
   sent: number
 }
 
-export function MobileComposer({ reply, summary, focus, flush, status, text, edit, editing, annotations, annotate, navigate, finish,
-  count, collect, canSend, send, receipt, reason, offline, showDraft, sent }: Props) {
+export function MobileComposer({ reply, collectButton, focus, flush, status, text, edit, editing, annotations, annotate, navigate, finish,
+  canSend, send, receipt, reason, workingIndicator, offline, showDraft, sent }: Props) {
   const [fullscreen, setFullscreen] = useState(false)
   // Whitespace alone is not a saved annotation, but Enter must still insert a newline.
   const [blankAnswer, setBlankAnswer] = useState('')
@@ -96,9 +95,8 @@ export function MobileComposer({ reply, summary, focus, flush, status, text, edi
       event.preventDefault()
       setFullscreen(false)
     } else if (editing) {
-      const action = answerShortcut(event, editing.index)
+      const action = answerShortcut(event)
       if (action === 'next') advance()
-      if (action === 'previous') move(-1)
       if (action === 'exit') exit()
     } else if (event.key === 'Enter' && event.ctrlKey) {
       event.preventDefault()
@@ -106,13 +104,13 @@ export function MobileComposer({ reply, summary, focus, flush, status, text, edi
     }
   }
 
-  const sendButton = !editing && !collapsed && <NierButton variant={fullscreen ? 'quiet' : 'primary'}
+  const primary = !editing && (collectButton ?? (!collapsed && <NierButton variant={fullscreen ? 'quiet' : 'primary'}
     aria-label="发送" aria-keyshortcuts="Control+Enter" disabled={!canSend} onClick={submit}>
     {fullscreen ? '发送' : <ArrowUp size={21} aria-hidden="true" />}
-  </NierButton>
+  </NierButton>))
 
   return <div className={`session-reader-reply mobile-composer nier-form${fullscreen ? ' is-fullscreen' : ''}`}
-    hidden={collapsed && !count && !notice} onPointerDown={event => {
+    hidden={collapsed && !collectButton && !notice} onPointerDown={event => {
       // Keep the keyboard and selection while tapping editor controls, including a failed send.
       if (document.activeElement === reply.current && event.target instanceof Element && event.target.closest('button')) {
         event.preventDefault()
@@ -121,7 +119,7 @@ export function MobileComposer({ reply, summary, focus, flush, status, text, edi
     {fullscreen && <div className="mobile-composer-heading">
       <NierButton variant="quiet" onClick={() => setFullscreen(false)}>收起</NierButton>
       <strong>{question?.label ?? '编辑回复'}</strong>
-      {editing ? <NierButton variant="quiet" onClick={complete}>完成</NierButton> : sendButton}
+      {editing ? <NierButton variant="quiet" onClick={complete}>完成</NierButton> : primary}
     </div>}
     {!fullscreen && editing && <div className="mobile-composer-questions">
       <strong>{question!.label} · {editing.index + 1} / {editing.questions.length}</strong>
@@ -130,9 +128,8 @@ export function MobileComposer({ reply, summary, focus, flush, status, text, edi
       <NierButton variant="quiet" onClick={exit}>退出</NierButton>
     </div>}
     {notice && <p role="status" className="mobile-composer-status">{notice}</p>}
-    {!editing && !fullscreen && count > 0 && <NierButton ref={summary} className="mobile-composer-summary"
-      variant="quiet" onClick={collect}>汇总批注 ({count})</NierButton>}
     <div className="mobile-composer-field" hidden={collapsed}>
+      {workingIndicator}
       <textarea ref={reply} rows={1} aria-label={question ? `${question.label} 批注内容` : '回复'}
         placeholder={question ? '留空跳过' : '输入回复…'} value={value}
         onFocus={() => focus(editing && question ? { messageId: editing.id, label: question.label } : 'draft')}
@@ -150,6 +147,6 @@ export function MobileComposer({ reply, summary, focus, flush, status, text, edi
         setFullscreen(true)
       }}><Maximize2 size={17} aria-hidden="true" /></NierButton>}
     </div>
-    {!fullscreen && sendButton}
+    {!fullscreen && primary}
   </div>
 }

@@ -1,5 +1,6 @@
 {
   "name": "ok-use",
+  "icon": "winged-boots",
   "description": "通过截图、鼠标和键盘操作实现 Windows 桌面自动化",
   "sources": [
     {

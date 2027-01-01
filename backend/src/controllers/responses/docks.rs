@@ -14,12 +14,13 @@ impl IntoResponse for HttpError<DockError> {
                 "code": error.code(), "message": error.message(), "existingId": id,
             }))).into_response();
         }
-        DockError::InvalidOrder | DockError::SourceCycle => StatusCode::CONFLICT,
-        DockError::NotRegistered => StatusCode::NOT_FOUND,
+        DockError::DuplicateGroup | DockError::InvalidOrder | DockError::SourceCycle => StatusCode::CONFLICT,
+        DockError::MissingGroup | DockError::NotRegistered => StatusCode::NOT_FOUND,
         DockError::Unreadable(_) | DockError::Corrupt(_) | DockError::WriteFailed(_) => {
             StatusCode::INTERNAL_SERVER_ERROR
         }
         DockError::IdRequired
+        | DockError::InvalidStyle
         | DockError::InvalidGroup
         | DockError::Required
         | DockError::NotAbsolute

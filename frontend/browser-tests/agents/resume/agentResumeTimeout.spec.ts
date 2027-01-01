@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../../support/auth'
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -22,10 +23,10 @@ for (const kind of ['pi', 'omp'] as const) {
     expect(register.status).toBe(200)
     const connection = await register.json()
     await retireAgent(server, connection)
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'agent')
-    await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-    const row = page.getByRole('row').filter({ hasText: `Unconfirmed ${kind}` })
+    await page.getByRole('tab', { name: 'Agent 历史' }).click()
+    const row = page.getByRole('article').filter({ hasText: `Unconfirmed ${kind}` })
     const response = page.waitForResponse((r) => r.url().endsWith('/api/agents/resume') && r.request().method() === 'POST')
     await row.getByRole('button', { name: 'Resume', exact: true }).click()
     await expect.poll(() => server!.herdrCalls().filter((c) => c.kind === 'agent_start').length).toBe(1)
@@ -38,7 +39,7 @@ for (const kind of ['pi', 'omp'] as const) {
     await launchReporter(server, kind, cwd, 'timeout-browser-native')('launch_identity')
     await expect(row.getByRole('button', { name: '正在恢复…' })).toBeDisabled()
     await expect(row.getByRole('status')).toHaveCount(0)
-    const duplicate = await fetch(`${server.baseURL}/api/agents/resume`, {
+    const duplicate = await fetchApi(`${server.baseURL}/api/agents/resume`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agentId: connection.agentId, sessionId: 'timeout-browser-native', harness: kind }),
     })
     expect(duplicate.status).toBe(409)

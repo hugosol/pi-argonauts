@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../../support/auth'
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -9,7 +10,7 @@ let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 
 async function post(endpoint: string, body: unknown) {
-  const response = await fetch(`${server!.baseURL}${endpoint}`, {
+  const response = await fetchApi(`${server!.baseURL}${endpoint}`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   })
   expect(response.ok, await response.clone().text()).toBe(true)
@@ -31,7 +32,7 @@ test('Console Retro sends the selected manager to OMP even without transcript fi
   }))
   seedConsoleHistory(server, records)
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'console')
   await page.getByRole('tab', { name: '历史', exact: true }).click()
   const history = page.getByRole('region', { name: 'Console 历史' })
@@ -87,9 +88,9 @@ for (const [harness, width] of [['pi', 1280], ['omp', 390]] as const) {
       forkSources: [{ kind: 'fork', sessionId: fork, parentSessionId: id }] })
     expect(branch.agentId).toBe(connection.agentId)
     const definitions = (await server.getTasks()).tasks
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'agent')
-    await (width === 390 ? page.getByRole('tab', { name: 'Agent 历史' }) : page.getByRole('button', { name: '查看 Agent 历史' })).click()
+    await page.getByRole('tab', { name: 'Agent 历史' }).click()
     const records = page.getByRole('list', { name: '原生会话记录' })
     await expect(records.getByRole('listitem')).toHaveCount(2)
     for (const summary of await records.getByText('会话详情', { exact: true }).all()) await summary.click()
@@ -129,7 +130,7 @@ for (const [harness, width] of [['pi', 1280], ['omp', 390]] as const) {
     expect(prompts).toEqual([expect.stringContaining('用户确认的要求')])
     expect(prompts[0]).toContain(id)
     expect(prompts[0]).not.toContain(fork)
-    const history = await (await fetch(`${server.baseURL}/api/agents/history`)).json()
+    const history = await (await fetchApi(`${server.baseURL}/api/agents/history`)).json()
     expect(history.sessions).toHaveLength(2)
     const original = history.sessions.find((agent: { agentId: string }) => agent.agentId === connection.agentId)
     expect(original?.records).toHaveLength(2)
@@ -209,10 +210,10 @@ test('Retro leaves missing defaults unselected and matches a newly registered Do
   await post('/api/docks', { id: 'test/other', path: other })
   const saved = await post('/api/tasks', { name: 'Other task', harness: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '' })
   await registerAgent(server, 'missing-defaults', { harness: 'pi', cwd: root, sessionName: 'Missing defaults' })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'agent')
-  await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-  const retro = page.getByRole('row').filter({ hasText: 'Missing defaults' }).getByRole('button', { name: 'Retro', exact: true })
+  await page.getByRole('tab', { name: 'Agent 历史' }).click()
+  const retro = page.getByRole('article').filter({ hasText: 'Missing defaults' }).getByRole('button', { name: 'Retro', exact: true })
   await retro.click()
   const dialog = page.getByTestId('agent-launch-dialog')
   await expect(dialog.getByTestId('task')).toHaveJSProperty('value', '')

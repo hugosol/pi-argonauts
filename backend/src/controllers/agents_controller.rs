@@ -1,5 +1,5 @@
 use axum::{Json, extract::{State, Path, Query, Request}, http::StatusCode, response::{IntoResponse, Response}};
-use crate::{AppState, agents};
+use crate::{AppState, agents, agents::history::tags::{DeleteTag, Directory, MemoRequest}};
 use super::{rejected, extractors::{CommandJson, agents::{PreviewAgent, LaunchAgent}}, responses::HttpError};
 pub(crate) async fn preview_agent(State(state): State<AppState>, input: CommandJson<agents::AgentPreviewRequest, PreviewAgent>) -> Response {
     let input = input.value;
@@ -30,8 +30,14 @@ pub(crate) async fn resend_initial(State(state): State<AppState>, Path(id): Path
 pub(crate) async fn get_history(State(state): State<AppState>, Query(query): Query<agents::history::HistoryQuery>) -> Response {
     match agents::history::get_history(&state, query).await { Ok(value) => Json(value).into_response(), Err(error) => HttpError(error).into_response() }
 }
-pub(crate) async fn put_memo(State(state): State<AppState>, Json(input): Json<agents::history::MemoRequest>) -> Response {
-    match agents::history::put_memo(&state, agents::history::MemoTarget::Agent, input).await {
+pub(crate) async fn put_memo(State(state): State<AppState>, Json(input): Json<MemoRequest>) -> Response {
+    match Directory::Agent.save(&state, input).await {
+        Ok(saved) => Json(saved).into_response(),
+        Err(error) => HttpError(error).into_response(),
+    }
+}
+pub(crate) async fn delete_tag(State(state): State<AppState>, Json(input): Json<DeleteTag>) -> Response {
+    match Directory::Agent.delete(&state, input).await {
         Ok(saved) => Json(saved).into_response(),
         Err(error) => HttpError(error).into_response(),
     }

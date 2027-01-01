@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -64,6 +64,15 @@ pub struct ConfigOnly {
     pub(crate) base_directory: PathBuf,
     pub(crate) roots: Roots,
     pub(crate) diagnostics: Vec<Diagnostic>,
+    local_unavailable: bool,
+}
+
+impl ConfigOnly {
+    /// Never guess the database location when a missing override may redirect runtime data.
+    pub fn security_directory(&self) -> Option<PathBuf> {
+        if self.local_unavailable { return None; }
+        self.roots.resolve(Path::new("${core.roots.data}"), &self.base_directory).ok()
+    }
 }
 
 pub(super) fn locations(path: &Path, raw: &str) -> Result<(PathBuf, Table, Option<PathBuf>)> {
@@ -137,14 +146,9 @@ impl Deployment<'_> {
             diagnostics.push(Diagnostic::problem("suites.directory", "无法根据 suites.directory 定位 Brick 目录，环境检测不完整。", source));
         })
         .ok();
-        let mut listen_addr = keys::listen_addr(&merged)
+        let listen_addr = keys::listen_addr(&merged)
             .or_else(|| keys::listen_addr(self.main))
-            .context("仅配置模式缺少可用的 core.server.listen_addr")?;
-        listen_addr.set_ip(if listen_addr.is_ipv6() {
-            IpAddr::V6(Ipv6Addr::LOCALHOST)
-        } else {
-            IpAddr::V4(Ipv4Addr::LOCALHOST)
-        });
+            .unwrap_or_else(super::default_listener);
         if let Some(table) = local {
             super::view::compare_local(&mut diagnostics, table);
         }
@@ -168,6 +172,7 @@ impl Deployment<'_> {
             manifests, &roots, merged.get("environment"), local_base, self.local.map(|_| diagnostics.as_slice()),
         ).into();
         Ok(Startup::ConfigOnly(ConfigOnly {
+            local_unavailable: self.local.is_some() && local.is_none(),
             roots,
             listen_addr,
             static_directory,
@@ -192,13 +197,12 @@ impl Config {
         if !error.is::<NodeStartupError>() || !self.static_directory.join("index.html").is_file() {
             return Err(error);
         }
-        let mut listen_addr: SocketAddr = self.listen_addr.parse()?;
-        listen_addr.set_ip(if listen_addr.is_ipv6() { IpAddr::V6(Ipv6Addr::LOCALHOST) } else { IpAddr::V4(Ipv4Addr::LOCALHOST) });
         let mut diagnostics = self.source.diagnostics.clone();
         super::view::mark_problems(&mut diagnostics);
         diagnostics.push(node_problem(&error));
         Ok(ConfigOnly {
-            listen_addr, static_directory: self.static_directory.clone(), files: self.source.files.clone(),
+            local_unavailable: false,
+            listen_addr: self.listen_addr, static_directory: self.static_directory.clone(), files: self.source.files.clone(),
             suite_directory: Some(self.suites.directory.clone()),
             base_directory: self.base_directory.clone(),
             roots: self.roots.clone(), diagnostics,
@@ -238,6 +242,7 @@ impl Config {
             manifests = setup::read(source.parent().unwrap(), suites.as_deref(), &mut report);
             match setup::apply(
                 &manifests,
+                &main,
                 local,
                 original.as_deref(),
                 &mut report,

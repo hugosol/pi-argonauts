@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../support/auth'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -22,18 +23,16 @@ test('P1 browser offers only one compatible Suite or none and never silently cha
   server = await startServer()
   definitions(server)
   await reloadSuiteDefinitions(server.baseURL)
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'task')
   await page.getByTestId('task-create-open').click()
   await page.getByTestId('task-name').fill('Browser source')
-  await page.getByTestId('task-next').click()
   const choice = page.getByTestId('task-suite')
   await expect(choice).toBeVisible()
   expect(await choice.evaluate(element => (element as HTMLSelectElement).multiple)).toBe(false)
   expect(await choice.locator('option:not([disabled])').evaluateAll(options => options.map(option => (option as HTMLOptionElement).value))).toEqual(['', 'shared-omp'])
   await choice.selectOption('shared-omp')
-  await page.getByTestId('task-next').click()
-  await expect(page.getByTestId('summary-suite')).toHaveText('共享工具 · OMP · shared-omp')
+  await expect(choice.locator('option:checked')).toHaveText('共享工具 · OMP · shared-omp')
   await page.getByTestId('save-task').click()
   await expect(page.getByTestId('task-dialog')).toBeHidden()
   const { tasks: saved } = await server.getTasks()
@@ -43,33 +42,25 @@ test('P1 browser offers only one compatible Suite or none and never silently cha
   await switchToTaskList(page)
   await page.getByTestId('task-edit').click()
   await page.getByTestId('task-harness').selectOption('pi')
-  await page.getByTestId('task-next').click()
   await expect(choice).toHaveValue('shared-omp')
   await expect(choice.locator('option:checked')).toHaveText('共享工具 · OMP · shared-omp（不可用，保留引用）')
   await expect(page.getByTestId('task-suite-issue')).toContainText('不适用于 pi')
   expect(await choice.locator('option:not([disabled])').evaluateAll(options => options.map(option => (option as HTMLOptionElement).value))).toEqual(['', 'shared-pi'])
-  await page.getByTestId('task-next').click()
-  await expect(page.getByTestId('summary-suite')).toHaveText('共享工具 · OMP · shared-omp')
   await expect(page.getByTestId('save-task')).toBeDisabled()
-  expect((await (await page.request.get(taskURL)).json()).task).toEqual(saved[0])
-  await page.getByTestId('task-back').click()
-  await expect(choice).toHaveValue('shared-omp')
+  expect((await (await apiRequest(page.request, 'GET', taskURL)).json()).task).toEqual(saved[0])
   await choice.selectOption('shared-pi')
-  await page.getByTestId('task-next').click()
   await expect(page.getByTestId('save-task')).toBeEnabled()
   await page.getByTestId('save-task').click()
   await expect(page.getByTestId('task-dialog')).toBeHidden()
-  expect((await (await page.request.get(taskURL)).json()).task).toMatchObject({ harness: 'pi', suite: 'shared-pi' })
+  expect((await (await apiRequest(page.request, 'GET', taskURL)).json()).task).toMatchObject({ harness: 'pi', suite: 'shared-pi' })
 
   await page.getByTestId('task-edit').click()
   await page.getByTestId('task-harness').selectOption('omp')
-  await page.getByTestId('task-next').click()
   await expect(choice).toHaveValue('shared-pi')
   await choice.selectOption('')
-  await page.getByTestId('task-next').click()
   await page.getByTestId('save-task').click()
   await expect(page.getByTestId('task-dialog')).toBeHidden()
-  const read = await page.request.get(taskURL)
+  const read = await apiRequest(page.request, 'GET', taskURL)
   expect(read.status()).toBe(200)
   const { task } = await read.json()
   expect(task.harness).toBe('omp')
@@ -116,20 +107,18 @@ codelldb = '${path.join(root, 'codelldb')}'
   await server.restart()
   const baseURL = server.baseURL
   const dock = 'pstack-p1'
-  const registered = await page.request.post(`${baseURL}/api/docks`, { data: { id: dock, path: dockPath } })
+  const registered = await apiRequest(page.request, 'POST', `${baseURL}/api/docks`, { data: { id: dock, path: dockPath } })
   expect(registered.ok(), await registered.text()).toBe(true)
 
-  await page.goto(baseURL)
+  await openApp(page, baseURL)
   await clickMainTab(page, 'task')
   await page.getByTestId('task-create-open').click()
   await page.getByTestId('task-name').fill('P1 pstack Task')
-  await page.getByTestId('task-next').click()
   const choice = page.getByTestId('task-suite')
   const pstack = choice.locator(`option[value="${suiteId}"]`)
   await expect(pstack).toBeEnabled()
   await choice.selectOption(suiteId)
   await page.screenshot({ path: info.outputPath('omp-selects-pstack.png') })
-  await page.getByTestId('task-next').click()
   await page.getByTestId('save-task').click()
   await expect(page.getByTestId('task-dialog')).toBeHidden()
   const { tasks } = await server.getTasks()
@@ -143,7 +132,6 @@ codelldb = '${path.join(root, 'codelldb')}'
   await switchToTaskList(page)
   await page.getByTestId('task-edit').click()
   await page.getByTestId('task-harness').selectOption('pi')
-  await page.getByTestId('task-next').click()
   await expect(choice).toHaveValue(suiteId)
   await expect(pstack).toBeDisabled()
   const issue = `Suite「${suiteId}」不适用于 pi`
@@ -155,13 +143,13 @@ codelldb = '${path.join(root, 'codelldb')}'
   const piInput = { ...input, harness: 'pi' }
   const rejected = []
   for (const [method, url] of [['POST', `${baseURL}/api/tasks`], ['PUT', taskURL]]) {
-    const response = await page.request.fetch(url, { method, data: piInput })
+    const response = await apiRequest(page.request, method, url, { data: piInput })
     expect(response.status(), await response.text()).toBe(400)
     const error = await response.json()
     expect(error).toMatchObject(incompatibility)
     rejected.push({ method, error })
   }
-  expect((await (await page.request.get(taskURL)).json()).task).toEqual(saved)
+  expect((await (await apiRequest(page.request, 'GET', taskURL)).json()).task).toEqual(saved)
   expect(fs.readFileSync(server.storageFile, 'utf8')).toBe(persisted)
 
   await clickMainTab(page, 'dock')
@@ -179,17 +167,17 @@ codelldb = '${path.join(root, 'codelldb')}'
 
   const previewURL = `${baseURL}/api/agents/preview`
   const selection = { dock, taskId: id }
-  const preview = await page.request.post(previewURL, { data: selection })
+  const preview = await apiRequest(page.request, 'POST', previewURL, { data: selection })
   expect(preview.ok(), await preview.text()).toBe(true)
   const { agentNo, name } = await preview.json()
   // Model an already persisted incompatible Task, bypassing save deliberately.
   const stale = JSON.stringify({ tasks: [{ ...saved, harness: 'pi' }] })
   fs.writeFileSync(server.storageFile, stale)
-  expect((await (await page.request.get(taskURL)).json()).task).toMatchObject({ harness: 'pi', suite: suiteId })
-  const refusedPreview = await page.request.post(previewURL, { data: selection })
+  expect((await (await apiRequest(page.request, 'GET', taskURL)).json()).task).toMatchObject({ harness: 'pi', suite: suiteId })
+  const refusedPreview = await apiRequest(page.request, 'POST', previewURL, { data: selection })
   expect(refusedPreview.status(), await refusedPreview.text()).toBe(400)
   expect(await refusedPreview.json()).toMatchObject(incompatibility)
-  const refused = await page.request.post(`${baseURL}/api/agents`, {
+  const refused = await apiRequest(page.request, 'POST', `${baseURL}/api/agents`, {
     data: { ...selection, agentNo, expectedName: name, input: 'Must not start' },
   })
   expect(refused.status(), await refused.text()).toBe(400)
@@ -237,7 +225,7 @@ test('P33 previews 20 external references once, cancels without writes and remov
   await jsonPost(baseURL, '/api/docks', { id: dock, path: dockPath })
   const selection = { dock, taskId: root[0].id }
   const { agentNo, name } = await jsonPost(baseURL, '/api/agents/preview', selection)
-  await page.goto(baseURL)
+  await openApp(page, baseURL)
   await clickMainTab(page, 'suite')
   const suite = page.getByRole('button', { name: '共享工具 · shared-omp', exact: true })
   await suite.click()
@@ -327,7 +315,7 @@ test('P33 previews 20 external references once, cancels without writes and remov
     expect(fs.readFileSync(file)).toEqual(before[file])
   }
   expect((await server.getTasks()).tasks).toEqual([...root, unrelated, other])
-  const failed = await page.request.post(`${baseURL}/api/agents`, { data: { ...selection, agentNo, expectedName: name, input: 'Must not start' } })
+  const failed = await apiRequest(page.request, 'POST', `${baseURL}/api/agents`, { data: { ...selection, agentNo, expectedName: name, input: 'Must not start' } })
   expect(failed.status(), await failed.text()).toBe(400)
   expect(await failed.json()).toMatchObject({ code: 'task-suite-invalid', message: expect.stringContaining('shared-omp') })
   expect(server.herdrTabs()).toEqual([])
@@ -346,7 +334,7 @@ test('P18 malformed suite.json isolates one package and raw repair restores the 
   const directory = definitions(server)
   await reloadSuiteDefinitions(server.baseURL)
   const input = { name: '保留引用', harness: 'omp', model: 'default', thinking: 'default', skill: null, prompt: 'Keep trigger', suite: 'shared-omp' }
-  const created = await page.request.post(`${server.baseURL}/api/tasks`, { data: input })
+  const created = await apiRequest(page.request, 'POST', `${server.baseURL}/api/tasks`, { data: input })
   expect(created.status()).toBe(200)
   const saved = (await created.json()).tasks[0]
   const manifest = path.join(directory, 'suite.json')
@@ -358,16 +346,14 @@ test('P18 malformed suite.json isolates one package and raw repair restores the 
   const { options } = await server.getTasks()
   expect(options).toMatchObject({ suites: [piSuite] })
   expect(options).not.toHaveProperty('mcp')
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'task')
   await switchToTaskList(page)
   await page.getByTestId('task-edit').click()
-  await page.getByTestId('task-next').click()
   const picker = page.getByTestId('task-suite')
   await expect(picker).toHaveValue('shared-omp')
   await expect(picker.locator('option:checked')).toBeDisabled()
   await expect(page.getByTestId('task-suite-issue')).toContainText('shared-omp')
-  await page.getByTestId('task-next').click()
   await page.getByTestId('save-task').click()
   await expect(page.getByTestId('task-form-error')).toContainText('shared-omp')
   expect((await server.getTasks()).tasks).toEqual([saved])
@@ -391,7 +377,6 @@ test('P18 malformed suite.json isolates one package and raw repair restores the 
   expect(restored.options).toMatchObject({ suites: expect.arrayContaining([ompSuite, piSuite]) })
   await clickMainTab(page, 'task')
   await page.getByTestId('task-edit').click()
-  await page.getByTestId('task-next').click()
   await expect(picker).toHaveValue('shared-omp')
   await expect(picker.locator('option:checked')).toBeEnabled()
   await expect(page.getByTestId('task-suite-issue')).toHaveCount(0)

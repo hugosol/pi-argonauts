@@ -8,6 +8,7 @@
  * 「可能已过期」，恢复实况的唯一证据是又一份完整 `snapshot`；`refresh`/`health` 增量不构成恢复证据。
  */
 
+import { openEventStream } from '../security/eventStream'
 import type { ConnectionStatus } from '../sessions/sessionFeed'
 
 export type DockWatchHealth = 'live' | 'error'
@@ -61,8 +62,6 @@ export type DockWatchSource = {
 }
 
 export type DockWatchSourceFactory = (url: string) => DockWatchSource
-
-const defaultSourceFactory: DockWatchSourceFactory = (url) => new EventSource(url)
 
 function parsePayload(data: string): Record<string, unknown> | null {
   try {
@@ -118,7 +117,7 @@ function parseSnapshot(payload: Record<string, unknown>): DockWatchSnapshot | nu
 
 export type CreateDockWatchOptions = {
   url?: string
-  /** 连接的构造方式；缺省用真实 `EventSource`，测试注入假实现。 */
+  /** 连接的构造方式；缺省用认证事件流，测试注入假实现。 */
   eventSourceFactory?: DockWatchSourceFactory
 }
 
@@ -132,7 +131,7 @@ export function createDockWatchFeed(
   options: CreateDockWatchOptions = {},
 ): DockWatchFeed {
   const url = options.url ?? DOCK_WATCH_URL
-  const createSource = options.eventSourceFactory ?? defaultSourceFactory
+  const createSource = options.eventSourceFactory ?? openEventStream
 
   let snapshot: DockWatchSnapshot = EMPTY_SNAPSHOT
   let source: DockWatchSource | null = null
@@ -219,7 +218,7 @@ export function createDockWatchFeed(
     opened.addEventListener('snapshot', (event) => handleFrame('snapshot', event.data))
     opened.addEventListener('refresh', (event) => handleFrame('refresh', event.data))
     opened.addEventListener('health', (event) => handleFrame('health', event.data))
-    // 一次连接错误即降级；浏览器自行重连，恢复只由完整 snapshot 首帧完成。
+    // 一次连接错误即降级；认证事件流重连，恢复只由完整 snapshot 首帧完成。
     opened.addEventListener('error', () => noteInterrupted())
   }
 

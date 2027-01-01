@@ -20,14 +20,13 @@
   }
   .mobile-composer .nier-button[data-variant='quiet']:disabled { background: transparent; border-color: transparent; }
   .mobile-composer .nier-button[data-variant='quiet']:enabled { color: var(--reader-teal); }
-  .mobile-composer .nier-button[data-variant='primary'] { border-radius: 10px; padding: 0; }
+  .mobile-composer .nier-button[data-variant='primary'] { margin-inline-start: auto; font-size: 13px; }
   .mobile-composer .nier-button[data-variant='primary']:enabled {
     background: var(--reader-teal);
     border-color: var(--reader-teal);
     color: white;
   }
   .mobile-composer .nier-button[data-variant='primary']:disabled { background: var(--nier-control); }
-  .mobile-composer .mobile-composer-summary { font-size: 13px; padding-inline: 4px; }
   .mobile-composer .mobile-composer-status {
     flex: 1 0 100%;
     margin: 0 0 4px;
@@ -55,6 +54,15 @@
     position: relative;
     min-width: 0;
     flex: 1;
+    padding-left: 24px; /* Keep the first line in place even when the indicator is hidden. */
+  }
+  .mobile-composer-field .session-reader-working {
+    position: absolute;
+    left: 0;
+    top: 22px;
+    translate: 0 -50%;
+    font-size: 10px;
+    pointer-events: none;
   }
   .mobile-composer-field .nier-button {
     position: absolute;
@@ -70,8 +78,8 @@
     font-size: 16px;
     line-height: 24px;
     padding: 9px 44px 9px 10px;
-    border: 1px solid var(--reader-line);
-    border-radius: 10px;
+    border: var(--nier-control-edge);
+    border-radius: var(--nier-control-radius);
     background: color-mix(in srgb, var(--reader-paper) 84%, white);
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -105,7 +113,8 @@
   .mobile-composer-heading .nier-button:first-child { justify-self: start; }
   .mobile-composer-heading .nier-button:last-child { justify-self: end; font-weight: 600; }
   .mobile-composer.is-fullscreen .mobile-composer-status { flex: none; margin: 4px 12px; }
-  .mobile-composer.is-fullscreen .mobile-composer-field { min-height: 0; }
+  .mobile-composer.is-fullscreen .mobile-composer-field { min-height: 0; margin-left: 10px; }
+  .mobile-composer.is-fullscreen .session-reader-working { top: 25px; }
   .mobile-composer.is-fullscreen.nier-form .mobile-composer-field textarea {
     field-sizing: fixed;
     min-height: 100%;

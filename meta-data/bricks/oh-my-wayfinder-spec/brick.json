@@ -1,5 +1,6 @@
 {
   "name": "oh-my-wayfinder-spec",
+  "icon": "scroll",
   "description": "仅使用 Wayfinder 的 to-spec 和 to-contract 编写规格和契约。",
   "sources": [
     {

@@ -8,7 +8,7 @@ use std::{fs, path::Path};
 fn configuration(root: &Path) -> pi_argonauts::Config {
     pi_argonauts::Config::from_toml_at(&format!(
         r#"
-core.server.listen_addr = "127.0.0.1:0"
+core.server.port = 0
 [core.roots]
 project = '{}'
 [tasks]
@@ -33,9 +33,7 @@ fn startup_rejects_missing_unreadable_syntax_duplicate_and_contradictory_metadat
         &config,
         format!(
             r#"
-core.server.listen_addr = '127.0.0.1:0'
-[mdns]
-enabled = false
+core.server.port = 0
 [core.roots]
 project = '{}'
 [tasks]
@@ -124,61 +122,25 @@ metadata_file = '{}'
 // No machine-local roots or installed extensions are required.
 #[tokio::test]
 async fn configuration_reads_its_metadata_directory_from_an_unrelated_process_cwd() {
-    use std::io::{BufRead, BufReader};
     let dir = TempDir::new("delivered metadata layout");
     fs::create_dir(dir.path().join("meta-data")).unwrap();
     fs::write(dir.path().join("meta-data/task-options.toml"), CATALOG).unwrap();
     // A decoy beside the config must not be used.
     fs::write(dir.path().join("agent-options.toml"), "not TOML").unwrap();
-    let delivered = format!("core.server.listen_addr = '127.0.0.1:0'\n[core.roots]\nproject = '{}'\n[tasks]\nmetadata_file = 'meta-data/task-options.toml'\n", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display());
+    let delivered = format!("core.server.port = 0\n[core.roots]\nproject = '{}'\n[tasks]\nmetadata_file = 'meta-data/task-options.toml'\n", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display());
     let unrelated_cwd = TempDir::new("metadata unrelated cwd");
     let config_path = dir.path().join("pi-argonauts.toml");
     let defaulted = delivered.replace("metadata_file = 'meta-data/task-options.toml'", "");
     for shape in [&delivered, &defaulted] {
-        fs::write(
-            &config_path,
-            format!(
-                "{}\n[mdns]\nenabled = false\n",
-                shape.replace("0.0.0.0:18787", "127.0.0.1:0")
-            ),
-        )
-        .unwrap();
-        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
-            .arg("--config")
-            .arg(&config_path)
-            .current_dir(unrelated_cwd.path())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Some(port) = line
-                    .split("http://127.0.0.1:")
-                    .nth(1)
-                    .and_then(|v| v.trim_end_matches('/').parse::<u16>().ok())
-                {
-                    let _ = tx.send(port);
-                    // Keep the pipe open and drain remaining startup diagnostics:
-                    // the server still writes to stdout after announcing its port.
-                }
-            }
-        });
-        let received = rx.recv_timeout(std::time::Duration::from_secs(10));
-        if received.is_err() {
-            let _ = child.kill();
-            let output = child.wait_with_output().unwrap();
-            panic!(
-                "real program failed to serve: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-        let port = received.unwrap();
-        let response = get_over_tcp(([127, 0, 0, 1], port).into(), "/api/tasks").await;
-        child.kill().unwrap();
-        child.wait().unwrap();
+        fs::write(&config_path, shape).unwrap();
+        let mut panel = common::process::Process::launch(
+            std::process::Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
+                .arg("--config").arg(&config_path).current_dir(unrelated_cwd.path())
+                .stderr(std::process::Stdio::piped()),
+            std::time::Duration::from_secs(10),
+        );
+        let response = get_over_tcp(panel.addr, "/api/tasks").await;
+        panel.stop();
         assert_eq!(response.status, 200, "{}", response.body);
         let body: Value = serde_json::from_str(&response.body).unwrap();
         assert_eq!(body["options"]["models"], json!(["default", "lab-model"]));

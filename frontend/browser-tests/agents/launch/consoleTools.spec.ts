@@ -1,3 +1,4 @@
+import { openApp } from '../../support/auth'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import fs from 'node:fs'
@@ -43,7 +44,7 @@ async function holdProcess(pid: number) {
 
 test('console:tools displays compact real tool calls with expandable parameters in the packaged page', async ({ page }, testInfo) => {
   // S1/S2/S3: no injected page frames. A gated Bash gives time to see the
-  // very same row advance on the real EventSource; bytes are checked on disk.
+  // very same row advance on the real event stream; bytes are checked on disk.
   const calls = [
     ['read', { path: 'source.txt', offset: 2, limit: 1 }],
     ['write', { path: 'left/same.txt', content: WRITE }],
@@ -95,7 +96,7 @@ test('console:tools displays compact real tool calls with expandable parameters 
         model: 'gpt-6.2-sol', thinking: 'medium', skill: null, prompt: '',
       })
       const { tasks } = await server.getTasks()
-      await page.goto(server.baseURL)
+      await openApp(page, server.baseURL)
       await clickMainTab(page, 'console')
       await page.getByRole('button', { name: '发起 Agent' }).click()
       const dialog = page.getByTestId('agent-launch-dialog')

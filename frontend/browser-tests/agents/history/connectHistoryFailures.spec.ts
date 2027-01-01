@@ -1,3 +1,4 @@
+import { openApp } from '../../support/auth'
 import { expect, test } from '@playwright/test'
 import { startServer } from '../../support/support'
 import { clickMainTab } from '../../support/ui'
@@ -13,23 +14,23 @@ test('history read failure is visible and cannot impersonate a fresh successful 
       body: JSON.stringify({ sessionId: 'browser-preserved-native-id', kind: 'register', data: { cwd: 'C:/literal/browser', sessionName: 'Preserved conversation', harness: 'pi', forkSources: [{ kind: 'root', sessionId: 'browser-preserved-native-id' }] } }),
     })
     expect(registered.status).toBe(200)
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'agent')
-    await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-    await expect(page.getByRole('cell', { name: 'Preserved conversation', exact: true })).toBeVisible()
-    await page.getByRole('button', { name: '查看当前会话' }).click()
+    await page.getByRole('tab', { name: 'Agent 历史' }).click()
+    await expect(page.getByRole('article', { name: 'Preserved conversation', exact: true })).toBeVisible()
+    await page.getByRole('tab', { name: '当前会话' }).click()
     const restoreReads = blockHistoryReads(server)
     const failedRead = page.waitForResponse(response => response.url().includes('/api/agents/history'))
-    await page.getByRole('button', { name: '查看 Agent 历史' }).click()
+    await page.getByRole('tab', { name: 'Agent 历史' }).click()
     expect((await failedRead).status()).toBe(500)
-    await expect(page.getByRole('alert')).toContainText('读取 Agent 历史失败')
+    await expect(page.getByRole('alert')).toContainText('刷新 Agent 历史失败，当前显示的是上次读取的结果')
     await expect(page.getByText('尚无 Agent 历史', { exact: false })).toHaveCount(0)
-    await expect(page.getByRole('cell', { name: 'Preserved conversation', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('article', { name: 'Preserved conversation', exact: true })).toBeVisible()
     await page.screenshot({ path: test.info().outputPath('history-read-failed.png'), fullPage: true })
     restoreReads()
-    await page.getByRole('button', { name: '查看当前会话' }).click()
-    await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-    await expect(page.getByRole('cell', { name: 'Preserved conversation', exact: true })).toBeVisible()
+    await page.getByRole('tab', { name: '当前会话' }).click()
+    await page.getByRole('tab', { name: 'Agent 历史' }).click()
+    await expect(page.getByRole('article', { name: 'Preserved conversation', exact: true })).toBeVisible()
     await expect(page.getByRole('alert')).toHaveCount(0)
   } finally {
     await server.cleanup()

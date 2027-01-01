@@ -57,6 +57,8 @@ pub(crate) struct RegisterData {
     native: NativeFacts,
     #[serde(default, deserialize_with = "input_port")]
     input_port: Option<std::num::NonZeroU16>,
+    #[serde(default)]
+    compact_modes: std::sync::Arc<[super::CompactMode]>,
     launch: Option<LaunchCorrelation>,
     #[serde(default)]
     business: bool,
@@ -230,7 +232,7 @@ async fn register(
 async fn register_native(
     state: &AppState, session_id: String, data: RegisterData, snapshot: Option<ReportSnapshot>,
 ) -> Result<SessionEventAccepted, SessionEventError> {
-    let RegisterData { native, input_port, launch, fork_sources, extra, business } = data;
+    let RegisterData { native, input_port, compact_modes, launch, fork_sources, extra, business } = data;
     if !extra.is_empty() { return Err(SessionEventError::InvalidNativeSession); }
     native.validate(&session_id)?;
     let admission = match launch {
@@ -303,17 +305,19 @@ async fn register_native(
             None => crate::agent_host::launch::InstanceRegistration::attached(native.pid.and_then(|pid| {
                 let std::collections::hash_map::Entry::Occupied(entry) = inner.retired_targets.entry(pid) else { return None; };
                 let candidate = entry.get();
-                if candidate.kind != native.harness || state.sessions.policy.is_expired(candidate.released_at, now) { return None; }
-                Some(entry.remove().target)
+                if candidate.kind != native.harness || candidate.target.ended()
+                    || state.sessions.policy.is_expired(candidate.released_at, now) { return None; }
+                Some(entry.remove().target as std::sync::Arc<dyn crate::agent_host::host::LaunchProof>)
             })),
         };
         if let Some(snapshot) = &snapshot { registration.observe(snapshot); }
         let row = SessionRow {
             agent_id: agent_id.clone(), token: token.clone(), registration, business, input_port,
+            compact_modes, compact: snapshot.as_ref().map(Into::into).unwrap_or_default(),
             pending_input: None, initial_input_warning: None, host_control_warning: None,
             session_id, cwd: native.cwd, session_name, launch_title, harness: native.harness,
             session_file: native.session_file, awaiting_file: false, model: native.model, pid: native.pid,
-            last_seen: now, online: true, registered_at: now, stamp,
+            last_seen: now, online_since: now, online: true, registered_at: now, stamp,
         };
         state.viewer.set_context_usage(&row.harness, &row.session_id, snapshot.and_then(|s| s.context_usage));
         let view = row.view(now, state.sessions.policy);
@@ -361,9 +365,10 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
         return Ok(());
     }
     let row = inner.rows.get_mut(&generation).expect("authorized row");
-    let mut changed = !sessions.policy.is_online(row.last_seen, now);
+    let recovered = !sessions.policy.is_online(row.last_seen, now);
+    let mut changed = recovered;
     match change {
-        Change::Status(update, session_name) => {
+        Change::Status(mut update, session_name) => {
             if !row.registration.accepts(&update) { return Ok(()); }
             if let Some(name) = session_name && name != row.session_name {
                 state.history.refresh_name(RecordSelector { agent_id: agent_id.clone(), harness: row.harness.clone(), session_id: row.session_id.clone() }, Some(name.clone())).await
@@ -371,12 +376,13 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
                 row.session_name = name;
                 changed = true;
             }
-            if let StatusUpdate::Report(snapshot) = &update {
-                state.viewer.set_context_usage(&row.harness, &row.session_id, snapshot.context_usage);
+            if let StatusUpdate::Report(snapshot) = &mut update {
+                let compact = super::CompactObservation::from(&*snapshot);
+                changed |= row.compact != compact;
+                row.compact = compact;
+                state.viewer.set_context_usage(&row.harness, &row.session_id, snapshot.context_usage.take());
             }
-            let could_close = row.close_target().is_some();
             changed |= row.registration.report(update);
-            changed |= could_close != row.close_target().is_some();
         }
         Change::Session(SessionData { session_id, native, extra }) => {
             if !extra.is_empty() { return Err(SessionEventError::InvalidNativeSession); }
@@ -392,9 +398,13 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
             if row.pid != native.pid {
                 row.stamp.native_revision += 1;
                 row.pending_input = None;
+                changed |= !row.compact_modes.is_empty() || row.compact != Default::default();
+                row.compact_modes = Default::default();
+                row.compact = Default::default();
                 changed |= row.initial_input_warning.take().is_some();
                 changed |= row.input_port.take().is_some();
                 changed |= row.registration.instance().status() != Default::default();
+                changed |= row.registration.herdr_tab_title.is_some();
                 if row.registration.controllable().is_some() {
                     row.host_control_warning = Some("会话进程已变化，原终端的定位和关闭已不可用。请手动检查终端。");
                     changed = true;
@@ -410,6 +420,7 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
         }
         Change::Remove => unreachable!(),
     }
+    if recovered { row.online_since = now; }
     row.last_seen = now;
     row.online = true;
     if changed { sessions.hub.publish(Observation::SessionUpsert(row.view(now, sessions.policy))); }

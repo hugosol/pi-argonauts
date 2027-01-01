@@ -5,6 +5,7 @@
  * 能力事实（harness / model / thinking / skill）由后端公开，保存失败时页面不能表示已保存。
  */
 
+import { apiFetch } from '../security/client'
 import { isSuite, type Suite } from './suiteController'
 
 export type TaskType = 'normal' | 'manager' | 'chief'
@@ -181,7 +182,7 @@ async function taskRequest(
 ): Promise<TaskResult> {
   let response: Response
   try {
-    response = await fetch(input, init)
+    response = await apiFetch(input, init)
   } catch {
     return { kind: 'unreachable' }
   }

@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../../support/auth'
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -24,17 +25,21 @@ for (const width of [1280, 390]) {
     expect(registered.status).toBe(200)
     const { agentId } = await registered.json()
     const readMemo = async () => {
-      const response = await fetch(`${server!.baseURL}/api/agents/history`)
+      const response = await fetchApi(`${server!.baseURL}/api/agents/history`)
       expect(response.status).toBe(200)
       return (await response.json()).sessions[0].memo
     }
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'agent')
-    await page.getByRole('button', { name: '查看 Agent 历史' }).or(page.getByRole('tab', { name: 'Agent 历史', exact: true })).click()
-    const row = page.getByRole('row').filter({ hasText: 'Shared memo agent' })
+    await page.getByRole('tab', { name: 'Agent 历史' }).click()
+    const row = page.getByRole('article').filter({ hasText: 'Shared memo agent' })
     await row.getByRole('button', { name: '新增备注' }).click()
     const editor = row.getByRole('textbox', { name: 'Shared memo agent的备注' })
     await editor.fill('cancelled draft\nnot shared')
+    await page.getByRole('tab', { name: '当前会话' }).click()
+    await expect(editor).toBeHidden()
+    await page.getByRole('tab', { name: 'Agent 历史' }).click()
+    await expect(editor).toHaveValue('cancelled draft\nnot shared')
     expect(await readMemo()).toBeUndefined()
     await row.getByRole('button', { name: '取消', exact: true }).click()
     await expect(editor).toHaveCount(0)
@@ -69,7 +74,7 @@ for (const width of [1280, 390]) {
     await row.getByRole('button', { name: '保存', exact: true }).click()
     const savedResponse = await saved
     expect(savedResponse.ok()).toBe(true)
-    expect(savedResponse.request().postDataJSON()).toEqual({ agentId, memo })
+    expect(savedResponse.request().postDataJSON()).toEqual({ agentId, memo, tags: [] })
     await expect(editor).toHaveCount(0)
     await expect(row.getByRole('alert')).toHaveCount(0)
     await expect(row.getByRole('button', { name: '编辑备注' })).toBeVisible()
@@ -89,10 +94,10 @@ for (const width of [1280, 390]) {
     const device = await browser.newContext({ viewport: { width: width === 390 ? 1280 : 390, height: 900 } })
     try {
       const other = await device.newPage()
-      await other.goto(server.baseURL)
+      await openApp(other, server.baseURL)
       await clickMainTab(other, 'agent')
-      await other.getByRole('button', { name: '查看 Agent 历史' }).or(other.getByRole('tab', { name: 'Agent 历史', exact: true })).click()
-      const shared = other.getByRole('row').filter({ hasText: 'Shared memo agent' })
+      await other.getByRole('tab', { name: 'Agent 历史' }).click()
+      const shared = other.getByRole('article').filter({ hasText: 'Shared memo agent' })
       await expect(shared.locator('.history-memo__text')).toHaveText(memo)
       await shared.getByRole('button', { name: '编辑备注' }).click()
       await shared.getByRole('textbox').fill('')
@@ -100,10 +105,10 @@ for (const width of [1280, 390]) {
       await expect(shared.getByRole('textbox')).toHaveCount(0)
       expect(await readMemo()).toBe('')
       const sameOrigin = new URL(page.url()).origin === server.baseURL
-      await page.goto(server.baseURL)
+      await openApp(page, server.baseURL)
       await clickMainTab(page, 'agent')
-      if (!sameOrigin) await page.getByRole('button', { name: '查看 Agent 历史' }).or(page.getByRole('tab', { name: 'Agent 历史', exact: true })).click()
-      await row.getByRole('button', { name: '编辑备注' }).click()
+      if (!sameOrigin) await page.getByRole('tab', { name: 'Agent 历史' }).click()
+      await row.getByRole('button', { name: '新增备注' }).click()
       await expect(editor).toHaveValue('')
     } finally { await device.close() }
     expect(fs.readFileSync(native, 'utf8')).toBe(nativeBytes)

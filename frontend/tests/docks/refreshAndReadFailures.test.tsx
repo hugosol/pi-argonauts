@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { dockRegistry } from '../support/dockRegistry'
 
 import App from '../../src/app/App'
 import { clickMainTab } from '../support/navigation'
@@ -47,7 +48,7 @@ type BackendState = {
 function dockHandler(state: BackendState) {
   return (url: URL): Response | undefined => {
     if (url.pathname === '/api/docks') {
-      return jsonResponse(200, { docks: [{ id: 'test/dock', path: DOCK }] })
+      return jsonResponse(200, dockRegistry([{ id: 'test/dock', path: DOCK }]))
     }
     if (url.pathname === '/api/docks/overview') {
       return jsonResponse(200, {
@@ -152,7 +153,7 @@ describe('Dock 返回刷新与读取失败', () => {
   it('文件列表与浏览期间读取失败不会被伪装成空目录或干净仓库', async () => {
     mockFetch((url) => {
       if (url.pathname === '/api/docks') {
-        return jsonResponse(200, { docks: [{ id: 'test/dock', path: DOCK }] })
+        return jsonResponse(200, dockRegistry([{ id: 'test/dock', path: DOCK }]))
       }
       if (url.pathname === '/api/docks/overview') {
         return jsonResponse(200, {

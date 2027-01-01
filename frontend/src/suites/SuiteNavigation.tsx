@@ -1,11 +1,13 @@
 import { useMemo, useState, type ReactNode } from 'react'
+import { AppIcon } from '../app/AppIcon'
 import { MobileHeader } from '../app/MobileHeader'
 import { MobileSheet } from '../app/MobileSheet'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
 import { harnessLabels, type Suite, type SuiteList } from '../controllers/suiteController'
 import type { Capability } from './SuiteCapabilities'
-import { catalogEntries, HostMark, SuitePlate } from './SuitePlate'
+import { catalogEntries, SuitePlate } from './SuitePlate'
+import { HostFlag, SuiteUnit } from './SuiteUnit'
 import './suiteNavigation.css'
 
 type Host = Suite['harness']
@@ -37,6 +39,7 @@ type NavigationProps = {
   reload: ReactNode
   notice: ReactNode
   current?: string
+  pending?: string
   workspaceTitle?: string
   active: boolean
   mobile: boolean
@@ -47,7 +50,7 @@ type NavigationProps = {
   onBack: () => void
 }
 
-export function SuiteNavigation({ data, notice, current, workspaceTitle, active, mobile, busy, onCreate, onSelect, onRepair, onBack, reload }: NavigationProps) {
+export function SuiteNavigation({ data, notice, current, pending, workspaceTitle, active, mobile, busy, onCreate, onSelect, onRepair, onBack, reload }: NavigationProps) {
   const [scope, setScope] = useState<Host | 'all'>('all')
   const [query, setQuery] = useState('')
   const [folded, setFolded] = useState({ omp: false, pi: false })
@@ -78,11 +81,12 @@ export function SuiteNavigation({ data, notice, current, workspaceTitle, active,
       <div className="suite-switch-list">
         {!count && <p>{filter ? '没有匹配的 Suite。' : '尚未定义 Suite'}</p>}
         {groups.map(({ host, rows, duplicates }) => <section key={host}>
-          <h3>{harnessLabels[host]}</h3>
+          <h3><HostFlag host={host} />{harnessLabels[host]}</h3>
           {rows.map(({ suite }) => <button key={suite.id} type="button" className="work-option suite-row" disabled={busy}
-            aria-label={`${suite.name} · ${suite.id}`} aria-pressed={current === suite.id} title={suite.id}
+            aria-label={`${suite.name} · ${suite.id}`} aria-pressed={(pending ?? current) === suite.id} aria-busy={pending === suite.id} title={suite.id}
             onClick={() => { close?.(); onSelect(suite) }}>
-            <HostMark host={host} /><span>{suite.name}{duplicates.has(suite.name) && <code>{suite.id}</code>}</span>
+            <SuiteUnit host={host} type={suite.suiteType} icon={suite.icon} />
+            <span>{suite.name}{duplicates.has(suite.name) && <code>{suite.id}</code>}</span>
           </button>)}
         </section>)}
       </div>
@@ -101,12 +105,22 @@ export function SuiteNavigation({ data, notice, current, workspaceTitle, active,
   }
 
   const fixedToggle = <label className="suite-fixed-toggle"><input type="checkbox" checked={fixed} onChange={event => setFixed(event.target.checked)} />显示固定 Suite</label>
-  const create = <NierButton variant={mobile ? 'quiet' : 'primary'} disabled={busy} onClick={() => onCreate(scope === 'pi' ? 'pi' : 'omp')} aria-label="创建 Suite">
+  const create = <NierButton variant={mobile ? 'quiet' : 'primary'} disabled={busy || !!pending} onClick={() => onCreate(scope === 'pi' ? 'pi' : 'omp')} aria-label="创建 Suite">
     {mobile ? '创建 Suite' : <><span aria-hidden="true">＋</span>创建</>}
   </NierButton>
   return <section className="suite-catalog" aria-label="Suite 列表">
     {mobile ? <MobileHeader title="Suite" more={<>{create}{reload}</>} /> : <header className="work-actions">
-      <h1><NierTitleText>Suite</NierTitleText></h1>
+      <h1>
+        <svg className="suite-standard" aria-hidden="true" focusable="false" width="66" height="60" viewBox="0 0 66 60" fill="currentColor">
+          <path d="M7 0 11 6 7 10 3 6ZM6 9H8V58H6ZM3 10H11V12H3ZM3 43H11V45H3ZM4 56H10L12 60H2Z" />
+          <g className="suite-standard-cloth">
+            <path d="M10 10Q22 5 37 9T63 8V44Q52 49 37 45T10 46Z" />
+            <path d="M13 12Q23 8 37 12T60 12V42Q51 46 37 42T13 42Z" fill="none" stroke="var(--nier-control)" />
+            <g transform="translate(22 13) scale(1.4)" color="var(--nier-raised)"><AppIcon name="suite" selected /></g>
+          </g>
+        </svg>
+        <NierTitleText>Suite</NierTitleText>
+      </h1>
       {reload}{fixedToggle}{create}
     </header>}
     {notice}
@@ -115,11 +129,11 @@ export function SuiteNavigation({ data, notice, current, workspaceTitle, active,
       {data.errors.map(error => <div key={error.id}>
         <p><strong>Suite · {error.id}</strong><br />{error.message}</p>
         {data.suites.find(suite => suite.id === error.id)?.suiteType !== 'system' &&
-          <NierButton disabled={busy} onClick={() => onRepair(error.id)}>修复 {error.id}</NierButton>}
+          <NierButton disabled={busy || !!pending} onClick={() => onRepair(error.id)}>修复 {error.id}</NierButton>}
       </div>)}
     </details>}
     <div className="suite-search">
-      <input className="suite-input" type="search" aria-label="搜索 Suite" placeholder="搜索名称、ID、资源路径或服务名称…"
+      <input className="suite-input" type="search" aria-label="搜索 Suite" placeholder="搜索名称、ID、描述、路径或服务…"
         value={query} onChange={event => setQuery(event.target.value)} />
       <div className="suites-filters" role="group" aria-label="按宿主筛选">
         {(['all', ...hosts] as const).map(host => <button type="button" key={host} aria-pressed={scope === host} onClick={() => setScope(host)}>
@@ -129,12 +143,14 @@ export function SuiteNavigation({ data, notice, current, workspaceTitle, active,
       {mobile && fixedToggle}
     </div>
     {!count && <p>{filter ? '没有匹配的 Suite。' : '尚未定义 Suite'}</p>}
-    {groups.map(({ host, rows }) => <section className="suite-group" key={host}>
+    {groups.map(({ host, rows }) => <section className="suite-group" key={host} data-host={host}>
       <h2><button type="button" aria-expanded={!folded[host]} onClick={() => setFolded({ ...folded, [host]: !folded[host] })}>
-        {harnessLabels[host]} <small>{rows.length}</small><span aria-hidden="true">{folded[host] ? '+' : '−'}</span>
+        <HostFlag host={host} />{harnessLabels[host]} <small>{rows.length}</small>
+        <span className="suite-group-rule" aria-hidden="true" />
+        <span aria-hidden="true">{folded[host] ? '+' : '−'}</span>
       </button></h2>
       {!folded[host] && <div className="suite-plates">
-        {rows.map(entry => <SuitePlate key={entry.suite.id} {...entry} busy={busy} onSelect={onSelect} />)}
+        {rows.map(entry => <SuitePlate key={entry.suite.id} {...entry} busy={busy} pending={pending === entry.suite.id} onSelect={onSelect} />)}
       </div>}
     </section>)}
   </section>

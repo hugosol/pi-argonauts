@@ -8,7 +8,8 @@
 }
 .suites-panel *, .suites-panel *::before, .suites-panel *::after { box-sizing: border-box; }
 .suites-panel :where(h1, h2, h3) { margin: 0; }
-.suites-panel h2 { font-size: 23px; line-height: 1.35; font-weight: 600; }
+.suites-panel h2:not(.mobile-sheet-bar h2) { font-size: 23px; line-height: 1.35; font-weight: 600; }
+.suite-profile .mobile-sheet-bar { grid-template-columns: minmax(0, 1fr) auto auto; }
 .suites-panel :where(button, summary) { cursor: pointer; }
 .suites-panel :where(button, input, select, summary, .suite-input):focus-visible { outline: 2px solid var(--suite-tone); outline-offset: 2px; }
 .suites-panel :where(button):disabled { cursor: not-allowed; }
@@ -20,6 +21,7 @@
 .suite-input::placeholder { color: var(--nier-muted); opacity: 1; }
 .suite-description { font-size: 14px; line-height: 1.6; margin-bottom: 12px; color: var(--nier-muted); }
 .suite-fixed-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; cursor: pointer; }
+.suite-workspace .suite-fixed-toggle { font-size: 13px; min-height: 44px; }
 .suite-fixed-toggle input { width: 18px; height: 18px; accent-color: var(--suite-tone); }
 .suite-paths { list-style: none; margin: 0; padding: 0; }
 .suite-title code { color: var(--nier-muted); }
@@ -27,8 +29,28 @@
 .suite-workspace fieldset { border: none; padding: 0; margin: 0; min-width: 0; }
 .suite-heading { padding-bottom: 16px; margin-bottom: 18px; border-bottom: 1px solid var(--nier-line); }
 .suite-title { margin-right: auto; min-width: 0; flex: 1 1 180px; }
-.suite-title > div { display: flex; gap: 12px; align-items: center; }
-.suite-title span { color: var(--nier-muted); font-size: 13px; font-weight: 600; }
+.suite-title:has(> .suite-unit) {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; align-items: center;
+  & > .suite-unit { grid-row: span 2; }
+  & > div { align-self: end; }
+  & > code { align-self: start; }
+}
+.suite-title > div { display: flex; gap: 12px; align-items: center; min-width: 0; }
+.suite-title h2 { min-width: 0; }
+.suite-host { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; color: var(--nier-muted); font-size: 13px; font-weight: 600; }
+.suite-purpose { margin: 0 0 6px; white-space: pre-wrap; line-height: 1.6; }
+.suite-profile { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: end; gap: 14px; max-width: 48rem; margin-bottom: 12px; }
+.suite-profile textarea { resize: vertical; line-height: 1.5; margin-top: 6px; background: var(--nier-raised); }
+.suites-panel .suite-dialog:has(.suite-unit-grid) { max-width: min(31rem, calc(100% - 2rem)); }
+.suite-unit-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding-block: 6px; }
+.suite-unit-choice, .suite-unit-trigger {
+  display: grid; place-items: center; padding: 2px 0 6px; border: var(--nier-control-edge);
+  color: var(--nier-ink); background: var(--nier-raised); font: inherit; font-size: 13px;
+  &:is(:hover, :focus-visible, [aria-pressed='true']) { background: var(--nier-ink); color: var(--nier-raised); }
+  &[aria-pressed='true'] { box-shadow: inset 0 0 0 2px var(--nier-ink), inset 0 0 0 3px var(--nier-control); }
+}
+.suite-unit-trigger { width: 86px; min-height: 72px; }
+@media (max-width: 359px) { .suite-unit-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .suite-title .suite-input { max-width: 24em; }
 .suite-title code { display: block; margin-top: 4px; user-select: all; }
 .suite-mode {
@@ -84,7 +106,8 @@
 @media (max-width: 1160px) {
   .suite-heading .nier-button { padding-inline: 8px; }
 }
-[data-viewport='mobile'] .suite-title:not(:has(input)) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+[data-viewport='mobile'] .suite-unit-grid { padding-inline: 4px; }
+[data-viewport='mobile'] .suite-unit-choice[aria-pressed='true'] { background: #314f42; box-shadow: inset 0 0 0 2px #314f42, inset 0 0 0 3px #e2b473; }
 @media (max-width: 760px) {
   .suite-mode { margin-bottom: 10px; padding: 9px 12px; }
   .suites-panel { --suite-height: calc(100dvh - var(--header-height) - 88px); }

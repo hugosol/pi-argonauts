@@ -1,6 +1,8 @@
 {
   "name": "代码库探索",
   "harness": "pi",
+  "icon": "ninja",
+  "description": "梳理代码调用关系，查阅在线文档。",
   "bricks": [
     "oh-my-wayfinder",
     "grill-me",

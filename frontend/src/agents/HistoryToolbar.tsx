@@ -1,4 +1,6 @@
-import { useRef, type ReactNode, type RefObject } from 'react'
+import { useState, type ComponentProps, type ReactNode, type RefObject } from 'react'
+import type { HistoryQuery, HistoryTag } from '../controllers/agentController'
+import { TagInput, toggleTag } from './HistoryTags'
 import { NierButton } from '../app/NierButton'
 import './history.css'
 
@@ -10,38 +12,39 @@ type Pagination = {
   navigate: (page: number) => void
 }
 
-type Search = {
-  label: string
-  placeholder: string
-  value: string
-  onChange: (value: string) => void
-  onCompositionStart?: () => void
-  onCompositionEnd?: (value: string) => void
+type Search = Omit<ComponentProps<typeof TagInput>, 'mode' | 'onDelete' | 'disabled'>
+
+export function useHistorySearch<T extends HistoryQuery>(selection: T, navigate: (next: T) => void) {
+  const [query, setQuery] = useState('')
+  const [composing, setComposing] = useState(false)
+  // Keep suggestions available while a keyword change replaces the visible page.
+  const [library, setLibrary] = useState<HistoryTag[]>([])
+  function select(tags: string[], value: string) {
+    setQuery(value)
+    navigate({ ...selection, tags, page: 1, q: value.trim() })
+  }
+  return {
+    keyword: query.trim(), composing, setComposing, library, setLibrary,
+    toggle: (name: string) => select(toggleTag(selection.tags, name), query),
+    search: {
+      library, selected: selection.tags, value: query, onChange: setQuery, onSelect: select,
+      onCompositionStart: () => setComposing(true),
+      onCompositionEnd: (value: string) => { setQuery(value); setComposing(false) },
+    },
+  }
 }
 
 export function HistoryToolbar({ search, children, count, pagination }: {
-  search?: Search
+  search: Search
   children?: ReactNode
   count?: string
   pagination?: Pagination
 }) {
-  const input = useRef<HTMLInputElement>(null)
   return <div className="history-toolbar">
-    {search && <div className="history-search">
-      <label>
-        {search.label}
-        <input ref={input} type="search" value={search.value} placeholder={search.placeholder}
-          onCompositionStart={search.onCompositionStart}
-          onCompositionEnd={event => search.onCompositionEnd?.(event.currentTarget.value)}
-          onChange={event => search.onChange(event.target.value)} />
-      </label>
-      {search.value && <NierButton variant="quiet" aria-label="清空搜索" onClick={() => {
-        search.onChange('')
-        input.current?.focus()
-      }}>
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" stroke="currentColor" strokeWidth="1.6"><path d="M4 4l12 12M4 16L16 4" /></svg>
-      </NierButton>}
-    </div>}
+    <div className="history-search">
+      <span>{search.label}</span>
+      <TagInput mode="search" {...search} />
+    </div>
     {children}
     {count && <p role="status">{count}</p>}
     {pagination && <HistoryPagination {...pagination} position="top" />}

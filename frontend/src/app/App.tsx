@@ -16,7 +16,8 @@ import { DocksPanel } from '../docks/DocksPanel'
 import { AgentPanel, selectedHistoryAgentId } from '../agents/AgentPanel'
 import { SessionReader } from '../sessions/SessionReader'
 import { useMobileBack } from './useMobileBack'
-import { LaunchView, useViewer } from '../sessions/useViewer'
+import { LaunchView, useViewer, type ViewActions } from '../sessions/useViewer'
+import { useToast } from './Toast'
 import { ChiefEntry } from '../agents/ChiefEntry'
 import { AgentLaunchDialog } from '../agents/AgentLaunchDialog'
 import { ConsoleAgentWorkspace } from '../agents/ConsoleAgentWorkspace'
@@ -24,6 +25,10 @@ import { ConsoleAgentHistory } from '../agents/ConsoleAgentHistory'
 import { fetchActiveConsoleAgents, type ConsoleAgent } from '../controllers/agentController'
 import { SchedulerPanel } from '../scheduler/SchedulerPanel'
 import { TriggerPanel } from '../triggers/TriggerPanel'
+import { SecurityPanel } from '../security/SecurityPanel'
+import { LoginPanel } from '../login/LoginPanel'
+import { OpenModelLogin } from '../agents/ModelLoginRecovery'
+import type { BrowserLogin } from '../security/api'
 import { ConfigPanel } from '../config/ConfigPanel'
 import { createConfigSession } from '../config/DetailList'
 import { EMPTY_SESSION_FEED, type SessionFeed } from '../sessions/sessionFeed'
@@ -37,18 +42,18 @@ import type { SchedulerNavigation } from '../scheduler/navigation'
 const TAB_GROUPS = [
   ['tasks', 'files', 'agent', 'viewer', 'suite', 'brick'],
   ['scheduler', 'console', 'behavior', 'trigger'],
-  ['service', 'config'],
+  ['service', 'config', 'security', 'login'],
 ] as const
 const TAB_ORDER = TAB_GROUPS.flat()
 type TabKey = (typeof TAB_ORDER)[number]
 const TAB_LABELS: Record<TabKey, string> = {
   tasks: 'task', files: 'dock', scheduler: 'scheduler', console: 'console', service: 'service',
-  agent: 'agent', viewer: 'viewer', suite: 'suite', brick: 'brick', behavior: 'behavior', trigger: 'trigger', config: 'config',
+  agent: 'agent', viewer: 'viewer', suite: 'suite', brick: 'brick', behavior: 'behavior', trigger: 'trigger', config: 'config', security: 'security', login: 'login',
 }
 const TAB_ICONS: Record<TabKey, AppIconName> = {
-  tasks: 'task', files: 'dock', agent: 'agent', viewer: 'viewer', suite: 'suite', brick: 'brick',
+  tasks: 'crossedSwords', files: 'dock', agent: 'agent', viewer: 'viewer', suite: 'suite', brick: 'brick',
   scheduler: 'map', console: 'console', behavior: 'behavior', trigger: 'trigger',
-  service: 'service', config: 'config',
+  service: 'service', config: 'config', security: 'security', login: 'login',
 }
 
 function groupForTab(tab: TabKey) {
@@ -65,16 +70,40 @@ function groupForTab(tab: TabKey) {
 export default function App({
   sessionFeed = EMPTY_SESSION_FEED,
   dockWatchFeed,
+  login,
 }: {
+  login?: BrowserLogin
   sessionFeed?: SessionFeed
   dockWatchFeed?: DockWatchFeed
 } = {}) {
   const [historyAgentId, setHistoryAgentId] = useState(selectedHistoryAgentId)
   const viewer = useViewer(sessionFeed)
-  const view = { viewer, onView: () => selectTab('viewer') }
+  const hasViewer = viewer.sessions.length > 0
+  const viewRequest = useRef(0)
+  const { toast, setToast } = useToast(true)
+  const view: ViewActions = {
+    sessions: viewer.sessions,
+    async onView(target, mode = 'foreground') {
+      const foreground = mode === 'foreground'
+      const request = foreground ? ++viewRequest.current : viewRequest.current
+      if (foreground) setToast(null)
+      const item = await viewer.add(target)
+      if (request !== viewRequest.current) return
+      if (!item) {
+        setToast({ kind: 'error', text: `无法将 ${target.displayName} 加入 viewer，请检查连接后重试。` })
+      } else if (foreground && selectTab('viewer')) {
+        viewer.select(item)
+      }
+    },
+  }
   const [initialReader] = useState(selectedReaderLocation)
-  const initialTab: TabKey = initialReader ? 'files' : historyAgentId !== null ? 'agent' : TAB_GROUPS[0][0]
-  const [tab, setTab] = useState<TabKey>(initialTab)
+  const [tab, setTab] = useState<TabKey>(() => {
+    if (initialReader) return 'files'
+    if (historyAgentId !== null) return 'agent'
+    return hasViewer ? 'viewer' : 'tasks'
+  })
+  const [loginProvider, setLoginProvider] = useState<string>()
+  if (tab === 'viewer' && !hasViewer) setTab('agent')
   const [configSession] = useState(createConfigSession)
   const [issues, setIssues] = useState({ suite: 0, brick: 0 })
   const [consoleLaunchOpen, setConsoleLaunchOpen] = useState(false)
@@ -101,7 +130,6 @@ export default function App({
   const schedulerNavigationGuard = useRef<(() => boolean) | null>(null)
   const acceptedHash = useRef(window.location.hash)
   const schedulerTab = tab === 'scheduler' || tab === 'behavior'
-  const visibleTabs: readonly TabKey[] = showAll ? TAB_ORDER : TAB_GROUPS[0]
   const appLayout = useRef<HTMLDivElement>(null)
   const conversationVisible = tab === 'viewer' || (consoleActive && consoleView === 'conversation')
 
@@ -167,6 +195,8 @@ export default function App({
 
   function selectTab(next: TabKey, guarded = true) {
     if (next !== tab && guarded && schedulerTab && schedulerNavigationGuard.current?.() === false) return false
+    if (next !== 'login') setLoginProvider(undefined)
+    if (next !== tab) viewRequest.current++
     setTab(next)
     return true
   }
@@ -187,6 +217,12 @@ export default function App({
     })
     return () => { current = false }
   }, [consoleActive])
+
+  function openModelLogin(provider?: string) {
+    if (!selectTab('login')) return false
+    setLoginProvider(provider)
+    return true
+  }
 
   function openConsoleAgent(agent: ConsoleAgent) {
     if (retiredConsoleRuns.current.has(agent.runId)) return
@@ -254,37 +290,30 @@ export default function App({
 
   function selectAdjacentTab(event: KeyboardEvent<HTMLDivElement>) {
     if (!(event.target instanceof HTMLElement) || event.target.role !== 'tab') return
-    const index = visibleTabs.indexOf(tab)
-    const columns = mobile ? 1 : 2
-    let nextIndex: number
-    switch (event.key) {
-      case 'ArrowDown':
-        nextIndex = (index + columns) % visibleTabs.length
-        break
-      case 'ArrowUp':
-        nextIndex = (index - columns + visibleTabs.length) % visibleTabs.length
-        break
-      case 'ArrowRight':
-      case 'ArrowLeft':
-        // With two columns either direction selects the other cell in the row.
-        nextIndex = mobile
-          ? (index + (event.key === 'ArrowRight' ? 1 : -1) + visibleTabs.length) % visibleTabs.length
-          : index % 2 === 0 ? index + 1 : index - 1
-        break
-      case 'Home':
-        nextIndex = 0
-        break
-      case 'End':
-        nextIndex = visibleTabs.length - 1
-        break
-      default:
-        return
-    }
+    const slots: readonly TabKey[] = showAll ? TAB_ORDER : TAB_GROUPS[0]
+    const index = slots.indexOf(tab)
+    const horizontal = event.key === 'ArrowRight' || event.key === 'ArrowLeft'
+    let next: TabKey
+    if (event.key === 'Home') next = slots[0]
+    else if (event.key === 'End') next = slots[slots.length - 1]
+    else if (horizontal && !mobile) {
+      next = slots[index % 2 === 0 ? index + 1 : index - 1]
+    } else if (horizontal || event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      const step = mobile ? 1 : 2
+      const first = index % step
+      const last = index + Math.floor((slots.length - 1 - index) / step) * step
+      const forward = event.key === 'ArrowDown' || event.key === 'ArrowRight'
+      let cursor = index
+      do {
+        if (forward) cursor = cursor === last ? first : cursor + step
+        else cursor = cursor === first ? last : cursor - step
+      } while (!tabRefs.current[slots[cursor]])
+      next = slots[cursor]
+    } else return
 
-    // 方向键只属于顶层入口：阻止页面滚动，并同步选中态与焦点。
     event.preventDefault()
-    const next = visibleTabs[nextIndex]
-    if (selectTab(next)) tabRefs.current[next]?.focus()
+    const button = tabRefs.current[next]
+    if (button && selectTab(next)) button.focus()
   }
 
   return (
@@ -316,12 +345,13 @@ export default function App({
           <div role="tablist" aria-label="Pi-Argonauts 主界面分区" onKeyDown={selectAdjacentTab}>
             {TAB_GROUPS.map((tabs, index) => (showAll || index === 0) && <div key={index} className="layout-nav-group">
               {tabs.map(key => {
+                if (key === 'viewer' && !hasViewer) return mobile ? null : <div key={key} aria-hidden="true" />
                 const count = key === 'suite' || key === 'brick' ? issues[key] : 0
                 const issueLabel = count ? `配置错误 · ${count}` : undefined
                 return <button key={key} type="button" role="tab" id={`tab-${key}`} className={tab === key ? 'layout-nav-item is-active' : 'layout-nav-item'} data-testid={`tab-${key}`}
                 title={issueLabel} aria-description={issueLabel}
                 aria-selected={tab === key} aria-controls={key === 'behavior' ? 'panel-scheduler' : `panel-${key}`} ref={(node) => { tabRefs.current[key] = node }} onClick={() => { if (selectTab(key) && drawerOpen) dismissDrawer() }}>
-                <AppIcon className="layout-nav-icon" name={TAB_ICONS[key]} selected={tab === key} />
+                <AppIcon className="layout-nav-icon" name={key === 'brick' && !mobile ? 'brickCard' : TAB_ICONS[key]} selected={tab === key} />
                 <span>{TAB_LABELS[key]}</span>
                 {count > 0 && <b className="layout-nav-issues" aria-hidden="true">{count}</b>}
               </button>
@@ -337,6 +367,7 @@ export default function App({
 
         </nav>
         <LaunchView value={view}>
+        <OpenModelLogin value={openModelLogin}>
         <main inert={drawerOpen} className={tab === 'console' && consoleView === 'conversation' ? 'panel panel--console layout-content' : (tab === 'files' || tab === 'tasks' || tab === 'service' || tab === 'config' || (tab === 'console' && consoleView === 'history')) ? 'panel panel--wide layout-content' : 'panel layout-content'}>
 
       <div id="panel-console" role="tabpanel" aria-labelledby="tab-console" className="tabpanel" hidden={tab !== 'console'}>
@@ -375,12 +406,12 @@ export default function App({
         data-testid="panel-agent"
         hidden={tab !== 'agent'}
       >
-        {page(tab === 'agent', <AgentPanel feed={sessionFeed} {...view} historyAgentId={historyAgentId ?? undefined} onCloseHistoryLink={() => { window.location.hash = '' }} />)}
+        {page(tab === 'agent', <AgentPanel active={tab === 'agent'} feed={sessionFeed} {...view} historyAgentId={historyAgentId ?? undefined} onCloseHistoryLink={() => { window.location.hash = '' }} />)}
       </div>
 
-      <div id="panel-viewer" role="tabpanel" aria-labelledby="tab-viewer" className="tabpanel" hidden={tab !== 'viewer'}>
+      {hasViewer && <div id="panel-viewer" role="tabpanel" aria-labelledby="tab-viewer" className="tabpanel" hidden={tab !== 'viewer'}>
         {page(tab === 'viewer', <SessionReader feed={sessionFeed} viewer={viewer} active={tab === 'viewer'} />)}
-      </div>
+      </div>}
 
       <div
         id="panel-tasks"
@@ -432,6 +463,14 @@ export default function App({
         {page(tab === 'trigger', <TriggerPanel active={tab === 'trigger'} />)}
       </div>
 
+      <div id="panel-security" role="tabpanel" aria-labelledby="tab-security" className="tabpanel" hidden={tab !== 'security'}>
+        {tab === 'security' && login && page(true, <SecurityPanel login={login} />)}
+      </div>
+
+      <div id="panel-login" role="tabpanel" aria-labelledby="tab-login" className="tabpanel" hidden={tab !== 'login'}>
+        {tab === 'login' && page(true, <LoginPanel initialProvider={loginProvider} />)}
+      </div>
+
       <div id="panel-config" role="tabpanel" aria-labelledby="tab-config" className="tabpanel" tabIndex={0} hidden={tab !== 'config'}>
         {tab === 'config' && page(true, <ConfigPanel session={configSession} />)}
       </div>
@@ -449,7 +488,9 @@ export default function App({
         onTakeoverChange={setShutdownTakeover}
       />
         </main>
+        </OpenModelLogin>
         </LaunchView>
+        {toast}
       </div>
     </div>
   )

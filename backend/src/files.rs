@@ -35,6 +35,24 @@ impl DirectoryEntry {
     }
 }
 
+#[cfg(unix)]
+fn has_multiple_links(_: &File, meta: &Metadata) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(meta.nlink() > 1)
+}
+
+#[cfg(windows)]
+fn has_multiple_links(file: &File, _: &Metadata) -> io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // The borrowed file keeps this handle open while Windows fills the output structure.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(info.nNumberOfLinks > 1)
+}
+
 struct Scope { lexical: PathBuf, resolved: PathBuf }
 /// Only borrowed inside a coordinated callback; cannot be constructed by callers.
 pub struct FileAccess { scopes: Vec<Scope> }
@@ -122,7 +140,7 @@ fn identity(path: PathBuf) -> PathBuf {
     PathBuf::from(OsString::from_wide(&folded))
 }
 // Resolve existing ancestors so aliases share coordination even before a leaf exists.
-fn resolved(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn resolved(path: &Path) -> io::Result<PathBuf> {
     let mut ancestor = path;
     let mut tail = Vec::new();
     loop {
@@ -254,9 +272,40 @@ impl FileAccess {
     pub fn check_readable(&self, path: impl AsRef<Path>) -> io::Result<()> {
         self.authorize(path.as_ref(), false)?; File::open(path).map(drop)
     }
+    /// Read bounded UTF-8 from a single regular file, never through a leaf link.
+    pub(crate) fn read_regular_text(&self, path: &Path, limit: usize) -> io::Result<String> {
+        use std::io::Read;
+        self.authorize(path, false)?;
+        let mut options = File::options();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        let file = options.open(path)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() || crate::docks::browse::is_link_like(&meta) || has_multiple_links(&file, &meta)? {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "必须是无链接的普通文件"));
+        }
+        if meta.len() > limit as u64 { return Err(io::ErrorKind::FileTooLarge.into()); }
+        let mut text = String::with_capacity(meta.len() as usize);
+        // A writer outside this process may grow the file after the metadata check.
+        file.take(limit as u64 + 1).read_to_string(&mut text)?;
+        if text.len() > limit { return Err(io::ErrorKind::FileTooLarge.into()); }
+        Ok(text)
+    }
     pub fn read_dir(&self, path: impl AsRef<Path>) -> io::Result<Vec<DirectoryEntry>> {
-        self.authorize(path.as_ref(), false)?;
-        fs::read_dir(path)?.map(|entry| {
+        self.read_dir_up_to(path.as_ref(), usize::MAX)
+    }
+    pub(crate) fn read_dir_up_to(&self, path: &Path, limit: usize) -> io::Result<Vec<DirectoryEntry>> {
+        self.authorize(path, false)?;
+        fs::read_dir(path)?.take(limit).map(|entry| {
             let entry = entry?;
             Ok(DirectoryEntry { path: entry.path(), name: entry.file_name(), file_type: entry.file_type() })
         }).collect()

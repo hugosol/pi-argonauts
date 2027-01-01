@@ -13,13 +13,12 @@
 #[path = "../common/mod.rs"]
 mod common;
 
-use std::io::Read;
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
 
+use common::process::Process as Panel;
 use common::sse::SseConnection;
 use common::{HttpResponse, TempDir, TestServer, post_json_over_tcp};
 use pi_argonauts::PowerOff;
@@ -43,9 +42,8 @@ impl PowerOff for NeverPowerOff {
 /// 关机倒计时取一个很长的值：这些用例只在会话窗口上做判定，万一形成了安排也在很久之后到期。
 fn config_text(sessions: &str) -> String {
     format!(
-        "core.server.listen_addr = \"127.0.0.1:0\"\n\n\
+        "core.server.port = 0\n\n\
          [shutdown]\ncountdown_seconds = 3600\n\n\
-         [mdns]\nenabled = false\n\n\
          [core.roots]\nproject = '{project}'\n\n\
          {sessions}", project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display()
     )
@@ -470,7 +468,7 @@ async fn the_configured_online_window_blocks_and_then_allows_the_automatic_arran
     );
 }
 
-/// 一份真实进程可用的启动输入：回环随机端口、关闭 mDNS、关机动作用长倒计时。
+/// 一份真实进程可用的启动输入：回环随机端口、关机动作用长倒计时。
 ///
 /// 本票的进程用例**从不**提交任何关机意图（不手动开始、不设置监听），因此关机动作用永不可达；
 /// 长倒计时只是把「万一」也压到一个小时之后。
@@ -479,9 +477,8 @@ fn process_config_text(sessions: &str, instance: &str) -> String {
     let metadata_file = common::test_metadata_file();
     let metadata_file = toml::Value::String(metadata_file.to_string_lossy().into_owned());
     format!(
-        "core.server.listen_addr = \"127.0.0.1:0\"\n\n\
+        "core.server.port = 0\n\n\
          [shutdown]\ncountdown_seconds = 3600\n\n\
-         [mdns]\nenabled = false\n\n\
          [core.roots]\nproject = '{project}'\ndata = '{instance}'\n\n\
          [tasks]\nmetadata_file = {metadata_file}\n\n\
          {sessions}\n", project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display()
@@ -496,70 +493,14 @@ fn write_process_config(dir: &TempDir, instance: &str, sessions: &str) -> PathBu
     config_path
 }
 
-/// 受测的真实 pi-argonauts 进程：交付二进制、真实端口、只经真 TCP／SSE 观察。
-struct Panel {
-    child: Child,
-    log: Arc<Mutex<Vec<u8>>>,
-    port: u16,
-}
-
 impl Panel {
-    /// 用给定配置文件启动真实二进制；返回时已经拿到它实际监听的端口。
     fn start(config_path: &Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
-            .current_dir(config_path.parent().expect("临时配置所在目录"))
-            .arg("--config")
-            .arg(config_path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("启动 pi-argonauts 进程");
-
-        let log = Arc::new(Mutex::new(Vec::new()));
-        for source in [
-            Box::new(child.stdout.take().expect("stdout")) as Box<dyn Read + Send>,
-            Box::new(child.stderr.take().expect("stderr")) as Box<dyn Read + Send>,
-        ] {
-            capture(source, Arc::clone(&log));
-        }
-
-        let mut panel = Panel {
-            child,
-            log,
-            port: 0,
-        };
-        panel.port = panel.wait_for_listen_port();
-        panel
-    }
-
-    fn addr(&self) -> SocketAddr {
-        SocketAddr::from(([127, 0, 0, 1], self.port))
-    }
-
-    /// 启动输出（交付运行时自己报告的加载结果）。
-    fn log_text(&self) -> String {
-        String::from_utf8_lossy(&self.log.lock().expect("读取日志")).into_owned()
-    }
-
-    /// 从启动输出里取得实际监听端口（配置用 0 端口，端口由系统分配）。
-    fn wait_for_listen_port(&mut self) -> u16 {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            let text = self.log_text();
-            if let Some((_, address)) = text.split_once("Listening on http://")
-                && let Some((host_port, _)) = address.split_once('/')
-            {
-                let addr: SocketAddr = host_port.parse().expect("监听地址");
-                assert!(addr.ip().is_loopback());
-                return addr.port();
-            }
-            assert!(
-                Instant::now() < deadline,
-                "等待启动输出超时；已收到的输出：\n{text}"
-            );
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        Self::launch(
+            Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
+                .current_dir(config_path.parent().expect("临时配置所在目录"))
+                .arg("--config").arg(config_path).stderr(Stdio::piped()),
+            Duration::from_secs(30),
+        )
     }
 
     /// 经真 TCP 提交一条带 JSON 请求体的会话事件。
@@ -591,36 +532,6 @@ impl Panel {
             .unwrap_or_default()
     }
 
-    fn is_running(&mut self) -> bool {
-        self.child.try_wait().expect("查询子进程状态失败").is_none()
-    }
-
-    /// 结束进程：窗口策略只属于当前进程，进程结束后不留后台行为。
-    fn stop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-impl Drop for Panel {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
-/// 把一路输出持续读进共享缓冲区。
-fn capture(mut source: Box<dyn Read + Send>, log: Arc<Mutex<Vec<u8>>>) {
-    std::thread::spawn(move || {
-        let mut buffer = [0u8; 1024];
-        while let Ok(read) = source.read(&mut buffer) {
-            if read == 0 {
-                return;
-            }
-            log.lock()
-                .expect("写入日志")
-                .extend_from_slice(&buffer[..read]);
-        }
-    });
 }
 
 #[tokio::test]
@@ -640,6 +551,8 @@ async fn a_real_process_serves_only_config_on_an_illegal_session_window() {
             &format!("[sessions]\n{field} = {literal}\n"),
         );
         let panel = Panel::start(&config_path);
+        let anonymous = panel.anonymous("GET", "/api/config/source").await;
+        assert_eq!(anonymous.status, 401, "configuration diagnostics require login");
         let mode = common::get_over_tcp(panel.addr(), "/api/config/mode").await;
         assert_eq!(serde_json::from_str::<Value>(&mode.body).unwrap()["mode"], "config-only");
         let source = common::get_over_tcp(panel.addr(), "/api/config/source").await;

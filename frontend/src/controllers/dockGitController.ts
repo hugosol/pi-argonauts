@@ -5,6 +5,8 @@
  * 读取失败必须显示为明确错误，不能当作「没有待提交变更」。
  */
 
+import { apiFetch } from '../security/client'
+
 export type DiffSide =
   | { kind: 'absent' }
   | { kind: 'text'; content: string; size: number }
@@ -438,12 +440,21 @@ function isDockSummary(value: unknown): value is DockSummary {
   return !('sync' in value) || value.sync === undefined || isSyncFacts(value.sync)
 }
 
+// Only the binding and error are known. Never carry old branch, merge or action eligibility forward.
+export function unavailableDockSummary(path: string, message?: string): DockSummary {
+  return { path, repository: false, conflict: false, error: message || '无法读取 Dock 状态，请刷新页面。' }
+}
+
 /** 概览响应是带 `docks` 数组的对象；形状不符时返回 null，而不是猜一个空列表。 */
 function parseOverview(payload: unknown): DockSummary[] | null {
   if (typeof payload !== 'object' || payload === null) return null
   if (!('docks' in payload)) return null
   const docks = payload.docks
-  if (!Array.isArray(docks) || !docks.every(isDockSummary)) return null
+  if (!Array.isArray(docks)) return null
+  for (const [index, summary] of docks.entries()) {
+    if (!isDockSummary(summary)) return null
+    if (summary.error !== undefined) docks[index] = unavailableDockSummary(summary.path, summary.error)
+  }
   return docks
 }
 
@@ -465,7 +476,7 @@ async function gitRequest<T>(
 ): Promise<GitResult<T>> {
   let response: Response
   try {
-    response = await fetch(url, init)
+    response = await apiFetch(url, init)
   } catch {
     return { kind: 'unreachable' }
   }

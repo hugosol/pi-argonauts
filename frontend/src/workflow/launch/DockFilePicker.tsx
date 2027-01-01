@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { DockOptions } from '../../app/DockOptions'
 import { fetchDirectory, type BrowseResult, type DirectoryListing } from '../../controllers/dockBrowserController'
 import type { DockRegistration } from '../../controllers/dockController'
@@ -18,24 +18,58 @@ export function dockFilePath(root: string, path: string) {
 
 export function DockFilePicker({ id, docks, dockId, relative, onSelect }: Props) {
   const [selected, setSelected] = useState(dockId)
-  const [folder, setFolder] = useState<string | null>(null)
+  const [location, setLocation] = useState<{ root?: string; folder: string } | null>(null)
   const root = docks.find(dock => dock.id === selected)?.path
+  const trigger = useRef<HTMLButtonElement>(null)
+  const browser = useRef<HTMLDivElement>(null)
+  const breadcrumb = useRef<HTMLParagraphElement>(null)
+  const open = location !== null
+  const wasOpen = useRef(false)
+  const focusPath = useRef(false)
 
-  if (folder === null) return <button type="button" disabled={relative ? !root : !docks.length} onClick={() => setFolder('')} aria-label={`选择文件 ${id}`}>选择文件{relative && ` ${id}`}</button>
-  return <div role="group" aria-label={`选择文件 ${id}`}>
-    {!relative && <label>浏览 Dock<select value={selected} onChange={event => { setSelected(event.target.value); setFolder('') }}>
-      <option value="">请选择已登记 Dock</option>
-      <DockOptions docks={docks} showPath />
-    </select></label>}
-    <button type="button" onClick={() => setFolder(null)}>取消选择</button>
-    {folder && <button type="button" onClick={() => setFolder(folder.substring(0, folder.lastIndexOf('/')))}>上级目录</button>}
-    {root && <>
-      <p>{root} / {folder}</p>
-      <Directory key={`${root}\n${folder}`} root={root} folder={folder} onOpen={setFolder} onSelect={path => {
+  useLayoutEffect(() => {
+    if (focusPath.current) breadcrumb.current?.focus()
+    else if (open && !wasOpen.current) browser.current?.querySelector('button')?.focus()
+    else if (!open && wasOpen.current) trigger.current?.focus()
+    wasOpen.current = open
+    focusPath.current = false
+  }, [location])
+
+  function navigate(folder: string) {
+    focusPath.current = true
+    setLocation({ root, folder })
+  }
+
+  if (!location) return <button type="button" ref={trigger} className="dock-file-open" disabled={relative ? !root : !docks.length}
+    onClick={() => setLocation({ root, folder: '' })} aria-label={`选择文件 ${id}`}>选择文件{relative && ` ${id}`}</button>
+  const { folder } = location
+  return <div ref={browser} className="dock-file-picker" role="group" aria-label={`选择文件 ${id}`}
+    onKeyDown={event => {
+      if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+      event.preventDefault()
+      event.stopPropagation()
+      setLocation(null)
+    }}>
+    {!relative && <DockOptions label="浏览 Dock" docks={docks} showPath value={selected}
+      onChange={value => {
+        setSelected(value)
+        setLocation({ root: docks.find(dock => dock.id === value)?.path, folder: '' })
+      }} />}
+    <div className="dock-file-actions">
+      <button type="button" onClick={() => setLocation(null)}>取消选择</button>
+      {root && root === location.root && folder && <button type="button" onClick={() => navigate(folder.substring(0, folder.lastIndexOf('/')))}>上级目录</button>}
+    </div>
+    {selected && !root && <p role="alert">Dock「{selected}」不可用，请重新选择。</p>}
+    {root && (root !== location.root ? <>
+      <p role="alert">Dock「{selected}」的目录已变更，请确认新位置：{root}</p>
+      <button type="button" onClick={() => navigate('')}>从新目录开始浏览</button>
+    </> : <>
+      <p ref={breadcrumb} tabIndex={-1} aria-live="polite">{folder ? dockFilePath(root, folder) : root}</p>
+      <Directory key={`${root}\n${folder}`} root={root} folder={folder} onOpen={navigate} onSelect={path => {
         onSelect(relative ? path : dockFilePath(root, path))
-        setFolder(null)
+        setLocation(null)
       }} />
-    </>}
+    </>)}
   </div>
 }
 

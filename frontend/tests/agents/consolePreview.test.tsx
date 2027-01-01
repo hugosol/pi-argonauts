@@ -1,7 +1,10 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
+import { pictureResponse, stubObjectUrls } from '../support/media'
 import { ConsoleMarkdown } from '../../src/agents/ConsoleMarkdown'
+
+afterEach(() => vi.unstubAllGlobals())
 
 function preview(title: string) {
   const frame = screen.getByTitle(title) as HTMLIFrameElement
@@ -52,7 +55,10 @@ it('keeps XML code copyable and leaves arbitrary HTML, inline and incomplete SVG
   expect(await navigator.clipboard.readText()).toBe(xml)
 })
 
-it('resolves local Markdown and HTML pictures without navigating to paths or loading remote content', () => {
+it('resolves local Markdown and HTML pictures without navigating to paths or loading remote content', async () => {
+  const blobs = stubObjectUrls()
+  const requests = vi.fn((_input: string) => pictureResponse())
+  vi.stubGlobal('fetch', requests)
   const cwd = 'E:\\项目 A'
   const { container } = render(<ConsoleMarkdown cwd={cwd} text={[
     '<img src=".test-artifacts/native-session-reader/media/mermaid.png" alt="图示">',
@@ -66,7 +72,9 @@ it('resolves local Markdown and HTML pictures without navigating to paths or loa
   expect(screen.getByRole('link', { name: '资料' })).toHaveAttribute('href', 'https://example.org')
   expect(container).toHaveTextContent('封面')
   expect(container.querySelector('[onerror], link')).toBeNull()
-  const urls = screen.getAllByRole<HTMLImageElement>('img').map(img => new URL(img.src))
+  await vi.waitFor(() => expect(screen.getAllByRole('img')).toHaveLength(6))
+  const urls = requests.mock.calls.map(([path]) => new URL(path, location.origin))
+  for (const image of screen.getAllByRole<HTMLImageElement>('img')) expect(blobs.has(image.src)).toBe(true)
   expect(urls.map(url => url.searchParams.get('src'))).toEqual([
     '.test-artifacts/native-session-reader/media/mermaid.png', 'out/截图 & 结果.png',
     'D:/images/chart.svg', 'D:\\照片\\原图.png', 'file:///C:/Temp/a%20b.bmp', '/api/docks/reader/secret',
@@ -75,7 +83,9 @@ it('resolves local Markdown and HTML pictures without navigating to paths or loa
   for (const url of urls.slice(0, 2)) expect(url.searchParams.get('cwd')).toBe(cwd)
 })
 
-it('keeps adjacent image tags in order and ignores image examples in code', () => {
+it('keeps adjacent image tags in order and ignores image examples in code', async () => {
+  stubObjectUrls()
+  vi.stubGlobal('fetch', vi.fn(pictureResponse))
   const example = '<img src="a.png"\n     alt="示例一">\n\n<img src="b.png"\n     alt="示例二">'
   const { container } = render(<ConsoleMarkdown cwd="D:/work" text={[
     '<img src="1.png" alt="一">\n<img src="2.png" alt="二">',
@@ -83,7 +93,7 @@ it('keeps adjacent image tags in order and ignores image examples in code', () =
     '```text\n![示例](4.png)\n```',
     '```html\n' + example + '\n```',
   ].join('\n\n')} />)
-  expect(screen.getAllByRole('img').map(image => image.getAttribute('alt'))).toEqual(['一', '二'])
+  expect((await screen.findAllByRole('img')).map(image => image.getAttribute('alt'))).toEqual(['一', '二'])
   expect(container.querySelector('iframe')).toBeNull()
   expect(Array.from(container.querySelectorAll('pre'), block => block.textContent)).toContain(example)
 })

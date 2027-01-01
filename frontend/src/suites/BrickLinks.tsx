@@ -77,6 +77,10 @@ export function useBrickLinks() {
 
   return {
     reference, category, resource, reset,
+    contributes(suiteId: string, id: string, kind: Capability) {
+      const source = sources?.get(id)
+      return source?.suiteId === suiteId && !!source.counts[kind]
+    },
     count: (kind: Capability) => active?.brick?.counts[kind],
     // Never move the row under the pointer. Other summaries may surface matches beyond the fifth row.
     prioritize: (kind: Capability) => active?.kind !== kind && active?.brick?.counts[kind]

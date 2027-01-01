@@ -24,6 +24,7 @@ pub(crate) trait AgentHost: Send + Sync {
 pub(crate) trait LaunchProof: Send + Sync {
     fn verify<'a>(&'a self, owner: OwnerEvidence<'a>) -> BoxFuture<'a, Result<NativeSession, LaunchVerificationError>>;
     fn target(self: Arc<Self>) -> Option<Arc<dyn AgentTarget>> { None }
+    fn herdr_tab_title(&self) -> Option<Arc<str>> { None }
     fn missing_controls(&self) -> Option<&'static str> { None }
 }
 

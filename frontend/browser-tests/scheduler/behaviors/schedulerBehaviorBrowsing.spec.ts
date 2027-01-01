@@ -1,3 +1,4 @@
+import { apiRequest, openApp } from '../../support/auth'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
@@ -10,7 +11,7 @@ test.afterEach(async () => { await server?.cleanup(); server = null })
 // An actual empty directory and same-page navigation, not a stub response.
 test('P1 behavior tab opens an empty list in the same page', async ({ page, context }) => {
   server = await startServer({ separateCwd: true })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'scheduler')
   const originalURL = page.url()
   const openedPages: unknown[] = []
@@ -24,7 +25,7 @@ test('P1 behavior tab opens an empty list in the same page', async ({ page, cont
   expect(openedPages).toEqual([])
   expect(page.url()).toBe(originalURL)
   expect(fs.readdirSync(path.join(server.cwd, 'meta-data', 'behaviors'))).toEqual([])
-  const response = await page.request.get(`${server.baseURL}/api/scheduler/behaviors`)
+  const response = await apiRequest(page.request, 'GET', `${server.baseURL}/api/scheduler/behaviors`)
   expect(response.status()).toBe(200)
   expect(await response.json()).toEqual({ behaviors: [] })
   await clickMainTab(page, 'scheduler')
@@ -49,7 +50,7 @@ test('Behavior target sections count included and excluded groups and remember f
     const modified = new Date(Date.UTC(2020, 0, index + 1))
     fs.utimesSync(file, modified, modified)
   }
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'behavior')
   const list = page.getByRole('region', { name: '共享 Behavior 列表', exact: true })
   const headings = list.locator('summary')
@@ -151,7 +152,7 @@ test('behavior list sorts by descending mtime, breaks ties by filename, and reor
     const modified = file === 'z.json' ? newest : tied
     fs.utimesSync(filename, modified, modified)
   }
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'behavior')
   const buttons = page.getByRole('region', { name: '共享 Behavior 列表', exact: true }).getByRole('listitem').getByRole('button')
   await expect(buttons).toHaveCount(3)
@@ -196,13 +197,13 @@ test('P5 P35 selected preview diagnoses missing and damaged files then recovers 
     expect(server!.herdrCalls()).toEqual([])
   }
   const catalog = async () => {
-    const response = await page.request.get(`${server!.baseURL}/api/scheduler/behaviors`)
+    const response = await apiRequest(page.request, 'GET', `${server!.baseURL}/api/scheduler/behaviors`)
     expect(response.status()).toBe(200)
     const catalog = await response.json()
     catalog.behaviors.sort((left: { id: string }, right: { id: string }) => right.id.localeCompare(left.id))
     return catalog
   }
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'behavior')
   await page.getByRole('button', { name: '人工核对能力 · catalog-life', exact: true }).click()
   const preview = page.getByRole('region', { name: 'Behavior 预览', exact: true })

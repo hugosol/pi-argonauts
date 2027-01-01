@@ -1,5 +1,6 @@
 {
   "name": "Matt Toolkit",
+  "icon": "grimoire",
   "description": "提供调研、教学、面向 Agent 的写作和复盘技能。",
   "sources": [
     {

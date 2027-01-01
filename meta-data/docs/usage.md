@@ -4,6 +4,14 @@
 
 本文描述当前实现。connect-argo 的 session 身份、fork 分组和输入就绪新契约见 [ADR 0022](../../docs/adr/0022-session-identity-and-fork-groups.md)，已接受但尚未实现；不能将下文的旧重连、切换规则当作新方案。pi-durable 行为不变。
 
+## 自动化调用主界面接口
+
+本机回环也要认证。登录后在 **安全** 页面为每个自动化程序单独签发具名的主界面 API Token。完整值只显示一次，不自动过期；不再使用或可能泄露时在该页撤销。退出浏览器不会撤销它。它能调用普通业务接口，不能管理安全设置、创建登录链接或代替 Agent 本次接入凭据。
+
+独立脚本由秘密管理工具仅向本次进程注入 `PI_ARGONAUTS_API_TOKEN`，读取值后在 HTTP 客户端中设置 `Authorization: Bearer <token>`。只发给核对过的本实例地址，本机使用 `http://127.0.0.1:<端口>`，禁用代理和重定向。不要把凭据放进 URL、命令行、日志、仓库、任务提示词或交接材料，也不要在系统、启动后端或 Agent 的父进程中设置该环境变量。收到 HTTP 401 时检查实例和凭据，不自动重投写入。
+
+本文中的“公开接口”指对外约定的接口，不代表免认证。Agent 调查或保存配置只能使用本次已授权且不向模型暴露凭据的工具。没有该工具时，说明需要核实的内容，请用户通过已登录页面或独立自动化程序完成操作并提供必要结果，不索取凭据、不自行查找令牌文件。
+
 ## 本机根目录与解析规则
 
 - 各根可指向不同磁盘上的绝对目录，也可引用其他根，例如 `data = '${core.roots.project}/.data'`。`${core.roots.name}` 只允许作为路径开头，后接可选的 `/相对位置`；不展开环境变量或提示词。根未定义、循环引用、空路径、非法表达式或指定根文件缺失，都会明确失败。
@@ -16,7 +24,7 @@
 提示词词典已合并为提示词配置引用，不再使用独立文件。服务启动时合并 `pi-argonauts.toml` 与 `local_file` 指定的本机 TOML，程序和提示词共用这份已加载配置。项目路径直接引用 `${core.roots.project}`，仅供提示词使用的参考文字可写在本机文件的 `[core.values]`。`${core.values.api_url}` 由服务按实际监听地址和端口提供，不要手填。提示词引用不设置 Dock 执行目录，也不修改 Toolkit 扩展的连接配置。不要写入不应暴露给 agent 的密钥。
 
 - Task 固定 prompt、Behavior 的 `when`、`description`、`input_rule`、`output_rule`、Map 的 `description` 和 node 的 `input_message` 保存 `${key}` 原文。引用已加载配置中的标量键，仅替换一次，不递归解释替换值。`$${key}` 输出字面量 `${key}`；临时输入、Run 本次要求、报告和 agent 产物不替换。修改配置后须重启。
-- agent 直接读定义仍会看到标签。只有替换前的 Task 固定 prompt 含未转义、完整闭合的 `${key}` 时，系统发起的 Agent（含流程派发）才收到配置读取说明，通过 `GET /api/config` 查询已加载值，不重新读取磁盘文件来猜测生效值。其他消息段、替换值、转义或未闭合标签不触发说明。系统不会改写原定义或自动注入 Behavior 能力摘要。
+- agent 直接读定义仍会看到标签。只有替换前的 Task 固定 prompt 含未转义、完整闭合的 `${key}` 时，系统发起的 Agent（含流程派发）才收到配置读取说明，通过[已授权的调用方](#自动化调用主界面接口)用 `GET /api/config` 查询已加载值，不重新读取磁盘文件来猜测生效值。其他消息段、替换值、转义或未闭合标签不触发说明。系统不会改写原定义或自动注入 Behavior 能力摘要。
 - 引用暂缺键时允许保存定义。发送时遇到未知标签、不可引用的表或数组会报告字段和标签并停止发送，不猜值。首次启动缺少本机文件时，服务按声明补缺。未填写的对话目录不影响无关功能。
 
 ## 定义数据与运行数据
@@ -108,9 +116,17 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 
 ## pi-durable 的本机认证
 
-裸连 Agent 使用公共 Node.js 入口和 `[core.agent.pi-durable]` 的 `auth_file`，原生对话保存在 `core.roots.data` 下的 `pi-durable-native/`。Console 历史目录与普通 Agent 共用 `pi-argonauts.db`。默认认证文件路径引用 Pi 数据目录，不要求安装 Pi CLI。要指定 Node.js，在 `config.toml` 中按[上例](#本机-agenthost-选择)覆盖入口。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。发布版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。构建和测试以 `pi-argonauts.toml` 的 `toolchain.node.version` 为基准，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
+裸连 Agent 使用公共 Node.js 入口和 `[core.agent.pi-durable]` 的 `auth_file`，原生对话保存在 `core.roots.data` 下的 `pi-durable-native/`。Console 历史目录与普通 Agent 共用 `pi-argonauts.db`。模型服务登录不要求安装 Pi CLI。要指定 Node.js，在 `config.toml` 中按[上例](#本机-agenthost-选择)覆盖入口。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。发布版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。构建和测试以 `pi-argonauts.toml` 的 `toolchain.node.version` 为基准，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
 
-`auth_file` 指向现有 Pi `auth.json`，按 provider 保存带 `key` 的 `api_key` 或 OAuth (`access`、`refresh`、`expires`，毫秒时间戳) 记录；不要把密钥粘贴进服务 TOML。OAuth 刷新由 Pi 锁定并写回同一文件，因此配置 OAuth 时服务需能更新该文件，并在同一目录取得锁。各 Agent 共享这份凭据，不复制 token。若所选模型使用自定义 Pi `models.json`，从认证文件所在目录读取。
+在本机展开主导航，打开 **Login**。远程浏览器只能查看脱敏状态。**Security** 管理浏览器访问，不管理模型凭据。
+
+- 新安装默认自管（`auth_mode = "managed"`）。选择服务商，输入 API Key 原文或登录 Codex 订阅。不同服务商可以同时登录，同一服务商重新登录会替换原凭据。保存 API Key 不验证可用性，主动测试连接会向所选模型发起可能计费的请求。
+- 升级默认借用（`auth_mode = "borrowed"`），保留已有 `auth_file`。请在 Pi 中登录或退出。没有配置 Pi 目录时，可以切换为自管。
+- 切换模式需重启服务，不搬移凭据。切回借用时恢复原路径。自管路径固定为 `${core.roots.data}/pi-durable/auth.json`。自定义 `models.json` 与当前凭据文件放在同一目录。不要将密钥写入 TOML 或分享凭据文件。
+
+如果 Codex 已完成浏览器授权但 Login 仍在等待，请复制地址栏中以 `http://localhost:1455/auth/callback` 开头的完整网址，包含问号后的内容。即使浏览器显示无法访问，也可以复制。返回本次授权窗口粘贴提交，不要分享该网址。
+
+普通 Agent、chief 和 Map 管理者都可自动刷新订阅，服务需能更新该文件并在同一目录取得锁。登录、更换和移除凭据从下一次模型请求生效，不中断已发出的请求。遇到凭据错误可点 **前往 Login**，修复后自行重试。
 
 缺少所选 provider 的凭据时不会启动 Agent；已初始化的 Agent 也可能在某次请求中遇到 provider 拒绝凭据或 OAuth 刷新失败。已接收用户输入不表示模型已回答。失败不会切换到其他 provider、用模拟回答替代，或把凭据写进页面错误。受控检查验证了 OpenAI-compatible Completions、Radius OAuth 刷新及实际 token 轮换；这不确认真实账号或其模型可用。
 
@@ -134,6 +150,8 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 | [Task](#启动时发起普通对话) | 核对目标和 Harness，选择 Dock、**启动并发送** 或 **仅启动**，填写初始输入 | Harness、模型、思考级别、固定指示；Pi 和 OMP 还可选 Suite 和初始 Skill |
 | [Map](#trigger-发起-map-run) | 本次要求、公开文件和文本输入 | 管理者 Task、管理者 Dock |
 | [脚本](#trigger-调用脚本) | 核对脚本路径，选择 Dock，填写输入和文件绑定 | 无 |
+
+填写文件相对路径后，还要选择该文件的 Dock。它可以和执行位置不同。保存时若缺少工作位置或文件 Dock，焦点会回到待补的字段，已填路径和输入保留。Map 中未填路径的文件项不写入快照。
 
 **更换 Behavior 不必先重置。** 直接换选 Behavior 会按新目标重新预填，切换类型会清空原选择和配置。要为同一个 Behavior 重新取默认值，点击 **重置动作**，再选择该 Behavior。原有输入和文件绑定也会被清除，保存前请重新核对。
 
@@ -325,7 +343,9 @@ Behavior 绑定 `"script":"export-result.ts"`。Map 声明 `document` 和 `inspe
 
 默认导出函数可同步或异步返回。最小结果为 `{status:"success"}` 或 `{status:"failure"}`。有成果时返回 `outputs:[{id,path}]`，地址为本机绝对路径。宿主检查脚本正常退出、结果格式、名称无重复且均已声明、文件可读。成功必须交齐所有约定文件，缺交按 `missing-output` 处理，不追问或自动重跑。失败记录不代表撤销了业务写入。合法成功成果也只是候选，要等管理者 `complete` 后才可供下游使用。
 
-context 提供 runId、executionId、Dock（节点工作目录）、input（节点的 `input_message`）、inputs（已按本地名解析的文件地址，文本输入也是文件）、outputRule（本地成果名组成的 `{id}` 数组）、outputDirectory（本次 Run/execution 的材料目录）和 serviceUrl（当前 Pi-Argonauts 的 HTTP origin，无末尾斜杠）。serviceUrl 来自已绑定 listener 的实际地址和端口；IPv4／IPv6 通配监听分别使用 127.0.0.1／[::1]，具体绑定地址保持不变。它不是新增配置项，不读取提示词词典或请求 Host，也不从执行 Dock 寻找配置。`register-dock.ts` 使用此地址登记和读回 Dock，并在结果材料中记录同一 service_url。输入绑定冻结不等于文件内容冻结。每次派发新建 Bun 进程，入口源码按接受时读取的内容执行；相对 import 仍从脚本原目录解析，依赖文件不作历史快照。修改用于之后的派发，不提供恢复旧脚本进程。
+context 提供 runId、executionId、Dock（节点工作目录）、input（节点的 `input_message`）、inputs（已按本地名解析的文件地址，文本输入也是文件）、outputRule（本地成果名组成的 `{id}` 数组）、outputDirectory（本次 Run/execution 的材料目录）和 serviceUrl（当前 Pi-Argonauts 的 HTTP origin，无末尾斜杠）。serviceUrl 固定使用 `http://127.0.0.1:<实际监听端口>`。它不是新增配置项，不读取提示词词典或请求 Host，也不从执行 Dock 寻找配置。`register-dock.ts` 使用此地址登记和读回 Dock，并在结果材料中记录同一 service_url。输入绑定冻结不等于文件内容冻结。每次派发新建 Bun 进程，入口源码按接受时读取的内容执行；相对 import 仍从脚本原目录解析，依赖文件不作历史快照。修改用于之后的派发，不提供恢复旧脚本进程。
+
+在 Map 中使用 `register-dock.ts` 前，请按[自动化调用主界面接口](#自动化调用主界面接口)单独签发一个 Token。用运行后端的 Windows 账户在 `%LOCALAPPDATA%\pi-argonauts\register-dock\` 下创建 `<实际监听端口>.token`，例如 `18787.token`。以 UTF-8 保存一行完整 Token，不加 `Bearer ` 前缀。目录和文件只允许该账户访问，不使用链接，不放进 Dock、项目或 Agent 工作目录。同一系统账户下运行的程序仍可能读取文件，只运行可信脚本与扩展。更换端口或实例时移除旧文件，核对新实例后重新配置。脚本每次派发读取当前端口对应文件，不继承环境变量中的凭据；文件缺失、不可读或凭据无效时登记失败。仅在独立调用该脚本（不带 `executionId`）时才使用 `PI_ARGONAUTS_API_TOKEN`。
 
 [Trigger 调用脚本](#trigger-调用脚本)时，快照的 `dock_id` 决定 Bun 的工作目录和 `context.dock`；`context.input` 保留动作原文，`context.inputs` 是本动作命名文件的绝对地址。没有 Agent、Run 或 node：`runId` 为 `null`，`executionId` 标识本次脚本调用，`outputRule` 为空，`outputDirectory` 为工作目录下的 `.trigger/<executionId>`（使用 `host('material', ...)` 时才创建）。脚本可以直接写入实际成果，但无需返回 node 的 `outputs`。后端分别记录启动和后续结果。失败不回滚已产生的效果。Windows 后端退出时，本次脚本及其所属进程不会继续运行；没有终态记录表示结果未知，不表示未执行。
 
@@ -518,6 +538,16 @@ System 引用产品内置的 Brick。受管会话使用随包的 `connect-argo`�
 
 在 `suite.json` 中加入 `"bricks": ["ok-use"]` 即可整体引用该组件。省略等同空数组。保留原有自有资源，按[组合顺序](../../docs/usage.md#用-brick-组合-suite)合并。
 
+#### Brick 图标
+
+在 Feature Brick 的 `brick.json` 顶层手动添加一个可选字符串，例如 [ok-use](../bricks/ok-use/brick.json) 的 `"icon": "winged-boots"`。保存后在 Brick 或 Suite 页面点 **重新加载定义**。图标只用于展示，不改变 Brick ID、检查结果或 Suite 组合。页面不提供图标编辑器，也不会按这个值加载图片、路径或网址。
+
+可选图标：`staff`（法杖）、`grimoire`（魔法书）、`winged-boots`（飞翼靴）、`orb`（水晶球）、`shield`（盾）、`sword`（剑）、`armor`（铠甲）、`scroll`（卷轴）、`eye`（眼睛）、`sword-shield`（剑盾）。
+
+省略 `icon` 时，只有一类资源的 Brick 按类型自动选图标：`skills` → `grimoire`、`extensions` → `armor`、`prompts` → `scroll`、MCP → `sword`、LSP → `eye`、DAP → `orb`。没有资源或包含多类资源时显示 `sword-shield`。显式填写当前版本不认识的字符串时也显示 `sword-shield`，原值保留，Brick 仍可使用。
+
+**与旧版共享时**：不支持 `icon` 的旧版会严格拒绝含该字段的定义。向旧版分享前请从副本中删除 `icon` 字段。
+
 ### Suite 包格式
 
 `pi-argonauts.toml` 的 `[suites]` 用 `directory` 指定 Suite 根目录。普通相对路径以服务 TOML 所在目录为基准。默认值如下：
@@ -531,7 +561,7 @@ directory = 'meta-data/suites'
 
 | 文件 | 适用宿主 | 内容 |
 | --- | --- | --- |
-| `suite.json` | 两者，必需 | 非空 `name`、`harness`，可选 `bricks` 引用数组及 `skills`、`extensions` 路径数组。仅 Pi 可设 `prompts`，且 Pi 必须指定 `codemode` 为 `on` 或 `only`。路径数组省略时为 `[]`。不写 `id`。 |
+| `suite.json` | 两者，必需 | 非空 `name`、`harness`，可选[描述和角色](#suite-描述和角色)（`description`、`icon`）、`bricks` 引用数组及 `skills`、`extensions` 路径数组。仅 Pi 可设 `prompts`，且 Pi 必须指定 `codemode` 为 `on` 或 `only`。路径数组省略时为 `[]`。不写 `id`。 |
 | `tasks.json` | 两者，可选 | [随包 Task](#随包-task)，可以选择其他 Suite 或不选择 Suite。 |
 | `mcp.json` | 两者，可选 | `{"mcpServers":{"search":{"command":"search-server","args":["--stdio"]}}}` |
 | `lsp.json` | 仅 OMP，可选 | `{"servers":{"rust-analyzer":{"command":"rust-analyzer"}}}` |
@@ -545,6 +575,8 @@ Suite 不提供依赖声明或配置说明。Common 与 Feature 均可引用已�
 {
 	"name": "代码审查",
 	"harness": "omp",
+	"description": "合并前审查代码改动，排查回归风险。",
+	"icon": "archer",
 	"skills": ["${features.brick.skills.wayfinder_skills}/code-review", "./skills"],
 	"extensions": ["./review.ts"]
 }
@@ -563,6 +595,26 @@ Pi Suite 示例：
 ```
 
 基本信息和路径用表单编辑，每行一个路径。三个可选文件分别按原生 JSON 原文编辑。表中的顶层映射以服务或适配器 ID 为键，值必须是对象。其他原生字段保留，不套 `{name,description,config}`，不再从共享目录选择 ID。留空不创建文件，清空已有内容并保存会删除该文件。改动一个包不会改动其他包里的同名配置。
+
+#### Suite 描述和角色
+
+Pi 和 OMP 的 Feature Suite 都可以在编辑时填写描述、点击当前角色选择职业，也可以直接修改 `suite.json` 的两个可选顶层字符串。手动改文件后，在 Suite 页面点 **重新加载定义**。
+
+- `description` 用一两句话说明适合做什么。Suite 列表展示这段描述，也可以按描述搜索。例如，搜索“编译错误”可找到 [Rust-skill](../suites/rust-omp/suite.json)。描述不会作为初始指示发给 Agent。
+- `icon` 填下表中的职业 ID，只改变角色外观，不影响宿主、资源组合或可用性。省略或填写未知 ID 时显示骑士，不根据资源推断职业。编辑其他字段时保留未知 ID。
+
+| 职业 | ID | 职业 | ID |
+| --- | --- | --- | --- |
+| 骑士 | `knight` | 法师 | `mage` |
+| 重甲骑士 | `heavy-knight` | 暗法师 | `dark-mage` |
+| 天马骑士 | `pegasus-knight` | 神官 | `cleric` |
+| 龙骑士 | `wyvern-rider` | 召唤师 | `summoner` |
+| 武士 | `samurai` | 弓箭手 | `archer` |
+| 忍者 | `ninja` | 海盗 | `pirate` |
+| 巫女 | `shrine-maiden` | 狂战士 | `berserker` |
+| 阴阳师 | `onmyoji` | 盗贼 | `thief` |
+
+固定 Suite 不参与职业选择：System 固定显示皇家近卫，Common 固定显示军需官。向不支持这两个字段的旧版分享时，请从包的副本中删除 `description` 和 `icon`。
 
 ### 保存、修复和检查
 
@@ -636,7 +688,11 @@ Cutover 不改写 Task、Trigger 快照或历史。卡片和编辑器仍显示�
 
 ### Task 卡片和列表
 
-进入 **task** 默认按组显示卡片。点击卡片打开 **发起 Agent**，确认后才启动。鼠标悬停或在触屏上点右上角的翻转按钮，可查看模型和思考强度，调整分组、编辑或删除 Task。暗色且没有流光的卡片不能发起 Agent，仍可翻转和管理。
+进入 **Task** 默认按组显示卡片。分组像章节一样排列，旗帜上的幕次按完整分组顺序显示，筛选不改变编号，也不表示解锁顺序。未分组的 Task 排在最后。桌面上，鼠标悬停、键盘聚焦背面操作或在触屏上点翻转按钮，可查看模型和思考级别，调整分组、编辑或删除 Task。
+
+手机上，点顶栏切换卡片或列表，点搜索框旁的 **筛选** 选择 Harness、调整可见性或清除筛选。卡片通常每行三张，极窄屏每行两张。点右下角的 **更多操作** 查看背面、完整名称、预设配置和管理操作。点标有“不可发起”的卡片也会打开这个面板，说明原因。列表中点 **查看配置与提示词** 可展开关联 Behavior 和完整配置。
+
+点击可用卡片打开 **发起 Agent**，确认后才启动。发起窗口沿用当前 Task 的内置景观，选择有效的 Feature Suite 时显示该 Suite 的兵种图标。更换 Task 或 Suite 会更新对应图案；背景和图标不影响发起配置。
 
 点 **列表视图** 可查看完整配置、提示词和关联 Behavior，点 **卡片视图** 返回。切换视图保留筛选和分组展开状态。切换页签后保留手动选择，刷新页面后恢复卡片视图。从 Behavior 跳转查看 Task 详情时临时使用列表。
 
@@ -644,13 +700,41 @@ Cutover 不改写 Task、Trigger 快照或历史。卡片和编辑器仍显示�
 
 在列表中点普通 Task 的 **无关联 Behavior**，打开 `create-behavior-v2.json` 的 **发起 Map**。`target_type` 预填 `task`，`target_ref` 预填当前 Task ID。两项都可修改。核对配置后点 **确认发起**，在 **Console** 查看管理者会话。点击入口时若无法读取创建流程，页面会显示错误。卡片仍用于发起 Agent。
 
-新增或编辑 Task 时，在第一步分别选择 **正面样式** 和 **背面样式**。预览显示正在选择的一面，不能发起 Agent。正反面都可以选择默认（浅色流光边框）、星空或浮光，也可以两面用同一种样式。不能发起 Agent 的卡片仍用灰色正面和浮光背面，不清除已选样式。系统启用减少动态效果时，卡面保持静止。
+在新增或编辑窗口中点 **选择卡面样式**，切换 **正面** 和 **背面**，选图后可立即预览。两面独立选择，也可以用同一种样式。**完成** 只返回编辑器；**保存** 才写入 Task。默认正面按 Task ID 分配景观，改名或移组不改变景观；默认背面为静态档案。开启“减少动态效果”时卡面保持静止。
 
-例如，`"cardStyle": { "front": "lights", "back": "default" }` 表示正面浮光、背面浅色。星空的标识是 `starfield`。省略或无法识别某一面的标识时，正面用默认样式，背面用浮光。编辑其他设置时保留未知标识。随包 Task 也可以引用内置样式，主界面不从 Suite 包加载 CSS。
+例如，`"cardStyle": { "front": "fortress", "back": "lights" }` 表示正面要塞、背面浮光。`default` 表示默认。内置景观依次为要塞 `fortress`、森林 `forest`、港湾 `harbor`、山谷 `valley`、平原 `plains`、都城 `city`、雪境 `snow`、荒漠 `desert`。缺失或无效的背景回退到该面的默认外观，编辑其他字段不会清除原标识；重新安装并刷新即可恢复。随包 Task 只引用标识，不从 Suite 包加载 CSS。
+
+### Task 自定义背景
+
+在服务器上，与 `tasks.metadata_file` 同目录的 `task-backgrounds/` 下，每个直接子目录提供一种背景。默认位置是 `meta-data/task-backgrounds/`。电脑和手机共享同一背景库。完整安装提供星空 `starfield` 和浮光 `lights` 两个可改写、复制或移除的示例，升级包不覆盖也不补回。打开选择器或点 **刷新背景库** 重新读取，无需上传、重启或重新编译。目录缺失视为没有自定义背景，单个背景出错时查看选择器中的提示。
+
+例如新建 `mist/`，用两个 UTF-8 文件定义背景：
+
+`background.json`：
+
+```json
+{ "name": "晨雾", "foreground": "dark" }
+```
+
+`style.css`：
+
+```css
+.background { background: linear-gradient(145deg, #f4f0df, #b3c3b4); }
+.layer:nth-child(1) {
+  background: radial-gradient(ellipse at 30% 80%, #ffffffab, transparent 60%);
+  animation: mist 18s ease-in-out infinite alternate;
+}
+@keyframes mist { to { transform: translateX(14%); } }
+```
+
+- 目录名即标识，以小写英文字母开头，只含小写英文字母、数字、下划线或连字符，最长 48 个字符，不能使用 `default` 或内置景观标识。最多检查 128 个目录条目，按标识排序提供至多 32 份背景。不要使用文件链接。
+- 清单不超过 4 KiB，名称为 1–48 个字符；`foreground` 选 `light`（浅色文字）或 `dark`（深色文字）。`style.css` 不超过 32 KiB。
+- 只提供纯 CSS。容器 `.background` 内有三个 `.layer`，可用 `:nth-child(1)` 至 `:nth-child(3)`、`::before`、`::after` 和 `@keyframes`。支持渐变、定位、边框、阴影、变换、滤镜等绘制规则；伪元素内容只能为空。动画由页面统一暂停和恢复。
+- 不接受图片或其他资源（包括内嵌图片和 `url()`）、导入、HTML、脚本、页面选择器、CSS 变量或 `!important`。背景不会接管卡片操作，也不会显示在发起窗口中。
 
 ### Task 默认 Dock
 
-Task 编辑第一步的 **默认 Dock** 可选择当前已登记的 Dock，也可清空为“未配置”。配置保存为可选的 `defaultDock`，值是 `hugosol/pi-argonauts` 这样的 Dock ID，不是目录路径；省略或 `null` 表示未配置。
+Task 编辑器的 **默认 Dock** 可选择当前已登记的 Dock，也可清空为“未配置”。配置保存为可选的 `defaultDock`，值是 `hugosol/pi-argonauts` 这样的 Dock ID，不是目录路径；省略或 `null` 表示未配置。
 
 从 task 入口的卡片或列表发起 Agent，或在 [Trigger](#新增和编辑规则) 中选择 Task 型 Behavior 时，会预填已登记的默认 Dock。未配置或 ID 不在当前登记列表中时，静默保持未选择，不清除 Task 中的配置。编辑 Task 的其他字段也会保留失效 ID，只有用户显式更换或清空才修改它。
 
@@ -658,7 +742,7 @@ Task 编辑第一步的 **默认 Dock** 可选择当前已登记的 Dock，也�
 
 ### Task 单 Suite 选择与删除影响
 
-Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 Harness 兼容的 Feature 和“不选 Suite”。多个 Task 可以引用同一个 Suite；引用保存为 Task 的可选 `suite` 字符串（稳定 Suite ID），不复制 Suite 内容。`null` 或省略表示明确不选，数组、多选、不存在的 ID、空字符串或不兼容的选择会被直接 HTTP 拒绝。
+Task 编辑器提供 **Suite（至多一个）** 单选，只提供当前 Harness 兼容的 Feature 和“不选 Suite”。多个 Task 可以引用同一个 Suite；引用保存为 Task 的可选 `suite` 字符串（稳定 Suite ID），不复制 Suite 内容。`null` 或省略表示明确不选，数组、多选、不存在的 ID、空字符串或不兼容的选择会被直接 HTTP 拒绝。
 
 - Task 列表与编辑器使用已加载的 Suite 目录；失效引用仍显示原 ID 及原因。切换 Harness 不会偷偷清空或改选 Suite，不兼容的原选择保留为不可用项，必须显式修正。
 - 保存 Task 和发起 Agent 时检查所选包及宿主是否匹配，不以本机依赖是否齐备为条件。新进程 Resume 优先使用 Agent 发起选项里的 ID 选择已加载的 Suite，不跟随 Task 改选。只有未记录发起选项的旧 Agent 才按[历史恢复规则](#历史-agent-resume)查找来源 Task。
@@ -673,7 +757,7 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 
 | 请求 | 内容 |
 | --- | --- |
-| `GET /api/bricks` | 返回 `{bricks,errors}`。每项包含组件定义、`brickType`（`builtin` 或 `feature`）、`id`、按声明顺序排列的 `sources`（未填写时为 `[]`）、`mcpServers`、`lspServers`、`dapAdapters` 和引用它的 Suite ID 数组 `suites`。错误项也列出引用它的 `suites`。 |
+| `GET /api/bricks` | 返回 `{bricks,errors}`。每项包含组件定义（`icon` 按原值返回，未声明时省略）、`brickType`（`builtin` 或 `feature`）、`id`、按声明顺序排列的 `sources`（未填写时为 `[]`）、`mcpServers`、`lspServers`、`dapAdapters` 和引用它的 Suite ID 数组 `suites`。错误项也列出引用它的 `suites`。 |
 | `GET /api/bricks/{id}/setup` | 只读，返回 `{files}`。`files` 只含该 Brick 已有的 `setup.toml` 和 `setup.md`，值为 UTF-8 原文字符串。空文件保留为 `""`，缺失的文件省略。Builtin Brick 返回 `{"files":{}}`。 |
 | `POST /api/bricks/{id}/check` | 不带查询参数或请求体。返回 `{warnings: string[]}`，只报告该 Brick 的声明和资源入口问题。不运行探测命令、不写文件。 |
 | `GET /api/config/environment` | 读取环境依赖和最近的检查结果。`bricks` 按 ID 排序，每个 Brick 一项 `{id,name,dependencies,issues,state}`，包括 Builtin Brick 和未被引用的 Brick。没有 Suite 检查结果。 |
@@ -749,9 +833,9 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 
 ## Task 模型与删除
 
-Task 页以紧凑清单展示名称、用途、Harness、模型／思考级别与 Suite。搜索支持名称、Harness、类型、模型、Skill 和 Suite 名称／ID，可与 Harness 筛选组合；计数显示当前匹配数与总数，清除筛选不会修改任何 Task。展开“查看配置与提示词”可读取Task 设置与完整 prompt；固定扩展统一在 Suite 页面查看，失效 Suite 的错误不必展开即可看到。
+Task 的列表视图以紧凑清单展示名称、用途、Harness、模型／思考级别与 Suite。搜索支持名称、Harness、类型、模型、Skill 和 Suite 名称／ID，可与 Harness 筛选组合；计数显示当前匹配数与总数，清除筛选不会修改任何 Task。展开“查看配置与提示词”可读取Task 设置与完整 prompt；固定扩展统一在 Suite 页面查看，失效 Suite 的错误不必展开即可看到。
 
-新增与编辑仍经过“Task 预设 → 扩展配置 → 确认保存”三步，只有明确保存并收到后端成功响应才更新共享定义。编辑器自动聚焦显示名、限制键盘焦点在弹窗内，按 Escape 不关闭弹窗，点击“取消”放弃修改，关闭后焦点回到原入口；保存期间不能取消。底部操作保持可达。Task、Suite 与其他入口共用[主界面导航](../../docs/usage.md#页面导航)。Task 和 Suite 均在第一组。
+在一个窗口内填写基本信息、分组、卡面样式、发起配置和固定 prompt。可以选已有分组、新建分组或取消分组。只有点 **保存** 并收到后端成功响应后，共享定义才会更新。卡片背面和列表中的快捷分组仍单独立即保存。编辑器自动聚焦显示名、限制键盘焦点在弹窗内，按 Escape 不关闭弹窗，点击“取消”放弃修改，关闭后焦点回到原入口；保存期间不能取消。底部操作保持可达。Task、Suite 与其他入口共用[主界面导航](../../docs/usage.md#页面导航)。Task 和 Suite 均在第一组。
 
 模型和可用思考级别以当前 [Task 选项目录](../task-options.toml)为准。`task-options.toml` 不在 Config 页面展示。`default` 沿用 Harness 默认值，不显式指定思考级别。修改选项目录后，下次打开编辑、保存或发起 Agent 时重新读取，无需重启。
 删除 Task 时先询问是否删除，取消不发出删除请求；删除不影响已经发起的 Agent。
@@ -764,7 +848,7 @@ Console 中的普通裸连 Agent 当前使用 pi-durable，不使用 Herdr，不
 
 对话标题下显示该 Agent 的模型（provider/model）和思考强度；切换、刷新或 Resume 后仍对应所选 Agent，不跟随 Task 后续修改。
 
-普通刷新或重新打开首页时，默认进入 `Task`。选择 `Console` 即可看到活动 Agent；不用点 Resume 或重新发起。页面读取持久正文来补齐观察中断期间的消息和工具结果。若输入回执未确认，页面显示「未确认输入是否提交」，不会自动补发；可点击「按同一请求重传」，不会重复追加已经接纳的输入。待确认的原文和请求标识暂存在当前浏览器，以便关页再打开后仍能重传；未提交的草稿不跨刷新保存。
+普通刷新或重新打开首页时，若 `viewer` 列表非空，页面会打开第一条会话，否则进入 `Task`。选择 `Console` 即可看到活动 Agent；不用点 Resume 或重新发起。页面读取持久正文来补齐观察中断期间的消息和工具结果。若输入回执未确认，页面显示「未确认输入是否提交」，不会自动补发；可点击「按同一请求重传」，不会重复追加已经接纳的输入。待确认的原文和请求标识暂存在当前浏览器，以便关页再打开后仍能重传；未提交的草稿不跨刷新保存。
 
 Agent 中每次 `read`、`write`、`edit` 或 `bash` 调用只显示一行，保留路径或单行命令及适用的范围／超时；长命令会省略，工具正文和输出不会显示。状态使用原生值，`done` 仅表示结束，错误和未确认的结果会单独标记。工具以服务用户权限执行；Dock 只决定工作目录，不是沙箱。
 
@@ -778,7 +862,7 @@ Agent 中每次 `read`、`write`、`edit` 或 `bash` 调用只显示一行，保
 
 ## Dock 排序与 Git 工作树
 
-在 dock 入口[调整分组和排序](../../docs/usage.md#dock-目录浏览与管理)。电脑与手机共享组间和组内顺序，「发起 Agent」中的 Dock 也按此顺序分组显示，顶部「最近使用」仍然单独列出。普通新增、登记或通过 **group** 移入的 Dock 排在目标组末尾。新组排在已有组之后、「未分组」之前。
+在 dock 入口[调整分组和排序](../../docs/usage.md#dock-目录浏览与管理)。电脑与手机共享组间和组内顺序，「发起 Agent」中的 Dock 也按此顺序分组显示，顶部「最近使用」仍然单独列出。普通新增、登记或通过 **group** 移入的 Dock 排在目标组末尾。新组追加到已有自建分组之后。「未分组」默认最后，也可移到开头或中间。空组在 Dock 页面保留，不出现在选取工作位置的列表里。
 
 在绑定到 Git 工作树根目录的 Dock 上选择「创建 Worktree」，输入新分支名称并核对预览。新分支从该工作树当前的 HEAD 创建，不带入未提交的修改。服务端在配置的 Dock 创建父目录 `core.roots.dock_parent` 下创建工作树。未配置父目录时不能创建。
 
@@ -844,7 +928,7 @@ Pi 和 OMP 从准备环境到投递初始指示共用 30 秒。遇到临时上�
 
 丢失启动回执时，若已独立确认受管接入，仍可照常投递，不会重新启动。原本支持的定位或关闭因此不可用时，当前会话会提示受影响的操作；宿主本身不提供这些操作不算故障。
 
-启动未确认时先核实终端，避免重复启动。已启动但接入超时时，请检查终端和 connect-argo 扩展；没有登记就不会出现当前会话卡片。已接入后，未提交、接收端明确拒绝和投递结果未知会分别显示在发起结果和当前会话处。回执丢失或无法确认时，初始指示可能已发送。即使没有观察到工作状态或刷新页面，也不会自动重发。会话和历史保留，可在原生终端检查并继续。在线仅上报的会话不接收输入；定位失败或原终端控制失效不等于会话已结束。
+启动未确认时先核实终端，避免重复启动。已启动但接入超时时，请检查终端和 connect-argo 扩展；没有登记就不会出现当前会话名册。已接入后，未提交、接收端明确拒绝和投递结果未知会分别显示在发起结果和当前会话处。回执丢失或无法确认时，初始指示可能已发送。即使没有观察到工作状态或刷新页面，也不会自动重发。会话和历史保留，可在原生终端检查并继续。在线仅上报的会话不接收输入；定位失败或原终端控制失效不等于会话已结束。
 
 App 的已保留启动归属用于核实当前定位目标；它不再作为 Resume 的进程存活门禁。Agent 的 connect-argo 登记尚未清除时拒绝 Resume，清除后允许恢复，不推断旧进程一定退出。原目标核验失败仍不能伪称定位成功，不删除 Agent 历史。
 
@@ -913,7 +997,7 @@ Task 配置分为两组：
 
 ### Task 公开创建接口
 
-创建 normal Task 前，用 `GET /api/tasks` 读取已有 `tasks` 与当前 `options`，按本次需求选择合法执行配置。
+通过[已授权的调用方](#自动化调用主界面接口)操作。创建 normal Task 前，用 `GET /api/tasks` 读取已有 `tasks` 与当前 `options`，按本次需求选择合法执行配置。
 
 `POST /api/tasks` 接收 `name`、`harness`、`taskType`、`model`、`thinking`、`skill`、`prompt`、`suite`，可选 `group`、`defaultDock`、[卡面样式 `cardStyle`](#task-卡片和列表)；创建普通 Task 时 `taskType` 为 `normal`，无初始 Skill 或 Suite 时对应值为 null。ID 由服务分配，不提交 `id` 或已退役的 `extensions`。字段校验以当前 `backend/src/tasks/mod.rs` 的 `TaskInput` 为准。
 
@@ -941,7 +1025,7 @@ Task 配置分为两组：
 
 ## Agent 会话名称
 
-当前会话卡片和历史中的原生记录都优先显示 Pi 或 OMP 的原生名称，其次是本次发起名称，两者都没有时显示原生会话 ID。历史列表的“名称”列显示 Agent 发起时确认的标题。OMP 自动生成标题、手动改名、fork 或 Resume 都不会改变 Agent 名称。没有保存标题或发起名称的手动接入 Agent，才使用组内首次收录时间最晚的会话名称，时间相同时取最后收录的一条。
+当前会话名册和历史中的原生记录都优先显示 Pi 或 OMP 的原生名称，其次是本次发起名称，两者都没有时显示原生会话 ID。历史章节使用 Agent 发起时确认的标题，只有一条同名会话时只写一次。OMP 自动生成标题、手动改名、fork 或 Resume 都不会改变 Agent 名称。没有保存标题或发起名称的手动接入 Agent，才使用组内首次收录时间最晚的会话名称，时间相同时取最后收录的一条。
 
 connect-argo 在登记时读取原生名称，之后每 10 秒随心跳检查变化。清空原生名称会恢复显示发起名称或原生会话 ID；读取失败保留上次已知名称。Pi-Argonauts 不改写原生名称。Herdr Tab 只在创建时命名：新发起用发起名称，Resume 用所选会话上次同步的显示名称，打开后不跟随改名。
 

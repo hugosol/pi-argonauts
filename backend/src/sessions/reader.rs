@@ -1,5 +1,6 @@
 //! Read one verified native file without opening a Harness or persisting conversation text.
 
+mod compact;
 mod index;
 mod visible;
 
@@ -17,6 +18,8 @@ pub(crate) struct Message {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<Image>,
     pub timestamp: Option<Value>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -32,6 +35,16 @@ pub(crate) struct Page {
     pub cwd: String,
     pub messages: Vec<Message>,
     pub has_more: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compact: Option<compact::Compact>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum View {
+    #[default]
+    Full,
+    Context,
 }
 
 #[derive(Debug)]
@@ -61,18 +74,41 @@ pub(crate) struct Reader {
 trait Source: io::Read + io::Seek {}
 impl<T: io::Read + io::Seek> Source for T {}
 
+// Keep the file's verified index locked until the caller commits its viewer change.
+// A later read must not publish a branch switch before this selection is applied.
+pub(super) struct Verified<T> {
+    pub value: T,
+    snapshot: tokio::sync::OwnedMutexGuard<Option<Snapshot>>,
+}
+
+impl<T> Verified<T> {
+    pub fn contains(&self, id: &str) -> bool {
+        self.snapshot.as_ref().unwrap().index.contains(id)
+    }
+}
+
 impl Reader {
-    pub(crate) async fn read(
-        self: &Arc<Self>, path: PathBuf, harness: String, session_id: String, limit: usize, from: Option<String>,
-    ) -> Result<Page, ReadError> {
+    pub(super) async fn read(
+        self: &Arc<Self>, path: PathBuf, harness: String, session_id: String, view: View, limit: usize, from: Option<String>,
+    ) -> Result<Verified<Page>, ReadError> {
         self.query(path, harness, session_id, move |index, file, harness, path| {
-            index.page(file, harness, path, limit, from.as_deref())
+            index.page(file, harness, path, view, limit, from.as_deref())
         }).await
+    }
+
+    pub(super) async fn branch(
+        self: &Arc<Self>, path: PathBuf, harness: String, session_id: String,
+    ) -> Result<Verified<()>, ReadError> {
+        let key = (path, harness, session_id);
+        let snapshot = self.slot(&key).lock_owned().await;
+        if snapshot.is_some() { return Ok(Verified { value: (), snapshot }); }
+        drop(snapshot);
+        self.query(key.0, key.1, key.2, |_, _, _, _| Ok(())).await
     }
 
     pub(super) async fn annotated(
         self: &Arc<Self>, path: PathBuf, harness: String, session_id: String, ids: Vec<Arc<str>>,
-    ) -> Result<Vec<Arc<str>>, ReadError> {
+    ) -> Result<Verified<Vec<Arc<str>>>, ReadError> {
         self.query(path, harness, session_id, move |index, file, harness, path| {
             index.annotated(file, harness, path, ids)
         }).await
@@ -81,7 +117,7 @@ impl Reader {
     async fn query<T: Send + 'static>(
         self: &Arc<Self>, path: PathBuf, harness: String, session_id: String,
         select: impl FnOnce(&index::Index, &mut dyn Source, &str, &std::path::Path) -> Result<T, ReadError> + Send + 'static,
-    ) -> Result<T, ReadError> {
+    ) -> Result<Verified<T>, ReadError> {
         let key = (path, harness, session_id);
         let mut snapshot = self.slot(&key).lock_owned().await;
         #[cfg(test)]
@@ -107,7 +143,7 @@ impl Reader {
                 return Err(ReadError::Unreadable);
             }
             *snapshot = Some(Snapshot { handle, index });
-            Ok(selection)
+            Ok(Verified { value: selection, snapshot })
         }).await.map_err(|_| ReadError::Unreadable)?
     }
 
@@ -127,14 +163,20 @@ impl Reader {
                     let Some(reader) = owner.upgrade() else { return; };
                     let mut cache = reader.cache.lock().unwrap();
                     let now = Instant::now();
-                    cache.retain(|_, slot| slot.expires > now);
+                    cache.retain(|_, slot| {
+                        if slot.expires <= now && Arc::strong_count(&slot.snapshot) > 1 { slot.expires = now + IDLE; }
+                        slot.expires > now
+                    });
                     let Some(next) = cache.values().map(|slot| slot.expires).min() else { return; };
                     deadline = next;
                 }
             });
         }
-        if cache.len() == MAX_SESSIONS {
-            let oldest = cache.iter().min_by_key(|(_, slot)| slot.expires).unwrap().0.clone();
+        // A busy slot serializes verification and viewer commits for that native file.
+        while cache.len() >= MAX_SESSIONS {
+            let idle = cache.iter().filter(|(_, slot)| Arc::strong_count(&slot.snapshot) == 1);
+            let Some((key, _)) = idle.min_by_key(|(_, slot)| slot.expires) else { break; };
+            let oldest = key.clone();
             cache.remove(&oldest);
         }
         let snapshot = Arc::default();
@@ -192,7 +234,7 @@ mod tests {
         }
 
         async fn read(&self, reader: &Arc<Reader>, harness: &str, limit: usize, from: Option<&str>) -> Result<Page, ReadError> {
-            reader.read(self.0.clone(), harness.into(), "s".into(), limit, from.map(str::to_owned)).await
+            reader.read(self.0.clone(), harness.into(), "s".into(), View::Full, limit, from.map(str::to_owned)).await.map(|read| read.value)
         }
     }
 

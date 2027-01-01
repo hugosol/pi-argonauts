@@ -73,14 +73,14 @@ async fn capture(child: &mut Child, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) 
     Ok(())
 }
 
-struct ProcessTree {
-    child: Child,
+pub(crate) struct ProcessTree {
+    pub(crate) child: Child,
     #[cfg(windows)]
     _job: std::os::windows::io::OwnedHandle,
 }
 
 #[cfg(unix)]
-fn spawn(mut command: Command) -> io::Result<ProcessTree> {
+pub(crate) fn spawn(mut command: Command) -> io::Result<ProcessTree> {
     Ok(ProcessTree { child: command.process_group(0).spawn()? })
 }
 
@@ -95,7 +95,7 @@ impl Drop for ProcessTree {
 }
 
 #[cfg(windows)]
-fn spawn(mut command: Command) -> io::Result<ProcessTree> {
+pub(crate) fn spawn(mut command: Command) -> io::Result<ProcessTree> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::{HANDLE, NTSTATUS, RtlNtStatusToDosError};
     use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;

@@ -1,5 +1,6 @@
 {
   "name": "Rust-skill",
+  "icon": "sword",
   "description": "提供 Rust 开发模式、通用技能和当前工作目录的项目技能，并通过 Actionbook MCP 查询网页操作指南。",
   "sources": [
     {

@@ -5,6 +5,9 @@
 
 #[path = "../common/mod.rs"]
 mod common;
+#[path = "../common/input_receiver.rs"]
+mod input_receiver;
+mod compact;
 
 use std::net::SocketAddr;
 use std::sync::Arc;

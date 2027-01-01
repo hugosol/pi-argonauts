@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../../support/auth'
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -19,7 +20,7 @@ test('AH31 delivered mobile page reports the selected record mismatch without tr
   const record = historyAgent({ sessionId: 'native-browser', cwd, harness: 'pi', sessionName: 'Failure Agent', firstRecordedAt: 1, sessionFile: native })
   const later = { sessionId: 'later-native', cwd, harness: 'pi' as const, sessionName: 'Another record', firstRecordedAt: 2 }
   seedHistory(server, [record, historyAgent(later, { agentId: record.agentId })])
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'agent')
   await page.getByRole('tab', { name: 'Agent 历史' }).click()
   const selected = page.getByRole('listitem').filter({ hasText: 'Failure Agent' })
@@ -46,25 +47,27 @@ test('retired Agent permits Resume after restart while unsupported records remai
   seedHistory(server, [historyAgent({ sessionId: 'legacy-native', sessionName: 'Legacy Agent', harness: 'unknown', cwd, firstRecordedAt: 1 })])
   await server.restart()
   server.setHerdrBehavior({ native_session: { agent: 'pi', source: 'herdr:pi', kind: 'id', value: 'native-browser' } })
-  const missing = await fetch(`${server.baseURL}/api/agents/resume`, {
+  const missing = await fetchApi(`${server.baseURL}/api/agents/resume`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ agentId: connection.agentId, sessionId: 'different-record', harness: 'pi' }),
   })
   expect(missing.status).toBe(404)
   expect((await missing.json()).code).toBe('unknown-agent')
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'agent')
-  await page.getByRole('button', { name: '查看 Agent 历史' }).click()
+  await page.getByRole('tab', { name: 'Agent 历史' }).click()
   const history = page.getByRole('region', { name: 'Agent 历史' })
-  const row = history.getByRole('row').filter({ hasText: 'Connected Agent' })
+  const row = history.getByRole('article').filter({ hasText: 'Connected Agent' })
   await row.getByRole('button', { name: 'Resume', exact: true }).click()
   await expect(row.getByRole('status')).toContainText('默认环境')
   expect(server.herdrCalls().some(call => call.kind === 'agent_list')).toBe(false)
   expect(server.herdrTabs()).toHaveLength(1)
-  const legacy = history.getByRole('row').filter({ hasText: 'Legacy Agent' })
+  const legacy = history.getByRole('article').filter({ hasText: 'Legacy Agent' })
   await expect(legacy.getByRole('button', { name: 'Resume', exact: true })).toBeDisabled()
   await expect(legacy.getByRole('button', { name: 'Retro', exact: true })).toBeDisabled()
-  await expect(legacy).toContainText('未记录受支持的 harness 类型')
+  await expect(legacy.getByRole('button', { name: 'view', exact: true })).toBeDisabled()
+  await expect(legacy.getByRole('button', { name: 'Rerun', exact: true })).toBeEnabled()
+  await expect(legacy).toContainText('未知宿主，无法查看、恢复或复盘。')
   await page.screenshot({ path: test.info().outputPath('resume-multiple-and-unknown.png'), fullPage: true })
 })
 
@@ -95,9 +98,9 @@ for (const configured of [false, true]) {
     const record = historyAgent({ sessionId: 'no-directory', harness: 'pi', cwd, sessionName: 'Lost checkout', firstRecordedAt: 1 })
     seedHistory(server, [record])
     await server.restart()
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'agent')
-    await page.getByRole('button', { name: '查看 Agent 历史' }).click()
+    await page.getByRole('tab', { name: 'Agent 历史' }).click()
     const row = page.getByRole('listitem').filter({ hasText: 'Lost checkout' })
     const resume = async () => {
       const reply = page.waitForResponse(r => r.url().endsWith('/api/agents/resume'))
@@ -107,11 +110,7 @@ for (const configured of [false, true]) {
     expect(await resume()).toMatchObject({ outcome: 'failed', stage: 'cwd', harnessStartOutcome: 'not_started' })
     await expect(row.getByRole('alert')).toContainText(configured ? '全局缺省恢复目录不可用' : '未配置全局缺省恢复目录')
     await expect(page.getByRole('dialog')).toHaveCount(0)
-    const snapshot = await page.evaluate(() => new Promise<unknown>((resolve, reject) => {
-      const feed = new EventSource('/api/sessions/events')
-      feed.addEventListener('snapshot', event => { feed.close(); resolve(JSON.parse(event.data)) })
-      feed.onerror = () => { feed.close(); reject(new Error('missing session snapshot')) }
-    }))
+    const snapshot = await currentSnapshot(server)
     expect(snapshot).toMatchObject({ sessions: [] })
     expect(fs.existsSync(requests)).toBe(false)
     expect(fs.existsSync(processes)).toBe(false)
@@ -172,10 +171,10 @@ for (const [harness, tier, reason] of [
     const before = historySnapshot(server)
     await server.restart()
     server.setHerdrBehavior({ default_cwd: root, native_session: { agent: harness, source: `herdr:${harness}`, kind: 'path', value: native } })
-    await page.goto(server.baseURL)
+    await openApp(page, server.baseURL)
     await clickMainTab(page, 'agent')
-    await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-    const row = page.getByRole('row').filter({ hasText: 'Deleted cwd history' })
+    await page.getByRole('tab', { name: 'Agent 历史' }).click()
+    const row = page.getByRole('article').filter({ hasText: 'Deleted cwd history' })
     const response = page.waitForResponse(r => r.url().endsWith('/api/agents/resume') && r.request().method() === 'POST')
     await row.getByRole('button', { name: 'Resume', exact: true }).click()
     const reply = await response

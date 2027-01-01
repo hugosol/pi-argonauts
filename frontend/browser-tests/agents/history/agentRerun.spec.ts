@@ -1,3 +1,4 @@
+import { fetchApi, openApp } from '../../support/auth'
 import { expect, test } from '@playwright/test'
 import path from 'node:path'
 import { clickMainTab, expectLaunchViewer, selectAgentOption } from '../../support/ui'
@@ -7,7 +8,7 @@ let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 
 async function request(endpoint: string, body: unknown, method = 'POST') {
-  const response = await fetch(`${server!.baseURL}${endpoint}`, {
+  const response = await fetchApi(`${server!.baseURL}${endpoint}`, {
     method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   })
   expect(response.ok, await response.clone().text()).toBe(true)
@@ -34,15 +35,15 @@ test('AH19 Rerun preserves recorded launch settings after Task edits and creates
     quickTitle, input: 'Original user input',
   })
   await expect.poll(async () => {
-    const response = await fetch(`${server!.baseURL}/api/agents/${original.launchId}`)
+    const response = await fetchApi(`${server!.baseURL}/api/agents/${original.launchId}`)
     return (await response.json()).stage
   }).toBe('succeeded')
   await request(`/api/tasks/${encodeURIComponent(taskId)}`, { ...taskInput, prompt: 'Changed Task instruction' }, 'PUT')
 
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'agent')
-  await page.getByRole('button', { name: '查看 Agent 历史' }).click()
-  const row = page.getByRole('row').filter({ hasText: launchName })
+  await page.getByRole('tab', { name: 'Agent 历史' }).click()
+  const row = page.getByRole('article').filter({ hasText: launchName })
   await row.getByRole('button', { name: 'Rerun', exact: true }).click()
   const dialog = page.getByTestId('agent-launch-dialog')
   await expect(dialog).toBeVisible()
@@ -78,7 +79,7 @@ test('AH19 Rerun preserves recorded launch settings after Task edits and creates
     `${taskInput.prompt}\n\nOriginal user input`,
     `${taskInput.prompt}\n\nEdited rerun input`,
   ])
-  const history = await (await fetch(`${server.baseURL}/api/agents/history`)).json()
+  const history = await (await fetchApi(`${server.baseURL}/api/agents/history`)).json()
   expect(history.sessions.map((agent: { title: string }) => agent.title)).toEqual([launchName, launchName])
   expect(new Set(history.sessions.map((agent: { agentId: string }) => agent.agentId)).size).toBe(2)
   expect((await server.getTasks()).tasks[0].prompt).toBe('Changed Task instruction')
@@ -92,10 +93,10 @@ test('Rerun without launch metadata opens the shared dialog for manual completio
   await request('/api/docks', { id: dock, path: root })
   const saved = await request('/api/tasks', taskInput)
   await registerAgent(server, 'external-rerun', { harness: 'omp', cwd: root, sessionName: 'External Agent' })
-  await page.goto(server.baseURL)
+  await openApp(page, server.baseURL)
   await clickMainTab(page, 'agent')
   await page.getByRole('tab', { name: 'Agent 历史' }).click()
-  await page.getByRole('row').filter({ hasText: 'External Agent' }).getByRole('button', { name: 'Rerun', exact: true }).click()
+  await page.getByRole('article').filter({ hasText: 'External Agent' }).getByRole('button', { name: 'Rerun', exact: true }).click()
   const dialog = page.getByTestId('agent-launch-dialog')
   await expect(dialog).toBeVisible()
   await expect(dialog.getByTestId('agent-input')).toHaveValue('')

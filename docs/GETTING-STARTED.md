@@ -13,20 +13,20 @@
 
 ## 2. 首次启动并填写 `config.toml`
 
-1. 双击 `pi-argonauts.exe`。服务在 EXE 旁生成 `config.toml`。打开 <http://127.0.0.1:18787/>。不填写对话目录也能打开主界面。若只能访问 **Config**，查看「阻止正常启动」中的原因，检查本机文件格式和 Node.js 入口。页面打不开时，在安装目录的 PowerShell 运行 `.\pi-argonauts.exe` 查看端口或静态文件错误。
-2. 按 `setup.md` 填写要用的目录。终端对话需要对应的 `core.agent.harnesses.omp` 或 `core.agent.harnesses.pi`。替换原有的 `/*unset*/`，不要重复添加同名表或键。`auth_file` 默认由 Pi 目录派生。未启用的功能可保留占位符。
+1. 双击 `pi-argonauts.exe`。服务在 EXE 旁生成 `config.toml`。首次打开终端打印的 `Sign in` 链接，10 分钟内仅可使用一次。过期后在运行中的服务终端输入 `login` 并回车。之后直接打开 <http://127.0.0.1:18787/>，重启无需重新授权。不填写对话目录也能打开主界面。若只能访问 **Config**，查看「阻止正常启动」中的原因，检查本机文件格式和 Node.js 入口。页面打不开时，在安装目录的 PowerShell 运行 `.\pi-argonauts.exe` 查看端口或静态文件错误。
+2. 按 `setup.md` 填写要用的目录。终端对话需要对应的 `core.agent.harnesses.omp` 或 `core.agent.harnesses.pi`。替换原有的 `/*unset*/`，不要重复添加同名表或键。只用 Console 时，在本机 **Login** 登录模型服务，无需填写终端目录。未启用的功能可保留占位符。
 3. 保存，关闭服务再启动。**Config** 显示这次启动的配置诊断。展开底部的「配置浏览」，选择主配置或本机配置，可按完整键名的一部分查找原值。坏声明或冲突要修正对应的 `setup.toml`，填写本机值不能消除声明冲突。本机文件损坏时先从备份恢复，不要用安装包覆盖。
 
 **Config** 中的星号标记依赖声明中的「启动必需」。默认标记 Node.js 和 Pi，不标记 OMP。星号不会触发检测，也不决定能否启动。后端仍会单独运行 Node.js 并检查所需能力。
 
-`pi-argonauts.toml` 是升级会替换的系统配置。以下默认值不复制到本机文件。要覆盖某项，在 `config.toml` 添加对应的完整键，例如在文件开头写 `core.server.listen_addr = '127.0.0.1:19000'`，保存并重启。
+`pi-argonauts.toml` 是升级会替换的系统配置。以下默认值不复制到本机文件。要覆盖某项，在 `config.toml` 添加对应的完整键，例如在文件开头写 `core.server.port = 19000`，保存并重启。
 
 - 服务默认从 `PATH` 查找 `node`。要指定文件，在 `config.toml` 的 `[environment.core.node.executable]` 下分两行填写 `type = 'file'` 和 `entry = 'C:/Program Files/nodejs/node.exe'`。也可改用 `type = 'command'` 和 `command = 'node-dev'`。两种写法只选一种，换成本机实际入口。无效时不会回退。
 - `[core.roots]` 的 `project = '.'` 指向安装目录。保留默认的 `meta_data` 和 `data`，定义保存在 `meta-data/`，Dock 登记、对话历史和运行记录保存在 `.data/`。把 `[core.roots]` 下的 `dock_parent` 改为本机已有的项目父目录，例如 `'D:/Projects'`，用于新建 Dock。
-- `[core.server]` 的 `listen_addr` 默认是 `'127.0.0.1:18787'`。提示词中的 `${core.values.api_url}` 自动使用实际监听地址和端口。
+- `[core.server]` 的 `port` 默认是 `18787`，只监听 `127.0.0.1`。提示词中的 `${core.values.api_url}` 自动使用实际监听地址和端口。
 - `[core.agent_host]` 的 `active` 默认是 `'direct'`。Pi 和 OMP 共用这个入口，各自在独立的 Windows 终端中运行，不需要 Herdr。
 
-**网页没有登录验证。** 能访问服务的人可以执行脚本、修改文件和关闭主机。先保留本机监听。确需远程访问时，只监听可信网络接口，并用防火墙限制来源。不要在 TOML 或提示词中填写密钥。
+**远程访问默认关闭。** 在本机登录后打开 `security`（安全），选择 Tailscale（默认 HTTPS 端口 `8443`）或自定义同机 HTTPS 代理，使用完整的 HTTPS 地址。Tailscale 需要安装客户端并登录、开启 MagicDNS 和 HTTPS Certificates。自定义代理须保留外部 Host 和 Origin，覆盖 `X-Forwarded-Proto` 为 `https`。不要公开到互联网。为手机生成独立的一次性登录二维码；不要转发登录码或在 TOML、提示词中填写密钥。登录闲置 400 天后失效，也可单独撤销。
 
 ## 3. 按使用方式准备工具
 
@@ -50,14 +50,9 @@
 
 ### 在 Console 中使用 pi-durable
 
-普通网页对话不需要 Herdr、外部 Pi 或 OMP 进程或 Pi-Babel。准备可用的 Pi `auth.json`。`config.toml` 已包含以下设置，确认 `core.agent.harnesses.pi` 指向存放认证文件的目录：
+普通网页对话不需要 Herdr、外部 Pi 或 OMP 进程或 Pi-Babel。展开主导航，在本机打开 **Login**。新安装默认自管，搜索模型服务商并保存 API Key，或选择 **登录 Codex** 完成浏览器授权。OpenAI API Key 不能代替 Codex 订阅。
 
-```toml
-[core.agent.pi-durable]
-auth_file = '${core.agent.harnesses.pi}/auth.json'
-```
-
-也可将 `auth_file` 改为已有认证文件的绝对路径。使用 OAuth 时，服务账户需要能更新认证文件。使用自定义模型时，将 Pi 的 `models.json` 放在同一目录。若配置 `[core.server]` 的 `proxy`，pi-durable 需要 HTTP 代理，不支持 SOCKS。
+从旧版升级时，默认借用原来的 `auth_file`，在 Pi 中管理凭据。若要独立登录，切换到自管模式并重启服务。切换不会复制已有凭据。自管文件位于 `.data/pi-durable/auth.json`，自定义模型使用同目录的 `models.json`。服务账户需要能更新凭据并在同一目录取得锁。若配置 `[core.server]` 的 `proxy`，pi-durable 需要 HTTP 代理，不支持 SOCKS。
 
 chief 和 Map 直接使用随包的 `lib/extensions/durable-workflow.mjs`。不用另行构建或指定模块路径。含 Pi 或 OMP 节点的流程仍需相应的终端配置。脚本型 Behavior 要能从 `PATH` 找到 `bun.exe`。
 
@@ -147,12 +142,14 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 
 ## 升级并保留数据
 
+旧版用户请先移除 `config.toml` 的 `[mdns]` 配置段，把 `core.server.listen_addr` 改为整数 `core.server.port`，例如 `18787`。不再允许外部 IP 直连。用启动链接登录，在「安全」中为原有自动化脚本签发独立 API Token，调用主界面业务接口时发送 `Authorization: Bearer <凭据>`。API Token 不随浏览器退出而失效，停用脚本时请单独撤销。如使用内置登记流程，请从同版完整包单独更新 `meta-data/scripts/register-dock.ts`，保留本机定制，按同包 `meta-data/docs/usage.md` 的说明为该端口配置专用凭据。
+
 **已有安装只使用 `pi-argonauts-<版本>-windows-x64-update.zip`。** 安装包包含初始定义，直接覆盖会替换你的 `meta-data/`。
 
 1. 结束旧编排并处理待审批委派。停止服务和其他写入进程。备份安装目录及另行配置的定义目录和运行数据目录。按[自定义终端宿主](#自定义终端宿主)将对内置宿主的修改另存到独立文件。旧版工作流的会话和执行状态请用备份的旧版本查阅，新版不恢复这些状态。
 2. 如果原来的 Suite 包含 `setup.toml` 或 `setup.md`，或要换用新版随附 Brick，先按下文[离线迁移依赖声明](#离线迁移依赖声明)。再将升级包解压到安装目录，覆盖同名产品文件。升级包不含 `config.toml`、`meta-data/` 和 `.data/`。保留本机设置，不要用备份覆盖新版 `pi-argonauts.toml` 或根目录的 `setup.toml`。
-3. 核对 `core.roots.data` 和 `tasks.metadata_file` 指向原来的数据库目录和 Task 选项目录文件。服务只打开结构版本 11 的 `pi-argonauts.db`。**找不到原库时不要启动**，否则可能新建空库。
-4. 检查 `meta-data/triggers.json` 的启用状态和[发起快照](../meta-data/docs/usage.md#后端启动-trigger)。服务启动时会执行启用的启动规则。
+3. 核对 `core.roots.data` 和 `tasks.metadata_file` 指向原来的数据库目录和 Task 选项目录文件。服务只打开结构版本 13 的 `pi-argonauts.db`。**找不到原库时不要启动**，否则可能新建空库。
+4. 检查 `meta-data/triggers.json` 的启用状态和发起快照，参照同版完整安装包内 `meta-data/docs/usage.md` 的「后端启动 Trigger」。服务启动时会执行启用的启动规则。
 5. 启动 `pi-argonauts.exe`，核对 **Config**、Task、Dock 和 Agent 历史。在 **Suite** 中显示固定 Suite，核对两份 Common 中的引用和扩展。按 Brick 核对声明来源、原有赋值和新增的待填项。填好后重启，再在本机检查依赖。重启需要使用新版扩展的 Pi 和 OMP 进程。需要回退时先停服，另存升级后新增的数据，再从备份恢复程序、配置、定义和运行数据。
 
 ### 离线迁移依赖声明

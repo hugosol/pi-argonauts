@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { dockRegistry } from '../support/dockRegistry'
 
 import App from '../../src/app/App'
 import { clickMainTab } from '../support/navigation'
@@ -141,7 +142,7 @@ function listing(path: string): DirectoryListing {
 /** 标准 Dock 响应：列表、目录与文件都来自固定夹具，便于断言页面行为。 */
 function standardHandler(url: URL): Response | undefined {
   if (url.pathname === '/api/docks') {
-    return jsonResponse(200, { docks: [{ id: 'test/dock', path: DOCK }] })
+    return jsonResponse(200, dockRegistry([{ id: 'test/dock', path: DOCK }]))
   }
   if (url.pathname === '/api/docks/overview') {
     return jsonResponse(200, {
@@ -321,7 +322,7 @@ describe('Dock 只读文件浏览', () => {
     )
     mockFetch((url) => {
       if (url.pathname === '/api/docks') {
-        return jsonResponse(200, { docks: [{ id: 'test/dock', path: DOCK }] })
+        return jsonResponse(200, dockRegistry([{ id: 'test/dock', path: DOCK }]))
       }
       if (url.pathname === '/api/docks/overview') {
         return jsonResponse(200, {
@@ -372,7 +373,7 @@ describe('Dock 只读文件浏览', () => {
     let rootEntries: BrowseEntry[] = [{ name: 'README', path: 'README', kind: 'file', size: 16 }]
     mockFetch((url) => {
       if (url.pathname === '/api/docks') {
-        return jsonResponse(200, { docks: [{ id: 'test/dock', path: DOCK }] })
+        return jsonResponse(200, dockRegistry([{ id: 'test/dock', path: DOCK }]))
       }
       if (url.pathname === '/api/docks/overview') {
         return jsonResponse(200, {

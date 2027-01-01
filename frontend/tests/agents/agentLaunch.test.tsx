@@ -2,6 +2,7 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { dockRegistry } from '../support/dockRegistry'
 
 import App from '../../src/app/App'
 import { clickMainTab } from '../support/navigation'
@@ -12,6 +13,8 @@ import type { Task, TaskOptions } from '../../src/controllers/taskController'
 import { pickLaunchOption, showLaunchOptions } from '../support/agentLaunch'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 import { fakeViewer } from '../support/fakeViewer'
+
+vi.mock('../../src/security/eventStream', () => ({ openEventStream: (url: string) => new FakeSessionEventSource(url) }))
 
 function jsonResponse(status: number, body: unknown): Response {
   return {
@@ -33,6 +36,7 @@ function mockFetch(
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? 'GET'
+    if (url === '/api/task-backgrounds' && method === 'GET') return jsonResponse(200, { backgrounds: [], issues: [] })
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, method, body })
     const response = viewer.fetch(input, init)
@@ -113,7 +117,7 @@ async function openDialog(user: UserEvent, rowIndex = 1) {
 
 function mockNativeLaunch(reply: Parameters<typeof mockFetch>[0]) {
   return mockFetch((url, method, body) => {
-    if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
+    if (url === '/api/docks') return jsonResponse(200, dockRegistry([{ id: 'test/alpha', path: PREVIEW.dock }]))
     if (url === '/api/docks/overview?offset=0') return dockOverview(PREVIEW.dock)
     if (url === '/api/tasks') return jsonResponse(200, { tasks: [{ ...TASK, defaultDock: 'test/alpha' }], options: RERUN_OPTIONS })
     if (url === '/api/agents/preview') return jsonResponse(200, { ...PREVIEW, harness: JSON.parse(body!).harness })
@@ -193,7 +197,6 @@ async function submitLaunch(user: UserEvent) {
 
 it('console:launch selects each new initialized Agent and keeps failed attempts out of the tabs', async () => {
   // S1 / P3, P5, P10: even identically named launches have distinct IDs; pending or failed initialization is not a tab.
-  vi.stubGlobal('EventSource', FakeSessionEventSource)
   const user = userEvent.setup()
   const preset = { ...TASK, id: 'pi-durable-test', name: 'pi-durable-test', harness: 'pi-durable',
     defaultDock: 'test/alpha', model: 'pi-model', thinking: 'high', prompt: '固定指示' }
@@ -208,7 +211,7 @@ it('console:launch selects each new initialized Agent and keeps failed attempts 
     if (url === '/api/tasks') return jsonResponse(200, { tasks: [preset], options: {
       harnesses: ['pi', 'pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['high'] } }, skills: ['teach'], suites: [],
     } })
-    if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
+    if (url === '/api/docks') return jsonResponse(200, dockRegistry([{ id: 'test/alpha', path: 'C:\\work\\alpha' }]))
     if (url === '/api/agents/preview') return jsonResponse(200, {
       ...PREVIEW, harness: 'pi-durable', dockName: 'alpha', taskId: 'pi-durable-test', taskName: 'pi-durable-test',
       name: 'Agent · a7f3c2',
@@ -309,9 +312,9 @@ it('console:launch uses the latest Task default when docks arrive after selectio
   })
   render(<AgentLaunchDialog consoleOnly useTaskDefaultDock onConsoleLaunched={vi.fn()} onClose={vi.fn()} />)
   await pickLaunchOption(user, screen.getByTestId('task'), 'second')
-  await act(async () => docks.resolve(jsonResponse(200, { docks: [
+  await act(async () => docks.resolve(jsonResponse(200, dockRegistry([
     { id: 'test/beta', path: 'C:\\work\\beta' }, { id: 'test/alpha', path: PREVIEW.dock },
-  ] })))
+  ]))))
   expect(screen.getByTestId('agent-dock')).toHaveValue('test/alpha')
   expect(screen.getByTestId('agent-launch-submit')).toBeEnabled()
   expect(calls.filter(call => call.url === '/api/agents/preview').map(call => JSON.parse(call.body!)))
@@ -323,15 +326,27 @@ it('console:auth_errors displays a failed startup in the launch alert, not as an
   // the existing launch form and its real HTTP consumer at their network seam.
   const user = userEvent.setup()
   const preset = { ...TASK, harness: 'pi-durable', defaultDock: 'test/alpha', model: 'pi-model', thinking: 'medium' }
-  mockFetch((url, method) => {
+  let configured = false
+  const { calls } = mockFetch((url, method) => {
+    if (url === '/api/model-login') {
+      if (method === 'POST') {
+        configured = true
+        return jsonResponse(200, { status: 'done' })
+      }
+      return jsonResponse(200, { mode: 'managed', pendingMode: null, local: true, canSwitch: true, authFile: 'owned/auth.json', problem: null,
+        providers: [
+          { id: 'other', name: 'Other', apiKey: true, credential: 'api_key', models: [] },
+          { id: 'fixture', name: 'Fixture', apiKey: true, credential: configured ? 'api_key' : null, models: ['physical'] },
+        ] })
+    }
     if (url === '/api/tasks') return jsonResponse(200, { tasks: [preset], options: {
       harnesses: ['pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['medium'] } }, skills: [], suites: [],
     } })
-    if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
+    if (url === '/api/docks') return jsonResponse(200, dockRegistry([{ id: 'test/alpha', path: PREVIEW.dock }]))
     if (url === '/api/agents/preview') return jsonResponse(200, { ...PREVIEW, harness: 'pi-durable', name: 'Agent · a7f3c2' })
     if (url === '/api/agents/console' && method === 'POST') return jsonResponse(502, {
-      agentId: 'owned-agent', runId: 'owned-run', status: 'failed',
-      failure: { code: 'auth-missing', message: '指定的 Pi 认证文件没有所选 provider 的凭据。' },
+      agentId: 'owned-agent', runId: 'owned-run', status: 'failed', model: 'fixture/physical',
+      failure: { code: 'auth-missing', message: '凭据文件中没有所选模型服务商的凭据。' },
     })
     return jsonResponse(404, {})
   })
@@ -342,8 +357,18 @@ it('console:auth_errors displays a failed startup in the launch alert, not as an
   const dialog = within(screen.getByTestId('agent-launch-dialog'))
   await vi.waitFor(() => expect(dialog.getByTestId('agent-name-preview')).toHaveTextContent('Agent · a7f3c2'))
   await user.click(dialog.getByTestId('agent-launch-submit'))
-  expect(await dialog.findByTestId('agent-request-error')).toHaveTextContent('指定的 Pi 认证文件没有所选 provider 的凭据。')
+  expect(await dialog.findByTestId('agent-request-error')).toHaveTextContent('凭据文件中没有所选模型服务商的凭据。')
   expect(screen.getByRole('tab', { name: 'task' })).toHaveAttribute('aria-selected', 'true')
+  expect(dialog.getByTestId('agent-request-error')).toHaveTextContent('服务商：fixture')
+  await user.click(dialog.getByRole('button', { name: '前往 Login' }))
+  expect(screen.queryByTestId('agent-launch-dialog')).toBeNull()
+  expect(screen.getByRole('heading', { name: 'Login' })).toBeVisible()
+  expect(await screen.findByRole('button', { name: 'Fixture（fixture）', pressed: true })).toBeVisible()
+  await user.type(screen.getByLabelText('API Key'), 'owned-key')
+  await user.click(screen.getByRole('button', { name: '保存 API Key' }))
+  expect(await screen.findByText('fixture 已配置。尚未测试连接。')).toBeVisible()
+  await clickMainTab(user, 'task')
+  expect(calls.filter(call => call.url === '/api/agents/console' && call.method === 'POST')).toHaveLength(1)
 })
 
 const RERUN_OPTIONS: TaskOptions = {
@@ -368,7 +393,7 @@ it.each(['normal', 'chief'] as const)('Cutover allows one-off pi-durable %s choi
   const preset = { ...TASK, id: 'durable-chief-bot', harness: 'pi-durable', taskType, model: 'shared', thinking: 'default' }
   const { calls } = mockFetch((url, method) => {
     if (url === '/api/tasks') return jsonResponse(200, { tasks: [preset], options: CUTOVER_OPTIONS })
-    if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
+    if (url === '/api/docks') return jsonResponse(200, dockRegistry([{ id: 'test/alpha', path: PREVIEW.dock }]))
     if (url === '/api/agents/preview') return jsonResponse(200, { ...PREVIEW, taskId: preset.id, harness: 'pi-durable' })
     if (url === '/api/agents/console' && method === 'POST') return jsonResponse(201, {
       agentId: 'durable', runId: 'run', name: PREVIEW.name, status: 'ready', conversationId: 1,
@@ -402,9 +427,9 @@ describe('chief 委派 Task 型 Behavior', () => {
     const catalog = { tasks: [task, { ...TASK, id: 'other' }], options }
     const { calls } = mockFetch(url => {
       if (url === '/api/tasks') return jsonResponse(200, catalog)
-      if (url === '/api/docks') return jsonResponse(200, { docks: [
+      if (url === '/api/docks') return jsonResponse(200, dockRegistry([
         { id: 'test/alpha', path: 'C:/alpha' }, { id: 'test/other', path: 'D:/other' },
-      ] })
+      ]))
       if (url.startsWith('/api/docks/entries?')) return jsonResponse(200, {
         dock: 'D:/other', path: '', entries: [{ name: 'data.txt', path: 'data.txt', kind: 'file', size: 20 }],
       })
@@ -570,7 +595,7 @@ it('Task 候选按关联 Behavior 聚合可见性，不按 Behavior 名称或顺
   })))
   mockFetch(url => url === '/api/tasks'
     ? jsonResponse(200, { tasks, options: RERUN_OPTIONS })
-    : jsonResponse(200, { docks: [] }), () => jsonResponse(200, { behaviors }))
+    : jsonResponse(200, dockRegistry()), () => jsonResponse(200, { behaviors }))
   render(<AgentLaunchDialog onClose={() => {}} />)
   expect(screen.queryByRole('button', { name: '派发并自动完成' })).not.toBeInTheDocument()
   const select = screen.getByRole('combobox', { name: 'Task' })
@@ -584,7 +609,7 @@ it('Task 候选按关联 Behavior 聚合可见性，不按 Behavior 名称或顺
 it('普通发起入口不选中隐藏的默认 Task', async () => {
   mockFetch(url => url === '/api/tasks'
     ? jsonResponse(200, { tasks: [{ ...TASK, taskType: 'normal' }], options: RERUN_OPTIONS })
-    : jsonResponse(200, { docks: [] }), () => jsonResponse(200, { behaviors: [{
+    : jsonResponse(200, dockRegistry()), () => jsonResponse(200, { behaviors: [{
       id: 'hidden', name: 'hidden', task_id: TASK.id, visible: false,
       when: '', description: '', input_rule: '', output_rule: '',
     }] }))
@@ -600,7 +625,7 @@ it('普通发起入口不选中隐藏的默认 Task', async () => {
 it('Behavior 目录失败不会把 Task 当作无关联 Behavior 放行', async () => {
   mockFetch(url => url === '/api/tasks'
     ? jsonResponse(200, { tasks: [TASK], options: RERUN_OPTIONS })
-    : jsonResponse(200, { docks: [] }), () => jsonResponse(503, { message: 'Behavior 目录读取失败' }))
+    : jsonResponse(200, dockRegistry()), () => jsonResponse(503, { message: 'Behavior 目录读取失败' }))
   render(<AgentLaunchDialog onClose={() => {}} />)
   expect(await screen.findByTestId('agent-load-error')).toHaveTextContent('Behavior 目录读取失败')
   expect(screen.getByRole('combobox', { name: 'Task' })).toBeDisabled()
@@ -620,7 +645,7 @@ function historyPage(history: Partial<NativeSessionRecord>) {
 function mockHistoryLaunch(history: Partial<NativeSessionRecord>, getTasks: () => Task[] = () => [TASK], options = RERUN_OPTIONS) {
   return mockFetch((url, method, body) => {
     if (url === '/api/agents/history?page=1') return historyPage(history)
-    if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
+    if (url === '/api/docks') return jsonResponse(200, dockRegistry([{ id: 'test/alpha', path: PREVIEW.dock }]))
     if (url === '/api/tasks' && method === 'GET') return jsonResponse(200, { tasks: getTasks(), options })
     if (url === '/api/agents/preview' && method === 'POST') {
       const { taskId, harness } = JSON.parse(body!)
@@ -638,7 +663,7 @@ function mockHistoryLaunch(history: Partial<NativeSessionRecord>, getTasks: () =
 async function openHistoryRerun(user: UserEvent) {
   render(<App />)
   await clickMainTab(user, 'agent')
-  await user.click(screen.getByRole('button', { name: '查看 Agent 历史' }))
+  await user.click(screen.getByRole('tab', { name: 'Agent 历史' }))
   await user.click(await screen.findByRole('button', { name: 'Rerun' }))
   return within(await screen.findByRole('dialog'))
 }
@@ -970,7 +995,7 @@ it('历史 Retro 使用所选 Pi 记录发起，成功后打开新的 OMP 会话
   const { calls } = mockHistoryLaunch({ harness: 'pi', cwd: PREVIEW.dock }, () => [{ ...TASK, id: 'task-retro' }])
   render(<App />)
   await clickMainTab(user, 'agent')
-  await user.click(screen.getByRole('button', { name: '查看 Agent 历史' }))
+  await user.click(screen.getByRole('tab', { name: 'Agent 历史' }))
   await user.click(await screen.findByRole('button', { name: 'Retro' }))
   const submit = screen.getByTestId('agent-launch-submit')
   await vi.waitFor(() => expect(submit).toBeEnabled())
@@ -985,7 +1010,7 @@ it('复盘没有历史目录时不使用 Task 的默认 Dock', async () => {
   const task = { ...TASK, id: 'task-retro', defaultDock: 'test/alpha' }
   const { calls } = mockFetch((url, method) => {
     if (url === '/api/docks' && method === 'GET') {
-      return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
+      return jsonResponse(200, dockRegistry([{ id: 'test/alpha', path: PREVIEW.dock }]))
     }
     if (url === '/api/tasks' && method === 'GET') {
       return jsonResponse(200, {
@@ -1010,7 +1035,7 @@ it.each(['code-review', ''])('本次 Skill %s 可替换或取消，切换 Task �
   let savedSkill = 'teach'
   const second = { ...TASK, id: 'tpl-2', name: '另一 Task', harness: 'pi', suite: 'pi-tools', model: 'pi-model', thinking: 'minimal', skill: 'code-review' }
   const { calls } = mockFetch((url, method, body) => {
-    if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
+    if (url === '/api/docks') return jsonResponse(200, dockRegistry([{ id: 'test/alpha', path: PREVIEW.dock }]))
     if (url === '/api/docks/overview?offset=0') return dockOverview(PREVIEW.dock)
     if (url === '/api/tasks') return jsonResponse(200, {
       tasks: [{ ...TASK, skill: savedSkill }, second],
@@ -1080,7 +1105,7 @@ it.each(['working', ''])('默认 Suite 无法组合时保留 Task，只按手选
   const user = userEvent.setup()
   const task = { ...TASK, suite: 'broken' }
   const { calls } = mockFetch((url, method) => {
-    if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
+    if (url === '/api/docks') return jsonResponse(200, dockRegistry([{ id: 'test/alpha', path: PREVIEW.dock }]))
     if (url === '/api/tasks') return jsonResponse(200, { tasks: [task], options: {
       harnesses: ['omp'], models: ['default'], thinking: { omp: { default: [] } }, skills: [],
       suites: [{ suiteType: 'feature', id: 'working', name: '可用', harness: 'omp', skills: [], extensions: [], bricks: ['tools'] }],
@@ -1122,7 +1147,7 @@ it.each(['pi-tools', ''])('切换 harness 保留不兼容的 Suite，显式选�
     ],
   }
   const { calls } = mockFetch((url, method, body) => {
-    if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
+    if (url === '/api/docks') return jsonResponse(200, dockRegistry([{ id: 'test/alpha', path: PREVIEW.dock }]))
     if (url === '/api/tasks') return jsonResponse(200, { tasks: [task], options })
     if (url === '/api/agents/preview') {
       const { harness } = JSON.parse(body!)
@@ -1203,9 +1228,14 @@ it.each(['succeeded', 'failed'])('在发起请求返回前关闭，保留新草�
   expect(draft).toBeVisible()
   expect(draft).toHaveValue('下一次发起')
   await user.click(next.getByTestId('agent-launch-close'))
-  await clickMainTab(user, 'viewer')
-  if (stage === 'succeeded') await expectViewerSession('omp')
-  else expect(screen.getByText('viewer 暂无会话')).toBeVisible()
+  if (stage === 'succeeded') {
+    await screen.findByRole('tab', { name: 'viewer' })
+    expect(screen.getByRole('tab', { name: 'dock', selected: true })).toBeVisible()
+    await clickMainTab(user, 'viewer')
+    await expectViewerSession('omp')
+  } else {
+    expect(screen.queryByRole('tab', { name: 'viewer' })).toBeNull()
+  }
   expect(calls.filter(call => call.url === '/api/agents')).toHaveLength(1)
 })
 
@@ -1229,7 +1259,7 @@ it.each([false, true])('关闭后的 OMP 发起不抢占后发的 Pi 会话，�
   await user.click(within(first).getByTestId('agent-launch-close'))
   if (alreadyOpen) {
     await clickMainTab(user, 'agent')
-    await user.click(screen.getByRole('button', { name: '查看 Agent 历史' }))
+    await user.click(screen.getByRole('tab', { name: 'Agent 历史' }))
     await user.click(await screen.findByRole('button', { name: 'view' }))
     await expectViewerSession('omp')
   }
@@ -1243,8 +1273,8 @@ it.each([false, true])('关闭后的 OMP 发起不抢占后发的 Pi 会话，�
   await expectViewerSession('pi', '[Pi] alpha')
   await act(() => poll.resolve(jsonResponse(200, launch('succeeded'))))
   const list = await expectViewerSession('pi', '[Pi] alpha')
-  const omp = await list.findByRole('button', { name: /OMP ·/ })
-  expect(list.getAllByRole('button', { name: /(?:PI|OMP) ·/ })).toHaveLength(2)
+  const omp = await list.findByRole('button', { name: /^\[审查\] alpha/ })
+  expect(list.getAllByRole('button', { name: /^移出 / })).toHaveLength(2)
   await user.click(omp)
   await expectViewerSession('omp')
 })
@@ -1255,9 +1285,9 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     const beta = { ...PREVIEW, dock: 'D:\work\checkout', dockName: 'beta', name: '[审查] beta · a7f3c2' }
     const { calls } = mockFetch((url, method) => {
       if (url === '/api/docks' && method === 'GET') {
-        return jsonResponse(200, {
-          docks: [{ id: 'test/alpha', path: PREVIEW.dock }, { id: 'test/beta', path: beta.dock }]
-        })
+        return jsonResponse(200, dockRegistry([
+          { id: 'test/alpha', path: PREVIEW.dock }, { id: 'test/beta', path: beta.dock },
+        ]))
       }
       if (url === '/api/docks/overview?offset=0' && method === 'GET') {
         return dockOverview(PREVIEW.dock, beta.dock)
@@ -1317,7 +1347,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     const secondPreview = { ...PREVIEW, taskId: second.id, taskName: second.name, harness: second.harness, agentNo: 'b8c9d0', name: '[发布] alpha · b8c9d0' }
     let attempts = 0
     const { calls } = mockFetch((url, method, body) => {
-      if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
+      if (url === '/api/docks') return jsonResponse(200, dockRegistry([{ id: 'test/alpha', path: PREVIEW.dock }]))
       if (url === '/api/docks/overview?offset=0') return dockOverview(PREVIEW.dock)
       if (url === '/api/tasks') return jsonResponse(200, { tasks: [TASK, second], options: { harnesses: ['omp', 'pi'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] } })
       if (url === '/api/agents/preview') return jsonResponse(200, JSON.parse(body ?? '{}').taskId === second.id ? secondPreview : PREVIEW)
@@ -1379,7 +1409,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     ]
     const { calls } = mockFetch((url, method) => {
       if (url === '/api/docks' && method === 'GET') {
-        return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
+        return jsonResponse(200, dockRegistry([{ id: 'test/alpha', path: 'C:\\work\\alpha' }]))
       }
       if (url === '/api/docks/overview?offset=0' && method === 'GET') {
         return dockOverview(PREVIEW.dock)
@@ -1454,7 +1484,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     let resolveRetry!: (response: Response) => void
     const retryResponse = new Promise<Response>((resolve) => { resolveRetry = resolve })
     const { calls } = mockFetch((url, method) => {
-      if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
+      if (url === '/api/docks') return jsonResponse(200, dockRegistry([{ id: 'test/alpha', path: 'C:\\work\\alpha' }]))
       if (url === '/api/tasks') {
         return jsonResponse(200, {
           tasks: [TASK],
@@ -1544,7 +1574,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     const user = userEvent.setup()
     mockFetch((url, method) => {
       if (url === '/api/docks' && method === 'GET') {
-        return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
+        return jsonResponse(200, dockRegistry([{ id: 'test/alpha', path: 'C:\\work\\alpha' }]))
       }
       if (url === '/api/docks/overview?offset=0' && method === 'GET') {
         return dockOverview(PREVIEW.dock)
@@ -1594,7 +1624,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     const progress = { nativeIdentity: true, registered: true, admitted: false, inputReady: false, inputRequired: null }
     const { calls } = mockFetch((url, method) => {
       if (url === '/api/docks' && method === 'GET') {
-        return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
+        return jsonResponse(200, dockRegistry([{ id: 'test/alpha', path: 'C:\\work\\alpha' }]))
       }
       if (url === '/api/docks/overview?offset=0' && method === 'GET') {
         return dockOverview(PREVIEW.dock)
@@ -1707,6 +1737,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     if (dismissed) await user.click(dialog.getByTestId('agent-launch-close'))
     await act(() => pending.resolve(jsonResponse(200, { status: 'submitted' })))
     if (dismissed) {
+      await screen.findByRole('tab', { name: 'viewer' })
       expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
       await clickMainTab(user, 'viewer')
     }
@@ -1744,8 +1775,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     expect(calls.filter(call => call.url.endsWith('/resend'))).toHaveLength(2)
     expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
     await user.click(dialog.getByTestId('agent-launch-close'))
-    await clickMainTab(user, 'viewer')
-    expect(screen.getByText('viewer 暂无会话')).toBeVisible()
+    expect(screen.queryByRole('tab', { name: 'viewer' })).toBeNull()
   })
 
   it('AH07 AH13 接入后明确拒绝初始 Skill，说明原因且不会自动重发', async () => {

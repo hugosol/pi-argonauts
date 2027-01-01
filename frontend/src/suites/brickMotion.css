@@ -1,0 +1,35 @@
+@media (prefers-reduced-motion: no-preference) {
+  .brick-sign { animation: shop-swing 620ms ease-out; }
+  .brick-slot::after, .brick-etch { transition: opacity 140ms, transform 140ms ease-out; }
+  [data-viewport='desktop'] :is(.brick-card:focus, .brick-detail) .brick-insignia { view-transition-name: brick-equipment; }
+  ::view-transition-group(brick-equipment), ::view-transition-group(suite-unit) { animation-duration: 260ms; animation-timing-function: ease-out; }
+  ::view-transition-old(brick-equipment), ::view-transition-new(brick-equipment),
+  ::view-transition-old(suite-unit), ::view-transition-new(suite-unit) { animation-duration: 180ms; }
+  .brick-card:is(:hover, :focus-visible, :active) .brick-insignia > *, .brick-detail__nameplate img {
+    animation: item-lift 320ms ease-out;
+    &[data-equipment='orb'] { animation-name: item-turn; }
+    &[data-equipment='shield'], &[data-equipment='armor'] { animation-name: item-brace; }
+    &[data-equipment='grimoire'] { animation-name: item-book; }
+    &[data-equipment='sword'] { animation-name: item-glint; }
+  }
+  .brick-card:is(:hover, :focus-visible, :active) .brick-insignia img, .brick-detail__nameplate img { animation-timing-function: steps(3); }
+  .brick-keeper { animation: keeper-enter 320ms steps(5), keeper-blink 6s steps(1) infinite; }
+  .brick-group:has(.brick-card:active) .brick-keeper { animation-name: keeper-enter, keeper-blink, keeper-nod; animation-duration: 320ms, 6s, 160ms; animation-timing-function: steps(5), steps(1), steps(2); }
+  .brick-card:is(:hover, :focus-visible, :active) img[data-equipment='grimoire'], .brick-detail__nameplate img[data-equipment='grimoire'] {
+    animation: item-book 420ms steps(3), item-pages 420ms steps(1);
+  }
+  [data-viewport='mobile'] .brick-slot::after { transition: none; }
+  [data-viewport='mobile'] .brick-slot:has(.brick-card:is(:active, :focus-visible, :hover))::after { animation: item-push 160ms steps(3); }
+  .brick-stamp::after { animation: item-turn 300ms steps(3); }
+}
+@keyframes shop-swing { 0% { rotate: -7deg; } 35% { rotate: 4deg; } 68% { rotate: -2deg; } }
+@keyframes item-lift { 45% { transform: translateY(-4px) rotate(5deg); } }
+@keyframes item-turn { from { transform: rotate(-24deg) scale(.8); } }
+@keyframes item-brace { 30% { transform: scale(.86) translateY(2px); } 65% { transform: scale(1.06); } }
+@keyframes item-book { 32% { transform: scaleX(.76) translateY(-2px); } 66% { transform: scaleX(1.1); } }
+@keyframes item-pages { 26%, 80% { content: url('./equipment/grimoire-open.png'); } 81% { content: normal; } }
+@keyframes item-glint { 45% { filter: brightness(1.6) drop-shadow(1px 0 1px var(--brick-cream)); transform: translate(2px, -2px); } }
+@keyframes item-push { from { translate: -5px; } }
+@keyframes keeper-enter { from { translate: 0 90%; } 80% { translate: 0 -3px; } }
+@keyframes keeper-blink { 96%, 99% { background-position: left; } 97% { background-position: right; } }
+@keyframes keeper-nod { 50%, 100% { translate: 0 4px; } }

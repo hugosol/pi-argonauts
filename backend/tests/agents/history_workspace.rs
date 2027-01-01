@@ -134,7 +134,7 @@ async fn ah19_normal_launch_and_connect_keep_identity_without_location() {
     assert_eq!(record["launchOptions"]["dockId"], dock);
     assert_eq!(record["launchOptions"]["input"], "test");
     let memo = common::request_json_over_tcp(server.addr(), "PUT", "/api/agents/history/memo",
-        Some(&json!({"agentId":first.agent_id,"memo":"  shared note\n第二行  "}).to_string())).await;
+        Some(&json!({"agentId":first.agent_id,"memo":"  shared note\n第二行  ","tags":[]}).to_string())).await;
     assert_eq!(memo.status, 200, "{}", memo.body);
     let external = register(&server, &root, "other-native-same-title").await;
     native(&herdr, &root, "native-full-002");
@@ -290,7 +290,7 @@ async fn migrated_history_remains_readable_and_resumable_without_rewriting() {
     let mut expected = get(&server, "/api/agents/history").await;
     assert_reconnected(before, &expected, "pi", "legacy-native-001");
     assert_eq!(common::history_snapshot(&config.data_directory), migrated);
-    let memo = json!({"agentId":"migrated-agent","memo":"After save"});
+    let memo = json!({"agentId":"migrated-agent","memo":"After save","tags":[]});
     let response = common::request_json_over_tcp(server.addr(), "PUT", "/api/agents/history/memo", Some(&memo.to_string())).await;
     assert_eq!(response.status, 200, "{}", response.body);
     drop(server);

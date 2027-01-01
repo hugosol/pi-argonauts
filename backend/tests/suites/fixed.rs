@@ -28,6 +28,11 @@ async fn only_features_are_selectable_and_fixed_identities_are_protected() {
             assert!(value.get("codemode").is_none());
             if kind == "common" {
                 assert_eq!(value["bricks"], json!([format!("{host}-model-cost")]));
+                for (key, text) in [("description", "Custom"), ("icon", "knight"), ("icon", "")] {
+                    let mut changed = value.clone();
+                    changed[key] = json!(text);
+                    api(&server, "PUT", &path, Some(definition(&id, changed, &Value::Null)), 400).await;
+                }
             } else {
                 let entries = editor["composition"]["extensions"].as_array().unwrap();
                 for capability in ["connect-argo", "herdr-agent-state", "node-agent", "chief-report"] {
