@@ -56,6 +56,20 @@
     min-width: 0;
     flex: 1;
   }
+  /* Float in the gap above the field without resizing the transcript on state changes. */
+  .mobile-composer-field .session-reader-working {
+    position: absolute;
+    bottom: calc(100% + 3px);
+    left: 0;
+    font-size: 10px;
+    background: var(--reader-paper);
+    outline: 2px solid var(--reader-paper);
+    pointer-events: none;
+  }
+  .mobile-composer-questions ~ .mobile-composer-field,
+  .mobile-composer-status ~ .mobile-composer-field,
+  .mobile-composer.is-fullscreen .mobile-composer-field { margin-top: 20px; }
+  .mobile-composer.is-fullscreen .session-reader-working { left: 16px; }
   .mobile-composer-field .nier-button {
     position: absolute;
     right: 0;
@@ -120,6 +134,12 @@
 
   @container session-reader (max-height: 280px) {
     .mobile-composer:not(.is-fullscreen).nier-form .mobile-composer-field textarea { max-height: 68px; }
+    .mobile-composer.nier-form .mobile-composer-field { margin: 0 0 0 20px; }
+    .mobile-composer .mobile-composer-field .session-reader-working {
+      left: -20px;
+      bottom: auto;
+      top: 14px;
+    }
   }
   @container session-reader (min-width: 500px) and (max-height: 280px) {
     .session-reader-reply.mobile-composer:not(.is-fullscreen) { flex-wrap: nowrap; align-items: center; }

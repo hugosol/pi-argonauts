@@ -34,7 +34,7 @@ type TranscriptProps = QuestionActions & {
   bookmark: Bookmark
   loading: boolean
   failed: boolean
-  working: boolean
+  workingIndicator: ReactNode
   contextMeter: ReactNode
   quote: QuoteText
   loadEarlier: () => void
@@ -53,7 +53,7 @@ function dismissKeyboard(event: MouseEvent<HTMLDivElement>) {
 }
 
 export const Transcript = memo(function Transcript({
-  page, bookmark, loading, failed, working, contextMeter, quote, loadEarlier, onTop, bottomRequest, annotations, editing, navigate, annotate, finish,
+  page, bookmark, loading, failed, workingIndicator, contextMeter, quote, loadEarlier, onTop, bottomRequest, annotations, editing, navigate, annotate, finish,
 }: TranscriptProps) {
   const mobile = useIsMobile()
   const expansion = useMemo(() => mobile ? bookmark.expansion ?? {
@@ -240,11 +240,7 @@ export const Transcript = memo(function Transcript({
         </NierButton>}
       </div>
     </div> : <div className="session-reader-navigation">
-      {working && <span className="session-reader-working" role="status" aria-label="会话工作中">
-        <span /><span /><span />
-        <span /><span /><span />
-        <span /><span /><span />
-      </span>}
+      {workingIndicator}
       {contextMeter}
       <NierButton className="reader-turn" aria-label={LATEST_REPLY} title={LATEST_REPLY} onClick={() => setSeeking(true)} disabled={loading || !canSeek}>
         <ReplyJumpIcon size={17} /><span>{LATEST_REPLY}</span>

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { ArrowUp, Maximize2 } from 'lucide-react'
 import { NierButton } from '../app/NierButton'
 import { answerShortcut, enterQuestion, type Annotations, type Editing, type QuestionActions } from './ReaderQuestion'
@@ -20,13 +20,14 @@ type Props = QuestionActions & Pick<Viewer, 'focus' | 'flush' | 'status'> & {
   send: () => void
   receipt?: string
   reason: string | null
+  workingIndicator: ReactNode
   offline: boolean
   showDraft: boolean
   sent: number
 }
 
 export function MobileComposer({ reply, summary, focus, flush, status, text, edit, editing, annotations, annotate, navigate, finish,
-  count, collect, canSend, send, receipt, reason, offline, showDraft, sent }: Props) {
+  count, collect, canSend, send, receipt, reason, workingIndicator, offline, showDraft, sent }: Props) {
   const [fullscreen, setFullscreen] = useState(false)
   // Whitespace alone is not a saved annotation, but Enter must still insert a newline.
   const [blankAnswer, setBlankAnswer] = useState('')
@@ -133,6 +134,7 @@ export function MobileComposer({ reply, summary, focus, flush, status, text, edi
     {!editing && !fullscreen && count > 0 && <NierButton ref={summary} className="mobile-composer-summary"
       variant="quiet" onClick={collect}>汇总批注 ({count})</NierButton>}
     <div className="mobile-composer-field" hidden={collapsed}>
+      {workingIndicator}
       <textarea ref={reply} rows={1} aria-label={question ? `${question.label} 批注内容` : '回复'}
         placeholder={question ? '留空跳过' : '输入回复…'} value={value}
         onFocus={() => focus(editing && question ? { messageId: editing.id, label: question.label } : 'draft')}

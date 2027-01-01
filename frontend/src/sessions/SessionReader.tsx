@@ -23,6 +23,11 @@ import type { Annotations, Editing } from './ReaderQuestion'
 import './session-reader.css'
 import './reader-prose.css'
 
+const WORKING_INDICATOR = <span className="session-reader-working" role="status" aria-label="会话工作中">
+  <span /><span /><span />
+  <span /><span /><span />
+  <span /><span /><span />
+</span>
 const PAGE_SIZE = 40
 const RECEIPTS = {
   pending: '正在提交…',
@@ -299,12 +304,13 @@ function Conversation({ positions, feed, target, mobile, viewer, remove }: Conve
     <PictureRevision value={pictureRevision}>
       <Transcript page={page} bookmark={bookmark} loading={reading.kind === 'loading'} failed={reading.kind === 'failed'}
         onTop={mobile && reading.kind === 'ready' && page?.hasMore ? earlier : undefined} bottomRequest={mobile ? draft.sent : undefined}
-        working={working} contextMeter={mobile ? null : contextMeter} quote={quoteMessage} loadEarlier={loadEarlier} annotations={draft.annotations} editing={editing}
+        workingIndicator={!mobile && working && WORKING_INDICATOR} contextMeter={mobile ? null : contextMeter} quote={quoteMessage} loadEarlier={loadEarlier} annotations={draft.annotations} editing={editing}
         navigate={setEditing} annotate={annotate} finish={finish} />
     </PictureRevision>
     {mobile ? <MobileComposer reply={reply} summary={summary} focus={focus} flush={flush} status={viewer.status} text={draft.text} edit={edit} editing={editing}
       annotations={draft.annotations} annotate={annotate} navigate={setEditing} finish={finish}
       count={count} collect={collect} canSend={canSend} send={send} reason={reason} offline={offline}
+      workingIndicator={working && WORKING_INDICATOR}
       receipt={draft.receipt === 'rejected' ? '未提交。会话拒绝了回复，可重新发送。'
         : draft.receipt && (draft.receipt !== 'submitted' || draft.text) ? RECEIPTS[draft.receipt] : undefined}
       showDraft={showDraft} sent={draft.sent ?? 0} /> : <div className="session-reader-reply nier-form">
