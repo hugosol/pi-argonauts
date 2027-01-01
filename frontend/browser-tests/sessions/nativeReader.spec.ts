@@ -53,13 +53,19 @@ async function open(page: Page, touch = false) {
 }
 
 const workingIndicator = (page: Page) => viewer(page).getByRole('status', {name: '会话工作中'})
-async function expectWorkingAbove(page: Page, field: Locator) {
+async function expectWorkingLeft(page: Page, field: Locator) {
   const working = workingIndicator(page)
   await expect(working).toBeInViewport({ratio: 1})
   const dots = (await working.boundingBox())!
   const input = (await field.boundingBox())!
-  expect(dots.y + dots.height).toBeLessThanOrEqual(input.y)
-  expect(Math.abs(dots.x - input.x)).toBeLessThan(30)
+  const gap = input.x - dots.x - dots.width
+  expect(gap).toBeGreaterThanOrEqual(6)
+  expect(gap).toBeLessThanOrEqual(12)
+  const firstLine = await field.evaluate(el => {
+    const css = getComputedStyle(el)
+    return parseFloat(css.borderTopWidth) + parseFloat(css.paddingTop) + parseFloat(css.lineHeight) / 2
+  })
+  expect(Math.abs(dots.y + dots.height / 2 - input.y - firstLine)).toBeLessThan(1)
 }
 
 const expectBottom = (scroll: Locator) =>
@@ -274,7 +280,7 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     await row.screenshot({ path: info.outputPath('context.png') })
     if (touch) {
       const working = workingIndicator(page)
-      await expectWorkingAbove(page, viewer(page).getByRole('textbox', {name: '回复'}))
+      await expectWorkingLeft(page, viewer(page).getByRole('textbox', {name: '回复'}))
       const animated = () => working.evaluate(el => el.getAnimations({subtree: true}).some(a => a.playState === 'running'))
       await expect.poll(animated).toBe(true)
       await page.screenshot({path: info.outputPath('reply-working.png')})
@@ -410,18 +416,22 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
       await expect(draft).toBeFocused()
     }
     const before = await body.boundingBox()
+    const idleDraft = await draft.boundingBox()
     await report(pi, 'working', 2)
-    await expectWorkingAbove(page, draft)
+    await expectWorkingLeft(page, draft)
+    expect(await draft.boundingBox()).toEqual(idleDraft)
     expect(await body.boundingBox()).toEqual(before)
     await expect.poll(async () => Math.abs(await offset() - initial)).toBeLessThan(3)
     await page.screenshot({path: info.outputPath('portrait-keyboard.png')})
     await button(reader, '全屏编辑').tap()
     await expect(body).toBeHidden()
     await expect(draft).toBeFocused()
-    await expectWorkingAbove(page, draft)
+    await expectWorkingLeft(page, draft)
+    const fullscreenDraft = await draft.boundingBox()
     await page.screenshot({path: info.outputPath('fullscreen-working.png')})
     await report(pi, 'awaiting-input', 2)
     await expect(workingIndicator(page)).toBeHidden()
+    expect(await draft.boundingBox()).toEqual(fullscreenDraft)
     await draft.fill('保留输入和光标')
     await draft.press('ArrowLeft')
     const caret = await draft.evaluate(el => (el as HTMLTextAreaElement).selectionStart)
@@ -522,10 +532,8 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     }, minimum)).toBe(true)
     await report(pi, 'working', 2)
     const working = workingIndicator(page)
-    await expect(working).toBeVisible()
+    await expectWorkingLeft(page, reply)
     await fits(working, 1)
-    const dots = (await working.boundingBox())!
-    expect(dots.x + dots.width).toBeLessThanOrEqual((await reply.boundingBox())!.x)
     await fits(body, 60)
     await fits(reply, 44)
     await fits(send, 44)
@@ -539,14 +547,15 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     const editor = viewer(page).getByRole('textbox', {name: 'Q1 批注内容'})
     await expect(editor).toBeFocused()
     await fits(editor, 40)
+    await expectWorkingLeft(page, editor)
     await fits(working, 1)
     await expect(editor).toBeInViewport({ratio: 1})
     await keyboard(false)
     await page.setViewportSize({width: 390, height: 844})
     await expect(editor).toHaveValue('是')
-    await expectWorkingAbove(page, editor)
+    await expectWorkingLeft(page, editor)
     await button(page, '下一题').tap()
-    await expectWorkingAbove(page, viewer(page).getByRole('textbox', {name: 'Q2 批注内容'}))
+    await expectWorkingLeft(page, viewer(page).getByRole('textbox', {name: 'Q2 批注内容'}))
     await page.screenshot({path: info.outputPath('annotation-working.png')})
     await button(page, '退出').tap()
     await expect(reply).toHaveValue(draft)
@@ -886,7 +895,14 @@ for (const touch of [false, true]) test.describe(touch ? 'touch' : 'desktop', ()
     if (touch) await expect(heading.getByText('工作中', {exact:true})).toBeInViewport()
     else await expect(button(page, '最近用户回复')).toBeDisabled()
     const working = workingIndicator(page)
-    await expectWorkingAbove(page, draft)
+    if (touch) await expectWorkingLeft(page, draft)
+    else {
+      await expect(working).toBeInViewport({ratio: 1})
+      const dots = (await working.boundingBox())!
+      const input = (await draft.boundingBox())!
+      expect(dots.y + dots.height).toBeLessThanOrEqual(input.y)
+      expect(Math.abs(dots.x - input.x)).toBeLessThan(30)
+    }
     await draft.fill('另一条草稿')
     await expect(button(page, '发送')).toBeDisabled()
     await draft.press('Control+Enter')
